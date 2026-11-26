@@ -1,27 +1,57 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { loadConnectors, loadThread, refresh, setClient, setProjectDefault, snapshot, type Rpc } from '../store.ts';
+import { beforeEach, test } from 'node:test';
+import {
+  loadConnectors, loadThread, refresh, registerTarget, resetStore,
+  setClient, setProjectDefault, snapshot, targetFor, type Rpc,
+} from '../store.ts';
 
 // A fake server: `failing` names the methods that reject; every call is logged.
 const calls: string[] = [];
 const failing = new Set<string>();
 const connectorErrors = new Map<string, string>();
 const hanging = new Set<string>();
-setClient({
+let threadReplyProfile = 'personal';
+let threadDeferred: { resolve: (value: unknown) => void } | null = null;
+
+const fakeRpc = {
   call: async (method: string, input: { profile?: string }) => {
     calls.push(input?.profile ? `${method}:${input.profile}` : method);
     if (failing.has(method)) throw new Error(`down: ${method}`);
     if (hanging.has(method)) return new Promise(() => {});
     if (method === 'setProject') return null;
     if (method === 'state') return { profiles: ['personal'], defaultChoice: 'personal', projects: [] };
-    if (method === 'thread') return { threadId: 'thr_test01', own: null, resolved: { profile: 'personal', source: 'default' } };
+    if (method === 'thread') {
+      if (threadDeferred) {
+        const d = threadDeferred;
+        threadDeferred = null;
+        return new Promise(resolve => { d.resolve = resolve; });
+      }
+      return {
+        threadId: 'thr_test01',
+        own: null,
+        resolved: { profile: threadReplyProfile, source: 'default', readOnly: false, only: null },
+        share: true,
+        owner: null,
+      };
+    }
     if (method === 'connectors') {
       const error = connectorErrors.get(input.profile!);
       return { connectors: error ? [] : ['Slack'], error: error ?? null };
     }
     throw new Error(`unexpected ${method}`);
   },
-} as unknown as Rpc);
+} as unknown as Rpc;
+
+beforeEach(() => {
+  resetStore();
+  calls.length = 0;
+  failing.clear();
+  connectorErrors.clear();
+  hanging.clear();
+  threadReplyProfile = 'personal';
+  threadDeferred = null;
+  setClient(fakeRpc);
+});
 
 test('a failed connector list is fetched again, by the next load and by refresh', async () => {
   connectorErrors.set('studio', 'Not signed in.');
@@ -63,4 +93,34 @@ test('a project default save does not wait for a failed connector list to be fet
   ]);
   assert.equal(saved, 'saved');
   assert.deepEqual(calls.filter(c => c.startsWith('connectors')), []);
+});
+
+test('out-of-order loadThread responses never overwrite a newer result', async () => {
+  const slow = { resolve: (_value: unknown) => {} };
+  threadDeferred = slow;
+  const first = loadThread('thr_test01', 'prj_test01');
+  threadReplyProfile = 'work';
+  await loadThread('thr_test01', 'prj_test01');
+  assert.equal(snapshot().threads.get('thr_test01')?.resolved.profile, 'work');
+  slow.resolve({
+    threadId: 'thr_test01',
+    own: null,
+    resolved: { profile: 'personal', source: 'default', readOnly: false, only: null },
+    share: true,
+    owner: null,
+  });
+  await first;
+  assert.equal(snapshot().threads.get('thr_test01')?.resolved.profile, 'work');
+});
+
+test('registerTarget resolves targetFor immediately and coalesced refresh bumps revision once', async () => {
+  const unregister = registerTarget({ kind: 'thread', threadId: 'thr_live', projectId: 'prj_live' });
+  assert.deepEqual(targetFor('thr_live'), { kind: 'thread', threadId: 'thr_live', projectId: 'prj_live' });
+  unregister();
+  assert.equal(targetFor('thr_live'), null);
+  const keep = registerTarget({ kind: 'thread', threadId: 'thr_live', projectId: 'prj_live' });
+  const before = snapshot().revision;
+  await Promise.all([refresh(), refresh()]);
+  assert.equal(snapshot().revision, before + 1);
+  keep();
 });

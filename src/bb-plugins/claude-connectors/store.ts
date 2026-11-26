@@ -17,6 +17,8 @@ interface State {
   threads: ReadonlyMap<string, ThreadView & { projectId: string }>;
   drafts: ReadonlyMap<string, DraftView>;
   connectors: ReadonlyMap<string, Connectors>;
+  /** Monotonic counter bumped on realtime CHANGED events and explicit refreshes so ToolsPanel stays in sync. */
+  revision: number;
   /** Why the last `state` load failed, until one succeeds. */
   stateError: string | null;
   /** Thread and draft choices whose last load failed, keyed by `loadKey`, until one loads. */
@@ -28,9 +30,23 @@ interface State {
   draftProject: string | null;
   open: Open;
 }
-let state: State = {
-  view: null, threads: new Map(), drafts: new Map(), connectors: new Map(), stateError: null, loadErrors: new Map(), saves: new Map(), draftProject: null, open: null,
-};
+
+function emptyState(): State {
+  return {
+    view: null,
+    threads: new Map(),
+    drafts: new Map(),
+    connectors: new Map(),
+    revision: 0,
+    stateError: null,
+    loadErrors: new Map(),
+    saves: new Map(),
+    draftProject: null,
+    open: null,
+  };
+}
+
+let state: State = emptyState();
 const listeners = new Set<() => void>();
 const set = (patch: Partial<State>) => { state = { ...state, ...patch }; listeners.forEach(l => l()); };
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
@@ -38,35 +54,94 @@ export const snapshot = () => state;
 export const useConnectors = () => useSyncExternalStore(subscribe, snapshot);
 
 let client: Rpc | null = null;
-export function setClient(rpc: Rpc) { client = rpc; }
+export function setClient(rpcClient: Rpc) { client = rpcClient; }
 export function rpc(): Rpc {
   if (!client) throw new Error('Claude Connectors is still loading.');
   return client;
 }
 export const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 
-/** Reloads profiles, defaults and every shown choice, and fetches failed connector lists again. */
-export async function refresh() {
-  // A failed connector list is fetched again, so signing in to the profile and coming back clears it.
-  const failed = [...state.connectors].filter(([, c]) => c !== 'loading' && c.error !== null).map(([profile]) => profile);
-  await Promise.all([reloadChoices(), ...failed.map(profile => loadConnectors(profile))]);
-}
-
-/** Reloads profiles, defaults and every shown thread and draft choice; a save waits for this, not for connector lists. */
-export async function reloadChoices() {
-  // A failed reload keeps the last view; screens show the error only while there is no view.
-  try { set({ view: await rpc().call('state', null), stateError: null }); } catch (cause) { set({ stateError: message(cause) }); }
-  const targets = new Map<string, Target>([
-    ...[...state.loadErrors].map(([key, failed]) => [key, failed.target] as const),
-    ...[...state.threads.values()].map(t => { const target: Target = { kind: 'thread', threadId: t.threadId, projectId: t.projectId }; return [loadKey(target), target] as const; }),
-    ...[...state.drafts.keys()].map(projectId => { const target: Target = { kind: 'draft', projectId }; return [loadKey(target), target] as const; }),
-  ]);
-  await Promise.all([...targets.values()].map(t => t.kind === 'thread' ? loadThread(t.threadId, t.projectId) : loadDraft(t.projectId)));
-}
-
 /** One key per thread or new-thread draft. */
 const threadKey = (threadId: string) => `thread:${threadId}`;
 export const loadKey = (target: Target) => target.kind === 'thread' ? threadKey(target.threadId) : `draft:${target.projectId}`;
+
+/** Mounted targets ref-counted so reloadChoices stays bounded and targetFor works before loadThread finishes. */
+const mountedTargets = new Map<string, { target: Target; count: number }>();
+export function registerTarget(target: Target): () => void {
+  const key = loadKey(target);
+  const existing = mountedTargets.get(key);
+  mountedTargets.set(key, { target, count: (existing?.count ?? 0) + 1 });
+  return () => {
+    const cur = mountedTargets.get(key);
+    if (!cur) return;
+    if (cur.count <= 1) mountedTargets.delete(key);
+    else mountedTargets.set(key, { target: cur.target, count: cur.count - 1 });
+  };
+}
+
+/** Monotonic request sequence per key so out-of-order responses never overwrite newer state. */
+const loadSeq = new Map<string, number>();
+function nextSeq(key: string): number {
+  const n = (loadSeq.get(key) ?? 0) + 1;
+  loadSeq.set(key, n);
+  return n;
+}
+function isCurrentSeq(key: string, seq: number): boolean {
+  return loadSeq.get(key) === seq;
+}
+
+/** Resets module store state; used by unit tests for isolation. */
+export function resetStore() {
+  state = emptyState();
+  mountedTargets.clear();
+  loadSeq.clear();
+  refreshPending = null;
+}
+
+export function bumpRevision() {
+  set({ revision: state.revision + 1 });
+}
+
+let refreshPending: Promise<void> | null = null;
+/** Reloads profiles, defaults and every active choice, and fetches failed connector lists again. */
+export function refresh(): Promise<void> {
+  if (refreshPending) return refreshPending;
+  const failed = [...state.connectors].filter(([, c]) => c !== 'loading' && c.error !== null).map(([profile]) => profile);
+  bumpRevision();
+  const run = Promise.all([reloadChoices(), ...failed.map(profile => loadConnectors(profile))])
+    .then(() => undefined)
+    .finally(() => { if (refreshPending === run) refreshPending = null; });
+  refreshPending = run;
+  return run;
+}
+
+/** Reloads profiles, defaults and active thread/draft choices; a save waits for this, not for connector lists. */
+export async function reloadChoices() {
+  const stateSeq = nextSeq('__state__');
+  try {
+    const view = await rpc().call('state', null);
+    if (isCurrentSeq('__state__', stateSeq)) set({ view, stateError: null });
+  } catch (cause) {
+    if (isCurrentSeq('__state__', stateSeq)) set({ stateError: message(cause) });
+  }
+  const targets = new Map<string, Target>();
+  for (const [key, failed] of state.loadErrors) targets.set(key, failed.target);
+  if (state.open) targets.set(loadKey(state.open.target), state.open.target);
+  if (mountedTargets.size > 0) {
+    for (const [key, entry] of mountedTargets) targets.set(key, entry.target);
+  } else {
+    for (const t of state.threads.values()) {
+      const target: Target = { kind: 'thread', threadId: t.threadId, projectId: t.projectId };
+      targets.set(loadKey(target), target);
+    }
+    for (const projectId of state.drafts.keys()) {
+      const target: Target = { kind: 'draft', projectId };
+      targets.set(loadKey(target), target);
+    }
+  }
+  await Promise.all([...targets.values()].map(t => t.kind === 'thread' ? loadThread(t.threadId, t.projectId) : loadDraft(t.projectId)));
+}
+
 function loadResult(target: Target, error: string | null): Partial<State> {
   const key = loadKey(target);
   if (error === null && !state.loadErrors.has(key)) return {};
@@ -78,16 +153,30 @@ function loadResult(target: Target, error: string | null): Partial<State> {
 /** Errors are kept in `loadErrors`, not thrown; the last loaded value stays. */
 export async function loadThread(threadId: string, projectId: string) {
   const target: Target = { kind: 'thread', threadId, projectId };
+  const key = loadKey(target);
+  const seq = nextSeq(key);
   try {
     const view = await rpc().call('thread', { threadId, projectId });
+    if (!isCurrentSeq(key, seq)) return;
     set({ threads: new Map(state.threads).set(threadId, { ...view, projectId }), ...loadResult(target, null) });
-  } catch (cause) { set(loadResult(target, message(cause))); }
+  } catch (cause) {
+    if (!isCurrentSeq(key, seq)) return;
+    set(loadResult(target, message(cause)));
+  }
 }
 
 export async function loadDraft(projectId: string) {
   const target: Target = { kind: 'draft', projectId };
-  try { set({ drafts: new Map(state.drafts).set(projectId, await rpc().call('draft', { projectId })), ...loadResult(target, null) }); }
-  catch (cause) { set(loadResult(target, message(cause))); }
+  const key = loadKey(target);
+  const seq = nextSeq(key);
+  try {
+    const view = await rpc().call('draft', { projectId });
+    if (!isCurrentSeq(key, seq)) return;
+    set({ drafts: new Map(state.drafts).set(projectId, view), ...loadResult(target, null) });
+  } catch (cause) {
+    if (!isCurrentSeq(key, seq)) return;
+    set(loadResult(target, message(cause)));
+  }
 }
 export function setDraftProject(projectId: string | null) { set({ draftProject: projectId }); }
 
@@ -145,14 +234,21 @@ export async function setProjectDefault(projectId: string, value: string) {
 }
 
 const chipSelector = '[data-cc-chip]';
-export function visibleChip(): HTMLElement | null {
-  return Array.from(document.querySelectorAll<HTMLElement>(chipSelector)).find(chip => chip.getClientRects().length > 0) ?? null;
+export function visibleChip(target?: Target | null): HTMLElement | null {
+  const chips = Array.from(document.querySelectorAll<HTMLElement>(chipSelector))
+    .filter(chip => chip.getClientRects().length > 0);
+  if (target) {
+    const wanted = loadKey(target);
+    const exact = chips.find(chip => chip.dataset['ccChip'] === wanted);
+    if (exact) return exact;
+  }
+  return chips[0] ?? null;
 }
 
 export function toggle(target: Target | null, via: 'pointer' | 'keyboard', from?: HTMLElement) {
   if (state.open) { close(); return; }
   if (!target) return;
-  const box = (from ?? visibleChip())?.getBoundingClientRect();
+  const box = (from ?? visibleChip(target))?.getBoundingClientRect();
   set({ open: { target, anchor: box ? { top: box.top, right: box.right, bottom: box.bottom, left: box.left } : null, instant: via === 'keyboard' } });
   void refresh();
 }
@@ -168,7 +264,10 @@ export function close() {
 /** For the keyboard command: the thread view it was invoked from, else the new-thread composer. */
 export function targetFor(threadId: string | null): Target | null {
   if (threadId) {
-    const known = state.threads.get(threadId) ?? state.loadErrors.get(threadKey(threadId))?.target;
+    const key = threadKey(threadId);
+    const mounted = mountedTargets.get(key)?.target;
+    if (mounted) return mounted;
+    const known = state.threads.get(threadId) ?? state.loadErrors.get(key)?.target;
     return known ? { kind: 'thread', threadId, projectId: known.projectId } : null;
   }
   return state.draftProject ? { kind: 'draft', projectId: state.draftProject } : null;

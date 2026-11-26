@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { close, loadKey, save, setClient, snapshot, toggle, type Rpc, type Target } from '../store.ts';
+import { beforeEach, test } from 'node:test';
+import { close, loadKey, resetStore, save, setClient, snapshot, toggle, type Rpc, type Target } from '../store.ts';
 
 // toggle() refreshes in the background; a client that never answers keeps these tests about saves.
-setClient({ call: () => new Promise(() => {}) } as unknown as Rpc);
+const hangingRpc = { call: () => new Promise(() => {}) } as unknown as Rpc;
 const chip = { getBoundingClientRect: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) } as HTMLElement;
 const target: Target = { kind: 'thread', threadId: 'thr_test01', projectId: 'prj_test01' };
 const saved = () => snapshot().saves.get(loadKey(target));
+
+beforeEach(() => {
+  resetStore();
+  setClient(hangingRpc);
+});
 
 function deferred() {
   let settle!: { resolve: () => void; reject: (cause: Error) => void };
