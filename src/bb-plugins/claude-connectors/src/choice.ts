@@ -35,5 +35,5 @@ export function ownerOf(thread: { parentThreadId: string | null; originPluginId:
 }
 
 export function isProfileName(value: string): boolean {
-  return /^[A-Za-z0-9._-]{1,64}$/.test(value) && value !== OFF && !value.startsWith('.');
+  return /^[A-Za-z0-9._-]{1,64}$/.test(value) && value !== OFF && value !== 'inherit' && !value.startsWith('.');
 }

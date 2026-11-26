@@ -42,3 +42,20 @@ test('PolicyStore serialises concurrent writes for the same profile so neither i
     'slack/slack_send_message_draft': 'allow',
   });
 });
+
+test('PolicyStore recovers after a failed write so queued writes succeed', async () => {
+  const map = new Map<string, Overrides>();
+  let calls = 0;
+  const store = new PolicyStore(map, {
+    async set() {
+      calls++;
+      if (calls === 1) throw new Error('transient');
+    },
+    async delete() {},
+  });
+  const first = store.setAccess('work', 'slack/slack_send_message', 'allow');
+  const second = store.setAccess('work', 'slack/slack_send_message_draft', 'allow');
+  await assert.rejects(first, /transient/);
+  await second;
+  assert.deepEqual(store.get('work'), { 'slack/slack_send_message_draft': 'allow' });
+});

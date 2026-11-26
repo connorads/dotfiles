@@ -7,10 +7,12 @@ import type { DraftView, ResolvedView, rpcContract, StateView, ThreadView } from
 export type Rpc = PluginRpcClient<typeof rpcContract>;
 export type Target = { kind: 'thread'; threadId: string; projectId: string } | { kind: 'draft'; projectId: string };
 export type Anchor = { top: number; right: number; bottom: number; left: number } | null;
-export type Open = { target: Target; anchor: Anchor; instant: boolean } | null;
+export type Open = { target: Target; anchor: Anchor; instant: boolean; from?: HTMLElement | null } | null;
 export type Connectors = { list: string[]; error: string | null } | 'loading';
 /** A popover save: `row` names what is saving; `error` is set once it fails. */
 export type Save = { row: string; error: string | null };
+/** A failed tool-permission change, kept across Back/tab switches until retried or dismissed. */
+export type ToolError = { profile: string; connector: string; tool: string; error: string };
 
 interface State {
   view: StateView | null;
@@ -26,6 +28,8 @@ interface State {
   /** Popover saves per `loadKey`, in flight or failed. They outlive the popover, so a reopened
    *  popover still waits for a save, and a failure after Escape still shows on the chip. */
   saves: ReadonlyMap<string, Save>;
+  /** Failed setAccess saves keyed by `profile\0connector\0tool`, surviving Back and tab switches. */
+  toolErrors: ReadonlyMap<string, ToolError>;
   /** The new-thread composer on screen, for the keyboard command. */
   draftProject: string | null;
   open: Open;
@@ -41,6 +45,7 @@ function emptyState(): State {
     stateError: null,
     loadErrors: new Map(),
     saves: new Map(),
+    toolErrors: new Map(),
     draftProject: null,
     open: null,
   };
@@ -64,10 +69,33 @@ export const message = (cause: unknown) => cause instanceof Error ? cause.messag
 /** One key per thread or new-thread draft. */
 const threadKey = (threadId: string) => `thread:${threadId}`;
 export const loadKey = (target: Target) => target.kind === 'thread' ? threadKey(target.threadId) : `draft:${target.projectId}`;
+export const toolErrorKey = (profile: string, connector: string, tool: string) => `${profile}\0${connector}\0${tool}`;
+
+export function setToolError(profile: string, connector: string, tool: string, error: string | null) {
+  const key = toolErrorKey(profile, connector, tool);
+  const next = new Map(state.toolErrors);
+  if (error === null) {
+    if (!next.delete(key)) return;
+  } else {
+    next.set(key, { profile, connector, tool, error });
+  }
+  set({ toolErrors: next });
+}
+
+export function clearToolErrorsForProfile(profile: string) {
+  let changed = false;
+  const next = new Map(state.toolErrors);
+  for (const [key, item] of next) {
+    if (item.profile === profile) { next.delete(key); changed = true; }
+  }
+  if (changed) set({ toolErrors: next });
+}
 
 /** Mounted targets ref-counted so reloadChoices stays bounded and targetFor works before loadThread finishes. */
 const mountedTargets = new Map<string, { target: Target; count: number }>();
+let usedRegistration = false;
 export function registerTarget(target: Target): () => void {
+  usedRegistration = true;
   const key = loadKey(target);
   const existing = mountedTargets.get(key);
   mountedTargets.set(key, { target, count: (existing?.count ?? 0) + 1 });
@@ -94,25 +122,46 @@ function isCurrentSeq(key: string, seq: number): boolean {
 export function resetStore() {
   state = emptyState();
   mountedTargets.clear();
+  usedRegistration = false;
   loadSeq.clear();
-  refreshPending = null;
+  choicesPending = null;
+  choicesQueued = false;
 }
 
 export function bumpRevision() {
   set({ revision: state.revision + 1 });
 }
 
-let refreshPending: Promise<void> | null = null;
-/** Reloads profiles, defaults and every active choice, and fetches failed connector lists again. */
+let choicesPending: Promise<void> | null = null;
+let choicesQueued = false;
+
+/**
+ * Reloads profiles, defaults, and active choices with trailing coalescing so realtime CHANGED
+ * events arriving mid-refresh are never dropped, and retries failed connector lists without
+ * blocking subsequent choice refreshes.
+ */
 export function refresh(): Promise<void> {
-  if (refreshPending) return refreshPending;
-  const failed = [...state.connectors].filter(([, c]) => c !== 'loading' && c.error !== null).map(([profile]) => profile);
   bumpRevision();
-  const run = Promise.all([reloadChoices(), ...failed.map(profile => loadConnectors(profile))])
-    .then(() => undefined)
-    .finally(() => { if (refreshPending === run) refreshPending = null; });
-  refreshPending = run;
-  return run;
+  const failed = [...state.connectors].filter(([, c]) => c !== 'loading' && c.error !== null).map(([profile]) => profile);
+  const connectorRetries = failed.map(profile => loadConnectors(profile));
+
+  let choicesRun: Promise<void>;
+  if (choicesPending) {
+    choicesQueued = true;
+    choicesRun = choicesPending;
+  } else {
+    const drain = async () => {
+      do {
+        choicesQueued = false;
+        await reloadChoices();
+      } while (choicesQueued);
+    };
+    const p = drain().finally(() => { if (choicesPending === p) choicesPending = null; });
+    choicesPending = p;
+    choicesRun = p;
+  }
+
+  return Promise.all([choicesRun, ...connectorRetries]).then(() => undefined);
 }
 
 /** Reloads profiles, defaults and active thread/draft choices; a save waits for this, not for connector lists. */
@@ -127,7 +176,7 @@ export async function reloadChoices() {
   const targets = new Map<string, Target>();
   for (const [key, failed] of state.loadErrors) targets.set(key, failed.target);
   if (state.open) targets.set(loadKey(state.open.target), state.open.target);
-  if (mountedTargets.size > 0) {
+  if (usedRegistration) {
     for (const [key, entry] of mountedTargets) targets.set(key, entry.target);
   } else {
     for (const t of state.threads.values()) {
@@ -234,7 +283,8 @@ export async function setProjectDefault(projectId: string, value: string) {
 }
 
 const chipSelector = '[data-cc-chip]';
-export function visibleChip(target?: Target | null): HTMLElement | null {
+export function visibleChip(target?: Target | null, preferred?: HTMLElement | null): HTMLElement | null {
+  if (preferred && preferred.isConnected && preferred.getClientRects().length > 0) return preferred;
   const chips = Array.from(document.querySelectorAll<HTMLElement>(chipSelector))
     .filter(chip => chip.getClientRects().length > 0);
   if (target) {
@@ -248,8 +298,16 @@ export function visibleChip(target?: Target | null): HTMLElement | null {
 export function toggle(target: Target | null, via: 'pointer' | 'keyboard', from?: HTMLElement) {
   if (state.open) { close(); return; }
   if (!target) return;
-  const box = (from ?? visibleChip(target))?.getBoundingClientRect();
-  set({ open: { target, anchor: box ? { top: box.top, right: box.right, bottom: box.bottom, left: box.left } : null, instant: via === 'keyboard' } });
+  const chip = from ?? visibleChip(target);
+  const box = chip?.getBoundingClientRect();
+  set({
+    open: {
+      target,
+      anchor: box ? { top: box.top, right: box.right, bottom: box.bottom, left: box.left } : null,
+      instant: via === 'keyboard',
+      from: chip ?? null,
+    },
+  });
   void refresh();
 }
 /** Closing a popover that showed a failed save dismisses that failure. */
@@ -270,7 +328,11 @@ export function targetFor(threadId: string | null): Target | null {
     const known = state.threads.get(threadId) ?? state.loadErrors.get(key)?.target;
     return known ? { kind: 'thread', threadId, projectId: known.projectId } : null;
   }
-  return state.draftProject ? { kind: 'draft', projectId: state.draftProject } : null;
+  if (state.draftProject) return { kind: 'draft', projectId: state.draftProject };
+  for (const entry of mountedTargets.values()) {
+    if (entry.target.kind === 'draft') return entry.target;
+  }
+  return null;
 }
 
 export const sourceLabel = (source: ResolvedView['source'], kind: Target['kind']) =>

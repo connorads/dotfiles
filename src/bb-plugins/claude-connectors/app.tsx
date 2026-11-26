@@ -8,8 +8,9 @@ import { ConnectorsSettings } from './settings.tsx';
 import { loadKey, refresh, setClient, targetFor, toggle, useConnectors } from './store.ts';
 import './app.css';
 
-/** Only one mounted surface attaches global window focus listeners at a time. */
-let focusOwner = 0;
+/** Ref-counted single window focus listener so unmounting one surface never breaks the other. */
+let focusConsumers = 0;
+const onWindowFocus = () => { void refresh(); };
 
 function useSync() {
   const rpcClient = useRpc<typeof rpcContract>();
@@ -24,13 +25,11 @@ function useSync() {
   useEffect(() => {
     setClient(rpcClient);
     void refresh();
-    focusOwner++;
-    if (focusOwner !== 1) return () => { focusOwner--; };
-    const focus = () => { void refresh(); };
-    window.addEventListener('focus', focus);
+    focusConsumers++;
+    if (focusConsumers === 1) window.addEventListener('focus', onWindowFocus);
     return () => {
-      focusOwner--;
-      window.removeEventListener('focus', focus);
+      focusConsumers--;
+      if (focusConsumers === 0) window.removeEventListener('focus', onWindowFocus);
     };
   }, [rpcClient]);
 }

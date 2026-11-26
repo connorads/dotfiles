@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import {
-  loadConnectors, loadThread, refresh, registerTarget, resetStore,
-  setClient, setProjectDefault, snapshot, targetFor, type Rpc,
+  clearToolErrorsForProfile, loadConnectors, loadThread, refresh, registerTarget, reloadChoices,
+  resetStore, setClient, setProjectDefault, setToolError, snapshot, targetFor, type Rpc,
 } from '../store.ts';
 
 // A fake server: `failing` names the methods that reject; every call is logged.
@@ -113,14 +113,43 @@ test('out-of-order loadThread responses never overwrite a newer result', async (
   assert.equal(snapshot().threads.get('thr_test01')?.resolved.profile, 'work');
 });
 
-test('registerTarget resolves targetFor immediately and coalesced refresh bumps revision once', async () => {
+test('registerTarget resolves targetFor immediately and unmounting prevents O(N) reloads', async () => {
   const unregister = registerTarget({ kind: 'thread', threadId: 'thr_live', projectId: 'prj_live' });
   assert.deepEqual(targetFor('thr_live'), { kind: 'thread', threadId: 'thr_live', projectId: 'prj_live' });
+  await reloadChoices();
   unregister();
-  assert.equal(targetFor('thr_live'), null);
-  const keep = registerTarget({ kind: 'thread', threadId: 'thr_live', projectId: 'prj_live' });
-  const before = snapshot().revision;
-  await Promise.all([refresh(), refresh()]);
-  assert.equal(snapshot().revision, before + 1);
-  keep();
+  calls.length = 0;
+  await reloadChoices();
+  assert.deepEqual(calls.filter(c => c === 'thread'), [], 'unmounted threads are not refetched when Settings reloads');
+});
+
+test('refresh queues a trailing reload when called mid-flight and bumps revision immediately', async () => {
+  const slow = { resolve: (_value: unknown) => {} };
+  threadDeferred = slow;
+  const unregister = registerTarget({ kind: 'thread', threadId: 'thr_test01', projectId: 'prj_test01' });
+  const beforeRev = snapshot().revision;
+  const first = refresh();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  threadReplyProfile = 'updated';
+  const second = refresh();
+  assert.equal(snapshot().revision, beforeRev + 2);
+  slow.resolve({
+    threadId: 'thr_test01',
+    own: null,
+    resolved: { profile: 'stale', source: 'default', readOnly: false, only: null },
+    share: true,
+    owner: null,
+  });
+  await Promise.all([first, second]);
+  assert.equal(snapshot().threads.get('thr_test01')?.resolved.profile, 'updated');
+  unregister();
+});
+
+test('toolErrors persist across views and clear by tool or profile', () => {
+  setToolError('studio', 'Slack', 'slack_send_message_draft', 'disk full');
+  assert.equal(snapshot().toolErrors.size, 1);
+  clearToolErrorsForProfile('personal');
+  assert.equal(snapshot().toolErrors.size, 1);
+  clearToolErrorsForProfile('studio');
+  assert.equal(snapshot().toolErrors.size, 0);
 });
