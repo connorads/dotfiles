@@ -39,6 +39,7 @@ test('summarizeTools counts totals, allowed, writes, writesAllowed, and custom o
 test('pickDefaultProfile prefers global default, then healthy project default, then healthy profile', () => {
   const broken = new Map([['alpha', { list: [], error: 'Not signed in' }], ['beta', { list: ['Slack'], error: null }]]);
   assert.equal(pickDefaultProfile(['alpha', 'beta', 'gamma'], 'gamma', [], broken), 'gamma');
+  assert.equal(pickDefaultProfile(['alpha', 'beta', 'gamma'], 'alpha', [{ choice: 'beta' }], broken), 'beta');
   assert.equal(pickDefaultProfile(['alpha', 'beta', 'gamma'], 'off', [{ choice: 'alpha' }, { choice: 'beta' }], broken), 'beta');
   assert.equal(pickDefaultProfile(['alpha', 'beta'], 'off', [], broken), 'beta');
   assert.equal(pickDefaultProfile(['alpha'], 'off', [], broken), 'alpha');

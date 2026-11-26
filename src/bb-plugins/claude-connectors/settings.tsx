@@ -47,7 +47,7 @@ export function ConnectorsSettings() {
   return <div className="cc-settings">
     <section className="cc-card">
       <div className="cc-card-head">
-        <h3>Tool permissions</h3>
+        <h2>Tool permissions</h2>
       </div>
       <p className="cc-muted">Read-only tools are allowed by default. Write tools stay off until you allow them per profile.</p>
       <ToolsPanel />
@@ -55,12 +55,15 @@ export function ConnectorsSettings() {
 
     <section className="cc-card">
       <div className="cc-card-head">
-        <h3>Default profile</h3>
+        <h2>Default profile</h2>
       </div>
       <p className="cc-muted">Threads use their own pick first, then their parent thread, then their project default, then this.</p>
       <div className="cc-toolbar">
-        <ProfileSelect label="Global default" value={saving.get('global') ?? view.defaultChoice} busy={saving.has('global')}
-          onChange={value => void run('global', value, async () => { await rpc().call('setDefault', { value }); await reloadChoices(); })} />
+        <label className="cc-field-inline">
+          <span className="cc-field-label">Global default</span>
+          <ProfileSelect label="Global default" value={saving.get('global') ?? view.defaultChoice} busy={saving.has('global')}
+            onChange={value => void run('global', value, async () => { await rpc().call('setDefault', { value }); await reloadChoices(); })} />
+        </label>
         <span className="cc-muted">{view.profiles.length ? `Profiles: ${view.profiles.join(', ')}` : 'No profiles found'}</span>
       </div>
       {errorAt('global', 'the global default')}
@@ -68,7 +71,7 @@ export function ConnectorsSettings() {
 
     <section className="cc-card">
       <div className="cc-card-head">
-        <h3>Project defaults</h3>
+        <h2>Project defaults</h2>
         {projects.length > 0 && <span className="cc-muted">
           {customProjects > 0 ? `${customProjects} custom of ${projects.length}` : `${projects.length} inheriting`}
         </span>}
