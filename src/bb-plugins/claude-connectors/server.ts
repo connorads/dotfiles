@@ -9,6 +9,7 @@ import { NativeArtifacts } from './src/artifacts.ts';
 import { CHANGED, rpcContract } from './contracts.ts';
 import { inScope, isProfileName, OFF, ownerOf, resolveChoice, type Choice, type Resolved } from './src/choice.ts';
 import { policyKey, type Access, type Overrides } from './src/policy.ts';
+import { PolicyStore } from './src/policy-store.ts';
 import { ConnectorService, UserFacingError, type Run } from './src/service.ts';
 
 const MAX_OUTPUT = 60_000;
@@ -64,42 +65,45 @@ export default async function plugin(bb: BbPluginApi) {
     const owner = ownerId && !seen.has(ownerId) ? { resolved: resolve(ownerId, projectId, seen), share: !unshared.has(ownerId) } : undefined;
     return resolveChoice(threads.get(threadId), projects.get(projectId), fallback, { only: onlys.get(threadId) ?? null, owner });
   };
-  const policy = (profile: string) => policies.get(profile) ?? {};
+  const policyStore = new PolicyStore(policies, kv);
+  const policy = (profile: string) => policyStore.get(profile);
 
   const changed = () => bb.realtime.publish(CHANGED, {});
   async function setChoice(map: Map<string, Choice>, prefix: string, id: string, value: string) {
-    if (value === 'inherit') { map.delete(id); await kv.delete(prefix + id); }
-    else { map.set(id, value); await kv.set(prefix + id, value); }
+    if (value === 'inherit') { await kv.delete(prefix + id); map.delete(id); }
+    else { await kv.set(prefix + id, value); map.set(id, value); }
     // Connector names belong to one profile, so a new thread pick starts with every connector.
-    if (map === threads && onlys.delete(id)) await kv.delete(`only:${id}`);
+    if (map === threads && onlys.has(id)) { await kv.delete(`only:${id}`); onlys.delete(id); }
     changed();
   }
   async function setOnly(threadId: string, only: string[] | null) {
-    if (only === null) { onlys.delete(threadId); await kv.delete(`only:${threadId}`); }
-    else { onlys.set(threadId, only); await kv.set(`only:${threadId}`, only); }
+    if (only === null) { await kv.delete(`only:${threadId}`); onlys.delete(threadId); }
+    else { await kv.set(`only:${threadId}`, only); onlys.set(threadId, only); }
     changed();
   }
   async function setShare(threadId: string, share: boolean) {
-    if (share) { unshared.delete(threadId); await kv.delete(`unshared:${threadId}`); }
-    else { unshared.add(threadId); await kv.set(`unshared:${threadId}`, true); }
+    if (share) { await kv.delete(`unshared:${threadId}`); unshared.delete(threadId); }
+    else { await kv.set(`unshared:${threadId}`, true); unshared.add(threadId); }
     changed();
   }
   async function setDefault(value: string) {
     if (value === 'inherit') value = OFF;
-    fallback = value; await kv.set('default', value); changed();
+    await kv.set('default', value);
+    fallback = value;
+    changed();
   }
   async function setAccess({ profile, connector: connectorName, tool: toolName, access, signal }:
     { profile: string; connector: string; tool: string; access: Access; signal?: AbortSignal }) {
     const found = await service.connector(profile, connectorName, signal);
     if (!(await service.tools(profile, found, signal)).some(t => t.name === toolName))
       throw new UserFacingError(`${found.name} has no tool "${toolName}".`);
-    const next = { ...policy(profile), [policyKey(found.name, toolName)]: access };
-    policies.set(profile, next); await kv.set(`policy:${profile}`, next); changed();
+    await policyStore.setAccess(profile, policyKey(found.name, toolName), access);
+    changed();
     return found.name;
   }
   const message = (error: unknown) => error instanceof Error ? error.message : String(error);
-  async function checkProfile(value: string) {
-    if (value === OFF || value === 'inherit') return;
+  async function checkProfile(value: string, { allowSentinels = true } = {}) {
+    if (allowSentinels && (value === OFF || value === 'inherit')) return;
     if (!isProfileName(value) || !(await service.profiles()).includes(value))
       throw new UserFacingError(`Unknown profile "${value}". Profiles: ${(await service.profiles()).join(', ')}.`);
   }
@@ -203,8 +207,11 @@ export default async function plugin(bb: BbPluginApi) {
         projects: list.map(p => ({ id: p.id, name: p.name, choice: projects.get(p.id) ?? null })),
       };
     },
-    thread: async ({ threadId, projectId }) =>
-      ({ threadId, own: threads.get(threadId) ?? null, resolved: resolve(threadId, projectId), share: !unshared.has(threadId) }),
+    thread: async ({ threadId, projectId }) => {
+      const ownerId = owners.get(threadId);
+      const owner = ownerId ? { profile: resolve(ownerId, projectId).profile, share: !unshared.has(ownerId) } : null;
+      return { threadId, own: threads.get(threadId) ?? null, resolved: resolve(threadId, projectId), share: !unshared.has(threadId), owner };
+    },
     setOnly: async ({ threadId, only }) => { await setOnly(threadId, only); return null; },
     setShare: async ({ threadId, share }) => { await setShare(threadId, share); return null; },
     setThread: async ({ threadId, value }) => { await checkProfile(value); await setChoice(threads, 'thread:', threadId, value); return null; },
@@ -214,17 +221,17 @@ export default async function plugin(bb: BbPluginApi) {
     setProject: async ({ projectId, value }) => { await checkProfile(value); await setChoice(projects, 'project:', projectId, value); return null; },
     setDefault: async ({ value }) => { await checkProfile(value); await setDefault(value); return null; },
     connectors: async ({ profile }) => {
-      try { await checkProfile(profile); return { connectors: (await service.connectors(profile)).map(c => c.name), error: null }; }
+      try { await checkProfile(profile, { allowSentinels: false }); return { connectors: (await service.connectors(profile)).map(c => c.name), error: null }; }
       catch (error) { return { connectors: [], error: message(error) }; }
     },
     tools: async ({ profile, connector }) => {
       try {
-        await checkProfile(profile);
+        await checkProfile(profile, { allowSentinels: false });
         const found = await service.connector(profile, connector);
         return { tools: await service.toolViews({ profile, connector: found, overrides: policy(profile), readOnly: false, withSchema: false }), error: null };
       } catch (error) { return { tools: [], error: message(error) }; }
     },
-    setAccess: async ({ profile, connector, tool, access }) => { await checkProfile(profile); await setAccess({ profile, connector, tool, access }); return null; },
+    setAccess: async ({ profile, connector, tool, access }) => { await checkProfile(profile, { allowSentinels: false }); await setAccess({ profile, connector, tool, access }); return null; },
   });
 
   const usage = [

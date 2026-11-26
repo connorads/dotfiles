@@ -25,6 +25,8 @@ export const threadView = z.object({
   resolved: resolvedView,
   /** Whether threads this one starts get its connectors. */
   share: z.boolean(),
+  /** Present when this thread was started by another thread, even after a direct pick overrides it. */
+  owner: z.object({ profile: z.string().nullable(), share: z.boolean() }).nullable().optional(),
 });
 export type ThreadView = z.infer<typeof threadView>;
 
