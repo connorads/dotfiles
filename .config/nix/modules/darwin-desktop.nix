@@ -91,6 +91,7 @@
       "brave-browser"
       "firefox"
       "tor-browser"
+      "ardia"
       "discord"
       "zoom"
       "cyberduck"
