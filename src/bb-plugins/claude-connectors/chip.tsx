@@ -33,7 +33,7 @@ function suffixFor(resolved: ResolvedView | undefined, scopeSummary: string | nu
 }
 
 function ConnectorsChip({ target, resolved, compact }: { target: Target; resolved: ResolvedView | undefined; compact: boolean }) {
-  const { view, open, loadErrors, saves, connectors } = useConnectors();
+  const { view, stateError, open, loadErrors, saves, connectors, toolErrors } = useConnectors();
   const key = loadKey(target);
   const error = loadErrors.get(key)?.error;
   const saveError = saves.get(key)?.error;
@@ -43,31 +43,41 @@ function ConnectorsChip({ target, resolved, compact }: { target: Target; resolve
   const list = profile ? connectors.get(profile) : undefined;
   const unavailable = list && list !== 'loading' ? list.error : null;
   const noProfiles = Boolean(view && view.profiles.length === 0 && profile);
-  const scopeSummary = (() => {
+  const profileToolError = profile
+    ? [...toolErrors.values()].find(item => item.profile === profile)
+    : undefined;
+  const scopeInfo = (() => {
     if (!resolved?.profile || resolved.only === null || !list || list === 'loading' || list.error || list.list.length === 0) return null;
     const enabled = list.list.filter(name => inScope(resolved.only, name)).length;
-    return enabled < list.list.length ? `${enabled}/${list.list.length}` : null;
+    return enabled < list.list.length ? { enabled, total: list.list.length, text: `${enabled}/${list.list.length}` } : null;
   })();
   const described = describe(resolved, error, target.kind);
   const label = [
     described.label,
-    scopeSummary && `${scopeSummary} connectors enabled`,
+    scopeInfo && `${scopeInfo.text} connectors enabled`,
     noProfiles && 'No Claude profiles found',
     unavailable && `Its connectors are not available. ${unavailable}`,
+    stateError && `Could not refresh profiles. ${stateError}`,
     error && resolved && `Could not refresh. ${error}`,
     saveError && `The last change was not saved. ${saveError}`,
+    profileToolError && `Could not update ${profileToolError.tool}. ${profileToolError.error}`,
   ].filter(Boolean).join('. ');
-  const warn = Boolean(error || saveError || unavailable || noProfiles);
+  const warn = Boolean(error || saveError || unavailable || noProfiles || stateError || profileToolError);
+  const compactDotTone: 'warn' | 'ok' | null = warn
+    ? 'warn'
+    : !compact || !resolved?.profile
+      ? null
+      : (scopeInfo?.enabled === 0 || resolved.readOnly) ? 'warn' : 'ok';
   const isOpen = open !== null && loadKey(open.target) === key;
-  const suffix = suffixFor(resolved, scopeSummary);
-  // The dot keeps a warning visible when a narrow header hides the value.
+  const suffix = suffixFor(resolved, scopeInfo?.text ?? null);
+  // The dot keeps status visible when a narrow header hides the value.
   return <Chip data-cc-chip={key} expanded={isOpen} aria-label={label} title={`${label} (⌥⇧E)`} tone={warn ? 'warn' : undefined}
     onClick={event => toggle(target, event.detail === 0 ? 'keyboard' : 'pointer', event.currentTarget)}
     icon={<ClaudeMark />}>
     {!compact && <ChipValue className={resolved && !resolved.profile ? 'cc-off' : undefined}>
       {suffix ? <>{described.value}<span className="cc-inherited"> · {suffix}</span></> : described.value}
     </ChipValue>}
-    {warn && <ChipDot tone="warn" />}
+    {compactDotTone && <ChipDot tone={compactDotTone} />}
   </Chip>;
 }
 

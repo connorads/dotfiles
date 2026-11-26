@@ -1,6 +1,10 @@
 /* BB theme tokens only. Pop-up shell from @bb-plugins/chip. */
 .cc-off { color: var(--muted-foreground); }
 .cc-inherited { color: var(--muted-foreground); font-weight: 400; }
+.cc-sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
 .bbp-popover-panel.cc-panel { overflow: auto; }
 .bbp-popover-panel.cc-panel.cc-panel-tools { overflow: hidden; }
 
@@ -12,9 +16,10 @@
   flex: 1; margin: 0; font: 600 13.5px/1.2 var(--font-sans); color: var(--foreground);
   min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.cc-header-cap { flex: none; white-space: nowrap; }
 .cc-header-right { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .cc-header-btn {
-  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px;
+  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; flex: none;
   border: 1px solid var(--border); border-radius: 7px; background: var(--secondary); color: var(--foreground);
   font: 500 12px/1 var(--font-sans); cursor: pointer; white-space: nowrap;
   transition: background-color .12s, border-color .12s;
@@ -27,49 +32,61 @@
 .cc-empty-wrap { display: grid; gap: 8px; padding: 12px 14px; }
 .cc-empty-wrap .cc-empty { padding: 0; }
 .cc-error { color: var(--destructive-text, var(--destructive)); font-size: var(--text-xs, 12px); }
+.cc-warn-note { margin: 4px 0 0; color: var(--warning-text, var(--warning)); font-size: 12px; line-height: 1.35; }
 .cc-inline-alert { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
-.cc-pad { margin: 0; padding: 0 14px 8px; }
-.cc-save-error { flex: none; margin: 0; line-height: 1.35; }
+.cc-alert-bar {
+  display: grid; flex: none; gap: 4px; padding: 8px 14px;
+  border-top: 1px solid var(--border-seam, var(--border));
+  background: color-mix(in oklab, var(--destructive-text, var(--destructive)) 10%, transparent);
+  color: var(--destructive-text, var(--destructive)); font-size: 12px; line-height: 1.35;
+}
+.cc-alert-inline {
+  display: grid; flex: none; gap: 4px; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid color-mix(in oklab, var(--destructive-text, var(--destructive)) 35%, var(--border));
+  background: color-mix(in oklab, var(--destructive-text, var(--destructive)) 10%, transparent);
+  color: var(--destructive-text, var(--destructive)); font-size: 12px; line-height: 1.35;
+}
+.cc-alert-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+.cc-pad { margin: 0; padding: 0 8px 6px; }
 .cc-empty.cc-error { color: var(--destructive-text, var(--destructive)); }
 
-.cc-rows { display: grid; flex: none; padding: 4px; }
+.cc-rows { display: grid; flex: none; padding: 4px 6px; }
 .cc-row-break { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--border-seam, var(--border)); }
 .cc-row {
   display: grid; grid-template-columns: 20px 1fr auto; align-items: center; gap: 10px; width: 100%; min-height: 30px; padding: 4px 8px;
   border: 0; border-radius: 7px; background: transparent; color: var(--foreground); font: inherit; text-align: left; cursor: pointer;
   transition: background-color .12s;
 }
-.cc-row[aria-pressed="true"] { background: color-mix(in oklab, var(--foreground) 6%, transparent); }
+.cc-row[aria-checked="true"] { background: color-mix(in oklab, var(--foreground) 8%, transparent); }
 .cc-row:hover, .cc-row:focus { background: var(--state-hover, var(--accent)); outline: none; }
 .cc-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 /* One row reads as the target: the hovered row while the pointer moves, the focused row after a key press. */
 .cc-rows:not([data-keys]):hover .cc-row:focus:not(:hover) { background: transparent; outline: none; }
-.cc-rows:not([data-keys]):hover .cc-row[aria-pressed="true"]:focus:not(:hover) {
-  background: color-mix(in oklab, var(--foreground) 6%, transparent);
+.cc-rows:not([data-keys]):hover .cc-row[aria-checked="true"]:focus:not(:hover) {
+  background: color-mix(in oklab, var(--foreground) 8%, transparent);
 }
 .cc-rows[data-keys] .cc-row:hover:not(:focus) { background: transparent; }
-.cc-rows[data-keys] .cc-row[aria-pressed="true"]:hover:not(:focus) {
-  background: color-mix(in oklab, var(--foreground) 6%, transparent);
+.cc-rows[data-keys] .cc-row[aria-checked="true"]:hover:not(:focus) {
+  background: color-mix(in oklab, var(--foreground) 8%, transparent);
 }
-.cc-rows > .cc-pad { padding: 4px 10px 8px; }
-.cc-row[aria-pressed="true"] .cc-row-label { font-weight: 600; }
-.cc-row[aria-disabled="true"], .cc-link[aria-disabled="true"], .cc-btn-inline[aria-disabled="true"],
-.cc-seg[aria-busy="true"] button, .cc-select[aria-busy="true"] { cursor: progress; }
+.cc-row[aria-checked="true"] .cc-row-label { font-weight: 600; }
+.cc-row[aria-disabled="true"], .cc-link[aria-disabled="true"], .cc-footer-action[aria-disabled="true"],
+.cc-btn-inline[aria-disabled="true"], .cc-seg[aria-busy="true"] button, .cc-select[aria-busy="true"] { cursor: progress; }
 .cc-seg[aria-busy="true"], .cc-select[aria-busy="true"], .cc-btn-inline[aria-disabled="true"] { opacity: .6; }
 /* During a save only the saving row keeps full strength; the others wait. */
 .cc-row[aria-disabled="true"]:not([aria-busy="true"]) { opacity: .6; }
 .cc-row-aside { color: var(--muted-foreground); font-size: var(--text-xs, 12px); white-space: nowrap; }
 .cc-row-aside[data-warn] { color: var(--warning-text, var(--warning)); }
 .cc-check { color: var(--brand, var(--primary)); font-weight: 600; }
-.cc-row kbd, .cc-keys kbd, .cc-link kbd, .cc-header-btn kbd {
+.cc-row kbd, .cc-keys kbd, .cc-footer-action kbd, .cc-header-btn kbd {
   display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 4px;
   border: 1px solid var(--border); border-bottom-width: 2px; background: var(--popover); color: var(--muted-foreground);
   font: 500 10.5px/1 var(--font-mono); flex: none;
 }
 
-/* Fixed height: a focus change must not resize the panel while hovering profiles. */
+/* Fixed height on desktop hover: a focus change must not resize the panel while inspecting profiles. */
 .cc-preview {
-  display: flex; flex: none; flex-direction: column; gap: 6px; box-sizing: border-box; height: 112px; overflow-y: auto;
+  display: flex; flex: none; flex-direction: column; gap: 6px; box-sizing: border-box; height: 108px; overflow-y: auto;
   padding: 8px 14px 10px; border-top: 1px solid var(--border-seam, var(--border));
 }
 .cc-preview-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; }
@@ -83,23 +100,45 @@
 }
 button.cc-tag { background: none; font-family: inherit; cursor: pointer; transition: background-color .12s, border-color .12s; }
 button.cc-tag:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-button.cc-tag-toggle[aria-pressed="true"] { background: color-mix(in oklab, var(--secondary) 75%, transparent); }
-.cc-tag-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success-foreground, var(--success)); flex: none; }
+button.cc-tag-toggle[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--secondary) 85%, transparent);
+  border-color: color-mix(in oklab, var(--foreground) 22%, var(--border));
+}
+.cc-tag-mark { font-size: 10.5px; font-weight: 700; color: var(--success-foreground, var(--success)); flex: none; }
 button.cc-tag[aria-pressed="false"] { border-style: dashed; color: var(--muted-foreground); text-decoration: line-through; background: transparent; }
-button.cc-tag[aria-pressed="false"] .cc-tag-dot { background: var(--muted-foreground); opacity: .45; }
+button.cc-tag[aria-pressed="false"] .cc-tag-mark { color: var(--muted-foreground); opacity: .7; }
 button.cc-tag:hover { background: var(--state-hover, var(--accent)); }
 button.cc-tag[aria-disabled="true"] { cursor: progress; }
 
 .cc-footer {
-  display: grid; flex: none; gap: 5px; padding: 10px 14px 12px;
+  display: grid; flex: none; gap: 4px; padding: 8px 6px 10px;
   border-top: 1px solid var(--border-seam, var(--border)); color: var(--muted-foreground); font-size: var(--text-xs, 12px);
 }
-.cc-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.cc-footer-note { line-height: 1.35; }
+.cc-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 2px 8px 4px; }
+.cc-key-pair { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.cc-footer-note { padding: 4px 8px 0; line-height: 1.35; }
+.cc-footer-action {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 3px 8px;
+  border: 0; border-radius: 7px; background: transparent; color: var(--foreground);
+  font: inherit; text-align: left; cursor: pointer; transition: background-color .12s;
+}
+.cc-footer-action:hover { background: var(--state-hover, var(--accent)); }
+.cc-footer-action:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.cc-footer-action-label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cc-footer-pill {
+  flex: none; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  border: 1px solid var(--border); color: var(--muted-foreground); background: transparent;
+}
+.cc-footer-pill[data-on] {
+  border-color: color-mix(in oklab, var(--success-foreground, var(--success)) 45%, var(--border));
+  background: color-mix(in oklab, var(--success-foreground, var(--success)) 16%, transparent);
+  color: var(--foreground);
+}
 .cc-link {
-  display: inline-flex; align-items: center; gap: 6px; justify-self: start; min-height: 26px; padding: 0; border: 0;
+  display: inline-flex; align-items: center; gap: 6px; justify-self: start; min-height: 24px; padding: 0; border: 0;
   background: none; color: var(--brand, var(--primary)); font: inherit; text-align: left; cursor: pointer; max-width: 100%;
 }
+.cc-link-inline { display: inline; min-height: 0; vertical-align: baseline; }
 .cc-link-label {
   text-decoration: underline; text-underline-offset: 2px;
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
@@ -121,6 +160,10 @@ button.cc-tag[aria-disabled="true"] { cursor: progress; }
   background: color-mix(in oklab, var(--warning-text, var(--warning)) 10%, transparent);
   font-size: 12px; line-height: 1.4; color: var(--foreground);
 }
+.cc-callout-info {
+  border-color: var(--border);
+  background: color-mix(in oklab, var(--secondary) 75%, transparent);
+}
 .cc-callout p { margin: 0; }
 .cc-callout-error { margin: 0; }
 .cc-btn-inline {
@@ -134,15 +177,17 @@ button.cc-tag[aria-disabled="true"] { cursor: progress; }
 
 .cc-connector-pills { display: flex; flex-wrap: wrap; gap: 5px; flex: none; }
 .cc-conn-pill {
-  height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px;
-  background: transparent; color: var(--muted-foreground); font: 500 12px/1 var(--font-sans); cursor: pointer;
-  transition: background-color .12s, color .12s, border-color .12s;
+  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px;
+  border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted-foreground);
+  font: 500 12px/1 var(--font-sans); cursor: pointer; transition: background-color .12s, color .12s, border-color .12s;
 }
 .cc-conn-pill:hover { background: var(--state-hover, var(--accent)); color: var(--foreground); }
 .cc-conn-pill[aria-selected="true"] {
   background: var(--secondary); border-color: color-mix(in oklab, var(--foreground) 32%, var(--border));
   color: var(--foreground); font-weight: 600;
 }
+.cc-conn-pill[data-excluded] { border-style: dashed; }
+.cc-pill-off { font-size: 10px; font-weight: 500; opacity: .8; text-transform: uppercase; }
 .cc-conn-pill:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 
 .cc-tools-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: none; }
@@ -196,20 +241,21 @@ button.cc-tag[aria-disabled="true"] { cursor: progress; }
 
 .cc-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
 .cc-table th { text-align: left; font-weight: 500; color: var(--muted-foreground); font-size: 12px; padding: 4px 0 6px; }
-.cc-table td { padding: 6px 0; border-top: 1px solid var(--border); }
+.cc-table td { padding: 6px 0; border-top: 1px solid var(--border); vertical-align: top; }
 .cc-table th:last-child { width: 45%; }
 .cc-table td:first-child { padding-right: 8px; overflow-wrap: anywhere; }
 .cc-table .cc-select { width: 100%; max-width: 260px; }
 
 /* Tool rows */
 .cc-tools { list-style: none; margin: 0; padding: 0; display: grid; }
+/* min-height: 0 follows ChipPopover flex rules so short viewports scroll instead of clipping. */
 .cc-tools-scroll {
-  flex: 1 1 auto; min-height: 140px; overflow-y: auto; overscroll-behavior: contain; padding-right: 2px;
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 2px;
   border-top: 1px solid var(--border-seam, var(--border));
   border-bottom: 1px solid var(--border-seam, var(--border));
 }
 .cc-tools-settings-scroll {
-  max-height: 330px; overflow-y: auto; overscroll-behavior: contain; padding-right: 2px;
+  max-height: 340px; overflow-y: auto; overscroll-behavior: contain; padding-right: 2px;
   border-top: 1px solid var(--border-seam, var(--border));
   border-bottom: 1px solid var(--border-seam, var(--border));
 }
@@ -234,6 +280,11 @@ button.cc-tag[aria-disabled="true"] { cursor: progress; }
   border: 1px solid color-mix(in oklab, var(--warning-text, var(--warning)) 45%, transparent);
   background: color-mix(in oklab, var(--warning-text, var(--warning)) 10%, transparent);
 }
+.cc-badge-blocked {
+  color: var(--muted-foreground);
+  border: 1px solid var(--border);
+  background: var(--secondary);
+}
 .cc-badge-custom {
   color: var(--brand, var(--primary));
   border: 1px solid color-mix(in oklab, var(--brand, var(--primary)) 40%, transparent);
@@ -246,42 +297,49 @@ button.cc-tag[aria-disabled="true"] { cursor: progress; }
 }
 .cc-seg button {
   min-height: 26px; padding: 3px 10px; border: 0; background: transparent; color: var(--muted-foreground);
-  font: 500 12px/1.2 var(--font-sans); cursor: pointer; transition: background-color .12s, color .12s;
+  font: 500 12px/1.2 var(--font-sans); cursor: pointer; transition: background-color .12s, color .12s, opacity .12s;
 }
+.cc-seg button[aria-pressed="false"] { opacity: .68; }
 .cc-seg button + button { border-left: 1px solid var(--border); }
-.cc-seg button:hover { color: var(--foreground); background: var(--state-hover, var(--accent)); }
-.cc-seg button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.cc-seg button:hover { opacity: 1; color: var(--foreground); background: var(--state-hover, var(--accent)); }
+.cc-seg button:focus-visible { opacity: 1; outline: 2px solid var(--ring); outline-offset: -2px; }
 /* Calm active Allow on read-only, distinct amber Allow on writes, clear neutral Off with inner contrast. */
 .cc-seg button[data-kind="allow"][data-tone="read"][aria-pressed="true"] {
-  background: color-mix(in oklab, var(--success-foreground, var(--success)) 22%, var(--background));
+  background: color-mix(in oklab, var(--success-foreground, var(--success)) 24%, var(--background));
   color: var(--foreground); font-weight: 600;
 }
 .cc-seg button[data-kind="allow"][data-tone="write"][aria-pressed="true"] {
   background: var(--warning-text, var(--warning)); color: var(--background); font-weight: 600;
 }
 .cc-seg button[data-kind="off"][aria-pressed="true"] {
-  background: color-mix(in oklab, var(--foreground) 16%, var(--background));
+  background: color-mix(in oklab, var(--foreground) 22%, var(--background));
   color: var(--foreground); font-weight: 600;
 }
 .cc-tool-error, .cc-field-error { margin: 2px 0 0; }
 
-/* Narrow screens: stack tool toggle cleanly under text and hide desktop-only shortcut badges. */
+/* Mobile Settings: avoid nested scroll box clipping on narrow phones. */
+@media (max-width: 600px) {
+  .cc-tools-settings-scroll { max-height: none; overflow: visible; }
+}
+
+/* Narrow screens: stack tool toggle cleanly under text, hide desktop-only shortcut badges, prevent iOS input zoom. */
 @media (max-width: 480px) {
   .cc-card { padding: 12px; }
   .cc-tool { flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 0 10px; }
   .cc-seg { align-self: flex-start; }
   .cc-table th:last-child { width: 52%; }
-  .cc-keys, .cc-row kbd, .cc-link kbd, .cc-header-btn kbd { display: none; }
+  .cc-keys, .cc-row kbd, .cc-keycap-spacer, .cc-footer-action kbd, .cc-header-btn kbd { display: none; }
   .cc-row { grid-template-columns: 1fr auto; gap: 8px; }
+  .cc-input, .cc-select { font-size: 16px; }
 }
 
-/* Touch: 44 px targets across every interactive control, and hide keyboard shortcut badges. */
+/* Touch: 44 px targets across every interactive control, hide keyboard hints, and prevent iOS zoom. */
 @media (pointer: coarse) {
-  .cc-row, .cc-link, .cc-seg button, .cc-header-btn, .cc-conn-pill, .cc-filter-pill, .cc-btn-inline, button.cc-tag { min-height: 44px; }
-  .cc-select, .cc-input { height: 44px; }
+  .cc-row, .cc-footer-action, .cc-seg button, .cc-header-btn, .cc-conn-pill, .cc-filter-pill, .cc-btn-inline, button.cc-tag { min-height: 44px; }
+  .cc-select, .cc-input { height: 44px; font-size: 16px; }
   .cc-search-clear { width: 44px; height: 44px; right: 0; }
   .cc-search-input { padding-right: 44px; }
   .cc-preview { height: auto; max-height: 180px; }
-  .cc-keys, .cc-row kbd, .cc-link kbd, .cc-header-btn kbd { display: none; }
+  .cc-keys, .cc-row kbd, .cc-keycap-spacer, .cc-footer-action kbd, .cc-header-btn kbd { display: none; }
   .cc-row { grid-template-columns: 1fr auto; gap: 8px; }
 }

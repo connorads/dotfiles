@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MutableRefObject } from 'react';
 import type { ToolRow } from './contracts.ts';
 import { Retry } from './retry.tsx';
 import { filterTools, isCustomOverride, pickDefaultProfile, summarizeTools, type ToolFilter } from './src/tools-view.ts';
-import { loadConnectors, message, rpc, useConnectors } from './store.ts';
+import { loadConnectors, message, rpc, setToolError, toolErrorKey, useConnectors } from './store.ts';
 
 /** One profile's connector, so saves and errors stay with the list they were made in. */
 const sourceKey = (profile: string, connector: string) => JSON.stringify([profile, connector]);
@@ -15,13 +15,29 @@ export type ReadOnlyNotice = {
   onUseDirectly?: () => void;
 };
 
-export function ToolsPanel({ fixedProfile, compact = false, autoFocusSearch = false, readOnlyNotice }: {
+export function ToolsPanel({
+  fixedProfile,
+  compact = false,
+  autoFocusSearch = false,
+  readOnlyNotice,
+  excludedConnectors,
+  onEnableConnector,
+  enableConnectorBusy = false,
+  statusAnnouncement,
+  clearFilterRef,
+}: {
   fixedProfile?: string;
   compact?: boolean;
   autoFocusSearch?: boolean;
   readOnlyNotice?: ReadOnlyNotice;
+  excludedConnectors?: ReadonlySet<string>;
+  onEnableConnector?: (connector: string) => void;
+  enableConnectorBusy?: boolean;
+  statusAnnouncement?: string | null;
+  /** Allows parent Escape handler to clear an active search filter from anywhere inside Tools. */
+  clearFilterRef?: MutableRefObject<(() => boolean) | null>;
 }) {
-  const { view, connectors, revision } = useConnectors();
+  const { view, connectors, revision, toolErrors } = useConnectors();
   const [profile, setProfile] = useState<string>(fixedProfile ?? '');
   const [connector, setConnector] = useState<string>('');
   const [loaded, setLoaded] = useState<{ source: string; rows: ToolRow[] } | null>(null);
@@ -38,12 +54,22 @@ export function ToolsPanel({ fixedProfile, compact = false, autoFocusSearch = fa
   const confirmed = useRef(new Map<string, { access: 'allow' | 'off'; seq: number }>());
   const mutationSeq = useRef(0);
   const fetchSeq = useRef(0);
-  const [failed, setFailed] = useState<ReadonlyMap<string, string>>(new Map());
 
   const searchRef = useRef<HTMLInputElement>(null);
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());
   const hadReadOnlyNotice = useRef(Boolean(readOnlyNotice));
   const idPrefix = useId();
+
+  useEffect(() => {
+    if (!clearFilterRef) return;
+    clearFilterRef.current = () => {
+      if (!filter) return false;
+      setFilter('');
+      searchRef.current?.focus({ preventScroll: true });
+      return true;
+    };
+    return () => { clearFilterRef.current = null; };
+  }, [clearFilterRef, filter]);
 
   const profiles = view?.profiles ?? [];
 
@@ -76,19 +102,24 @@ export function ToolsPanel({ fixedProfile, compact = false, autoFocusSearch = fa
   const source = sourceKey(chosen, activeConnector);
   const tools = loaded?.source === source ? loaded.rows : null;
 
-  // Move focus cleanly to the search box when tools appear in compact popover mode or after worker promotion removes the callout.
+  // Move focus cleanly to the search box on entry only if focus hasn't moved to another control.
   const didAutoFocus = useRef(false);
   useEffect(() => {
-    if (autoFocusSearch && !didAutoFocus.current && tools && tools.length > 0) {
-      didAutoFocus.current = true;
-      searchRef.current?.focus({ preventScroll: true });
-    }
+    if (!autoFocusSearch || didAutoFocus.current || !tools || tools.length === 0) return;
+    didAutoFocus.current = true;
+    const active = document.activeElement;
+    const neutral = !active || active === document.body || active.tagName === 'DIALOG'
+      || active.getAttribute('aria-label') === 'Back to profiles';
+    if (neutral) searchRef.current?.focus({ preventScroll: true });
   }, [autoFocusSearch, tools]);
 
   useEffect(() => {
     const nowHas = Boolean(readOnlyNotice);
     if (hadReadOnlyNotice.current && !nowHas) {
-      searchRef.current?.focus({ preventScroll: true });
+      const active = document.activeElement;
+      const lost = !active || active === document.body || active.tagName === 'DIALOG'
+        || active.getAttribute('aria-label') === 'Back to profiles';
+      if (lost) searchRef.current?.focus({ preventScroll: true });
     }
     hadReadOnlyNotice.current = nowHas;
   }, [readOnlyNotice]);
@@ -108,6 +139,11 @@ export function ToolsPanel({ fixedProfile, compact = false, autoFocusSearch = fa
     const startedAtMutation = mutationSeq.current;
     rpc().call('tools', { profile: chosen, connector: activeConnector }).then(result => {
       if (!live || fetchSeq.current !== myFetch) return;
+      if (result.error) {
+        // Keep any previously loaded rows intact instead of wiping them to an empty list.
+        setError(result.error);
+        return;
+      }
       setLoaded({
         source,
         rows: result.tools.map(row => {
@@ -119,7 +155,7 @@ export function ToolsPanel({ fixedProfile, compact = false, autoFocusSearch = fa
           return row;
         }),
       });
-      setError(result.error);
+      setError(null);
     }).catch(cause => {
       if (!live || fetchSeq.current !== myFetch) return;
       setError(message(cause));
@@ -133,19 +169,22 @@ export function ToolsPanel({ fixedProfile, compact = false, autoFocusSearch = fa
     const before = tools?.find(row => row.name === tool)?.access;
     if (!before || before === access || inFlight.current.has(key) || !activeConnector) return;
     inFlight.current.add(key);
-    const put = (value: 'allow' | 'off') => setLoaded(current => current?.source !== source ? current
-      : { source, rows: current.rows.map(row => row.name === tool ? { ...row, access: value } : row) });
+    const targetProfile = chosen;
+    const targetConnector = activeConnector;
+    const targetSource = source;
+    const put = (value: 'allow' | 'off') => setLoaded(current => current?.source !== targetSource ? current
+      : { source: targetSource, rows: current.rows.map(row => row.name === tool ? { ...row, access: value } : row) });
     const drop = <T,>(map: ReadonlyMap<string, T>) => { const next = new Map(map); next.delete(key); return next; };
-    setFailed(drop);
+    setToolError(targetProfile, targetConnector, tool, null);
     setSaving(current => new Map(current).set(key, access));
     put(access);
     try {
-      await rpc().call('setAccess', { profile: chosen, connector: activeConnector, tool, access });
+      await rpc().call('setAccess', { profile: targetProfile, connector: targetConnector, tool, access });
       confirmed.current.set(key, { access, seq: ++mutationSeq.current });
       put(access);
     } catch (cause) {
       put(before);
-      setFailed(current => new Map(current).set(key, message(cause)));
+      setToolError(targetProfile, targetConnector, tool, message(cause));
     } finally {
       inFlight.current.delete(key);
       setSaving(drop);
@@ -184,8 +223,14 @@ export function ToolsPanel({ fixedProfile, compact = false, autoFocusSearch = fa
   const useConnectorPills = connectorNames.length > 0 && connectorNames.length <= 8;
   const panelId = `${idPrefix}-tabpanel`;
   const activeTabId = `${idPrefix}-tab-${connectorNames.indexOf(activeConnector)}`;
+  const isExcluded = Boolean(activeConnector && excludedConnectors?.has(activeConnector.toLowerCase()));
+  const otherConnectorErrors = [...toolErrors.values()].filter(
+    item => item.profile === chosen && item.connector !== activeConnector,
+  );
 
   return <div className={compact ? 'cc-tools-panel cc-tools-panel-compact' : 'cc-tools-panel'}>
+    {statusAnnouncement && <p className="cc-sr-only" role="status" aria-live="polite">{statusAnnouncement}</p>}
+
     {readOnlyNotice && <div className="cc-callout" role="note">
       <p>
         This thread inherited read-only access from its parent thread, so write tools stay blocked here even when allowed on <strong>{readOnlyNotice.profile}</strong>.
@@ -196,6 +241,16 @@ export function ToolsPanel({ fixedProfile, compact = false, autoFocusSearch = fa
         {readOnlyNotice.busy ? 'Switching…' : `Use ${readOnlyNotice.profile} directly for this thread`}
       </button>}
       {readOnlyNotice.error && <p className="cc-error cc-callout-error" role="alert">{readOnlyNotice.error}</p>}
+    </div>}
+
+    {otherConnectorErrors.length > 0 && <div className="cc-alert-inline" role="alert">
+      {otherConnectorErrors.map(item => <div key={toolErrorKey(item.profile, item.connector, item.tool)} className="cc-alert-row">
+        <span>Could not change {item.connector}/{item.tool}. {item.error}</span>
+        <button type="button" className="cc-link cc-link-inline"
+          onClick={() => setToolError(item.profile, item.connector, item.tool, null)}>
+          <span className="cc-link-label">Dismiss</span>
+        </button>
+      </div>)}
     </div>}
 
     {!fixedProfile && <div className="cc-toolbar">
@@ -225,11 +280,13 @@ export function ToolsPanel({ fixedProfile, compact = false, autoFocusSearch = fa
     {useConnectorPills ? <div className="cc-connector-pills" role="tablist" aria-label="Connectors" onKeyDown={onTabKeyDown}>
       {connectorNames.map((name, idx) => {
         const selected = name === activeConnector;
+        const excluded = Boolean(excludedConnectors?.has(name.toLowerCase()));
         return <button key={name} ref={el => { if (el) tabRefs.current.set(name, el); else tabRefs.current.delete(name); }}
           id={`${idPrefix}-tab-${idx}`} type="button" role="tab" className="cc-conn-pill"
+          data-excluded={excluded ? '' : undefined}
           aria-selected={selected} aria-controls={panelId} tabIndex={selected ? 0 : -1}
           onClick={() => selectConnector(name)}>
-          {name}
+          {name}{excluded && <span className="cc-pill-off">off</span>}
         </button>;
       })}
     </div> : fixedProfile && connectorNames.length > 0 && <div className="cc-toolbar">
@@ -246,9 +303,18 @@ export function ToolsPanel({ fixedProfile, compact = false, autoFocusSearch = fa
 
     <div id={panelId} role={useConnectorPills ? 'tabpanel' : undefined} aria-labelledby={useConnectorPills && activeConnector ? activeTabId : undefined}
       className="cc-tools-body">
+      {isExcluded && <div className="cc-callout cc-callout-info" role="note">
+        <p><strong>{activeConnector}</strong> is turned off in this thread's scope.</p>
+        {onEnableConnector && <button type="button" className="cc-btn-inline"
+          aria-disabled={enableConnectorBusy || undefined} aria-busy={enableConnectorBusy || undefined}
+          onClick={() => onEnableConnector(activeConnector)}>
+          {enableConnectorBusy ? 'Enabling…' : `Enable ${activeConnector} for this thread`}
+        </button>}
+      </div>}
+
       {error && <p className="cc-error cc-inline-alert" role="alert">
         <span>{error}</span>
-        <button type="button" className="cc-link" onClick={() => { setError(null); setRetryTick(n => n + 1); }}>
+        <button type="button" className="cc-link cc-link-inline" onClick={() => { setError(null); setRetryTick(n => n + 1); }}>
           <span className="cc-link-label">Retry</span>
         </button>
       </p>}
@@ -282,6 +348,7 @@ export function ToolsPanel({ fixedProfile, compact = false, autoFocusSearch = fa
               ? `Showing ${shown.length} of ${summary.total}`
               : `${summary.allowed} of ${summary.total} allowed`}
             {summary.writes > 0 ? ` · ${summary.writesAllowed} of ${summary.writes} writes allowed` : ' · read-only connector'}
+            {readOnlyNotice && summary.writes > 0 ? ' · writes blocked here' : ''}
           </span>
         </div>
 
@@ -291,7 +358,7 @@ export function ToolsPanel({ fixedProfile, compact = false, autoFocusSearch = fa
           {shown.map(t => {
             const key = toolKey(source, t.name);
             const busy = saving.has(key) || undefined;
-            const failure = failed.get(key);
+            const failure = toolErrors.get(toolErrorKey(chosen, activeConnector, t.name))?.error;
             const custom = isCustomOverride(t);
             const writeAllowed = !t.readOnly && t.access === 'allow';
             return <li key={t.name} className="cc-tool" data-write-allowed={writeAllowed ? '' : undefined}>
@@ -299,6 +366,7 @@ export function ToolsPanel({ fixedProfile, compact = false, autoFocusSearch = fa
                 <div className="cc-tool-head">
                   <code>{t.name}</code>
                   {!t.readOnly && <span className="cc-badge cc-badge-write">writes</span>}
+                  {!t.readOnly && readOnlyNotice && <span className="cc-badge cc-badge-blocked">blocked here</span>}
                   {custom && <span className="cc-badge cc-badge-custom">custom</span>}
                 </div>
                 {t.description && <span className="cc-tool-desc" title={t.description}>{t.description.split('\n')[0]}</span>}

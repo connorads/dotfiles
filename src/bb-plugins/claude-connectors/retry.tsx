@@ -14,6 +14,6 @@ export function Retry() {
     try { await refresh(); }
     finally { busy.current = false; if (mounted.current) setRunning(false); }
   }
-  return <button type="button" className="cc-link" aria-disabled={running || undefined} aria-busy={running || undefined}
-    onClick={() => void retry()}>{running ? 'Retrying…' : 'Retry'}</button>;
+  return <button type="button" className="cc-link cc-link-inline" aria-disabled={running || undefined} aria-busy={running || undefined}
+    onClick={() => void retry()}><span className="cc-link-label">{running ? 'Retrying…' : 'Retry'}</span></button>;
 }
