@@ -318,7 +318,7 @@ export function ToolsPanel({
           <span className="cc-link-label">Retry</span>
         </button>
       </p>}
-      {activeConnector && !tools && !error && <p className="cc-muted" role="status">Loading {activeConnector} tools…</p>}
+      {activeConnector && !tools && !error && <p className={compact ? 'cc-muted' : 'cc-muted cc-tools-loading'} role="status">Loading {activeConnector} tools…</p>}
       {tools && tools.length === 0 && !error && <p className="cc-muted">{activeConnector} has no tools.</p>}
 
       {tools && tools.length > 0 && summary && <>

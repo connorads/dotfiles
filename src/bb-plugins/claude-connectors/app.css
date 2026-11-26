@@ -218,6 +218,8 @@ button.cc-tag[aria-disabled="true"] { cursor: progress; }
 
 .cc-tools-meta { display: flex; align-items: center; justify-content: space-between; flex: none; }
 .cc-tools-empty { margin: 4px 0; }
+/* Reserve list height in desktop Settings while tools load so cards below do not jump (CLS). */
+.cc-tools-loading { margin: 0; min-height: 380px; }
 
 /* Settings cards */
 .cc-settings { display: grid; gap: 14px; min-width: 0; }
@@ -320,6 +322,7 @@ button.cc-tag[aria-disabled="true"] { cursor: progress; }
 /* Mobile Settings: avoid nested scroll box clipping on narrow phones. */
 @media (max-width: 600px) {
   .cc-tools-settings-scroll { max-height: none; overflow: visible; }
+  .cc-tools-loading { min-height: 0; }
 }
 
 /* Narrow screens: stack tool toggle cleanly under text, hide desktop-only shortcut badges, prevent iOS input zoom. */
