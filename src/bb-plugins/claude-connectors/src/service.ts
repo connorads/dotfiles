@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { ARTIFACT_CONNECTOR, type Artifacts } from './artifacts.ts';
+import { CHROME_CONNECTOR, chromeWriteFlagReason, type ChromeBridge } from './chrome.ts';
 import { ConnectorSession, HttpError, listConnectors, type Connector, type FetchLike, type Tool } from './mcp.ts';
 import { decide, refusal, type Access, type Overrides } from './policy.ts';
 import { CONNECTOR_SCOPE, keychainService, needsRefresh, parseToken, type Token } from './token.ts';
@@ -9,6 +10,7 @@ export type ListDir = (path: string) => Promise<string[]>;
 
 export type Deps = {
   artifacts?: Artifacts;
+  chrome?: ChromeBridge;
   run: Run;
   listDir: ListDir;
   fetch: FetchLike;
@@ -103,6 +105,7 @@ export class ConnectorService {
     if (hit && this.deps.now() - hit.at < TTL_MS) return hit.value;
     const value = await this.#authed(profile, async () => listConnectors(this.deps.fetch, await this.token(profile), signal));
     if (this.deps.artifacts) value.push(ARTIFACT_CONNECTOR);
+    if (this.deps.chrome) value.push(CHROME_CONNECTOR);
     this.#connectors.set(profile, { value, at: this.deps.now() });
     return value;
   }
@@ -111,6 +114,8 @@ export class ConnectorService {
     const wanted = nameOrId.trim().toLowerCase();
     if (this.deps.artifacts && (wanted === ARTIFACT_CONNECTOR.id || wanted === ARTIFACT_CONNECTOR.name.toLowerCase()))
       return ARTIFACT_CONNECTOR;
+    if (this.deps.chrome && (wanted === CHROME_CONNECTOR.id || wanted === CHROME_CONNECTOR.name.toLowerCase()))
+      return CHROME_CONNECTOR;
     const all = await this.connectors(profile, signal);
     const found = all.find(c => c.id === nameOrId || c.name.toLowerCase() === wanted);
     if (!found) throw new UserFacingError(`No connector "${nameOrId}" in profile "${profile}". Available: ${all.map(c => c.name).join(', ')}.`);
@@ -133,7 +138,9 @@ export class ConnectorService {
     if (hit && this.deps.now() - hit.at < TTL_MS) return hit.value;
     const value = connector.id === ARTIFACT_CONNECTOR.id && this.deps.artifacts
       ? await this.deps.artifacts.tools(profile, signal)
-      : await this.#authed(profile, () => this.#session(profile, connector).listTools(signal));
+      : connector.id === CHROME_CONNECTOR.id && this.deps.chrome
+        ? await this.deps.chrome.tools(profile, signal)
+        : await this.#authed(profile, () => this.#session(profile, connector).listTools(signal));
     this.#tools.set(key, { value, at: this.deps.now() });
     return value;
   }
@@ -158,6 +165,13 @@ export class ConnectorService {
     if (decision.access === 'off') throw new UserFacingError(refusal(connector.name, toolName, decision.reason));
     if (connector.id === ARTIFACT_CONNECTOR.id && this.deps.artifacts)
       return this.deps.artifacts.call({ profile, tool: toolName, args, signal });
+    if (connector.id === CHROME_CONNECTOR.id && this.deps.chrome) {
+      if (readOnly) {
+        const blocked = chromeWriteFlagReason(toolName, args);
+        if (blocked) throw new UserFacingError(blocked);
+      }
+      return this.deps.chrome.call({ profile, tool: toolName, args, signal });
+    }
     return this.#authed(profile, () => this.#session(profile, connector).callTool(toolName, args, signal));
   }
 }

@@ -107,3 +107,29 @@ The adapter allows only these artefact tool names, even when the native server l
 The adapter uses the undocumented `CLAUDE_CODE_ARTIFACT=1` switch.
 Claude Code settings and account restrictions still apply. Native tool names
 and schemas depend on the installed Claude Code version.
+
+## Claude in Chrome
+
+The `Claude in Chrome` connector drives the selected profile's connected Chrome
+extension through `claude --claude-in-chrome-mcp`. `CLAUDE_CONFIG_DIR` selects
+the Claude profile, so each profile reaches its own connected Chrome browser.
+
+```sh
+bb claude-connectors tools "Claude in Chrome"
+bb claude-connectors allow "Claude in Chrome" navigate
+bb claude-connectors allow "Claude in Chrome" computer
+```
+
+Inspection tools (`list_connected_browsers`, `tabs_context_mcp`, `read_page`,
+`find`, `get_page_text`, `read_console_messages`, `read_network_requests`) are
+allowed by default. Inherited read-only threads block `createIfEmpty: true` on
+`tabs_context_mcp` and `clear: true` on console and network readers. Interactive
+and mutating tools (`computer`, `navigate`, `javascript_tool`, `form_input`,
+`browser_batch`, `tabs_create_mcp`, `tabs_close_mcp`, `resize_window`,
+`file_upload`, `upload_image`, `gif_creator`, `select_browser`,
+`switch_browser`) start off until allowed per profile.
+
+The plugin keeps one stdio process per profile so Chrome tab groups,
+screenshots and browser selection survive across calls. Idle sessions close
+after ten minutes and plugin reloads terminate active processes. Screenshot
+image blocks pass through to the agent intact rather than as truncated text.

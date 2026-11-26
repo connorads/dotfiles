@@ -6,10 +6,12 @@ import { promisify } from 'node:util';
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
 import { z } from 'zod';
 import { NativeArtifacts } from './src/artifacts.ts';
+import { NativeChrome } from './src/chrome.ts';
 import { CHANGED, rpcContract } from './contracts.ts';
 import { inScope, isProfileName, OFF, ownerOf, resolveChoice, type Choice, type Resolved } from './src/choice.ts';
 import { policyKey, type Access, type Overrides } from './src/policy.ts';
 import { PolicyStore } from './src/policy-store.ts';
+import { bounded as boundText, formatToolResult } from './src/result.ts';
 import { ConnectorService, UserFacingError, type Run } from './src/service.ts';
 
 const MAX_OUTPUT = 60_000;
@@ -23,14 +25,17 @@ export default async function plugin(bb: BbPluginApi) {
     profileRoot: { type: 'string', label: 'Claude profile root', default: '~/.claude-profiles/code',
       description: 'Each folder inside is one CLAUDE_CONFIG_DIR, such as ~/.claude-profiles/code/<name>.' },
     executable: { type: 'string', label: 'Native Claude executable', default: 'claude',
-      description: 'Runs `claude mcp list` to renew connector logins and `claude mcp serve` for artefact tools. No model request.' },
+      description: 'Runs `claude mcp list` to renew connector logins, `claude mcp serve` for artefact tools and `claude --claude-in-chrome-mcp` for browser tools. No model request.' },
   });
   const initial = await settings.get();
   let claudePath = initial.executable || 'claude';
   const profilesRoot = expandHome(initial.profileRoot || '~/.claude-profiles/code');
+  const chrome = new NativeChrome({ executable: () => claudePath, configDir: profile => join(profilesRoot, profile) });
+  bb.onDispose(() => chrome.close());
   const service = new ConnectorService({
     run, fetch, now: Date.now, user: userInfo().username,
     artifacts: new NativeArtifacts({ executable: () => claudePath, configDir: profile => join(profilesRoot, profile) }),
+    chrome,
     listDir: async path => (await readdir(path, { withFileTypes: true })).filter(d => d.isDirectory()).map(d => d.name),
     profilesRoot,
     claudePath: () => claudePath,
@@ -108,10 +113,7 @@ export default async function plugin(bb: BbPluginApi) {
       throw new UserFacingError(`Unknown profile "${value}". Profiles: ${(await service.profiles()).join(', ')}.`);
   }
 
-  const bounded = (value: unknown) => {
-    const text = typeof value === 'string' ? value : JSON.stringify(value, null, 1);
-    return text.length > MAX_OUTPUT ? `${text.slice(0, MAX_OUTPUT)}\n… truncated at ${MAX_OUTPUT} characters.` : text;
-  };
+  const bounded = (value: unknown) => boundText(value, MAX_OUTPUT);
   const failure = (error: unknown) => ({
     content: [{ type: 'text' as const, text: error instanceof UserFacingError ? error.message : `Claude Connectors error: ${error instanceof Error ? error.message : String(error)}` }],
     isError: true,
@@ -160,11 +162,7 @@ export default async function plugin(bb: BbPluginApi) {
         const { profile, readOnly, only } = accessOf(ctx.threadId, ctx.projectId);
         requireInScope(only, (await service.connector(profile, connector, ctx.signal)).name);
         const result = await service.call({ profile, connector, tool, args, overrides: policy(profile), readOnly, signal: ctx.signal });
-        const parsed = z.object({ content: z.array(z.object({ type: z.string(), text: z.string().optional() }).passthrough()), isError: z.boolean().optional() })
-          .safeParse(result);
-        if (!parsed.success) return bounded(result);
-        const text = parsed.data.content.map(part => part.text ?? JSON.stringify(part)).join('\n');
-        return { content: [{ type: 'text' as const, text: bounded(text) }], isError: parsed.data.isError === true };
+        return formatToolResult(result, MAX_OUTPUT);
       } catch (error) { return failure(error); }
     },
   });
