@@ -1,0 +1,104 @@
+#!/usr/bin/env zsh
+# bb-claude-code: launch Claude Code for BB with claude.ai org sync disabled
+emulate -L zsh
+setopt pipefail
+
+local self_path="${0:A}"
+local real_claude="" candidate
+for candidate in ${(s.:.)PATH}; do
+  [[ -x "$candidate/claude" ]] || continue
+  if [[ "${${:-$candidate/claude}:A}" != "$self_path" ]]; then
+    real_claude="$candidate/claude"
+    break
+  fi
+done
+if [[ -z "$real_claude" ]]; then
+  for candidate in \
+    "$HOME/.local/share/mise/shims/claude" \
+    "$HOME/.local/bin/claude" \
+    "$HOME/.claude/local/claude" \
+    /opt/homebrew/bin/claude \
+    /usr/local/bin/claude; do
+    if [[ -x "$candidate" && "${candidate:A}" != "$self_path" ]]; then
+      real_claude="$candidate"
+      break
+    fi
+  done
+fi
+if [[ -z "$real_claude" ]]; then
+  print -u2 "bb-claude-code: could not locate real claude binary"
+  return 127
+fi
+
+local jq_bin=""
+if jq_bin="$(command -v jq 2>/dev/null)"; then
+  :
+else
+  for candidate in /run/current-system/sw/bin/jq /opt/homebrew/bin/jq /usr/local/bin/jq /usr/bin/jq; do
+    if [[ -x "$candidate" ]]; then
+      jq_bin="$candidate"
+      break
+    fi
+  done
+fi
+
+local -a out_args=()
+local passthrough=0
+case "${1:-}" in
+-v | --version | -h | --help | auth | doctor | install | mcp | migrate-installer | plugin | plugins | setup-token | update | upgrade | agents | auto-mode)
+  passthrough=1
+  ;;
+esac
+
+if ((passthrough)); then
+  out_args=("$@")
+else
+  local override='{"syncClaudeAiSkills":false,"syncClaudeAiPlugins":false}'
+  local found_settings=0 i=1 argc=$# arg val existing merged
+  while ((i <= argc)); do
+    arg="${argv[$i]}"
+    if [[ "$arg" == "--" ]]; then
+      if ((! found_settings)); then
+        out_args+=("--settings" "$override")
+        found_settings=1
+      fi
+      out_args+=("${(@)argv[$i,$argc]}")
+      break
+    elif [[ "$arg" == "--settings" && i -lt argc ]]; then
+      found_settings=1
+      val="${argv[$((i + 1))]}"
+      existing="$val"
+      [[ -f "$val" ]] && existing="$(<"$val")"
+      if [[ -n "$jq_bin" ]] && merged="$("$jq_bin" -cn --argjson base "$existing" --argjson over "$override" '$base * $over' 2>/dev/null)"; then
+        out_args+=("--settings" "$merged")
+      else
+        out_args+=("--settings" "$val")
+      fi
+      ((i += 2))
+    elif [[ "$arg" == --settings=* ]]; then
+      found_settings=1
+      val="${arg#--settings=}"
+      existing="$val"
+      [[ -f "$val" ]] && existing="$(<"$val")"
+      if [[ -n "$jq_bin" ]] && merged="$("$jq_bin" -cn --argjson base "$existing" --argjson over "$override" '$base * $over' 2>/dev/null)"; then
+        out_args+=("--settings=$merged")
+      else
+        out_args+=("$arg")
+      fi
+      ((i += 1))
+    else
+      out_args+=("$arg")
+      ((i += 1))
+    fi
+  done
+
+  if ((! found_settings)); then
+    out_args+=("--settings" "$override")
+  fi
+fi
+
+if [[ "$ZSH_EVAL_CONTEXT" == *shfunc* ]]; then
+  "$real_claude" "${out_args[@]}"
+else
+  exec "$real_claude" "${out_args[@]}"
+fi

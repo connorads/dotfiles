@@ -99,6 +99,29 @@ exports. A project environment override can replace the global value. Removing
 or overriding the default removes protection when Agent Switcher is unavailable.
 Existing Claude processes keep their launch environment until restarted.
 
+## Claude account org skills
+
+BB's global machine environment sets `BB_CLAUDE_CODE_EXECUTABLE` to
+`~/.local/bin/bb-claude-code` ([bb-claude-code](../.config/zsh/functions/agents/bb-claude-code)).
+This wrapper merges `"syncClaudeAiSkills": false` and
+`"syncClaudeAiPlugins": false` into Claude Code's `--settings` flag on every
+BB session and slash-command discovery call.
+
+Native `claude.ai` org skills and plugins stay hidden inside BB regardless of
+which Claude account provides compute. Terminal `claude` and `ccp` runs and
+on-disk `synced/` caches stay untouched. The
+[claude-connectors](../src/bb-plugins/claude-connectors/README.md) plugin owns
+profile org skills across all BB providers.
+
+Provision the default on each BB server:
+
+```sh
+printf '%s\n' "$HOME/.local/bin/bb-claude-code" | bb machine env set BB_CLAUDE_CODE_EXECUTABLE \
+  --note 'BB default: disable native claude.ai synced skills/plugins; claude-connectors owns org skills.'
+```
+
+Existing Claude processes keep their launch executable until restarted.
+
 ## Thread shortcuts
 
 The Preferences plugin manages thread shortcuts from [preferences.json](../.config/bb/preferences.json).
