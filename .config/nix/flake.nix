@@ -66,6 +66,7 @@
               footswitch = prev.callPackage ./packages/footswitch.nix { };
               mise = prev.callPackage ./packages/mise.nix { };
               cargo-fframes = prev.callPackage ./packages/cargo-fframes.nix { };
+              lumina-sfx = prev.callPackage ./packages/lumina-sfx.nix { };
 
               tmux = prev.tmux.overrideAttrs (old: {
                 patches = (old.patches or [ ]) ++ [

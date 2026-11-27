@@ -1,0 +1,1 @@
+For an upstream studio addition, clone the repository to a writable working directory rather than editing the read-only Nix store checkout at `~/.local/share/lumina-sfx`. The compact release checksum set is at `~/.local/share/lumina-sfx/qa/release-masters.json`.

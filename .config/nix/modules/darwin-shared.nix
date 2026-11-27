@@ -402,6 +402,8 @@
         # until named - a style is not a config. macOS path; Linux differs.
         home.file."Library/Application Support/vale/styles/Connorads".source =
           config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/.config/vale/styles/Connorads";
+
+        xdg.dataFile."lumina-sfx".source = "${pkgs.lumina-sfx}/share/lumina-sfx";
       };
   };
 

@@ -1,0 +1,6 @@
+{
+  "reason": "Run Lumina SFX studio from the Nix-managed ~/.local/share/lumina-sfx store path with direct node commands instead of npm",
+  "files": [
+    "manual/lumina-sfx/SKILL.md"
+  ]
+}

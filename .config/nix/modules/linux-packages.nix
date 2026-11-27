@@ -10,4 +10,6 @@
     pkgs.libnotify
     pkgs.lynis
   ];
+
+  xdg.dataFile."lumina-sfx".source = "${pkgs.lumina-sfx}/share/lumina-sfx";
 }

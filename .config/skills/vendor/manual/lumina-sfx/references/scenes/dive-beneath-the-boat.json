@@ -1,0 +1,83 @@
+{
+  "id": "dive-beneath-the-boat",
+  "style": "natural",
+  "layers": [
+    {
+      "id": "working-motorboat-steady-offshore-loop",
+      "durationSec": 6.3,
+      "envelope": [
+        [
+          0,
+          0.88
+        ],
+        [
+          1.44,
+          0.88
+        ],
+        [
+          1.94,
+          0.72
+        ],
+        [
+          5.02,
+          0.72
+        ],
+        [
+          5.48,
+          0.88
+        ],
+        [
+          6.29,
+          0.78
+        ]
+      ],
+      "muffle": {
+        "cutoffHz": 255,
+        "envelope": [
+          [
+            0,
+            0
+          ],
+          [
+            1.44,
+            0
+          ],
+          [
+            1.73,
+            0.94
+          ],
+          [
+            1.94,
+            0.99
+          ],
+          [
+            5.02,
+            0.99
+          ],
+          [
+            5.22,
+            0.62
+          ],
+          [
+            5.48,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "id": "dive-breaks-the-surface",
+      "atMarker": {
+        "layer": 1,
+        "name": "handoff",
+        "shiftSec": 0
+      },
+      "gain": 0.68
+    },
+    {
+      "id": "swimmer-breaks-into-air",
+      "offsetSec": 4.98,
+      "gain": 0.73
+    }
+  ]
+}
