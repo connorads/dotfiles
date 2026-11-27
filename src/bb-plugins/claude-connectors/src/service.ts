@@ -2,7 +2,10 @@ import { join } from 'node:path';
 import { ARTIFACT_CONNECTOR, type Artifacts } from './artifacts.ts';
 import { CHROME_CONNECTOR, chromeWriteFlagReason, type ChromeBridge } from './chrome.ts';
 import { ConnectorSession, HttpError, listConnectors, type Connector, type FetchLike, type Tool } from './mcp.ts';
-import { decide, refusal, type Access, type Overrides } from './policy.ts';
+import {
+  decide, isToolOverridden, refusal,
+  type Access, type ConnectorMode, type Decision, type Overrides,
+} from './policy.ts';
 import { CONNECTOR_SCOPE, keychainService, needsRefresh, parseToken, type Token } from './token.ts';
 
 export type Run = (file: string, args: string[], options: { env?: NodeJS.ProcessEnv; timeoutMs: number }) => Promise<string>;
@@ -30,7 +33,15 @@ const SCRUB = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_T
 
 type Cached<T> = { value: T; at: number };
 
-export type ToolView = { name: string; description: string; readOnly: boolean; access: Access; inputSchema?: Record<string, unknown> };
+export type ToolView = {
+  name: string;
+  description: string;
+  readOnly: boolean;
+  access: Access;
+  reason?: 'read-only-thread' | 'connector-off' | 'policy';
+  overridden?: boolean;
+  inputSchema?: Record<string, unknown>;
+};
 
 export class ConnectorService {
   readonly #tokens = new Map<string, Token>();
@@ -153,33 +164,76 @@ export class ConnectorService {
     return value;
   }
 
-  async toolViews({ profile, connector, overrides, readOnly, withSchema, signal }:
-    { profile: string; connector: Connector; overrides: Overrides; readOnly: boolean; withSchema: boolean; signal?: AbortSignal }): Promise<ToolView[]> {
-    return (await this.tools(profile, connector, signal)).map(t => ({
-      name: t.name,
-      description: (t.description ?? '').slice(0, 300),
-      readOnly: t.annotations?.readOnlyHint === true,
-      access: decide(connector.name, t, overrides, readOnly).access,
-      ...(withSchema && t.inputSchema ? { inputSchema: t.inputSchema } : {}),
-    }));
+  async toolViews({ profile, connector, overrides, mode, threadGrants, readOnly, withSchema, signal }: {
+    profile: string;
+    connector: Connector;
+    overrides: Overrides;
+    mode?: ConnectorMode;
+    threadGrants?: ReadonlySet<string>;
+    readOnly: boolean;
+    withSchema: boolean;
+    signal?: AbortSignal;
+  }): Promise<ToolView[]> {
+    return (await this.tools(profile, connector, signal)).map(t => {
+      const decision = decide(connector.name, t, overrides, { readOnly, mode, threadGrants });
+      return {
+        name: t.name,
+        description: (t.description ?? '').slice(0, 300),
+        readOnly: t.annotations?.readOnlyHint === true,
+        access: decision.access,
+        ...(decision.access !== 'allow' ? { reason: decision.reason } : {}),
+        overridden: isToolOverridden(connector.name, t.name, overrides),
+        ...(withSchema && t.inputSchema ? { inputSchema: t.inputSchema } : {}),
+      };
+    });
   }
 
-  async call({ profile, connector: connectorName, tool: toolName, args, overrides, readOnly, signal }:
-    { profile: string; connector: string; tool: string; args: Record<string, unknown>; overrides: Overrides; readOnly: boolean; signal?: AbortSignal }): Promise<unknown> {
+  async resolveTool(profile: string, connectorName: string, toolName: string, signal?: AbortSignal): Promise<{ connector: Connector; tool: Tool }> {
     const connector = await this.connector(profile, connectorName, signal);
     const tool = (await this.tools(profile, connector, signal)).find(t => t.name === toolName);
     if (!tool) throw new UserFacingError(`${connector.name} has no tool "${toolName}". Call claude_connectors_list with this connector to see its tools.`);
-    const decision = decide(connector.name, tool, overrides, readOnly);
-    if (decision.access === 'off') throw new UserFacingError(refusal(connector.name, toolName, decision.reason));
+    return { connector, tool };
+  }
+
+  async executeTool({ profile, connector, tool, args, readOnly, signal }: {
+    profile: string;
+    connector: Connector;
+    tool: Tool;
+    args: Record<string, unknown>;
+    readOnly: boolean;
+    signal?: AbortSignal;
+  }): Promise<unknown> {
     if (connector.id === ARTIFACT_CONNECTOR.id && this.deps.artifacts)
-      return this.deps.artifacts.call({ profile, tool: toolName, args, signal });
+      return this.deps.artifacts.call({ profile, tool: tool.name, args, signal });
     if (connector.id === CHROME_CONNECTOR.id && this.deps.chrome) {
       if (readOnly) {
-        const blocked = chromeWriteFlagReason(toolName, args);
+        const blocked = chromeWriteFlagReason(tool.name, args);
         if (blocked) throw new UserFacingError(blocked);
       }
-      return this.deps.chrome.call({ profile, tool: toolName, args, signal });
+      return this.deps.chrome.call({ profile, tool: tool.name, args, signal });
     }
-    return this.#authed(profile, () => this.#session(profile, connector).callTool(toolName, args, signal));
+    return this.#authed(profile, () => this.#session(profile, connector).callTool(tool.name, args, signal));
+  }
+
+  async call({ profile, connector: connectorName, tool: toolName, args, overrides, mode, threadGrants, readOnly, signal, onAsk }: {
+    profile: string;
+    connector: string;
+    tool: string;
+    args: Record<string, unknown>;
+    overrides: Overrides;
+    mode?: ConnectorMode;
+    threadGrants?: ReadonlySet<string>;
+    readOnly: boolean;
+    signal?: AbortSignal;
+    onAsk?: (info: { connector: Connector; tool: Tool; decision: Extract<Decision, { access: 'ask' }> }) => Promise<boolean>;
+  }): Promise<unknown> {
+    const { connector, tool } = await this.resolveTool(profile, connectorName, toolName, signal);
+    const decision = decide(connector.name, tool, overrides, { readOnly, mode, threadGrants });
+    if (decision.access === 'off') throw new UserFacingError(refusal(connector.name, toolName, decision.reason));
+    if (decision.access === 'ask') {
+      const approved = onAsk ? await onAsk({ connector, tool, decision }) : false;
+      if (!approved) throw new UserFacingError(`${connector.name}/${toolName} requires user approval.`);
+    }
+    return this.executeTool({ profile, connector, tool, args, readOnly, signal });
   }
 }

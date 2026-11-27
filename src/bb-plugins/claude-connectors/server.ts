@@ -5,11 +5,19 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
 import { z } from 'zod';
+import {
+  APPROVAL_RENDERER_ID, APPROVAL_TIMEOUT_MS, approvalResponseSchema,
+  boundApprovalArgs, describeApprovalSubmission, ThreadApprovalQueue,
+  type ApprovalPayload,
+} from './src/approval.ts';
 import { NativeArtifacts } from './src/artifacts.ts';
 import { NativeChrome } from './src/chrome.ts';
-import { CHANGED, rpcContract, type SkillSummaryRow } from './contracts.ts';
+import { CHANGED, connectorModeSchema, rpcContract, type SkillSummaryRow } from './contracts.ts';
 import { inScope, isProfileName, OFF, ownerOf, resolveChoice, type Choice, type Resolved } from './src/choice.ts';
-import { policyKey, type Access, type Overrides } from './src/policy.ts';
+import {
+  connectorGrantKey, decide, DEFAULT_CONNECTOR_MODE, policyKey, refusal,
+  type Access, type ConnectorMode, type ConnectorModes, type Overrides,
+} from './src/policy.ts';
 import { PolicyStore } from './src/policy-store.ts';
 import { bounded as boundText, formatToolResult } from './src/result.ts';
 import { ConnectorService, UserFacingError, type Run } from './src/service.ts';
@@ -19,6 +27,7 @@ import {
   decodeSkillMentionId, formatResolvedSkillMention, searchSkillMentions, SKILLS_MENTION_PROVIDER_ID,
 } from './src/skills-mention.ts';
 import { readProfileOrgUuid, SkillsService } from './src/skills-service.ts';
+import { ThreadGrantStore } from './src/thread-grants.ts';
 
 const MAX_OUTPUT = 60_000;
 const expandHome = (path: string) => (path === '~' || path.startsWith('~/') ? homedir() + path.slice(1) : path);
@@ -80,6 +89,7 @@ export default async function plugin(bb: BbPluginApi) {
   const threadSkills = new Map<string, boolean>();
   const draftSkills = new Map<string, boolean>();
   const policies = new Map<string, Overrides>();
+  const modes = new Map<string, ConnectorModes>();
   /** Each started thread's owner, recorded at its first dispatch. */
   const owners = new Map<string, string>();
   /** A thread's own connector list; absent means every connector of its profile. */
@@ -94,12 +104,20 @@ export default async function plugin(bb: BbPluginApi) {
   for (const key of await kv.list('skills:')) { const v = await kv.get<boolean>(key); if (typeof v === 'boolean') threadSkills.set(key.slice(7), v); }
   for (const key of await kv.list('draft-skills:')) { const v = await kv.get<boolean>(key); if (typeof v === 'boolean') draftSkills.set(key.slice(13), v); }
   for (const key of await kv.list('policy:')) { const v = await kv.get<Overrides>(key); if (v) policies.set(key.slice(7), v); }
+  for (const key of await kv.list('modes:')) { const v = await kv.get<ConnectorModes>(key); if (v) modes.set(key.slice(6), v); }
   for (const key of await kv.list('owner:')) { const v = await kv.get<string>(key); if (v) owners.set(key.slice(6), v); }
   for (const key of await kv.list('only:')) { const v = await kv.get<string[]>(key); if (v) onlys.set(key.slice(5), v); }
   for (const key of await kv.list('unshared:')) unshared.add(key.slice(9));
   fallback = await kv.get<Choice>('default');
   const savedSkillsDefault = await kv.get<boolean>('skillsDefault');
   if (typeof savedSkillsDefault === 'boolean') skillsDefault = savedSkillsDefault;
+
+  const threadGrants = new ThreadGrantStore(kv);
+  await threadGrants.load();
+  const approvalQueue = new ThreadApprovalQueue();
+
+  bb.events.on('thread.archived', ({ thread }) => { void threadGrants.clear(thread.id); });
+  bb.events.on('thread.deleted', ({ thread }) => { void threadGrants.clear(thread.id); });
 
   const resolve = (threadId: string, projectId: string, seen = new Set<string>()): Resolved => {
     const ownerId = owners.get(threadId);
@@ -122,7 +140,7 @@ export default async function plugin(bb: BbPluginApi) {
     }
     return resolveChoice(undefined, undefined, fallback, { skillsDefault });
   };
-  const policyStore = new PolicyStore(policies, kv);
+  const policyStore = new PolicyStore(policies, kv, modes);
   const policy = (profile: string) => policyStore.get(profile);
 
   const changed = () => bb.realtime.publish(CHANGED, {});
@@ -139,8 +157,11 @@ export default async function plugin(bb: BbPluginApi) {
   async function setChoice(map: Map<string, Choice>, prefix: string, id: string, value: string) {
     if (value === 'inherit') { await kv.delete(prefix + id); map.delete(id); }
     else { await kv.set(prefix + id, value); map.set(id, value); }
-    // Connector names belong to one profile, so a new thread pick starts with every connector.
-    if (map === threads && onlys.has(id)) { await kv.delete(`only:${id}`); onlys.delete(id); }
+    // Connector names and thread grants belong to one profile, so switching profiles resets both.
+    if (map === threads) {
+      if (onlys.has(id)) { await kv.delete(`only:${id}`); onlys.delete(id); }
+      await threadGrants.clear(id);
+    }
     warmSkills(value);
     changed();
   }
@@ -176,10 +197,28 @@ export default async function plugin(bb: BbPluginApi) {
     const found = await service.connector(profile, connectorName, signal);
     if (!(await service.tools(profile, found, signal)).some(t => t.name === toolName))
       throw new UserFacingError(`${found.name} has no tool "${toolName}".`);
+    if (policyStore.getMode(profile, found.name) === 'off' && access !== 'off') {
+      await policyStore.setConnectorMode(profile, found.name, DEFAULT_CONNECTOR_MODE);
+    }
     await policyStore.setAccess(profile, policyKey(found.name, toolName), access);
     changed();
     return found.name;
   }
+  async function setConnectorMode({ profile, connector: connectorName, mode, clearOverrides = true, keepOffOverrides = false, signal }:
+    { profile: string; connector: string; mode: ConnectorMode; clearOverrides?: boolean; keepOffOverrides?: boolean; signal?: AbortSignal }) {
+    const found = await service.connector(profile, connectorName, signal);
+    await policyStore.setConnectorMode(profile, found.name, mode, { clearOverrides, keepOffOverrides });
+    changed();
+    return found.name;
+  }
+  async function clearConnectorOverrides({ profile, connector: connectorName, signal }:
+    { profile: string; connector: string; signal?: AbortSignal }) {
+    const found = await service.connector(profile, connectorName, signal);
+    await policyStore.clearConnectorOverrides(profile, found.name);
+    changed();
+    return found.name;
+  }
+
   const message = (error: unknown) => error instanceof Error ? error.message : String(error);
   async function checkProfile(value: string, { allowSentinels = true } = {}) {
     if (allowSentinels && (value === OFF || value === 'inherit')) return;
@@ -213,7 +252,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.agents.registerTool({
     name: 'claude_connectors_list',
-    description: 'List the claude.ai connectors (Slack, Snowflake, HubSpot, ...) available to this thread, or with `connector` set, that connector\'s tools, access and input schemas. Off unless the person turns connectors on for this thread; try it when asked to use one of these apps.',
+    description: 'List the claude.ai connectors (Slack, Snowflake, HubSpot, ...) available to this thread, or with `connector` set, that connector\'s tools, access ("allow", "ask", or "off") and input schemas. Off unless the person turns connectors on for this thread; try it when asked to use one of these apps.',
     presentation: { label: { pending: 'Listing Claude connectors', completed: 'Listed Claude connectors' } },
     parameters: z.object({ connector: z.string().min(1).optional().describe('Connector name, such as "Slack". Omit to list connectors.') }),
     async execute({ connector }, ctx) {
@@ -221,32 +260,162 @@ export default async function plugin(bb: BbPluginApi) {
         const { profile, readOnly, only } = accessOf(ctx.threadId, ctx.projectId);
         if (!connector) {
           const list = await service.connectors(profile, ctx.signal);
-          return bounded({ profile, connectors: list.map(c => c.name).filter(name => inScope(only, name)), next: 'Call again with `connector` to see its tools.' });
+          return bounded({
+            profile,
+            readOnlyThread: readOnly,
+            connectors: list.map(c => c.name).filter(name => inScope(only, name)),
+            next: 'Call again with `connector` to see its tools.',
+          });
         }
         const found = await service.connector(profile, connector, ctx.signal);
         requireInScope(only, found.name);
-        const tools = await service.toolViews({ profile, connector: found, overrides: policy(profile), readOnly, withSchema: true, signal: ctx.signal });
-        return bounded({ profile, connector: found.name, tools });
+        const mode = policyStore.getMode(profile, found.name);
+        const tools = await service.toolViews({
+          profile,
+          connector: found,
+          overrides: policy(profile),
+          mode,
+          threadGrants: threadGrants.get(ctx.threadId),
+          readOnly,
+          withSchema: true,
+          signal: ctx.signal,
+        });
+        return bounded({
+          profile,
+          connector: found.name,
+          mode,
+          readOnlyThread: readOnly,
+          tools: tools.map(({ overridden: _overridden, ...rest }) => rest),
+          note: 'Tools marked access "ask" prompt the person for approval inline when called via claude_connectors_call. Tools marked access "off" are blocked for the listed reason.',
+        });
       } catch (error) { return failure(error); }
     },
   });
 
   bb.agents.registerTool({
     name: 'claude_connectors_call',
-    description: 'Call one tool on a claude.ai connector. Check its input schema with claude_connectors_list first. Tools marked access "off" are refused.',
+    description: 'Call one tool on a claude.ai connector. Check its input schema with claude_connectors_list first. Tools marked access "ask" pause for inline user approval when called; tools marked access "off" are refused.',
     presentation: { label: { pending: 'Calling a Claude connector', completed: 'Called a Claude connector' } },
     parameters: z.object({
       connector: z.string().min(1).describe('Connector name, such as "Slack".'),
       tool: z.string().min(1).describe('Tool name from claude_connectors_list.'),
       arguments: z.record(z.string(), z.unknown()).default({}),
     }),
-    async execute({ connector, tool, arguments: args }, ctx) {
+    async execute({ connector: connectorName, tool: toolName, arguments: args }, ctx) {
+      let askedUser = false;
+      let resolvedConnectorName = connectorName;
       try {
         const { profile, readOnly, only } = accessOf(ctx.threadId, ctx.projectId);
-        requireInScope(only, (await service.connector(profile, connector, ctx.signal)).name);
-        const result = await service.call({ profile, connector, tool, args, overrides: policy(profile), readOnly, signal: ctx.signal });
+        const { connector, tool } = await service.resolveTool(profile, connectorName, toolName, ctx.signal);
+        resolvedConnectorName = connector.name;
+        requireInScope(only, connector.name);
+
+        const evaluate = () => decide(connector.name, tool, policy(profile), {
+          readOnly,
+          mode: policyStore.getMode(profile, connector.name),
+          threadGrants: threadGrants.get(ctx.threadId),
+        });
+
+        const initialDecision = evaluate();
+        if (initialDecision.access === 'off') {
+          throw new UserFacingError(refusal(connector.name, tool.name, initialDecision.reason));
+        }
+
+        if (initialDecision.access === 'ask') {
+          const outcome = await approvalQueue.enqueue(ctx.threadId, async () => {
+            const current = evaluate();
+            if (current.access === 'allow') return { status: 'approved' as const };
+            if (current.access === 'off') {
+              throw new UserFacingError(refusal(connector.name, tool.name, current.reason));
+            }
+            askedUser = true;
+            const preview = boundApprovalArgs(args);
+            const payload: ApprovalPayload = {
+              profile,
+              connector: connector.name,
+              tool: tool.name,
+              ...(tool.description ? { description: tool.description.slice(0, 240) } : {}),
+              arguments: preview.arguments,
+              ...(preview.truncated ? { truncated: true } : {}),
+            };
+            const reply = await bb.ui.requestInput({
+              threadId: ctx.threadId,
+              rendererId: APPROVAL_RENDERER_ID,
+              title: `Allow ${connector.name} / ${tool.name}?`,
+              payload,
+              timeoutMs: APPROVAL_TIMEOUT_MS,
+              presentation: {
+                label: {
+                  pending: `Waiting to approve ${connector.name}/${tool.name}`,
+                  completed: `Reviewed ${connector.name}/${tool.name}`,
+                },
+              },
+              describeSubmission: value => describeApprovalSubmission(connector.name, tool.name, value),
+            }, { signal: ctx.signal });
+
+            if (reply.outcome !== 'submitted') {
+              return { status: 'cancelled' as const, reason: reply.reason };
+            }
+            const parsed = approvalResponseSchema.safeParse(reply.value);
+            if (!parsed.success) {
+              return { status: 'denied' as const, note: undefined };
+            }
+            const choice = parsed.data;
+            if (choice.action === 'deny') {
+              return { status: 'denied' as const, note: choice.note?.trim() || undefined };
+            }
+            if (choice.action === 'allow-thread') {
+              const grantKey = choice.scope === 'connector'
+                ? connectorGrantKey(connector.name)
+                : policyKey(connector.name, tool.name);
+              await threadGrants.grant(ctx.threadId, grantKey);
+            } else if (choice.action === 'always-allow') {
+              if (choice.scope === 'connector') {
+                await policyStore.setConnectorMode(profile, connector.name, 'allow-all', {
+                  clearOverrides: true,
+                  keepOffOverrides: true,
+                });
+              } else {
+                await policyStore.setAccess(profile, policyKey(connector.name, tool.name), 'allow');
+              }
+              changed();
+            }
+            return { status: 'approved' as const };
+          });
+
+          if (outcome.status === 'cancelled') {
+            return failure(new UserFacingError(
+              outcome.reason === 'timeout'
+                ? `Approval for ${connector.name}/${tool.name} timed out without a response.`
+                : `Approval for ${connector.name}/${tool.name} was cancelled.`,
+            ));
+          }
+          if (outcome.status === 'denied') {
+            // Return a non-error JSON payload so detached idle threads always wake up with the user's decline.
+            return bounded({
+              status: 'denied',
+              connector: connector.name,
+              tool: tool.name,
+              message: `The user declined ${connector.name}/${tool.name}.`,
+              ...(outcome.note ? { note: outcome.note } : {}),
+            });
+          }
+        }
+
+        const result = await service.executeTool({ profile, connector, tool, args, readOnly, signal: ctx.signal });
         return formatToolResult(result, MAX_OUTPUT);
-      } catch (error) { return failure(error); }
+      } catch (error) {
+        if (askedUser) {
+          // After requestInput detached the tool call, return non-error JSON so an idle thread still receives the error.
+          return bounded({
+            status: 'error',
+            connector: resolvedConnectorName,
+            tool: toolName,
+            error: error instanceof UserFacingError ? error.message : `Claude Connectors error: ${message(error)}`,
+          });
+        }
+        return failure(error);
+      }
     },
   });
 
@@ -348,7 +517,7 @@ export default async function plugin(bb: BbPluginApi) {
       `Claude connectors from the "${resolved.profile}" Claude profile are available through claude_connectors_list and claude_connectors_call. `
         + 'They act as the person in that workspace. '
         + (resolved.readOnly ? 'This thread has read-only access from the thread that started it. '
-          : 'Confirm the exact content with the person before any write, such as sending a message. ')
+          : 'Write tools marked access "ask" prompt the person for inline approval with your exact arguments when called; invoke them directly when asked rather than sending the person to settings. For auto-allowed write tools, confirm unexpected writes before calling. ')
         + 'These tools answer only during this thread\'s own turn. A background sub-agent or a built-in Workflow worker that outlives the turn gets an error or no reply. '
         + 'Call them in this turn or from a foreground sub-agent. For workers that need connectors, use a BB workflow: its workers get this thread\'s connectors read-only.',
     ];
@@ -383,11 +552,18 @@ export default async function plugin(bb: BbPluginApi) {
   bb.rpc.register(rpcContract, {
     state: async () => {
       const list = await bb.sdk.projects.list();
+      const profileNames = await service.profiles();
+      const profileModes: Record<string, ConnectorModes> = {};
+      for (const p of profileNames) {
+        const m = policyStore.getModes(p);
+        if (Object.keys(m).length > 0) profileModes[p] = { ...m };
+      }
       return {
-        profiles: await service.profiles(),
+        profiles: profileNames,
         defaultChoice: fallback ?? OFF,
         skillsDefault,
         projects: list.map(p => ({ id: p.id, name: p.name, choice: projects.get(p.id) ?? null })),
+        modes: profileModes,
       };
     },
     thread: async ({ threadId, projectId }) => {
@@ -424,8 +600,13 @@ export default async function plugin(bb: BbPluginApi) {
     setDefault: async ({ value }) => { await checkProfile(value); await setDefault(value); return null; },
     setSkillsDefault: async ({ enabled }) => { await setSkillsDefault(enabled); return null; },
     connectors: async ({ profile }) => {
-      try { await checkProfile(profile, { allowSentinels: false }); return { connectors: (await service.connectors(profile)).map(c => c.name), error: null }; }
-      catch (error) { return { connectors: [], error: message(error) }; }
+      try {
+        await checkProfile(profile, { allowSentinels: false });
+        const list = await service.connectors(profile);
+        return { connectors: list.map(c => c.name), modes: { ...policyStore.getModes(profile) }, error: null };
+      } catch (error) {
+        return { connectors: [], modes: {}, error: message(error) };
+      }
     },
     skills: async ({ profile, refresh }) => {
       try {
@@ -440,10 +621,41 @@ export default async function plugin(bb: BbPluginApi) {
       try {
         await checkProfile(profile, { allowSentinels: false });
         const found = await service.connector(profile, connector);
-        return { tools: await service.toolViews({ profile, connector: found, overrides: policy(profile), readOnly: false, withSchema: false }), error: null };
-      } catch (error) { return { tools: [], error: message(error) }; }
+        const mode = policyStore.getMode(profile, found.name);
+        const rows = await service.toolViews({
+          profile,
+          connector: found,
+          overrides: policy(profile),
+          mode,
+          readOnly: false,
+          withSchema: false,
+        });
+        return {
+          mode,
+          tools: rows.map(({ name, description, readOnly, access, overridden }) => ({
+            name, description, readOnly, access, overridden,
+          })),
+          error: null,
+        };
+      } catch (error) {
+        return { mode: DEFAULT_CONNECTOR_MODE, tools: [], error: message(error) };
+      }
     },
-    setAccess: async ({ profile, connector, tool, access }) => { await checkProfile(profile, { allowSentinels: false }); await setAccess({ profile, connector, tool, access }); return null; },
+    setAccess: async ({ profile, connector, tool, access }) => {
+      await checkProfile(profile, { allowSentinels: false });
+      await setAccess({ profile, connector, tool, access });
+      return null;
+    },
+    setConnectorMode: async ({ profile, connector, mode }) => {
+      await checkProfile(profile, { allowSentinels: false });
+      await setConnectorMode({ profile, connector, mode, clearOverrides: true });
+      return null;
+    },
+    clearConnectorOverrides: async ({ profile, connector }) => {
+      await checkProfile(profile, { allowSentinels: false });
+      await clearConnectorOverrides({ profile, connector });
+      return null;
+    },
   });
 
   const usage = [
@@ -452,7 +664,8 @@ export default async function plugin(bb: BbPluginApi) {
     'bb claude-connectors default <profile|off>',
     'bb claude-connectors connectors [--profile <name>]',
     'bb claude-connectors tools <connector> [--profile <name>]',
-    'bb claude-connectors allow <connector> <tool> [--off] [--profile <name>]',
+    'bb claude-connectors allow <connector> <tool> [--ask|--off] [--profile <name>]',
+    'bb claude-connectors mode <connector> <allow-all|ask-writes|read-only|off> [--profile <name>]',
     'bb claude-connectors skills [--profile <name>] [--refresh]',
     'bb claude-connectors skills-toggle <on|off|inherit> [--thread <id>]',
     'bb claude-connectors skills-default <on|off>',
@@ -474,10 +687,11 @@ export default async function plugin(bb: BbPluginApi) {
       { name: 'default', summary: 'Set the global default profile', usage: usage[2] },
       { name: 'connectors', summary: 'List a profile\'s connectors', usage: usage[3] },
       { name: 'tools', summary: 'List a connector\'s tools and their access', usage: usage[4] },
-      { name: 'allow', summary: 'Allow a write tool, or turn a tool off with --off', usage: usage[5] },
-      { name: 'skills', summary: 'List synced organisation skills for a profile', usage: usage[6] },
-      { name: 'skills-toggle', summary: 'Turn profile org skills on, off or inherit for a thread', usage: usage[7] },
-      { name: 'skills-default', summary: 'Set the global default for including profile org skills', usage: usage[8] },
+      { name: 'allow', summary: 'Set a tool to allow, or --ask / --off', usage: usage[5] },
+      { name: 'mode', summary: 'Set a connector\'s write policy (allow-all, ask-writes, read-only, off)', usage: usage[6] },
+      { name: 'skills', summary: 'List synced organisation skills for a profile', usage: usage[7] },
+      { name: 'skills-toggle', summary: 'Turn profile org skills on, off or inherit for a thread', usage: usage[8] },
+      { name: 'skills-default', summary: 'Set the global default for including profile org skills', usage: usage[9] },
     ],
     async run(input, ctx) {
       const argv = [...input];
@@ -539,17 +753,32 @@ export default async function plugin(bb: BbPluginApi) {
             const profile = await profileArg();
             if (!argv[0]) throw new UserFacingError(`Usage: ${usage[4]}`);
             const found = await service.connector(profile, argv[0], ctx.signal);
-            const views = await service.toolViews({ profile, connector: found, overrides: policy(profile), readOnly: false, withSchema: false, signal: ctx.signal });
-            return out(views.map(v => `${v.access === 'allow' ? '✓' : '·'} ${v.name}${v.readOnly ? '' : '  (writes)'}`).join('\n'));
+            const mode = policyStore.getMode(profile, found.name);
+            const views = await service.toolViews({
+              profile, connector: found, overrides: policy(profile), mode, readOnly: false, withSchema: false, signal: ctx.signal,
+            });
+            const mark = (access: Access) => access === 'allow' ? '✓' : access === 'ask' ? '?' : '·';
+            const header = `${found.name} (${mode})`;
+            return out([header, ...views.map(v => `${mark(v.access)} ${v.name}${v.readOnly ? '' : '  (writes)'}`)].join('\n'));
           }
           case 'allow': {
             const profile = await profileArg();
             const off = flag(argv, '--off') !== undefined;
+            const ask = flag(argv, '--ask') !== undefined;
+            if (off && ask) throw new UserFacingError('Choose either --ask or --off, not both.');
             const [connectorName, toolName] = argv;
             if (!connectorName || !toolName) throw new UserFacingError(`Usage: ${usage[5]}`);
-            const access: Access = off ? 'off' : 'allow';
+            const access: Access = off ? 'off' : ask ? 'ask' : 'allow';
             const name = await setAccess({ profile, connector: connectorName, tool: toolName, access, signal: ctx.signal });
             return out(`${profile}: ${name}/${toolName} is now ${access}.`);
+          }
+          case 'mode': {
+            const profile = await profileArg();
+            const [connectorName, rawMode] = argv;
+            const parsedMode = connectorModeSchema.safeParse(rawMode);
+            if (!connectorName || !parsedMode.success) throw new UserFacingError(`Usage: ${usage[6]}`);
+            const name = await setConnectorMode({ profile, connector: connectorName, mode: parsedMode.data, clearOverrides: true, signal: ctx.signal });
+            return out(`${profile}: ${name} mode is now ${parsedMode.data}.`);
           }
           case 'skills': {
             const profile = await profileArg();
@@ -563,14 +792,14 @@ export default async function plugin(bb: BbPluginApi) {
           case 'skills-toggle': {
             const threadId = flag(argv, '--thread') || ctx.threadId;
             const value = argv[0];
-            if (value !== 'on' && value !== 'off' && value !== 'inherit') throw new UserFacingError(`Usage: ${usage[7]}`);
+            if (value !== 'on' && value !== 'off' && value !== 'inherit') throw new UserFacingError(`Usage: ${usage[8]}`);
             if (!threadId) throw new UserFacingError('No thread here. Add --thread <id>.');
             await setSkillsOverride(threadSkills, 'skills:', threadId, value);
             return out(`Thread ${threadId} profile skills set to ${value}.`);
           }
           case 'skills-default': {
             const value = argv[0];
-            if (value !== 'on' && value !== 'off') throw new UserFacingError(`Usage: ${usage[8]}`);
+            if (value !== 'on' && value !== 'off') throw new UserFacingError(`Usage: ${usage[9]}`);
             await setSkillsDefault(value === 'on');
             return out(`Global profile skills default set to ${value}.`);
           }

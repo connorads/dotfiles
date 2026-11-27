@@ -33,20 +33,20 @@ function harness() {
   return { service, calls };
 }
 
-test('Chrome appears alongside account connectors with read-only tools allowed and writes off', async () => {
+test('Chrome appears alongside account connectors with read-only tools allowed and writes asking', async () => {
   const { service } = harness();
   assert.deepEqual(await service.connectors('work'), [{ id: 'native-chrome', name: 'Claude in Chrome' }]);
   const connector = await service.connector('work', 'Claude in Chrome');
   const tools = await service.toolViews({ profile: 'work', connector, overrides: {}, readOnly: false, withSchema: true });
   assert.equal(tools.find(t => t.name === 'tabs_context_mcp')?.access, 'allow');
-  assert.equal(tools.find(t => t.name === 'navigate')?.access, 'off');
+  assert.equal(tools.find(t => t.name === 'navigate')?.access, 'ask');
 });
 
-test('Chrome write tools require allow and read-only threads block mutating flags on read tools', async () => {
+test('Chrome write tools require approval or allow and read-only threads block mutating flags on read tools', async () => {
   const { service, calls } = harness();
   await assert.rejects(
     service.call({ profile: 'work', connector: 'Claude in Chrome', tool: 'navigate', args: { url: 'https://example.com' }, overrides: {}, readOnly: false }),
-    /turned off/,
+    /approval/,
   );
   assert.deepEqual(
     await service.call({

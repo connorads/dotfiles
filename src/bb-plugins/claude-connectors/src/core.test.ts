@@ -55,24 +55,31 @@ test('the owner is the parent, else the origin of a BB workflow run', () => {
   assert.equal(ownerOf({ ...none, originPluginId: 'other', lifecycleOwnerThreadId: 'thr_origin' }), null);
 });
 
-test('read-only tools are allowed and writes stay off until allowed', () => {
+test('read-only tools default to allow, writes default to ask, and connector modes/grants/readOnly apply cleanly', () => {
   const read = { name: 'read_channel', annotations: { readOnlyHint: true } };
   const write = { name: 'send_message' };
-  assert.deepEqual(decide('Slack', read, {}, false), { access: 'allow' });
-  assert.deepEqual(decide('Slack', write, {}, false), { access: 'off', reason: 'policy' });
-  assert.deepEqual(decide('Slack', write, { 'slack/send_message': 'allow' }, false), { access: 'allow' });
-  assert.deepEqual(decide('Slack', read, { 'slack/read_channel': 'off' }, false), { access: 'off', reason: 'policy' });
-  assert.deepEqual(decide('Slack', write, { 'slack/send_message': 'allow' }, true), { access: 'off', reason: 'read-only-thread' });
-  assert.deepEqual(decide('Slack', read, {}, true), { access: 'allow' });
+  assert.deepEqual(decide('Slack', read, {}), { access: 'allow' });
+  assert.deepEqual(decide('Slack', write, {}), { access: 'ask', reason: 'policy' });
+  assert.deepEqual(decide('Slack', write, { 'slack/send_message': 'allow' }), { access: 'allow' });
+  assert.deepEqual(decide('Slack', write, { 'slack/send_message': 'off' }), { access: 'off', reason: 'policy' });
+  assert.deepEqual(decide('Slack', read, { 'slack/read_channel': 'off' }), { access: 'off', reason: 'policy' });
+  assert.deepEqual(decide('Slack', write, { 'slack/send_message': 'allow' }, { readOnly: true }), { access: 'off', reason: 'read-only-thread' });
+  assert.deepEqual(decide('Slack', read, {}, { readOnly: true }), { access: 'allow' });
+  assert.deepEqual(decide('Slack', write, {}, { mode: 'allow-all' }), { access: 'allow' });
+  assert.deepEqual(decide('Slack', write, {}, { mode: 'read-only' }), { access: 'off', reason: 'policy' });
+  assert.deepEqual(decide('Slack', read, {}, { mode: 'off' }), { access: 'off', reason: 'connector-off' });
+  assert.deepEqual(decide('Slack', write, {}, { threadGrants: new Set(['slack/send_message']) }), { access: 'allow' });
+  assert.deepEqual(decide('Slack', write, {}, { threadGrants: new Set(['slack/*']) }), { access: 'allow' });
+  assert.deepEqual(decide('Slack', write, {}, { readOnly: true, mode: 'allow-all', threadGrants: new Set(['slack/*']) }), { access: 'off', reason: 'read-only-thread' });
 });
 
-test('a call goes through exactly when the tool list shows it allowed', async () => {
+test('a call goes through without prompting exactly when the tool list shows it allowed', async () => {
   const tools = [{ name: 'read_channel', annotations: { readOnlyHint: true } }, { name: 'send_message' }];
   const { service, calls } = harness([item(9_000_000)], { 'tools/list': { tools }, 'tools/call': { content: [] } });
   const connector = await service.connector('work', 'Slack');
   for (const readOnly of [false, true])
     for (const tool of tools)
-      for (const override of [undefined, 'allow', 'off'] as const) {
+      for (const override of [undefined, 'allow', 'ask', 'off'] as const) {
         const overrides = override ? { [`slack/${tool.name}`]: override } : {};
         const shown = (await service.toolViews({ profile: 'work', connector, overrides, readOnly, withSchema: false }))
           .find(v => v.name === tool.name)!.access;
@@ -134,12 +141,18 @@ test('a login without connector scope is refused with guidance', async () => {
   await assert.rejects(service.token('work'), (e: Error) => e instanceof UserFacingError && /setup-token/.test(e.message));
 });
 
-test('a write tool is refused until allowed, then called through the proxy', async () => {
+test('a write tool escalates via onAsk or runs when allowed, and is refused on read-only child threads', async () => {
   const { service, calls } = harness([item(9_000_000)], {
     'tools/list': { tools: [{ name: 'send_message' }] },
     'tools/call': { content: [{ type: 'text', text: 'sent' }] },
   });
-  await assert.rejects(service.call({ profile: 'work', connector: 'slack', tool: 'send_message', args: {}, overrides: {}, readOnly: false }), /turned off/);
+  await assert.rejects(service.call({ profile: 'work', connector: 'slack', tool: 'send_message', args: {}, overrides: {}, readOnly: false }), /approval/);
+  let prompted = 0;
+  assert.deepEqual(await service.call({
+    profile: 'work', connector: 'Slack', tool: 'send_message', args: { text: 'hi' }, overrides: {}, readOnly: false,
+    onAsk: async () => { prompted++; return true; },
+  }), { content: [{ type: 'text', text: 'sent' }] });
+  assert.equal(prompted, 1);
   assert.deepEqual(await service.call({ profile: 'work', connector: 'Slack', tool: 'send_message', args: { text: 'hi' }, overrides: { 'slack/send_message': 'allow' }, readOnly: false }),
     { content: [{ type: 'text', text: 'sent' }] });
   assert.ok(calls.includes('fetch /v1/mcp/srv_1 tools/call'));

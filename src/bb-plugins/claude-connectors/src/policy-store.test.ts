@@ -59,3 +59,27 @@ test('PolicyStore recovers after a failed write so queued writes succeed', async
   await second;
   assert.deepEqual(store.get('work'), { 'slack/slack_send_message_draft': 'allow' });
 });
+
+test('PolicyStore persists connector modes, clears connector overrides, and keeps explicit off overrides when requested', async () => {
+  const kvData = new Map<string, unknown>();
+  const policies = new Map<string, Overrides>([
+    ['work', { 'slack/send_message': 'ask', 'slack/delete_channel': 'off', 'hubspot/update': 'allow' }],
+  ]);
+  const store = new PolicyStore(policies, {
+    async set(key, value) { kvData.set(key, value); },
+    async delete(key) { kvData.delete(key); },
+  });
+
+  await store.setConnectorMode('work', 'Slack', 'allow-all', { clearOverrides: true, keepOffOverrides: true });
+  assert.equal(store.getMode('work', 'Slack'), 'allow-all');
+  assert.deepEqual(store.get('work'), { 'slack/delete_channel': 'off', 'hubspot/update': 'allow' });
+
+  await store.setConnectorMode('work', 'Slack', 'ask-writes', { clearOverrides: true });
+  assert.equal(store.getMode('work', 'Slack'), 'ask-writes');
+  assert.equal(kvData.has('modes:work'), false);
+  assert.deepEqual(store.get('work'), { 'hubspot/update': 'allow' });
+
+  await store.clearConnectorOverrides('work', 'HubSpot');
+  assert.deepEqual(store.get('work'), {});
+  assert.equal(kvData.has('policy:work'), false);
+});

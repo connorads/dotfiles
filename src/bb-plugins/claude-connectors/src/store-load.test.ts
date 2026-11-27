@@ -40,7 +40,7 @@ const fakeRpc = {
     }
     if (method === 'connectors') {
       const error = connectorErrors.get(input.profile!);
-      return { connectors: error ? [] : ['Slack'], error: error ?? null };
+      return { connectors: error ? [] : ['Slack'], modes: {}, error: error ?? null };
     }
     if (method === 'skills') {
       const error = skillErrors.get(input.profile!);
@@ -70,10 +70,10 @@ beforeEach(() => {
 test('a failed connector list is fetched again, by the next load and by refresh', async () => {
   connectorErrors.set('studio', 'Not signed in.');
   await loadConnectors('studio');
-  assert.deepEqual(snapshot().connectors.get('studio'), { list: [], error: 'Not signed in.' });
+  assert.deepEqual(snapshot().connectors.get('studio'), { list: [], modes: {}, error: 'Not signed in.' });
   connectorErrors.delete('studio');
   await refresh();
-  assert.deepEqual(snapshot().connectors.get('studio'), { list: ['Slack'], error: null });
+  assert.deepEqual(snapshot().connectors.get('studio'), { list: ['Slack'], modes: {}, error: null });
   calls.length = 0;
   await loadConnectors('studio');
   await refresh();
@@ -82,7 +82,7 @@ test('a failed connector list is fetched again, by the next load and by refresh'
   await loadConnectors('work');
   failing.delete('connectors');
   await loadConnectors('work');
-  assert.deepEqual(snapshot().connectors.get('work'), { list: ['Slack'], error: null });
+  assert.deepEqual(snapshot().connectors.get('work'), { list: ['Slack'], modes: {}, error: null });
 });
 
 test('refresh retries a thread whose load failed, and a success clears the error', async () => {

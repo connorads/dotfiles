@@ -10,9 +10,14 @@ project, or turn it off.
 2. Set a default: `bb claude-connectors default work`, or per project with
    `bb claude-connectors use work --project`, or per thread with
    `bb claude-connectors use work`.
-3. Ask the agent to use Slack. It calls `claude_connectors_list` and then
-   `claude_connectors_call`.
-4. Allow a write tool when you want it: `bb claude-connectors allow Slack slack_send_message`.
+3. Ask the agent to use Slack or Claude Code Artifacts. It calls `claude_connectors_list`
+   and then `claude_connectors_call`.
+4. Write tools default to `ask` and open an inline approval card in the composer with
+   **Allow once**, **This thread**, **Always: `<tool>`**, **Always: all `<connector>`**,
+   and **Deny**. You can also pre-configure a connector or tool from **Tools** (`t`) or
+   the CLI:
+   `bb claude-connectors mode "Claude Code Artifacts" allow-all`
+   `bb claude-connectors allow Slack slack_send_message [--ask|--off]`
 
 ## Model
 
@@ -32,8 +37,12 @@ flowchart LR
 - Every thread gets `claude_connectors_list` and `claude_connectors_call`, and each
   call checks the thread's choice. A Codex thread keeps its start-time tool list for
   life, so a thread turned on later still has the tools.
-- Read-only tools (MCP `readOnlyHint`) are allowed by default; others stay off until
-  allowed. A 401 renews the login and retries once; other failures are never retried.
+- Read-only tools (MCP `readOnlyHint`) default to `allow`; write tools default to `ask`
+  and escalate through an inline composer approval card (`bb.ui.requestInput`). Each
+  connector also has a profile-level mode (`allow-all`, `ask-writes`, `read-only`, `off`).
+  Thread-scoped approvals persist in plugin KV (`grant:<threadId>`) and clear when the
+  thread is archived, deleted, switches profiles, or after 14 days. A 401 renews the
+  login and retries once; other failures are never retried.
 - The connector list and the MCP proxy are undocumented Anthropic endpoints. They can
   change without notice. Anthropic's credential policy covers OAuth use outside Claude
   Code, so keep this personal and local.
@@ -85,11 +94,13 @@ Claude Code handles authentication and account policy. No model request is made.
 
 ```sh
 bb claude-connectors tools "Claude Code Artifacts"
+bb claude-connectors mode "Claude Code Artifacts" allow-all
 bb claude-connectors allow "Claude Code Artifacts" Artifact
 ```
 
-Each tool combines read and write actions, so each starts off.
-Allow only the tools you need. The agent must confirm content before writes.
+Each tool combines read and write actions, so each starts in `ask` mode and prompts
+inline on first use. Allow the connector or individual tools when you want writes to
+run without prompting.
 Use `claude_connectors_list` with this connector to read the native input schemas.
 Publish inputs use absolute local file paths. Files must exist on the BB server's machine.
 
@@ -127,7 +138,7 @@ allowed by default. Inherited read-only threads block `createIfEmpty: true` on
 and mutating tools (`computer`, `navigate`, `javascript_tool`, `form_input`,
 `browser_batch`, `tabs_create_mcp`, `tabs_close_mcp`, `resize_window`,
 `file_upload`, `upload_image`, `gif_creator`, `select_browser`,
-`switch_browser`) start off until allowed per profile.
+`switch_browser`) default to `ask` until allowed per connector or tool.
 
 The plugin keeps one stdio process per profile so Chrome tab groups,
 screenshots and browser selection survive across calls. Idle sessions close

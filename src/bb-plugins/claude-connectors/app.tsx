@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { definePluginApp, useRealtime, useRealtimeConnectionState, useRpc } from '@get-bb/plugin-sdk/app';
 import { registerThreadHeaderChip } from '@bb-plugins/chip/header';
+import { ApprovalCard } from './approval-card.tsx';
 import { CHANGED, type rpcContract } from './contracts.ts';
 import { DraftChip, HeaderChip } from './chip.tsx';
 import { ConnectorsPopover } from './popover.tsx';
 import { ConnectorsSettings } from './settings.tsx';
+import { APPROVAL_RENDERER_ID } from './src/approval.ts';
 import { loadKey, refresh, setClient, targetFor, toggle, useConnectors } from './store.ts';
 import './app.css';
 
@@ -49,6 +51,7 @@ export default definePluginApp(app => {
   app.slots.experimental_appOverlay({ id: 'popover', component: Overlay });
   registerThreadHeaderChip(app, { id: 'chip', title: 'Claude connectors', component: HeaderChip });
   app.slots.settingsSection({ id: 'connectors', component: Settings });
+  app.slots.pendingInteraction({ id: APPROVAL_RENDERER_ID, component: ApprovalCard });
   app.composer.customize({ id: 'connectors', scopes: ['new-thread'], actions: [{ id: 'connectors', component: DraftChip }] });
   app.commands.register({
     id: 'toggle', title: 'Choose Claude connectors', defaultShortcut: { key: 'e', alt: true, shift: true },

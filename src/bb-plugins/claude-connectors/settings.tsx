@@ -67,7 +67,7 @@ export function ConnectorsSettings() {
       <div className="cc-card-head">
         <h2>Tool permissions</h2>
       </div>
-      <p className="cc-muted">Read-only tools are allowed by default. Write tools stay off until you allow them per profile.</p>
+      <p className="cc-muted">Read-only tools run automatically. Write tools ask for inline approval by default, or you can set a connector to Allow all, Read-only, or Off.</p>
       <ToolsPanel />
     </section>
 

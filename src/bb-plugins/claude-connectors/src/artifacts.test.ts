@@ -33,14 +33,14 @@ test('artefacts appear alongside account connectors and expose native schemas', 
   const connector = await service.connector('work', 'Claude Code Artifacts');
   const tools = await service.toolViews({ profile: 'work', connector, overrides: {}, readOnly: false, withSchema: true });
   assert.equal(tools[0]?.name, 'Artifact');
-  assert.equal(tools[0]?.access, 'off');
+  assert.equal(tools[0]?.access, 'ask');
   assert.deepEqual(tools[0]?.inputSchema, { type: 'object' });
 });
 
 test('artefact calls require permission and stay within the chosen profile', async () => {
   const { service, calls } = harness();
   const request = { profile: 'work', connector: 'Claude Code Artifacts', tool: 'Artifact', args: { action: 'list' }, readOnly: false };
-  await assert.rejects(service.call({ ...request, overrides: {} }), /turned off/);
+  await assert.rejects(service.call({ ...request, overrides: {} }), /approval/);
   assert.ok(!calls.some(c => c.startsWith('call:')));
   assert.deepEqual(await service.call({ ...request, overrides: { 'claude code artifacts/Artifact': 'allow' } }),
     { content: [{ type: 'text', text: 'listed' }] });

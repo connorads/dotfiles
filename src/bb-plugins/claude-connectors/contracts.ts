@@ -4,6 +4,8 @@ import { z } from 'zod';
 /** A profile name, "off", or "inherit" (clear this level). */
 const value = z.string().min(1).max(64);
 const skillsOverride = z.enum(['on', 'off', 'inherit']);
+export const accessSchema = z.enum(['allow', 'ask', 'off']);
+export const connectorModeSchema = z.enum(['allow-all', 'ask-writes', 'read-only', 'off']);
 
 export const resolvedView = z.object({
   profile: z.string().nullable(),
@@ -19,6 +21,7 @@ export const stateView = z.object({
   defaultChoice: z.string(),
   skillsDefault: z.boolean(),
   projects: z.array(z.object({ id: z.string(), name: z.string(), choice: z.string().nullable() })),
+  modes: z.record(z.string(), z.record(z.string(), connectorModeSchema)).optional(),
 });
 export type StateView = z.infer<typeof stateView>;
 
@@ -46,7 +49,8 @@ export const toolView = z.object({
   name: z.string(),
   description: z.string(),
   readOnly: z.boolean(),
-  access: z.enum(['allow', 'off']),
+  access: accessSchema,
+  overridden: z.boolean().optional(),
 });
 export type ToolRow = z.infer<typeof toolView>;
 
@@ -74,7 +78,11 @@ export const rpcContract = defineRpcContract({
   setSkillsDefault: { input: z.object({ enabled: z.boolean() }), output: z.null() },
   connectors: {
     input: z.object({ profile: z.string() }),
-    output: z.object({ connectors: z.array(z.string()), error: z.string().nullable() }),
+    output: z.object({
+      connectors: z.array(z.string()),
+      modes: z.record(z.string(), connectorModeSchema),
+      error: z.string().nullable(),
+    }),
   },
   skills: {
     input: z.object({ profile: z.string(), refresh: z.boolean().optional() }),
@@ -86,10 +94,22 @@ export const rpcContract = defineRpcContract({
   },
   tools: {
     input: z.object({ profile: z.string(), connector: z.string() }),
-    output: z.object({ tools: z.array(toolView), error: z.string().nullable() }),
+    output: z.object({
+      mode: connectorModeSchema,
+      tools: z.array(toolView),
+      error: z.string().nullable(),
+    }),
   },
   setAccess: {
-    input: z.object({ profile: z.string(), connector: z.string(), tool: z.string(), access: z.enum(['allow', 'off']) }),
+    input: z.object({ profile: z.string(), connector: z.string(), tool: z.string(), access: accessSchema }),
+    output: z.null(),
+  },
+  setConnectorMode: {
+    input: z.object({ profile: z.string(), connector: z.string(), mode: connectorModeSchema }),
+    output: z.null(),
+  },
+  clearConnectorOverrides: {
+    input: z.object({ profile: z.string(), connector: z.string() }),
     output: z.null(),
   },
 });

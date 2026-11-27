@@ -3,12 +3,13 @@
 import { useSyncExternalStore } from 'react';
 import type { PluginRpcClient } from '@get-bb/plugin-sdk/app';
 import type { DraftView, ResolvedView, rpcContract, SkillSummaryRow, StateView, ThreadView } from './contracts.ts';
+import { connectorPolicyKey, DEFAULT_CONNECTOR_MODE, type ConnectorMode } from './src/policy.ts';
 
 export type Rpc = PluginRpcClient<typeof rpcContract>;
 export type Target = { kind: 'thread'; threadId: string; projectId: string } | { kind: 'draft'; projectId: string };
 export type Anchor = { top: number; right: number; bottom: number; left: number } | null;
 export type Open = { target: Target; anchor: Anchor; instant: boolean; from?: HTMLElement | null } | null;
-export type Connectors = { list: string[]; error: string | null } | 'loading';
+export type Connectors = { list: string[]; modes?: Record<string, ConnectorMode>; error: string | null } | 'loading';
 export type ProfileSkills = { list: SkillSummaryRow[]; syncedAt: number | null; error: string | null } | 'loading';
 /** A popover save: `row` names what is saving; `error` is set once it fails. */
 export type Save = { row: string; error: string | null };
@@ -92,6 +93,28 @@ export function clearToolErrorsForProfile(profile: string) {
     if (item.profile === profile) { next.delete(key); changed = true; }
   }
   if (changed) set({ toolErrors: next });
+}
+
+export function setConnectorModeLocal(profile: string, connector: string, mode: ConnectorMode) {
+  const key = connectorPolicyKey(connector);
+  const current = state.connectors.get(profile);
+  const patch: Partial<State> = {};
+  if (current && current !== 'loading' && current.error === null) {
+    const nextModes: Record<string, ConnectorMode> = { ...current.modes };
+    if (mode === DEFAULT_CONNECTOR_MODE) delete nextModes[key];
+    else nextModes[key] = mode;
+    patch.connectors = new Map(state.connectors).set(profile, { ...current, modes: nextModes });
+  }
+  if (state.view) {
+    const allModes: Record<string, Record<string, ConnectorMode>> = { ...state.view.modes };
+    const nextProfileModes: Record<string, ConnectorMode> = { ...allModes[profile] };
+    if (mode === DEFAULT_CONNECTOR_MODE) delete nextProfileModes[key];
+    else nextProfileModes[key] = mode;
+    if (Object.keys(nextProfileModes).length === 0) delete allModes[profile];
+    else allModes[profile] = nextProfileModes;
+    patch.view = { ...state.view, modes: allModes };
+  }
+  if (Object.keys(patch).length > 0) set(patch);
 }
 
 /** Mounted targets ref-counted so reloadChoices stays bounded and targetFor works before loadThread finishes. */
@@ -235,15 +258,26 @@ export async function loadDraft(projectId: string) {
 export function setDraftProject(projectId: string | null) { set({ draftProject: projectId }); }
 
 /** Lists a profile's connectors once per session, and again after a failure; errors are shown, not thrown. */
-export async function loadConnectors(profile: string) {
+export async function loadConnectors(profile: string, options: { silent?: boolean } = {}) {
   const cached = state.connectors.get(profile);
-  if (cached === 'loading' || (cached && cached.error === null)) return;
-  set({ connectors: new Map(state.connectors).set(profile, 'loading') });
+  if (cached === 'loading') return;
+  if (!options.silent && cached && cached.error === null) return;
+  if (!options.silent) {
+    set({ connectors: new Map(state.connectors).set(profile, 'loading') });
+  }
   try {
     const result = await rpc().call('connectors', { profile });
-    set({ connectors: new Map(state.connectors).set(profile, { list: result.connectors, error: result.error }) });
+    if (options.silent && result.error !== null && cached && cached.error === null) return;
+    set({
+      connectors: new Map(state.connectors).set(profile, {
+        list: result.connectors,
+        modes: result.modes ?? {},
+        error: result.error,
+      }),
+    });
   } catch (cause) {
-    set({ connectors: new Map(state.connectors).set(profile, { list: [], error: message(cause) }) });
+    if (options.silent && cached && cached.error === null) return;
+    set({ connectors: new Map(state.connectors).set(profile, { list: [], modes: {}, error: message(cause) }) });
   }
 }
 
