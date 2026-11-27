@@ -1,3 +1,5 @@
+import { posix, relative, resolve, sep } from 'node:path';
+
 export type SkillOrigin =
   | { readonly kind: 'org-plugin'; readonly pluginId: string; readonly pluginName: string; readonly marketplace: string; readonly version: string }
   | { readonly kind: 'custom-skill'; readonly skillId: string; readonly updatedAt: string };
@@ -7,6 +9,8 @@ export interface SkillSummary {
   readonly name: string;
   readonly description: string;
   readonly origin: SkillOrigin;
+  /** Absolute path to the materialised skill directory on disk (holding SKILL.md). */
+  readonly skillDir: string;
   readonly files: readonly string[];
 }
 
@@ -15,7 +19,14 @@ export interface ExtractedSkill {
   readonly name: string;
   readonly description: string;
   readonly origin: SkillOrigin;
-  readonly files: ReadonlyMap<string, Uint8Array>;
+  /** Relative directory inside the bundle root, e.g. `skills/pr-review` or `.`. */
+  readonly skillRelDir: string;
+  readonly files: readonly { readonly relPath: string; readonly size: number }[];
+}
+
+export interface ExtractedBundle {
+  readonly bundleFiles: ReadonlyMap<string, Uint8Array>;
+  readonly skills: readonly ExtractedSkill[];
 }
 
 export interface ParsedFrontmatter {
@@ -25,6 +36,12 @@ export interface ParsedFrontmatter {
 }
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
+
+/** Converts an arbitrary plugin or skill name into a safe single directory segment. */
+export function safeDirSegment(raw: string, fallback: string): string {
+  const cleaned = raw.trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^\.+|\.+$/g, '').slice(0, 80);
+  return cleaned && cleaned !== '.' && cleaned !== '..' ? cleaned : fallback;
+}
 
 function unquoteYamlScalar(raw: string): string {
   const trimmed = raw.trim();
@@ -112,6 +129,19 @@ export function parseSkillFrontmatter(markdown: string): ParsedFrontmatter {
   return { name, description, disableModelInvocation };
 }
 
+/** Strips a single common top-level wrapper folder when every entry in the archive shares it. */
+function stripWrapper(entries: ReadonlyMap<string, Uint8Array>, prefix: string): Map<string, Uint8Array> {
+  if (!prefix) return new Map(entries);
+  const out = new Map<string, Uint8Array>();
+  for (const [path, bytes] of entries) {
+    if (path.startsWith(prefix)) {
+      const rel = path.slice(prefix.length);
+      if (rel) out.set(rel, bytes);
+    }
+  }
+  return out;
+}
+
 export interface PluginZipMeta {
   readonly pluginId: string;
   readonly pluginName: string;
@@ -120,34 +150,41 @@ export interface PluginZipMeta {
 }
 
 /**
- * Extracts skills from an org plugin archive. Each skill lives under `skills/<dir>/SKILL.md`
- * (optionally beneath a single top-level wrapper folder) along with any sibling files.
+ * Extracts a full org plugin archive (preserving `skills/<dir>/...` and plugin-level files)
+ * along with discovered skill metadata.
  */
-export function extractPluginSkills(entries: ReadonlyMap<string, Uint8Array>, meta: PluginZipMeta): ExtractedSkill[] {
-  const roots = new Map<string, { dirName: string; skillMdPath: string }>();
+export function extractPluginArchive(entries: ReadonlyMap<string, Uint8Array>, meta: PluginZipMeta): ExtractedBundle {
+  const wrappers = new Set<string>();
   for (const path of entries.keys()) {
     const match = path.match(/^(?:([^/]+)\/)?skills\/([^/]+)\/SKILL\.md$/);
-    if (!match) continue;
-    const prefix = match[1] ? `${match[1]}/skills/${match[2]}/` : `skills/${match[2]}/`;
-    roots.set(prefix, { dirName: match[2]!, skillMdPath: path });
+    if (match) wrappers.add(match[1] ? `${match[1]}/` : '');
+  }
+  const commonWrapper = wrappers.size === 1 ? [...wrappers][0]! : '';
+  const bundleFiles = stripWrapper(entries, commonWrapper);
+
+  const skillRoots = new Map<string, string>();
+  for (const path of bundleFiles.keys()) {
+    const match = path.match(/^skills\/([^/]+)\/SKILL\.md$/);
+    if (match) skillRoots.set(match[1]!, path);
   }
 
   const skills: ExtractedSkill[] = [];
-  for (const [prefix, { dirName, skillMdPath }] of [...roots.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    const rawMd = entries.get(skillMdPath);
+  for (const [dirName, skillMdPath] of [...skillRoots.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const rawMd = bundleFiles.get(skillMdPath);
     if (!rawMd) continue;
-    const text = Buffer.from(rawMd).toString('utf8');
-    const fm = parseSkillFrontmatter(text);
+    const fm = parseSkillFrontmatter(Buffer.from(rawMd).toString('utf8'));
     if (fm.disableModelInvocation === true) continue;
 
     const name = fm.name || dirName;
-    const files = new Map<string, Uint8Array>();
-    for (const [path, bytes] of entries) {
+    const prefix = `skills/${dirName}/`;
+    const files: { relPath: string; size: number }[] = [];
+    for (const [path, bytes] of bundleFiles) {
       if (path.startsWith(prefix)) {
-        const rel = path.slice(prefix.length);
-        if (rel) files.set(rel, bytes);
+        const relPath = path.slice(prefix.length);
+        if (relPath) files.push({ relPath, size: bytes.byteLength });
       }
     }
+    files.sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
 
     skills.push({
       id: `${meta.pluginName}:${name}`,
@@ -160,10 +197,12 @@ export function extractPluginSkills(entries: ReadonlyMap<string, Uint8Array>, me
         marketplace: meta.marketplace,
         version: meta.version,
       },
+      skillRelDir: `skills/${dirName}`,
       files,
     });
   }
-  return skills;
+
+  return { bundleFiles, skills };
 }
 
 export interface StandaloneSkillZipMeta {
@@ -174,66 +213,79 @@ export interface StandaloneSkillZipMeta {
 }
 
 /** Extracts a standalone custom skill archive (`SKILL.md` at archive root or one folder deep). */
-export function extractStandaloneSkill(entries: ReadonlyMap<string, Uint8Array>, meta: StandaloneSkillZipMeta): ExtractedSkill | null {
-  let prefix: string | null = null;
-  let skillMdPath: string | null = null;
-
+export function extractStandaloneArchive(entries: ReadonlyMap<string, Uint8Array>, meta: StandaloneSkillZipMeta): ExtractedBundle {
+  let wrapper = '';
+  let found = false;
   if (entries.has('SKILL.md')) {
-    prefix = '';
-    skillMdPath = 'SKILL.md';
+    found = true;
   } else {
     for (const path of [...entries.keys()].sort()) {
       const match = path.match(/^([^/]+)\/SKILL\.md$/);
       if (match) {
-        prefix = `${match[1]}/`;
-        skillMdPath = path;
+        wrapper = `${match[1]}/`;
+        found = true;
         break;
       }
     }
   }
-  if (prefix === null || skillMdPath === null) return null;
+  if (!found) return { bundleFiles: new Map(), skills: [] };
 
-  const rawMd = entries.get(skillMdPath)!;
+  const bundleFiles = stripWrapper(entries, wrapper);
+  const rawMd = bundleFiles.get('SKILL.md');
+  if (!rawMd) return { bundleFiles: new Map(), skills: [] };
+
   const fm = parseSkillFrontmatter(Buffer.from(rawMd).toString('utf8'));
-  if (fm.disableModelInvocation === true) return null;
+  if (fm.disableModelInvocation === true) return { bundleFiles: new Map(), skills: [] };
 
   const name = fm.name || meta.name;
   const description = fm.description || meta.description;
-  const files = new Map<string, Uint8Array>();
-  for (const [path, bytes] of entries) {
-    if (prefix === '' || path.startsWith(prefix)) {
-      const rel = prefix === '' ? path : path.slice(prefix.length);
-      if (rel) files.set(rel, bytes);
-    }
-  }
+  const files = [...bundleFiles.entries()]
+    .map(([relPath, bytes]) => ({ relPath, size: bytes.byteLength }))
+    .sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
 
   return {
-    id: name,
-    name,
-    description,
-    origin: { kind: 'custom-skill', skillId: meta.skillId, updatedAt: meta.updatedAt },
-    files,
+    bundleFiles,
+    skills: [{
+      id: name,
+      name,
+      description,
+      origin: { kind: 'custom-skill', skillId: meta.skillId, updatedAt: meta.updatedAt },
+      skillRelDir: '.',
+      files,
+    }],
   };
 }
 
-/** Normalises and jails a requested skill file path. Empty/omitted defaults to `SKILL.md`. */
-export function normaliseSkillFilePath(requested?: string): string {
+/**
+ * Resolves a requested file path relative to `skillDir`, jailing it inside `jailRoot`
+ * (which defaults to `skillDir`, or the plugin's `skills/` directory to allow `../<sibling>/...`).
+ */
+export function resolveSkillFilePath(
+  skillDir: string,
+  requested?: string,
+  { jailRoot = skillDir }: { jailRoot?: string } = {},
+): { readonly absolutePath: string; readonly displayPath: string } {
   const trimmed = (requested ?? '').trim();
-  if (!trimmed) return 'SKILL.md';
-  if (trimmed.includes('\0') || trimmed.includes('\\') || trimmed.startsWith('/')) {
+  const rel = trimmed || 'SKILL.md';
+  if (rel.includes('\0') || rel.includes('\\') || rel.startsWith('/')) {
     throw new Error(`Invalid skill file path "${requested}". Use a relative path inside the skill directory.`);
   }
-  const parts = trimmed.split('/');
-  const clean: string[] = [];
-  for (const part of parts) {
-    if (part === '' || part === '.') continue;
-    if (part === '..') {
-      throw new Error(`Invalid skill file path "${requested}". Path traversal is not allowed.`);
-    }
-    clean.push(part);
+
+  const root = resolve(jailRoot);
+  const base = resolve(skillDir);
+  const candidate = resolve(base, rel);
+  if (candidate !== root && !candidate.startsWith(`${root}${sep}`)) {
+    throw new Error(`Invalid skill file path "${requested}". Path escapes the allowed skill boundary.`);
   }
-  if (clean.length === 0) return 'SKILL.md';
-  return clean.join('/');
+  const display = posix.normalize(rel);
+  return { absolutePath: candidate, displayPath: display === '.' ? 'SKILL.md' : display };
+}
+
+/** Checks whether `candidate` stays strictly within `root` (or equals it when `allowEqual` is true). */
+export function isWithinDir(root: string, candidate: string, allowEqual = false): boolean {
+  const rel = relative(resolve(root), resolve(candidate));
+  if (rel === '') return allowEqual;
+  return !rel.startsWith('..') && !rel.startsWith(sep) && rel !== '..';
 }
 
 export type SkillLookupResult =
@@ -272,7 +324,7 @@ const DEFAULT_INSTRUCTION_BUDGET = 24_000;
 
 /**
  * Formats the profile's synced org skills for `bb.agents.configure` instructions,
- * keeping full descriptions so triggering stays faithful to the authored frontmatter.
+ * keeping full descriptions and exposing the materialised `SKILL.md` paths on disk.
  */
 export function formatSkillsInstruction(
   profile: string,
@@ -280,9 +332,8 @@ export function formatSkillsInstruction(
   maxChars = DEFAULT_INSTRUCTION_BUDGET,
 ): string {
   const header = `Organisation skills from the "${profile}" Claude profile are enabled. `
-    + 'When a task matches a skill below, call claude_skills_read with its id before proceeding; '
-    + 'use its optional `file` parameter to read bundled references or scripts. '
-    + 'Call claude_skills_list to inspect files or refresh the list.';
+    + 'When a task matches a skill below, read its SKILL.md file directly from disk (supporting relative references, sibling skills, scripts, and bundled assets). '
+    + 'If that local path is unreachable from this environment, use claude_skills_read and claude_skills_list instead.';
 
   if (skills.length === 0) {
     return `${header} No cached skills are loaded yet; call claude_skills_list to sync them.`;
@@ -294,7 +345,8 @@ export function formatSkillsInstruction(
 
   for (const skill of skills) {
     const desc = skill.description.replace(/\s+/g, ' ').trim();
-    const line = desc ? `- ${skill.id}: ${desc}` : `- ${skill.id}`;
+    const pathPart = skill.skillDir ? ` (SKILL.md: ${skill.skillDir}/SKILL.md)` : '';
+    const line = desc ? `- ${skill.id}: ${desc}${pathPart}` : `- ${skill.id}${pathPart}`;
     const reserve = omitted > 0 ? 80 : 120;
     if (used + line.length + 1 + reserve > maxChars) {
       omitted++;

@@ -59,7 +59,9 @@ export default async function plugin(bb: BbPluginApi) {
 
   const db = bb.storage.database();
   bb.storage.migrate(db, SKILLS_CACHE_MIGRATIONS);
-  const skillsCache = new SqliteSkillCache(db);
+  try { db.exec('PRAGMA incremental_vacuum;'); } catch { /* best effort */ }
+  const skillsCacheRoot = join(homedir(), '.cache', 'bb-claude-connectors', 'skills');
+  const skillsCache = new SqliteSkillCache(db, skillsCacheRoot);
   const skillsService = new SkillsService({
     tokenInfo: (profile, force) => service.tokenInfo(profile, force),
     authed: (profile, fn) => service.authed(profile, fn),
@@ -272,6 +274,7 @@ export default async function plugin(bb: BbPluginApi) {
             name: match.name,
             description: match.description,
             plugin: match.origin.kind === 'org-plugin' ? match.origin.pluginName : null,
+            skillDir: match.skillDir,
             files: match.files,
           });
         }
@@ -283,9 +286,10 @@ export default async function plugin(bb: BbPluginApi) {
             name: s.name,
             plugin: s.origin.kind === 'org-plugin' ? s.origin.pluginName : null,
             description: s.description,
+            skillDir: s.skillDir,
             files: s.files,
           })),
-          next: 'Call claude_skills_read with a skill id to read its SKILL.md or a bundled reference file.',
+          next: 'Read SKILL.md directly from skillDir on disk when accessible, or call claude_skills_read with a skill id.',
         });
       } catch (error) { return failure(error); }
     },

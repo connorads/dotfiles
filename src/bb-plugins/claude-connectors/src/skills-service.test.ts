@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { UserFacingError } from './service.ts';
@@ -15,7 +18,8 @@ function makeHarness(opts: {
 } = {}) {
   const db = new DatabaseSync(':memory:');
   for (const sql of SKILLS_CACHE_MIGRATIONS) db.exec(sql);
-  const cache = new SqliteSkillCache(db);
+  const cacheRoot = mkdtempSync(join(tmpdir(), 'bb-skills-svc-test-'));
+  const cache = new SqliteSkillCache(db, cacheRoot);
   let nowMs = 1_000_000;
   let remaining401 = opts.fail401Once ? 1 : 0;
   const requests: string[] = [];
@@ -76,16 +80,22 @@ function makeHarness(opts: {
 
   return {
     service,
+    cacheRoot,
     requests,
     advance: (ms: number) => { nowMs += ms; },
-    close: () => db.close(),
+    close: () => {
+      db.close();
+      rmSync(cacheRoot, { recursive: true, force: true });
+    },
   };
 }
 
-test('sync downloads org plugins and custom skills, skips built-ins, and avoids re-downloading unchanged versions', async () => {
+test('sync materialises org plugins and custom skills on disk, resolves ../sibling reads, and avoids redownloading unchanged versions', async () => {
   const pluginZip = buildTestZip([
-    { name: 'skills/pr-review/SKILL.md', data: '---\nname: pr-review\ndescription: Check house rules.\n---\n# Review\nFollow references/rules.md' },
-    { name: 'skills/pr-review/references/rules.md', data: 'Rule 1: test public APIs.' },
+    { name: 'skills/pr-review/SKILL.md', data: '---\nname: pr-review\ndescription: Check house rules.\n---\n# Review\nSee ../standard/references/rules.md' },
+    { name: 'skills/pr-review/references/output.md', data: 'Output shape' },
+    { name: 'skills/standard/SKILL.md', data: '---\nname: standard\ndescription: House standard.\n---\n# Standard' },
+    { name: 'skills/standard/references/rules.md', data: 'Rule 1: test public APIs.' },
   ]);
   const customZip = buildTestZip([
     { name: 'standup/SKILL.md', data: '---\nname: standup\ndescription: Summarise standup.\n---\n# Standup' },
@@ -108,18 +118,24 @@ test('sync downloads org plugins and custom skills, skips built-ins, and avoids 
   });
   try {
     const listed = await h.service.list('work');
-    assert.deepEqual(listed.skills.map(s => s.id), ['acme-eng:pr-review', 'standup']);
+    assert.deepEqual(listed.skills.map(s => s.id), ['acme-eng:pr-review', 'acme-eng:standard', 'standup']);
     assert.equal(listed.syncedAt, 1_000_000);
 
-    // Reading SKILL.md returns text and sibling files; reading reference works; traversal is refused.
+    // Real files exist on disk in the exact plugin layout
+    const reviewSkill = listed.skills.find(s => s.id === 'acme-eng:pr-review')!;
+    assert.ok(existsSync(join(reviewSkill.skillDir, 'SKILL.md')));
+    assert.ok(existsSync(join(reviewSkill.skillDir, '..', 'standard', 'references', 'rules.md')));
+
+    // Reading SKILL.md returns text, skillDir, and sibling files; reading ../sibling works; escaping plugin jail is refused.
     const md = await h.service.read('work', 'pr-review');
     assert.equal(md.skill, 'acme-eng:pr-review');
-    assert.match(md.content!, /Follow references\/rules\.md/);
-    assert.deepEqual(md.files, ['SKILL.md', 'references/rules.md']);
+    assert.equal(md.skillDir, reviewSkill.skillDir);
+    assert.deepEqual(md.files, ['SKILL.md', 'references/output.md']);
 
-    const ref = await h.service.read('work', 'acme-eng:pr-review', 'references/rules.md');
-    assert.equal(ref.content, 'Rule 1: test public APIs.');
-    await assert.rejects(h.service.read('work', 'acme-eng:pr-review', '../escape.md'), UserFacingError);
+    const siblingRef = await h.service.read('work', 'acme-eng:pr-review', '../standard/references/rules.md');
+    assert.equal(siblingRef.content, 'Rule 1: test public APIs.');
+    await assert.rejects(h.service.read('work', 'acme-eng:pr-review', '../../escape.md'), UserFacingError);
+    await assert.rejects(h.service.read('work', 'standup', '../acme-eng/SKILL.md'), UserFacingError);
 
     // Advance past TTL: list endpoints run again, but unchanged zips are NOT re-downloaded.
     h.requests.length = 0;
@@ -127,10 +143,13 @@ test('sync downloads org plugins and custom skills, skips built-ins, and avoids 
     await h.service.sync('work');
     assert.equal(h.requests.filter(r => r.includes('/download')).length, 0);
 
-    // Remove custom skill upstream: next forced sync removes it from cache.
+    // Remove custom skill upstream: next forced sync removes it from cache and disk.
+    const standupDir = listed.skills.find(s => s.id === 'standup')!.skillDir;
+    assert.ok(existsSync(standupDir));
     skills.shift();
     await h.service.sync('work', { force: true });
-    assert.deepEqual(h.service.cachedSummaries('work').map(s => s.id), ['acme-eng:pr-review']);
+    assert.deepEqual(h.service.cachedSummaries('work').map(s => s.id), ['acme-eng:pr-review', 'acme-eng:standard']);
+    assert.equal(existsSync(standupDir), false);
   } finally {
     h.close();
   }

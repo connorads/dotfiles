@@ -107,14 +107,17 @@ export function searchSkillMentions(
   });
 }
 
-/** Formats a resolved skill pill as agent-only context so the agent gets SKILL.md immediately. */
+/** Formats a resolved skill pill as agent-only context so the agent gets SKILL.md and its local path immediately. */
 export function formatResolvedSkillMention(read: SkillReadOutput, maxBodyChars = RESOLVED_BODY_MAX): string {
   const header = [`Organisation skill "${read.skill}" from the "${read.profile}" Claude profile:`];
+  if (read.skillDir) {
+    header.push(`Skill directory on disk: ${read.skillDir} (read references, sibling ../ skills, scripts, and assets directly when accessible locally).`);
+  }
   const extras = (read.files ?? []).filter(f => f !== 'SKILL.md');
   if (extras.length > 0) {
     header.push(
       `Bundled files (${extras.length}): ${extras.slice(0, 20).join(', ')}${extras.length > 20 ? `, … (+${extras.length - 20} more)` : ''}. `
-      + `Call claude_skills_read({ skill: "${read.skill}", file: "<path>" }) to read any bundled file.`,
+      + `If local disk paths are unreachable, call claude_skills_read({ skill: "${read.skill}", file: "<path>" }).`,
     );
   }
 

@@ -138,8 +138,9 @@ image blocks pass through to the agent intact rather than as truncated text.
 
 When a thread uses a Claude profile and **Profile org skills** is on, the plugin
 syncs that profile's enabled organisation marketplace plugins and custom claude.ai
-skills into its own SQLite cache (`bb.storage.database()`). Generic Anthropic
-built-in skills (`pdf`, `docx`, `xlsx`, `pptx`, `morning`, ...) are excluded.
+skills into `~/.cache/bb-claude-connectors/skills/<profile>/`, keeping only small
+sync metadata in `bb.storage.database()`. Generic Anthropic built-in skills
+(`pdf`, `docx`, `xlsx`, `pptx`, `morning`, ...) are excluded.
 
 - **Global default (On):** Settings → Claude Connectors includes an **Include profile
   org skills** toggle (`bb claude-connectors skills-default on|off`). When connectors
@@ -148,17 +149,20 @@ built-in skills (`pdf`, `docx`, `xlsx`, `pptx`, `morning`, ...) are excluded.
   or with `bb claude-connectors skills-toggle <on|off|inherit>`. Subthreads and BB
   workflow workers inherit the thread's skills state when sharing (`w`) is on.
 - **Discovery and reads:** When enabled at session start, `bb.agents.configure`
-  injects the profile's skill index with full frontmatter descriptions. Agents call
-  `claude_skills_list` to inspect or refresh the catalogue and `claude_skills_read`
-  to read `SKILL.md` or any path-jailed reference file inside the skill archive.
+  injects the profile's skill index with full frontmatter descriptions and real
+  on-disk `SKILL.md` paths so local agents can read relative `../sibling/` skills,
+  run bundled scripts, and open media assets directly. Agents on remote hosts or
+  restricted sandboxes fall back to `claude_skills_list` and `claude_skills_read`
+  (which also resolves `../<sibling>/...` inside the plugin's `skills/` directory).
 - **Composer autocomplete (`$` and `@`):** Type `$` followed by part of a skill name
   (for example `$pr-`) for an org-skills-only menu, or `@` alongside files and `skl`.
-  Picking a skill inserts a pill that resolves `SKILL.md` (plus a list of bundled
-  reference files) as agent-only context at send time. Shows nothing when connectors
-  or profile org skills are off.
+  Picking a skill inserts a pill that resolves `SKILL.md` plus its on-disk directory
+  and bundled reference paths as agent-only context at send time. Shows nothing when
+  connectors or profile org skills are off.
 - **Versioned sync:** Sync reuses the profile's Keychain OAuth token (`user:plugins`
-  scope) and only downloads zip archives whose version or timestamp changed. Cached
-  archives live inside plugin storage rather than Claude Code's `synced/` folders.
+  scope), extracts bundles atomically with zip-slip checks, and only re-downloads
+  archives whose version or timestamp changed (or if `~/.cache` is cleared). Cached
+  archives stay separate from Claude Code's `synced/` folders.
 
 ```sh
 bb claude-connectors skills --profile work --refresh

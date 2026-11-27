@@ -14,10 +14,10 @@ const origin = {
 };
 
 const sampleSkills: SkillSummary[] = [
-  { id: 'acme-eng:engineering-standard', name: 'engineering-standard', description: 'House rules for code design and testing.', origin, files: ['SKILL.md'] },
-  { id: 'acme-eng:pr-create', name: 'pr-create', description: 'Draft pull request descriptions with evidence.', origin, files: ['SKILL.md', 'references/shape.md'] },
-  { id: 'acme-eng:pr-review', name: 'pr-review', description: 'Pre-review diffs against engineering rules.', origin, files: ['SKILL.md', 'references/checklist.md'] },
-  { id: 'acme-data:snowflake', name: 'snowflake', description: 'Run read-only warehouse analytics queries.', origin: { ...origin, pluginName: 'acme-data' }, files: ['SKILL.md'] },
+  { id: 'acme-eng:engineering-standard', name: 'engineering-standard', description: 'House rules for code design and testing.', origin, skillDir: '/cache/work/plugins/acme-eng/skills/engineering-standard', files: ['SKILL.md'] },
+  { id: 'acme-eng:pr-create', name: 'pr-create', description: 'Draft pull request descriptions with evidence.', origin, skillDir: '/cache/work/plugins/acme-eng/skills/pr-create', files: ['SKILL.md', 'references/shape.md'] },
+  { id: 'acme-eng:pr-review', name: 'pr-review', description: 'Pre-review diffs against engineering rules.', origin, skillDir: '/cache/work/plugins/acme-eng/skills/pr-review', files: ['SKILL.md', 'references/checklist.md'] },
+  { id: 'acme-data:snowflake', name: 'snowflake', description: 'Run read-only warehouse analytics queries.', origin: { ...origin, pluginName: 'acme-data' }, skillDir: '/cache/work/plugins/acme-data/skills/snowflake', files: ['SKILL.md'] },
 ];
 
 test('encodeSkillMentionId and decodeSkillMentionId round-trip cleanly and reject bad ids', () => {
@@ -47,22 +47,25 @@ test('searchSkillMentions ranks exact and prefix matches ahead of description ma
   assert.deepEqual(searchSkillMentions('work', sampleSkills, 'HOME'), []);
 });
 
-test('formatResolvedSkillMention includes SKILL.md body, bundled reference hints, and respects truncation', () => {
+test('formatResolvedSkillMention includes SKILL.md body, skill directory, bundled reference hints, and respects truncation', () => {
   const full = formatResolvedSkillMention({
     profile: 'work',
     skill: 'acme-eng:pr-review',
+    skillDir: '/cache/work/plugins/acme-eng/skills/pr-review',
     file: 'SKILL.md',
     content: '# PR Review\nCheck invariants.',
     size: 29,
     files: ['SKILL.md', 'references/checklist.md'],
   });
   assert.match(full, /Organisation skill "acme-eng:pr-review" from the "work" Claude profile/);
+  assert.match(full, /Skill directory on disk: \/cache\/work\/plugins\/acme-eng\/skills\/pr-review/);
   assert.match(full, /Bundled files \(1\): references\/checklist\.md/);
   assert.match(full, /# PR Review/);
 
   const truncated = formatResolvedSkillMention({
     profile: 'work',
     skill: 'acme-eng:pr-review',
+    skillDir: '/cache/work/plugins/acme-eng/skills/pr-review',
     file: 'SKILL.md',
     content: 'A'.repeat(200),
     size: 200,

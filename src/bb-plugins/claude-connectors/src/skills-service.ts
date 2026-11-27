@@ -1,10 +1,10 @@
 import { readdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import type { FetchLike } from './mcp.ts';
 import { UserFacingError } from './service.ts';
 import {
-  decodeTextFile, extractPluginSkills, extractStandaloneSkill, normaliseSkillFilePath,
+  decodeTextFile, extractPluginArchive, extractStandaloneArchive, resolveSkillFilePath,
   resolveSkillQuery, type SkillSummary,
 } from './skill-format.ts';
 import {
@@ -67,6 +67,7 @@ export interface SkillsServiceDeps {
 export interface SkillReadOutput {
   readonly profile: string;
   readonly skill: string;
+  readonly skillDir: string;
   readonly file: string;
   readonly content?: string;
   readonly binary?: true;
@@ -84,7 +85,7 @@ export class SkillsService {
     this.#ttlMs = deps.ttlMs ?? SYNC_TTL_MS;
   }
 
-  /** Synchronous read from the local SQLite cache for `bb.agents.configure`. */
+  /** Synchronous read from the local metadata cache for `bb.agents.configure`. */
   cachedSummaries(profile: string): SkillSummary[] {
     return this.#deps.cache.listSummaries(profile);
   }
@@ -160,24 +161,35 @@ export class SkillsService {
       });
       const entries = parseZip(zipBytes, { skipOversizeEntries: true });
       if (task.kind === 'plugin') {
+        const extracted = extractPluginArchive(entries, {
+          pluginId: task.plugin.id,
+          pluginName: task.plugin.name,
+          marketplace: task.plugin.marketplace,
+          version: task.plugin.version,
+        });
         return {
           bundleKey: task.bundleKey,
+          kind: 'org-plugin',
+          dirName: task.plugin.name,
           version: task.version,
-          skills: extractPluginSkills(entries, {
-            pluginId: task.plugin.id,
-            pluginName: task.plugin.name,
-            marketplace: task.plugin.marketplace,
-            version: task.plugin.version,
-          }),
+          bundleFiles: extracted.bundleFiles,
+          skills: extracted.skills,
         };
       }
-      const extracted = extractStandaloneSkill(entries, {
+      const extracted = extractStandaloneArchive(entries, {
         skillId: task.skill.id,
         name: task.skill.name,
         description: task.skill.description,
         updatedAt: task.skill.updatedAt,
       });
-      return { bundleKey: task.bundleKey, version: task.version, skills: extracted ? [extracted] : [] };
+      return {
+        bundleKey: task.bundleKey,
+        kind: 'custom-skill',
+        dirName: task.skill.name,
+        version: task.version,
+        bundleFiles: extracted.bundleFiles,
+        skills: extracted.skills,
+      };
     });
 
     const removeBundleKeys = [...existing.keys()].filter(key => !activeKeys.has(key));
@@ -200,16 +212,11 @@ export class SkillsService {
     file?: string,
     { signal }: { signal?: AbortSignal } = {},
   ): Promise<SkillReadOutput> {
-    let relPath: string;
-    try { relPath = normaliseSkillFilePath(file); }
-    catch (error) { throw new UserFacingError(error instanceof Error ? error.message : String(error)); }
-
     let summaries = this.#deps.cache.listSummaries(profile);
     if (this.#deps.cache.lastSyncedAt(profile) === null) {
       summaries = await this.sync(profile, { signal });
     }
     let found = resolveSkillQuery(summaries, skillQuery);
-    // If not in cache and cache is stale, sync once before failing.
     if (!found.ok && found.reason === 'not-found') {
       summaries = await this.sync(profile, { signal });
       found = resolveSkillQuery(summaries, skillQuery);
@@ -222,20 +229,33 @@ export class SkillsService {
       throw new UserFacingError(`No org skill "${skillQuery}" in profile "${profile}". Available: ${available}.`);
     }
 
-    const entry = this.#deps.cache.readFile(profile, found.skill.id, relPath);
+    // Org plugin skills may reference sibling skills via `../<sibling>/...` inside the same plugin's skills/ dir.
+    const jailRoot = found.skill.origin.kind === 'org-plugin'
+      ? dirname(found.skill.skillDir)
+      : found.skill.skillDir;
+
+    let resolvedPath: { readonly absolutePath: string; readonly displayPath: string };
+    try {
+      resolvedPath = resolveSkillFilePath(found.skill.skillDir, file, { jailRoot });
+    } catch (error) {
+      throw new UserFacingError(error instanceof Error ? error.message : String(error));
+    }
+
+    const entry = this.#deps.cache.readFile(resolvedPath.absolutePath, jailRoot);
     if (!entry) {
       throw new UserFacingError(
-        `Skill "${found.skill.id}" has no file "${relPath}". Available files: ${found.skill.files.join(', ') || 'none'}.`,
+        `Skill "${found.skill.id}" has no file "${resolvedPath.displayPath}". Available files: ${found.skill.files.join(', ') || 'none'}.`,
       );
     }
 
     const text = decodeTextFile(entry.content);
-    const siblingFiles = relPath === 'SKILL.md' ? found.skill.files : undefined;
+    const siblingFiles = resolvedPath.displayPath === 'SKILL.md' ? found.skill.files : undefined;
     if (text === null) {
       return {
         profile,
         skill: found.skill.id,
-        file: relPath,
+        skillDir: found.skill.skillDir,
+        file: resolvedPath.displayPath,
         binary: true,
         size: entry.size,
         ...(siblingFiles ? { files: siblingFiles } : {}),
@@ -244,7 +264,8 @@ export class SkillsService {
     return {
       profile,
       skill: found.skill.id,
-      file: relPath,
+      skillDir: found.skill.skillDir,
+      file: resolvedPath.displayPath,
       content: text,
       size: entry.size,
       ...(siblingFiles ? { files: siblingFiles } : {}),

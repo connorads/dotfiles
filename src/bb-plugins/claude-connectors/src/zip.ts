@@ -13,9 +13,9 @@ export interface ZipLimits {
 }
 
 const DEFAULT_LIMITS: Required<Omit<ZipLimits, 'skipOversizeEntries'>> = {
-  maxEntries: 2048,
-  maxEntryBytes: 4 * 1024 * 1024,
-  maxTotalBytes: 32 * 1024 * 1024,
+  maxEntries: 4096,
+  maxEntryBytes: 32 * 1024 * 1024,
+  maxTotalBytes: 128 * 1024 * 1024,
 };
 
 export class ZipFormatError extends Error {
