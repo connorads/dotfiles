@@ -1,0 +1,70 @@
+---
+name: ui-skills
+description: >-
+  Router for the user's UI and design skill catalogue. Use first whenever the
+  user asks to use "my UI skills", "the design skills" or "all my skills" for
+  interface work, or asks to make a web or app interface look good, feel
+  polished, be redesigned, or be reviewed without naming a specific skill. It
+  picks a small, ordered set of catalogue skills for the task and says which
+  ones it loaded. Not needed when the user names one skill directly.
+---
+
+# UI skills router
+
+The user keeps many UI skills in a catalogue that does not autoload. Generic
+requests ("use my UI skills", "make it look sick") must load a consistent,
+small set instead of whichever names happen to come to mind.
+
+## Procedure
+
+1. Classify the request with the table below. Pick one row; add a second only
+   when the task clearly spans both.
+2. Read each listed `SKILL.md` in full, in order, before acting. Read its
+   references only when that skill tells you to.
+3. Load at most four skills at once. Load conditional skills only when their
+   condition holds.
+4. Tell the user, in one line, which skills you loaded and why. If you skip a
+   listed skill, say which and why.
+
+## Routes
+
+| Task | Load in this order | Conditional |
+| --- | --- | --- |
+| Build or redesign an app screen, dashboard, settings, tool UI | `ui-design` → `ui-design-playbook` → `interface-taste` → `accessibility` | `shadcn` if `components.json` exists; `modern-web-guidance` for native dialogs, popovers, forms, anchor positioning |
+| Build or redesign a public page: landing, marketing, portfolio, product page | `design-taste-frontend` → `accessibility` | `inspo` when the user wants references or the direction is open |
+| Add or fix motion | `animate` → `animation-performance` | `choreograph` for several elements moving together; `gestures` for drag, swipe or sheets; `apple-design` for momentum and spring physics |
+| Review a screen or page that exists | `better-interface` (it loads its `better-*` owners) | `break-ui` for worst-case data; `review-animations` for motion; `audit-ai-design-slop` when it looks generic or AI-made |
+| Review a diff or pull request with UI changes | `interface-review` | `review-animations` when the diff changes motion |
+| Polish over many unattended rounds | `ui-hill-climb` | Each round still uses the build or review rows above |
+| Explore alternatives for one component | `variant` | - |
+| Interface copy: labels, errors, empty states | `better-writing` | - |
+
+## Skill locations
+
+| Skill | Path |
+| --- | --- |
+| ui-design | `~/skills/ui-design/SKILL.md` |
+| ui-design-playbook | `~/.config/skills/personal/ui-design-playbook/SKILL.md` |
+| interface-taste | `~/.config/skills/personal/interface-taste/SKILL.md` |
+| accessibility | `~/skills/accessibility/SKILL.md` |
+| inspo | `~/skills/inspo/SKILL.md` |
+| ui-hill-climb | `~/skills/ui-hill-climb/SKILL.md` |
+| design-taste-frontend | `~/.config/skills/vendor/.agents/skills/design-taste-frontend/SKILL.md` |
+| shadcn | `~/.config/skills/vendor/.agents/skills/shadcn/SKILL.md` |
+| modern-web-guidance | `~/.config/skills/vendor/.agents/skills/modern-web-guidance/SKILL.md` |
+| animate, animation-performance, choreograph, gestures, review-animations, break-ui, apple-design | `~/.config/skills/vendor/emilkowalski/.agents/skills/<name>/SKILL.md` |
+| better-interface, interface-review, variant, better-writing | `~/.config/skills/vendor/jakubkrehel/.agents/skills/<name>/SKILL.md` |
+| audit-ai-design-slop | `~/.config/skills/vendor/mengto/.agents/skills/audit-ai-design-slop/SKILL.md` |
+
+If a path is missing, run `skl path <name>` and use its result. If that also
+fails, tell the user the skill is unavailable and continue with the rest.
+
+## Conflicts
+
+- **Motion values:** Emil Kowalski's skills (`animate` and its siblings) are
+  the default. Use `better-motion` values only inside a `better-interface`
+  review, where that suite owns motion.
+- **Public pages:** `design-taste-frontend` house rules win over
+  `ui-design-playbook` when both apply.
+- **Project rules win:** an existing design system, `DESIGN.md` or brand guide
+  outranks every catalogue skill.
