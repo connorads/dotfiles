@@ -1,1 +1,1 @@
-The URL is baked into the native layer at build time, so run `pnpm exec expo prebuild` and rebuild after changing it. If the backend expects standard OTLP paths without the project-ID prefix, route through a collector.
+The URL is baked into the native layer at build time, so after changing it, run `pnpm exec expo prebuild` and build the app again. If the backend expects standard OTLP paths without the project-ID prefix, route through a collector.

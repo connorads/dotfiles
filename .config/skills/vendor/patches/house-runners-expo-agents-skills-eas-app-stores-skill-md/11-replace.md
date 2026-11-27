@@ -1,1 +1,1 @@
-- Configure Apple credentials via `eas credentials`
+eas build:version:get

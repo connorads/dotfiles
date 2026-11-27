@@ -1,0 +1,6 @@
+{
+  "reason": "use pnpm for project tools, mise-managed CLIs, and the reviewed scaffolder commands instead of the unpinned Expo agent CLI",
+  "files": [
+    "expo/.agents/skills/expo-module/references/config-plugin.md"
+  ]
+}

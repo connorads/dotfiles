@@ -1,0 +1,1 @@
+4. Use that SDK's versioned Brownfield API docs and `sdk-<major>` native template. Install modules with `pnpm exec expo install`; run `pnpm exec expo install --check` before native builds. For an SDK upgrade, use `expo-upgrade`, preserve the host, and apply native diffs selectively.

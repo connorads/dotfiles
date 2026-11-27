@@ -1,0 +1,1 @@
+- Install with `npx --yes @expo/agent-cli@latest install <package>` rather than plain `yarn add` — `expo install` picks the version compatible with the current SDK.

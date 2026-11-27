@@ -1,0 +1,1 @@
+- After removing any dependency, immediately run `npx --yes @expo/agent-cli@latest doctor` and restore anything it reports as a missing required peer.

@@ -1,0 +1,1 @@
+For an existing Expo/RN project, keep its selected SDK and use `pnpm exec expo install` to align dependencies. Do not upgrade it just to follow this skill. For a new producer, use the **current stable SDK** compatible with the host's OS support, dependencies, and build toolchain; confirm the release is stable before selecting it.

@@ -1,0 +1,1 @@
+With a `fingerprint` runtime version, a native change gives the update a new runtime version. The installed builds do not have that runtime version, so they are not offered the update. To confirm that a build receives an update, check its platform, runtime version, and channel (see Debug a build that did not update).

@@ -1,0 +1,1 @@
+4. Use that SDK's versioned Brownfield API docs and `sdk-<major>` native template. Install modules with `npx --yes @expo/agent-cli@latest install`; run `npx --yes @expo/agent-cli@latest install --check` before native builds. For an SDK upgrade, use `expo-upgrade`, preserve the host, and apply native diffs selectively.

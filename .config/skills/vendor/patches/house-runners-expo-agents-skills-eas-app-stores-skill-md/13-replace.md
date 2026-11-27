@@ -1,1 +1,1 @@
-eas build:version:set -p ios
+if ! eas submit:view "$SUBMISSION_ID" --json \

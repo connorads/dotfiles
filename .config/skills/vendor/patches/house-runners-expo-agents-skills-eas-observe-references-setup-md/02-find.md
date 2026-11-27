@@ -1,2 +1,2 @@
-npx expo install --fix
-npx expo install expo-observe
+npx --yes @expo/agent-cli@latest install --fix
+npx --yes @expo/agent-cli@latest install expo-observe

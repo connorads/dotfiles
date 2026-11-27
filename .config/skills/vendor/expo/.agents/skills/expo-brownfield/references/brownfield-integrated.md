@@ -28,7 +28,7 @@ Create the Expo project inside or alongside the existing native project, using t
 npx create-expo-app@latest my-project --template blank@latest
 ```
 
-For TypeScript, install `typescript` and `@types/react` with `npx expo install`, then use the explicit entry point in [feature integration](./feature-integration.md#register-the-component-that-receives-input). The JS entry point registers a root component under the name `"main"` — this name must match the `moduleName` referenced from the native side later.
+For TypeScript, install `typescript` and `@types/react` with `pnpm exec expo install`, then use the explicit entry point in [feature integration](./feature-integration.md#register-the-component-that-receives-input). The JS entry point registers a root component under the name `"main"` — this name must match the `moduleName` referenced from the native side later.
 
 ## 2) Establish the project layout
 

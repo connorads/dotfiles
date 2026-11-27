@@ -1,0 +1,1 @@
+- Confirm Metro is actually running: `pnpm exec expo start` from the Expo project (or `yarn start` from the workspace root).

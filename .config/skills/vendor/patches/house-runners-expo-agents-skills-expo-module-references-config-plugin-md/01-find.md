@@ -1,0 +1,1 @@
+Config plugins customize native Android and iOS projects generated with `npx --yes @expo/agent-cli@latest prebuild`. They are synchronous functions that accept an `ExpoConfig` and return a modified version.

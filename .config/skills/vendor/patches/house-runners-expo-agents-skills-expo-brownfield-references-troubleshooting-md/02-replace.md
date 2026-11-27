@@ -1,0 +1,1 @@
+- Install with `pnpm exec expo install <package>` rather than plain `yarn add` — `expo install` picks the version compatible with the current SDK.

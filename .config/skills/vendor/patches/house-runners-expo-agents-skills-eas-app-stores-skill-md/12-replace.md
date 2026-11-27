@@ -1,1 +1,1 @@
-eas build:version:get
+eas build:version:set -p ios

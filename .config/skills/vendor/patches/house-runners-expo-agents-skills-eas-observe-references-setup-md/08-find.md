@@ -1,1 +1,1 @@
-- [ ] `expo-observe` installed via `npx expo install`.
+- [ ] `expo-observe` installed via `npx --yes @expo/agent-cli@latest install`.

@@ -1,1 +1,1 @@
-- Configure Apple credentials via `npx --yes eas-cli@latest credentials`
+npx --yes eas-cli@latest build:version:get

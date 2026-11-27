@@ -1,0 +1,1 @@
+- Confirm Metro is actually running: `npx --yes @expo/agent-cli@latest status` from the Expo project reports the dev server. If none is running, start it with `npx --yes @expo/agent-cli@latest start` (or `yarn start` from the workspace root).

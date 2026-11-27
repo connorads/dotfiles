@@ -1,0 +1,1 @@
+For TypeScript, install `typescript` and `@types/react` with `npx --yes @expo/agent-cli@latest install`, then use the explicit entry point in [feature integration](./feature-integration.md#register-the-component-that-receives-input). The JS entry point registers a root component under the name `"main"` — this name must match the `moduleName` referenced from the native side later.

@@ -1,0 +1,1 @@
+- Test with `pnpm exec expo prebuild --clean`

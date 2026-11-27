@@ -1,0 +1,1 @@
+- **Version-align — don't copy pinned versions.** Examples track the **latest** SDK, so their `package.json` pins won't match an older project. Add only the *missing* deps with `pnpm exec expo install <pkg>` (it resolves SDK-correct versions) instead of copying exact versions.

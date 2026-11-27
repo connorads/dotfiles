@@ -1,0 +1,1 @@
+- Re-run `pnpm exec expo install --fix` in the Expo project to align native module versions.

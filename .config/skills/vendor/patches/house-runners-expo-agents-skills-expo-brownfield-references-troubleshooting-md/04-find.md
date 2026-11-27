@@ -1,0 +1,1 @@
+- Re-run `npx --yes @expo/agent-cli@latest install --fix` in the Expo project to align native module versions.

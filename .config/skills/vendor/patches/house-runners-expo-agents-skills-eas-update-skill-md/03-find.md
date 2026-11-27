@@ -1,1 +1,1 @@
-npx expo install expo-updates
+npx --yes @expo/agent-cli@latest install expo-updates

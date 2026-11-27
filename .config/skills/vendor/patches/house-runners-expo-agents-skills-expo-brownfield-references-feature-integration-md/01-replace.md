@@ -1,0 +1,1 @@
+For a small standalone producer, set `package.json`'s `main` to `index.ts` and register a component explicitly. If the scaffold has no TypeScript setup, first run `pnpm exec expo install typescript @types/react`:

@@ -1,0 +1,1 @@
+- After removing any dependency, immediately run `pnpm exec expo-doctor` and restore anything it reports as a missing required peer.

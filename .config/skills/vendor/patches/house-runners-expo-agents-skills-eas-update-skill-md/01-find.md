@@ -1,1 +1,1 @@
-allowed-tools: "Bash(npx expo *), Bash(npx *eas-cli@*), Bash(eas *)"
+allowed-tools: "Bash(npx *eas-cli@*), Bash(npx --yes @expo/agent-cli@latest *)"

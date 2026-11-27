@@ -38,7 +38,7 @@ This installs [`@bacons/apple-targets`](https://github.com/EvanBacon/expo-apple-
 - `targets/clip/Info.plist` — Clip Info.plist
 - `targets/clip/AppDelegate.swift`, `Assets.xcassets`, etc.
 
-Pick a good icon or reuse the existing one defined in the app — check it with `bunx expo config` under the `icon` or `ios.icon` key.
+Pick a good icon or reuse the existing one defined in the app — check it with `pnpm exec expo config` under the `icon` or `ios.icon` key.
 
 ## 3. Wire up associated domains
 
@@ -132,7 +132,7 @@ Notes:
 Create `src/app/+html.tsx` (Expo Router's HTML shell) and add the tag from `setup-safari`. Create the versioned template if it doesn't exist:
 
 ```sh
-bunx expo customize src/app/+html.tsx
+pnpm exec expo customize src/app/+html.tsx
 ```
 
 Add the meta tag to the `<head>`:
@@ -182,13 +182,13 @@ curl https://may20.expo.app/.well-known/apple-app-site-association
 
 ## 8. Mirror permissions
 
-Inspect the parent app's permissions after prebuild:
+Inspect the Info.plist that the parent app's config plugins produce (no prebuild needed):
 
 ```sh
-npx expo config --type introspect
+pnpm exec expo config --type introspect
 ```
 
-Look at the `infoPlist` object — mirror the permission keys in the App Clip's `Info.plist` so matching APIs can be used from the Clip.
+Look at `ios.infoPlist` in the output. Mirror its permission keys in the App Clip's `Info.plist` so matching APIs can be used from the Clip.
 
 Set `deploymentTarget: "17.6"` in the Clip's target config — App Clips have a higher minimum size limit in iOS 17.6.
 

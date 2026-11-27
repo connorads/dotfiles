@@ -14,7 +14,7 @@ allowed-tools: "Bash(node *expo-ui/scripts/list-components.js *)"
 ## Installation
 
 ```bash
-npx expo install @expo/ui
+pnpm exec expo install @expo/ui
 ```
 
 Every `@expo/ui` tree — universal or platform-specific — must be wrapped in `Host`.

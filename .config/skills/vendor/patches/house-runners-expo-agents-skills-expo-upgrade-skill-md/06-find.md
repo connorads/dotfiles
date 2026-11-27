@@ -1,0 +1,1 @@
+- Clear derived data for Xcode: `npx --yes @expo/agent-cli@latest run:ios --no-build-cache`

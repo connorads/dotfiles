@@ -1,1 +1,1 @@
-npx --yes eas-cli@latest build:version:set -p ios
+if ! npx --yes eas-cli@latest submit:view "$SUBMISSION_ID" --json \

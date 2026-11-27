@@ -1,0 +1,1 @@
+- Clear derived data for Xcode: `pnpm exec expo run:ios --no-build-cache`
