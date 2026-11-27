@@ -1,0 +1,6 @@
+{
+  "reason": "Element source code runs in the project, so the user chooses an Element before installation",
+  "files": [
+    ".agents/skills/remotion-best-practices/remotion-elements/REFERENCE.md"
+  ]
+}

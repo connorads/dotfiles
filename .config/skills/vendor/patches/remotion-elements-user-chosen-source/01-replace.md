@@ -1,0 +1,1 @@
+- **Not given anything:** search the Markdown indexes of Element libraries the user trusts, propose candidate Elements, and ask the user to choose one before continuing. {{marker}}

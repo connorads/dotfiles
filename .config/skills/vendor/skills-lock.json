@@ -11,7 +11,7 @@
       "source": "callstack/agent-device",
       "sourceType": "github",
       "skillPath": "skills/agent-device/SKILL.md",
-      "computedHash": "09bce667141405f5d8e60a6217d0d18c385de6db06cf1e299b10fe6efe93d47c"
+      "computedHash": "05bf7924a812e72a55eccfc728311c2e2fe36c4367e51126ea27780b758907e2"
     },
     "benchmark-checklist": {
       "source": "cursor/plugins",
@@ -43,7 +43,7 @@
       "source": "cloudflare/skills",
       "sourceType": "github",
       "skillPath": "skills/cloudflare/SKILL.md",
-      "computedHash": "a40c5c77e4b96b0f6603a54e67bf2ff401a872366af48ff8f6ae0e872d4ad324"
+      "computedHash": "c87fdf5939f1c0b86dc895af18dbff1be369707fc3f1cd9cc038c3c3be5c694f"
     },
     "code-simplification": {
       "source": "addyosmani/agent-skills",
@@ -68,7 +68,7 @@
       "source": "cathrynlavery/diagram-design",
       "sourceType": "github",
       "skillPath": "skills/diagram-design/SKILL.md",
-      "computedHash": "09dc4e3efaa22dea09470c0e51d44e98667bd2c3595c1efc2bde8ff5dc43071b"
+      "computedHash": "d48c9ab592486435222c760c347b99e6e27d89b103aaf6b2808b2dec2b57d466"
     },
     "effect": {
       "source": "kitlangton/skills",
@@ -80,7 +80,7 @@
       "source": "vercel-labs/emulate",
       "sourceType": "github",
       "skillPath": "skills/emulate/SKILL.md",
-      "computedHash": "9e5662f1a82f7012d46daad60cea17b0047395ae65e2023cec37e31d0cf87de3"
+      "computedHash": "19879f745b890fd2d5694fc3338d3ff4cbae29129bf67a307de26429f01b8f42"
     },
     "explain-then-fix": {
       "source": "jnsahaj/skills",
@@ -259,7 +259,7 @@
       "source": "vercel-labs/portless",
       "sourceType": "github",
       "skillPath": "skills/portless/SKILL.md",
-      "computedHash": "18a44b42b29741c704b877b9c6d3f66e2dcba1dcb834d8c8df4059e8fd42cbc4"
+      "computedHash": "17c9eec1f9266a28b4048698a4b040c63a791dcfe37cc7e7c6adde53a059cb46"
     },
     "pr-lens": {
       "source": "coldteadotai/pr-lens",
@@ -283,7 +283,7 @@
       "source": "remotion-dev/skills",
       "sourceType": "github",
       "skillPath": "skills/remotion-best-practices/SKILL.md",
-      "computedHash": "3a00c916c1a0ee0ccb64b27b08049508d712d65c04ee1bd84d96709854c488e4"
+      "computedHash": "269ff3a2eef0fcbb17e01ee5dbf1488438156e60091703f65932185fca239728"
     },
     "reverse-engineer-anything": {
       "source": "morluto/rea",
