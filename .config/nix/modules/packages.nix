@@ -153,6 +153,7 @@ let
 
     # Media & presentation
     android-tools # adb — needed by scrcpy
+    android-file-transfer # aft-mtp-cli
     scrcpy
     qrencode
     yt-dlp
