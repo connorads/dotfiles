@@ -1,0 +1,17 @@
+{
+  "reason": "Resolve bundled execution resources under each catalogue skill's references/egm directory.",
+  "files": [
+    "elephant-goldfish-model/.agents/skills/{{skill}}/references/egm/resources/execution_instructions.md"
+  ],
+  "vars": {
+    "skill": [
+      "egm-bootstrap",
+      "egm-brainstorm",
+      "egm-draft",
+      "egm-drift-report",
+      "egm-resolve",
+      "egm-review",
+      "egm-review-loop"
+    ]
+  }
+}

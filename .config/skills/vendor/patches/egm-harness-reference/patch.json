@@ -5,9 +5,7 @@
   ],
   "vars": {
     "skill": [
-      "egm-bootstrap",
       "egm-brainstorm",
-      "egm-review",
       "egm-review-loop"
     ]
   }

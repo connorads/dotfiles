@@ -5,19 +5,19 @@
       "source": "google/elephant-goldfish-model",
       "sourceType": "github",
       "skillPath": "skills/egm-bootstrap/SKILL.md",
-      "computedHash": "1a82412f5d0ff047b04214ef2b03db78178c6a4ea4dff10c5df3a9f81d3617cc"
+      "computedHash": "1c7682ddca0e1de9ea0dc97546f994a435ab15dfde8c14662a81a550e0ed50f5"
     },
     "egm-brainstorm": {
       "source": "google/elephant-goldfish-model",
       "sourceType": "github",
       "skillPath": "skills/egm-brainstorm/SKILL.md",
-      "computedHash": "fe81f6ae1ebcb38dc01a75628d077237be158dc886fb9c461bcd0328fe5b8133"
+      "computedHash": "3b161e46b7d3a20163b413dc4de6a1c18e9581b5495913f29ee52e2a42945677"
     },
     "egm-draft": {
       "source": "google/elephant-goldfish-model",
       "sourceType": "github",
       "skillPath": "skills/egm-draft/SKILL.md",
-      "computedHash": "3ed3216f24ba0efd6405f611ca1006236be27cec30c2cf45e1ecf2b3b3bbceac"
+      "computedHash": "eeebe0d91058dc26d4099e4da992f69097c5d27960866ae5f2b1222f57f04a8b"
     },
     "egm-drift-report": {
       "source": "google/elephant-goldfish-model",
@@ -29,7 +29,7 @@
       "source": "google/elephant-goldfish-model",
       "sourceType": "github",
       "skillPath": "skills/egm-lite/SKILL.md",
-      "computedHash": "7db787428b17d44cff998467940f790aeca42f0aff43388b27b3199aaae0b000"
+      "computedHash": "5912ef14b3323dc55349585a1e5774f495ab1b89ec7e12393c722239534680fb"
     },
     "egm-resolve": {
       "source": "google/elephant-goldfish-model",
@@ -41,7 +41,7 @@
       "source": "google/elephant-goldfish-model",
       "sourceType": "github",
       "skillPath": "skills/egm-review/SKILL.md",
-      "computedHash": "cc645bdfd3a17d2723bb0a83e5cc97d14de1c013af53d160d353abe77b7b9111"
+      "computedHash": "9781dec6f551825b0408538970f6aa12d0bd893d8a1a466c3dbb3dab540ce13d"
     },
     "egm-review-loop": {
       "source": "google/elephant-goldfish-model",

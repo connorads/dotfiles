@@ -1,0 +1,12 @@
+{
+  "reason": "Resolve bundled execution instructions skill-locally and refer to upstream harness documentation without plugin-root paths.",
+  "files": [
+    "elephant-goldfish-model/.agents/skills/{{skill}}/SKILL.md"
+  ],
+  "vars": {
+    "skill": [
+      "egm-bootstrap",
+      "egm-review"
+    ]
+  }
+}
