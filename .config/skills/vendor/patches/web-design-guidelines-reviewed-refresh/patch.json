@@ -1,0 +1,6 @@
+{
+  "reason": "Guideline snapshot refreshes go through the reviewed vendored-skill update workflow",
+  "files": [
+    "vercel-labs-agent-skills/.agents/skills/web-design-guidelines/SKILL.md"
+  ]
+}
