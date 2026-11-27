@@ -124,6 +124,9 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
   `Permission mode "auto" is not supported`. The failure happens before a call record
   exists: `parallel()` returns `null`, and status and history show zero calls.
   Workaround: launch from an origin thread whose mode the worker provider supports.
+- Also (2026-11-27): `acp-antigravity` workers fail the same way from an `auto` origin, and
+  `agent()` rejects `permissionMode` as an unknown option at validation. Workaround: run the
+  ACP worker as a `bb thread spawn --parent-self` child, which adapts `auto` to `full`.
 - Ask: Accept provider-neutral `sessionOptions` in `agent()`; validate against the selected
   model, pass them to `threads.spawn`, persist the effective values, and show enabled options
   beside the worker model in both progress views. Accept an explicit `permissionMode`, and
