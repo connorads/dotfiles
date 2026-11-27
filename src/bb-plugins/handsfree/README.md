@@ -9,12 +9,12 @@ in Activity. Settings → Handsfree controls spoken feedback.
 
 ## Command pedal
 
-The left pedal sends F18; on the MacBook Air, Caps Lock sends F18 too. Focus BB,
+On the MacBook Air, Caps Lock sends F18. Focus BB,
 hold the key, speak a command, then release.
 The Voice header shows recording feedback and the recognised text. Thread, project
 and model searches select a single match directly. Multiple matches offer choices
 in BB. Select with a click, Enter or "choose two".
-The centre pedal remains Option for dictation; the right pedal remains Enter.
+The foot pedal maps left to Shift+Enter for newlines, centre to Option for dictation, and right to Enter.
 
 The recorder runs `hex dictation start --raw` on press and
 `hex dictation stop --print` on release, so it uses Hex's selected microphone and

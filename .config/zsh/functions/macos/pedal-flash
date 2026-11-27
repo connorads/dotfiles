@@ -1,7 +1,7 @@
 #!/usr/bin/env zsh
-# pedal-flash: flash the PCsensor 3-pedal USB foot switch (left F18, centre right Option, right Enter)
+# pedal-flash: flash the PCsensor 3-pedal USB foot switch (left Shift+Enter, centre right Option, right Enter)
 #
-# Left emits the command helper's held F18 trigger. Centre emits
+# Left emits Shift+Enter for chat newlines. Centre emits
 # Right Option for dictation. The firmware holds each key until release.
 #
 # Write all three pedals together: a single-pedal write clears the other mappings.
@@ -9,11 +9,13 @@
 emulate -L zsh
 setopt pipefail
 
-local -r LEFT=f18      # -k: key slot
-local -r CENTRE=r_alt  # -m: modifier bits (no key)
-local -r RIGHT=enter   # -k: key slot
+local -r LEFT_MOD=l_shift # -m: modifier bits
+local -r LEFT_KEY=enter   # -k: key slot
+local -r LEFT="$LEFT_MOD+$LEFT_KEY"
+local -r CENTRE=r_alt # -m: modifier bits (no key)
+local -r RIGHT=enter  # -k: key slot
 
-local -a flash_args=(-1 -k $LEFT -2 -m $CENTRE -3 -k $RIGHT)
+local -a flash_args=(-1 -m $LEFT_MOD -k $LEFT_KEY -2 -m $CENTRE -3 -k $RIGHT)
 local -a want=($LEFT $CENTRE $RIGHT)
 
 usage() {
@@ -25,11 +27,18 @@ usage() {
 
 local mode=flash
 case "$1" in
-  "") ;;
-  --read|-r) mode=read ;;
-  --dry-run|-n) mode=dry ;;
-  --help|-h) usage; return 0 ;;
-  *) print -u2 "pedal-flash: unknown arg: $1"; usage >&2; return 2 ;;
+"") ;;
+--read | -r) mode=read ;;
+--dry-run | -n) mode=dry ;;
+--help | -h)
+  usage
+  return 0
+  ;;
+*)
+  print -u2 "pedal-flash: unknown arg: $1"
+  usage >&2
+  return 2
+  ;;
 esac
 
 if [[ $mode == dry ]]; then
