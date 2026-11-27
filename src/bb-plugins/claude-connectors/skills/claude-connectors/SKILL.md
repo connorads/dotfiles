@@ -29,6 +29,7 @@ Call them in the turn, or use a BB workflow for workers that need connectors.
 Read-only tools are allowed by default. Write tools are off until the person
 allows them. Do not run `allow` yourself unless the person asks.
 A thread that was off gets the tools from its next turn.
+When profile org skills are on, the person can also mention them in the composer with `$` or `@` (for example `$pr-review`).
 
 The profile must be signed in with a full claude.ai login in Claude Code.
 The plugin runs `claude mcp list` in that profile to renew the login. That

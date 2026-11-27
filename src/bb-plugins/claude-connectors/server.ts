@@ -15,6 +15,9 @@ import { bounded as boundText, formatToolResult } from './src/result.ts';
 import { ConnectorService, UserFacingError, type Run } from './src/service.ts';
 import { formatSkillsInstruction, type SkillSummary } from './src/skill-format.ts';
 import { SKILLS_CACHE_MIGRATIONS, SqliteSkillCache } from './src/skills-cache.ts';
+import {
+  decodeSkillMentionId, formatResolvedSkillMention, searchSkillMentions, SKILLS_MENTION_PROVIDER_ID,
+} from './src/skills-mention.ts';
 import { readProfileOrgUuid, SkillsService } from './src/skills-service.ts';
 
 const MAX_OUTPUT = 60_000;
@@ -106,6 +109,16 @@ export default async function plugin(bb: BbPluginApi) {
       skills: threadSkills.get(threadId),
       skillsDefault,
     });
+  };
+  const resolveComposer = (threadId: string | null, projectId: string | null): Resolved => {
+    if (threadId && projectId) return resolve(threadId, projectId);
+    if (projectId) {
+      return resolveChoice(drafts.get(projectId), projects.get(projectId), fallback, {
+        skills: draftSkills.get(projectId),
+        skillsDefault,
+      });
+    }
+    return resolveChoice(undefined, undefined, fallback, { skillsDefault });
   };
   const policyStore = new PolicyStore(policies, kv);
   const policy = (profile: string) => policyStore.get(profile);
@@ -292,6 +305,32 @@ export default async function plugin(bb: BbPluginApi) {
         const result = await skillsService.read(profile, skill, file, { signal: ctx.signal });
         return bounded(result);
       } catch (error) { return failure(error); }
+    },
+  });
+
+  bb.ui.registerMentionProvider({
+    id: SKILLS_MENTION_PROVIDER_ID,
+    label: 'Claude org skills',
+    triggers: ['$', '@'],
+    search: async ({ trigger, query, projectId, threadId }) => {
+      const resolved = resolveComposer(threadId, projectId);
+      if (!resolved.profile || !resolved.skills) return [];
+      if (trigger === '@' && query.trim() === '') return [];
+      let summaries = skillsService.cachedSummaries(resolved.profile);
+      if (skillsService.lastSyncedAt(resolved.profile) === null) {
+        try {
+          summaries = (await skillsService.list(resolved.profile, { signal: AbortSignal.timeout(1_600) })).skills;
+        } catch {
+          return [];
+        }
+      }
+      return searchSkillMentions(resolved.profile, summaries, query);
+    },
+    resolve: async itemId => {
+      const target = decodeSkillMentionId(itemId);
+      if (!target) throw new Error(`Unreadable org skill mention ${JSON.stringify(itemId)}.`);
+      const result = await skillsService.read(target.profile, target.skillId, 'SKILL.md', { signal: AbortSignal.timeout(9_000) });
+      return { context: formatResolvedSkillMention(result) };
     },
   });
 

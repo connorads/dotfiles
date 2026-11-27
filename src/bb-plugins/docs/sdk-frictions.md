@@ -27,6 +27,17 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 
 ## Open: SDK gaps
 
+### Plugins cannot contribute dynamic skills to the `/` menu
+
+- Found: 2026-11-27, claude-connectors, SDK 0.6.104
+- Wanted: synced organisation skills from the thread's selected Claude profile appear in BB's composer `/` Skills menu for explicit invocation (like `/pr-review`).
+- Gap: `bb.agents.configure` `skills` only selects static skills bundled inside the plugin's own `skills/` directory, and `bb.ui.registerMentionProvider` excludes `/` from `PluginMentionTrigger` (`@`, `#`, `$`, `!`, `~` only). Additionally, `usePromptMentions` requires `debouncedQuery.length > 0` even for non-`@` triggers like `$`, so typing a bare `$` never opens the provider list.
+- Workaround: [claude-connectors](../claude-connectors/server.ts) injects the synced skill index via `configure().instructions`, serves files via `claude_skills_list`/`claude_skills_read`, and registers a `$` + `@` mention provider ([skills-mention.ts](../claude-connectors/src/skills-mention.ts)) that resolves `SKILL.md` into agent-only context at send time.
+- Ask: allow plugins to contribute dynamic per-thread/per-project skill entries to `configure()` and the `/` Skills menu, and allow non-`@` mention triggers (`$`, `#`, `!`, `~`) to query on empty input.
+- Status: open
+- Category: sdk-gap
+- Evidence: `backend-cli-agents.md`, `backend-ui-lifecycle.md`, `usePromptMentions.ts` lines 172-176, @thread:thr_r4zfi3g8cj
+
 ### Plugin pickers cannot open their own settings
 
 - Found: 2026-11-18, executor, SDK 0.6.37

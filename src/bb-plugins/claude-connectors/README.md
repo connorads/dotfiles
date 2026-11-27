@@ -151,6 +151,11 @@ built-in skills (`pdf`, `docx`, `xlsx`, `pptx`, `morning`, ...) are excluded.
   injects the profile's skill index with full frontmatter descriptions. Agents call
   `claude_skills_list` to inspect or refresh the catalogue and `claude_skills_read`
   to read `SKILL.md` or any path-jailed reference file inside the skill archive.
+- **Composer autocomplete (`$` and `@`):** Type `$` followed by part of a skill name
+  (for example `$pr-`) for an org-skills-only menu, or `@` alongside files and `skl`.
+  Picking a skill inserts a pill that resolves `SKILL.md` (plus a list of bundled
+  reference files) as agent-only context at send time. Shows nothing when connectors
+  or profile org skills are off.
 - **Versioned sync:** Sync reuses the profile's Keychain OAuth token (`user:plugins`
   scope) and only downloads zip archives whose version or timestamp changed. Cached
   archives live inside plugin storage rather than Claude Code's `synced/` folders.
