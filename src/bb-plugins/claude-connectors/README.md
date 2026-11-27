@@ -133,3 +133,30 @@ The plugin keeps one stdio process per profile so Chrome tab groups,
 screenshots and browser selection survive across calls. Idle sessions close
 after ten minutes and plugin reloads terminate active processes. Screenshot
 image blocks pass through to the agent intact rather than as truncated text.
+
+## Organisation skills
+
+When a thread uses a Claude profile and **Profile org skills** is on, the plugin
+syncs that profile's enabled organisation marketplace plugins and custom claude.ai
+skills into its own SQLite cache (`bb.storage.database()`). Generic Anthropic
+built-in skills (`pdf`, `docx`, `xlsx`, `pptx`, `morning`, ...) are excluded.
+
+- **Global default (On):** Settings → Claude Connectors includes an **Include profile
+  org skills** toggle (`bb claude-connectors skills-default on|off`). When connectors
+  are off, profile skills are always off.
+- **Per-thread and draft toggle (`s`):** Flip **Profile org skills** in the popover
+  or with `bb claude-connectors skills-toggle <on|off|inherit>`. Subthreads and BB
+  workflow workers inherit the thread's skills state when sharing (`w`) is on.
+- **Discovery and reads:** When enabled at session start, `bb.agents.configure`
+  injects the profile's skill index with full frontmatter descriptions. Agents call
+  `claude_skills_list` to inspect or refresh the catalogue and `claude_skills_read`
+  to read `SKILL.md` or any path-jailed reference file inside the skill archive.
+- **Versioned sync:** Sync reuses the profile's Keychain OAuth token (`user:plugins`
+  scope) and only downloads zip archives whose version or timestamp changed. Cached
+  archives live inside plugin storage rather than Claude Code's `synced/` folders.
+
+```sh
+bb claude-connectors skills --profile work --refresh
+bb claude-connectors skills-toggle off
+bb claude-connectors skills-default on
+```

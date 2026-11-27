@@ -72,10 +72,10 @@ export class ConnectorService {
     return this.#readKeychain(profile);
   }
 
-  async token(profile: string, force = false): Promise<string> {
+  async tokenInfo(profile: string, force = false): Promise<Token> {
     const now = this.deps.now();
     const cached = this.#tokens.get(profile);
-    if (!force && cached && !needsRefresh(cached, now)) return cached.accessToken;
+    if (!force && cached && !needsRefresh(cached, now)) return cached;
     let pending = this.#refreshing.get(profile);
     if (!pending) {
       pending = (async () => {
@@ -88,16 +88,24 @@ export class ConnectorService {
       })().finally(() => this.#refreshing.delete(profile));
       this.#refreshing.set(profile, pending);
     }
-    return (await pending).accessToken;
+    return pending;
+  }
+
+  async token(profile: string, force = false): Promise<string> {
+    return (await this.tokenInfo(profile, force)).accessToken;
   }
 
   /** Retries once with a renewed token on 401. Safe: a 401 means nothing ran. */
-  async #authed<T>(profile: string, run: () => Promise<T>): Promise<T> {
+  async authed<T>(profile: string, run: () => Promise<T>): Promise<T> {
     try { return await run(); } catch (error) {
       if (!(error instanceof HttpError) || error.status !== 401) throw error;
-      await this.token(profile, true);
+      await this.tokenInfo(profile, true);
       return run();
     }
+  }
+
+  async #authed<T>(profile: string, run: () => Promise<T>): Promise<T> {
+    return this.authed(profile, run);
   }
 
   async connectors(profile: string, signal?: AbortSignal): Promise<Connector[]> {

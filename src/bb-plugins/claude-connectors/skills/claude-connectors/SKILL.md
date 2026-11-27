@@ -22,6 +22,9 @@ Call them in the turn, or use a BB workflow for workers that need connectors.
 | `bb claude-connectors default <profile\|off>` | Set the global default. |
 | `bb claude-connectors tools <connector>` | List tools with access: `✓` allowed, `·` off. |
 | `bb claude-connectors allow <connector> <tool> [--off]` | Allow a write tool, or turn a tool off. |
+| `bb claude-connectors skills [--profile <name>] [--refresh]` | List synced org skills for a profile. |
+| `bb claude-connectors skills-toggle <on\|off\|inherit>` | Turn profile org skills on, off or inherit for this thread. |
+| `bb claude-connectors skills-default <on\|off>` | Set the global default for including profile org skills. |
 
 Read-only tools are allowed by default. Write tools are off until the person
 allows them. Do not run `allow` yourself unless the person asks.

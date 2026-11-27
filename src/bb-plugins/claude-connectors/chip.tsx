@@ -54,6 +54,7 @@ function ConnectorsChip({ target, resolved, compact }: { target: Target; resolve
   const described = describe(resolved, error, target.kind);
   const label = [
     described.label,
+    resolved?.profile && !resolved.skills && 'Profile skills off',
     scopeInfo && `${scopeInfo.text} connectors enabled`,
     noProfiles && 'No Claude profiles found',
     unavailable && `Its connectors are not available. ${unavailable}`,

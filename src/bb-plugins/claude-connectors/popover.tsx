@@ -3,8 +3,8 @@ import { ChipPopover } from '@bb-plugins/chip';
 import { Retry } from './retry.tsx';
 import { inScope } from './src/choice.ts';
 import {
-  choose, clearToolErrorsForProfile, close, loadConnectors, loadKey, save, setOnly,
-  setProjectDefault, setShare, snapshot, useConnectors, visibleChip, type Open,
+  choose, clearToolErrorsForProfile, close, loadConnectors, loadKey, loadSkills, save, setOnly,
+  setProjectDefault, setShare, setSkillsEnabled, snapshot, useConnectors, visibleChip, type Open,
 } from './store.ts';
 import { ToolsPanel } from './tools-panel.tsx';
 
@@ -15,11 +15,13 @@ const DEFAULT_SET = 'default:set:';
 const DEFAULT_CLEAR = 'default:clear:';
 const ONLY_ROW = 'only';
 const SHARE_ROW = 'share';
+const SKILLS_ROW = 'skills';
 
 /** Names the change a failed save tried to make, from its save row. */
 function failedChange(row: string, inheritedFrom: string) {
   if (row === ONLY_ROW) return 'Could not change this thread\'s connectors.';
   if (row === SHARE_ROW) return 'Could not change what subthreads get.';
+  if (row === SKILLS_ROW) return 'Could not change profile skills for this thread.';
   if (row.startsWith(DEFAULT_SET) || row.startsWith(DEFAULT_CLEAR)) return `Could not update this project's default.`;
   if (row.startsWith('p:')) return `Could not switch to ${row.slice(2)}.`;
   return row === 'inherit' ? `Could not switch to the ${inheritedFrom}.` : 'Could not turn connectors off.';
@@ -41,7 +43,7 @@ function placeDraftPopover(trigger: () => HTMLElement | null, fallbackAnchor: No
 }
 
 export function ConnectorsPopover({ open }: { open: NonNullable<Open> }) {
-  const { view, threads, drafts, connectors, stateError, loadErrors, saves, toolErrors } = useConnectors();
+  const { view, threads, drafts, connectors, skills, stateError, loadErrors, saves, toolErrors } = useConnectors();
   const dialog = useRef<HTMLDialogElement>(null);
   const backBtnRef = useRef<HTMLButtonElement>(null);
   const toolsBtnRef = useRef<HTMLButtonElement>(null);
@@ -78,7 +80,7 @@ export function ConnectorsPopover({ open }: { open: NonNullable<Open> }) {
   const focused = focusedRow === null ? resolved?.profile ?? null : profileOf(focusedRow);
   const rowsBox = useRef<HTMLElement>(null);
 
-  useEffect(() => { profiles.forEach(p => void loadConnectors(p)); }, [profiles.join('|')]);
+  useEffect(() => { profiles.forEach(p => { void loadConnectors(p); void loadSkills(p); }); }, [profiles.join('|')]);
 
   const connectorInfo = (profile: string | null) => profile ? connectors.get(profile) : undefined;
   const hasConnectorError = (profile: string | null) => {
@@ -203,6 +205,21 @@ export function ConnectorsPopover({ open }: { open: NonNullable<Open> }) {
     if (thread) void save(target, SHARE_ROW, () => setShare(thread.target, !thread.share));
   }
 
+  const canToggleSkills = Boolean(resolved?.profile && resolved.source !== 'owner');
+  function toggleSkills() {
+    if (!canToggleSkills || !resolved) return;
+    const next = !resolved.skills;
+    const globalDefault = view?.skillsDefault ?? true;
+    void save(target, SKILLS_ROW, () => setSkillsEnabled(target, next === globalDefault ? 'inherit' : next ? 'on' : 'off'));
+  }
+
+  const activeSkillsInfo = resolved?.profile ? skills.get(resolved.profile) : undefined;
+  const skillsCountText = !activeSkillsInfo || activeSkillsInfo === 'loading'
+    ? null
+    : activeSkillsInfo.error
+      ? 'unavailable'
+      : `${activeSkillsInfo.list.length} skill${activeSkillsInfo.list.length === 1 ? '' : 's'}`;
+
   const hasProfiles = Boolean(view && profiles.length > 0);
 
   function onKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
@@ -222,6 +239,7 @@ export function ConnectorsPopover({ open }: { open: NonNullable<Open> }) {
     if (event.key === 'End' && index >= 0) { event.preventDefault(); focusRow(rows[rows.length - 1]!.id); return; }
     if (event.key === 't' && canOpenTools && toolsTarget) { event.preventDefault(); setToolsView(toolsTarget); return; }
     if (event.key === 'p' && projectDefaultTarget) { event.preventDefault(); toggleProjectDefault(); return; }
+    if (event.key === 's' && canToggleSkills) { event.preventDefault(); toggleSkills(); return; }
     if (event.key === 'w' && thread) { event.preventDefault(); toggleShare(); return; }
     const byKey = rows.find(r => r.keycap === event.key);
     if (byKey) { event.preventDefault(); void pick(byKey); }
@@ -405,6 +423,15 @@ export function ConnectorsPopover({ open }: { open: NonNullable<Open> }) {
           <kbd aria-hidden="true">p</kbd>
           <span className="cc-footer-action-label">{linkText}</span>
         </button> : <span className="cc-footer-action cc-link-idle" aria-hidden="true"><kbd>p</kbd></span>}
+        {canToggleSkills && resolved && <button type="button" className="cc-footer-action" aria-pressed={resolved.skills} onClick={toggleSkills}
+          aria-disabled={saving !== null || undefined} aria-busy={saving === SKILLS_ROW || undefined}
+          title={activeSkillsInfo && activeSkillsInfo !== 'loading' && activeSkillsInfo.error ? activeSkillsInfo.error : 'Toggle synced organisation skills for this thread (s)'}>
+          <kbd aria-hidden="true">s</kbd>
+          <span className="cc-footer-action-label">
+            Profile org skills{skillsCountText ? ` · ${skillsCountText}` : ''}
+          </span>
+          <span className="cc-footer-pill" data-on={resolved.skills ? '' : undefined}>{resolved.skills ? 'On' : 'Off'}</span>
+        </button>}
         {thread && <button type="button" className="cc-footer-action" aria-pressed={thread.share} onClick={toggleShare}
           aria-disabled={saving !== null || undefined} aria-busy={saving === SHARE_ROW || undefined}>
           <kbd aria-hidden="true">w</kbd>

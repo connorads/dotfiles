@@ -7,18 +7,31 @@ import type { BbPluginApi } from '@get-bb/plugin-sdk';
 import { z } from 'zod';
 import { NativeArtifacts } from './src/artifacts.ts';
 import { NativeChrome } from './src/chrome.ts';
-import { CHANGED, rpcContract } from './contracts.ts';
+import { CHANGED, rpcContract, type SkillSummaryRow } from './contracts.ts';
 import { inScope, isProfileName, OFF, ownerOf, resolveChoice, type Choice, type Resolved } from './src/choice.ts';
 import { policyKey, type Access, type Overrides } from './src/policy.ts';
 import { PolicyStore } from './src/policy-store.ts';
 import { bounded as boundText, formatToolResult } from './src/result.ts';
 import { ConnectorService, UserFacingError, type Run } from './src/service.ts';
+import { formatSkillsInstruction, type SkillSummary } from './src/skill-format.ts';
+import { SKILLS_CACHE_MIGRATIONS, SqliteSkillCache } from './src/skills-cache.ts';
+import { readProfileOrgUuid, SkillsService } from './src/skills-service.ts';
 
 const MAX_OUTPUT = 60_000;
 const expandHome = (path: string) => (path === '~' || path.startsWith('~/') ? homedir() + path.slice(1) : path);
 
 const run: Run = async (file, args, { env, timeoutMs }) =>
   (await promisify(execFile)(file, args, { env, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 })).stdout;
+
+function toSkillRow(skill: SkillSummary): SkillSummaryRow {
+  return {
+    id: skill.id,
+    name: skill.name,
+    description: skill.description,
+    plugin: skill.origin.kind === 'org-plugin' ? skill.origin.pluginName : null,
+    fileCount: skill.files.length,
+  };
+}
 
 export default async function plugin(bb: BbPluginApi) {
   const settings = bb.settings.define({
@@ -41,12 +54,26 @@ export default async function plugin(bb: BbPluginApi) {
     claudePath: () => claudePath,
   });
 
-  // configure() is synchronous, so choices and policies live in memory, backed by kv.
+  const db = bb.storage.database();
+  bb.storage.migrate(db, SKILLS_CACHE_MIGRATIONS);
+  const skillsCache = new SqliteSkillCache(db);
+  const skillsService = new SkillsService({
+    tokenInfo: (profile, force) => service.tokenInfo(profile, force),
+    authed: (profile, fn) => service.authed(profile, fn),
+    readOrgUuid: profile => readProfileOrgUuid(service.configDir(profile)),
+    fetch,
+    cache: skillsCache,
+    now: Date.now,
+  });
+
+  // configure() is synchronous, so choices, skills toggles and policies live in memory, backed by kv.
   const kv = bb.storage.kv;
   const threads = new Map<string, Choice>();
   const projects = new Map<string, Choice>();
   /** A new-thread composer's pick, applied to that project's next thread at its first dispatch. */
   const drafts = new Map<string, Choice>();
+  const threadSkills = new Map<string, boolean>();
+  const draftSkills = new Map<string, boolean>();
   const policies = new Map<string, Overrides>();
   /** Each started thread's owner, recorded at its first dispatch. */
   const owners = new Map<string, string>();
@@ -55,30 +82,61 @@ export default async function plugin(bb: BbPluginApi) {
   /** Threads that pass nothing on to the threads they start. */
   const unshared = new Set<string>();
   let fallback: Choice | undefined;
+  let skillsDefault = true;
   for (const key of await kv.list('thread:')) { const v = await kv.get<Choice>(key); if (v) threads.set(key.slice(7), v); }
   for (const key of await kv.list('project:')) { const v = await kv.get<Choice>(key); if (v) projects.set(key.slice(8), v); }
   for (const key of await kv.list('draft:')) { const v = await kv.get<Choice>(key); if (v) drafts.set(key.slice(6), v); }
+  for (const key of await kv.list('skills:')) { const v = await kv.get<boolean>(key); if (typeof v === 'boolean') threadSkills.set(key.slice(7), v); }
+  for (const key of await kv.list('draft-skills:')) { const v = await kv.get<boolean>(key); if (typeof v === 'boolean') draftSkills.set(key.slice(13), v); }
   for (const key of await kv.list('policy:')) { const v = await kv.get<Overrides>(key); if (v) policies.set(key.slice(7), v); }
   for (const key of await kv.list('owner:')) { const v = await kv.get<string>(key); if (v) owners.set(key.slice(6), v); }
   for (const key of await kv.list('only:')) { const v = await kv.get<string[]>(key); if (v) onlys.set(key.slice(5), v); }
   for (const key of await kv.list('unshared:')) unshared.add(key.slice(9));
   fallback = await kv.get<Choice>('default');
+  const savedSkillsDefault = await kv.get<boolean>('skillsDefault');
+  if (typeof savedSkillsDefault === 'boolean') skillsDefault = savedSkillsDefault;
 
   const resolve = (threadId: string, projectId: string, seen = new Set<string>()): Resolved => {
     const ownerId = owners.get(threadId);
     seen.add(threadId);
     const owner = ownerId && !seen.has(ownerId) ? { resolved: resolve(ownerId, projectId, seen), share: !unshared.has(ownerId) } : undefined;
-    return resolveChoice(threads.get(threadId), projects.get(projectId), fallback, { only: onlys.get(threadId) ?? null, owner });
+    return resolveChoice(threads.get(threadId), projects.get(projectId), fallback, {
+      only: onlys.get(threadId) ?? null,
+      owner,
+      skills: threadSkills.get(threadId),
+      skillsDefault,
+    });
   };
   const policyStore = new PolicyStore(policies, kv);
   const policy = (profile: string) => policyStore.get(profile);
 
   const changed = () => bb.realtime.publish(CHANGED, {});
+  const warmSkills = (profile: string | null | undefined) => {
+    if (!profile || profile === OFF || profile === 'inherit') return;
+    void skillsService.sync(profile).then(() => changed(), () => {});
+  };
+  // Warm cached org skills for configured defaults without blocking startup.
+  const startupProfiles = new Set<string>();
+  if (fallback && fallback !== OFF) startupProfiles.add(fallback);
+  for (const choice of projects.values()) { if (choice && choice !== OFF) startupProfiles.add(choice); }
+  for (const profile of startupProfiles) warmSkills(profile);
+
   async function setChoice(map: Map<string, Choice>, prefix: string, id: string, value: string) {
     if (value === 'inherit') { await kv.delete(prefix + id); map.delete(id); }
     else { await kv.set(prefix + id, value); map.set(id, value); }
     // Connector names belong to one profile, so a new thread pick starts with every connector.
     if (map === threads && onlys.has(id)) { await kv.delete(`only:${id}`); onlys.delete(id); }
+    warmSkills(value);
+    changed();
+  }
+  async function setSkillsOverride(map: Map<string, boolean>, prefix: string, id: string, value: 'on' | 'off' | 'inherit') {
+    if (value === 'inherit') { await kv.delete(prefix + id); map.delete(id); }
+    else { const enabled = value === 'on'; await kv.set(prefix + id, enabled); map.set(id, enabled); }
+    changed();
+  }
+  async function setSkillsDefault(enabled: boolean) {
+    await kv.set('skillsDefault', enabled);
+    skillsDefault = enabled;
     changed();
   }
   async function setOnly(threadId: string, only: string[] | null) {
@@ -95,6 +153,7 @@ export default async function plugin(bb: BbPluginApi) {
     if (value === 'inherit') value = OFF;
     await kv.set('default', value);
     fallback = value;
+    warmSkills(value);
     changed();
   }
   async function setAccess({ profile, connector: connectorName, tool: toolName, access, signal }:
@@ -119,9 +178,18 @@ export default async function plugin(bb: BbPluginApi) {
     isError: true,
   });
   const accessOf = (threadId: string, projectId: string) => {
-    const { profile, readOnly, only } = resolve(threadId, projectId);
+    const { profile, readOnly, only, skills } = resolve(threadId, projectId);
     if (!profile) throw new UserFacingError('Claude connectors are off for this thread. The person can turn them on with `bb claude-connectors use <profile>`.');
-    return { profile, readOnly, only };
+    return { profile, readOnly, only, skills };
+  };
+  const skillsAccessOf = (threadId: string, projectId: string) => {
+    const access = accessOf(threadId, projectId);
+    if (!access.skills) {
+      throw new UserFacingError(
+        `Profile skills are off for this thread. The person can turn them on from the Claude connectors chip (s) or with \`bb claude-connectors skills-toggle on\`.`,
+      );
+    }
+    return access;
   };
   /** Refuses a connector outside the thread's list; the name is the profile's own spelling. */
   const requireInScope = (only: string[] | null, connector: string) => {
@@ -167,21 +235,89 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
 
+  bb.agents.registerTool({
+    name: 'claude_skills_list',
+    description: 'List synced organisation skills available from this thread\'s Claude profile, or pass `skill` to inspect one skill\'s bundled files. Off unless a Claude profile and profile skills are enabled for this thread.',
+    presentation: { label: { pending: 'Listing Claude org skills', completed: 'Listed Claude org skills' } },
+    parameters: z.object({
+      skill: z.string().min(1).optional().describe('Optional skill id (e.g. "org-eng:pr-review") to inspect its bundled files.'),
+      refresh: z.boolean().optional().describe('Set true to force a fresh sync from claude.ai.'),
+    }),
+    async execute({ skill, refresh }, ctx) {
+      try {
+        const { profile } = skillsAccessOf(ctx.threadId, ctx.projectId);
+        const listed = await skillsService.list(profile, { refresh, signal: ctx.signal });
+        if (skill) {
+          const wanted = skill.trim().toLowerCase();
+          const match = listed.skills.find(s => s.id.toLowerCase() === wanted || s.name.toLowerCase() === wanted);
+          if (!match) {
+            throw new UserFacingError(`No org skill "${skill}" in profile "${profile}". Available: ${listed.skills.map(s => s.id).join(', ') || 'none'}.`);
+          }
+          return bounded({
+            profile,
+            skill: match.id,
+            name: match.name,
+            description: match.description,
+            plugin: match.origin.kind === 'org-plugin' ? match.origin.pluginName : null,
+            files: match.files,
+          });
+        }
+        return bounded({
+          profile,
+          syncedAt: listed.syncedAt,
+          skills: listed.skills.map(s => ({
+            id: s.id,
+            name: s.name,
+            plugin: s.origin.kind === 'org-plugin' ? s.origin.pluginName : null,
+            description: s.description,
+            files: s.files,
+          })),
+          next: 'Call claude_skills_read with a skill id to read its SKILL.md or a bundled reference file.',
+        });
+      } catch (error) { return failure(error); }
+    },
+  });
+
+  bb.agents.registerTool({
+    name: 'claude_skills_read',
+    description: 'Read SKILL.md (or a relative reference/script file) from a synced organisation skill on this thread\'s Claude profile.',
+    presentation: { label: { pending: 'Reading Claude org skill', completed: 'Read Claude org skill' } },
+    parameters: z.object({
+      skill: z.string().min(1).describe('Skill id from the profile skills list, e.g. "org-eng:pr-review".'),
+      file: z.string().min(1).optional().describe('Relative path inside the skill directory. Defaults to "SKILL.md".'),
+    }),
+    async execute({ skill, file }, ctx) {
+      try {
+        const { profile } = skillsAccessOf(ctx.threadId, ctx.projectId);
+        const result = await skillsService.read(profile, skill, file, { signal: ctx.signal });
+        return bounded(result);
+      } catch (error) { return failure(error); }
+    },
+  });
+
   // Every session gets the tools: a Codex thread keeps its start-time tool list for life, even across resume.
-  // The tools check access per call, so turning connectors on works from the thread's next call.
+  // The tools check access per call, so turning connectors or skills on works from the thread's next call.
   bb.agents.configure(ctx => {
-    const tools = ['claude_connectors_list', 'claude_connectors_call'];
+    const tools = ['claude_connectors_list', 'claude_connectors_call', 'claude_skills_list', 'claude_skills_read'];
     const resolved = resolve(ctx.thread.id, ctx.project.id);
     if (!resolved.profile) return { tools, skills: [] };
-    return {
-      tools,
-      skills: [],
-      instructions: `Claude connectors from the "${resolved.profile}" Claude profile are available through claude_connectors_list and claude_connectors_call. `
+    const parts = [
+      `Claude connectors from the "${resolved.profile}" Claude profile are available through claude_connectors_list and claude_connectors_call. `
         + 'They act as the person in that workspace. '
         + (resolved.readOnly ? 'This thread has read-only access from the thread that started it. '
           : 'Confirm the exact content with the person before any write, such as sending a message. ')
         + 'These tools answer only during this thread\'s own turn. A background sub-agent or a built-in Workflow worker that outlives the turn gets an error or no reply. '
         + 'Call them in this turn or from a foreground sub-agent. For workers that need connectors, use a BB workflow: its workers get this thread\'s connectors read-only.',
+    ];
+    if (resolved.skills) {
+      const summaries = skillsService.cachedSummaries(resolved.profile);
+      if (skillsService.lastSyncedAt(resolved.profile) === null) warmSkills(resolved.profile);
+      parts.push(formatSkillsInstruction(resolved.profile, summaries));
+    }
+    return {
+      tools,
+      skills: [],
+      instructions: parts.join('\n\n'),
     };
   });
 
@@ -189,6 +325,11 @@ export default async function plugin(bb: BbPluginApi) {
     if (ctx.thread.status !== 'pending') return { action: 'proceed' };
     const owner = ownerOf(ctx.thread);
     if (owner && !owners.has(ctx.thread.id)) { owners.set(ctx.thread.id, owner); await kv.set(`owner:${ctx.thread.id}`, owner); }
+    const draftSkill = draftSkills.get(ctx.project.id);
+    if (draftSkill !== undefined && !threadSkills.has(ctx.thread.id)) {
+      draftSkills.delete(ctx.project.id); await kv.delete(`draft-skills:${ctx.project.id}`);
+      await setSkillsOverride(threadSkills, 'skills:', ctx.thread.id, draftSkill ? 'on' : 'off');
+    }
     const draft = drafts.get(ctx.project.id);
     if (draft === undefined || threads.has(ctx.thread.id)) return { action: 'proceed' };
     drafts.delete(ctx.project.id); await kv.delete(`draft:${ctx.project.id}`);
@@ -202,25 +343,55 @@ export default async function plugin(bb: BbPluginApi) {
       return {
         profiles: await service.profiles(),
         defaultChoice: fallback ?? OFF,
+        skillsDefault,
         projects: list.map(p => ({ id: p.id, name: p.name, choice: projects.get(p.id) ?? null })),
       };
     },
     thread: async ({ threadId, projectId }) => {
       const ownerId = owners.get(threadId);
-      const owner = ownerId ? { profile: resolve(ownerId, projectId).profile, share: !unshared.has(ownerId) } : null;
-      return { threadId, own: threads.get(threadId) ?? null, resolved: resolve(threadId, projectId), share: !unshared.has(threadId), owner };
+      const ownerResolved = ownerId ? resolve(ownerId, projectId) : null;
+      const owner = ownerId && ownerResolved
+        ? { profile: ownerResolved.profile, share: !unshared.has(ownerId), skills: ownerResolved.skills }
+        : null;
+      return {
+        threadId,
+        own: threads.get(threadId) ?? null,
+        ownSkills: threadSkills.get(threadId) ?? null,
+        resolved: resolve(threadId, projectId),
+        share: !unshared.has(threadId),
+        owner,
+      };
     },
     setOnly: async ({ threadId, only }) => { await setOnly(threadId, only); return null; },
     setShare: async ({ threadId, share }) => { await setShare(threadId, share); return null; },
     setThread: async ({ threadId, value }) => { await checkProfile(value); await setChoice(threads, 'thread:', threadId, value); return null; },
-    draft: async ({ projectId }) =>
-      ({ projectId, own: drafts.get(projectId) ?? null, resolved: resolveChoice(drafts.get(projectId), projects.get(projectId), fallback) }),
+    setThreadSkills: async ({ threadId, value }) => { await setSkillsOverride(threadSkills, 'skills:', threadId, value); return null; },
+    draft: async ({ projectId }) => ({
+      projectId,
+      own: drafts.get(projectId) ?? null,
+      ownSkills: draftSkills.get(projectId) ?? null,
+      resolved: resolveChoice(drafts.get(projectId), projects.get(projectId), fallback, {
+        skills: draftSkills.get(projectId),
+        skillsDefault,
+      }),
+    }),
     setDraft: async ({ projectId, value }) => { await checkProfile(value); await setChoice(drafts, 'draft:', projectId, value); return null; },
+    setDraftSkills: async ({ projectId, value }) => { await setSkillsOverride(draftSkills, 'draft-skills:', projectId, value); return null; },
     setProject: async ({ projectId, value }) => { await checkProfile(value); await setChoice(projects, 'project:', projectId, value); return null; },
     setDefault: async ({ value }) => { await checkProfile(value); await setDefault(value); return null; },
+    setSkillsDefault: async ({ enabled }) => { await setSkillsDefault(enabled); return null; },
     connectors: async ({ profile }) => {
       try { await checkProfile(profile, { allowSentinels: false }); return { connectors: (await service.connectors(profile)).map(c => c.name), error: null }; }
       catch (error) { return { connectors: [], error: message(error) }; }
+    },
+    skills: async ({ profile, refresh }) => {
+      try {
+        await checkProfile(profile, { allowSentinels: false });
+        const listed = await skillsService.list(profile, { refresh });
+        return { skills: listed.skills.map(toSkillRow), syncedAt: listed.syncedAt, error: null };
+      } catch (error) {
+        return { skills: [], syncedAt: skillsService.lastSyncedAt(profile), error: message(error) };
+      }
     },
     tools: async ({ profile, connector }) => {
       try {
@@ -239,6 +410,9 @@ export default async function plugin(bb: BbPluginApi) {
     'bb claude-connectors connectors [--profile <name>]',
     'bb claude-connectors tools <connector> [--profile <name>]',
     'bb claude-connectors allow <connector> <tool> [--off] [--profile <name>]',
+    'bb claude-connectors skills [--profile <name>] [--refresh]',
+    'bb claude-connectors skills-toggle <on|off|inherit> [--thread <id>]',
+    'bb claude-connectors skills-default <on|off>',
   ];
   const flag = (argv: string[], name: string) => {
     const i = argv.indexOf(name);
@@ -250,7 +424,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.cli.register({
     name: 'claude-connectors',
-    summary: 'Choose which Claude profile\'s claude.ai connectors a thread or project uses',
+    summary: 'Choose which Claude profile\'s claude.ai connectors and org skills a thread or project uses',
     commands: [
       { name: 'status', summary: 'Show the profile this thread resolves to, and why', usage: usage[0] },
       { name: 'use', summary: 'Pick a profile for this thread, or with --project for the project', usage: usage[1] },
@@ -258,6 +432,9 @@ export default async function plugin(bb: BbPluginApi) {
       { name: 'connectors', summary: 'List a profile\'s connectors', usage: usage[3] },
       { name: 'tools', summary: 'List a connector\'s tools and their access', usage: usage[4] },
       { name: 'allow', summary: 'Allow a write tool, or turn a tool off with --off', usage: usage[5] },
+      { name: 'skills', summary: 'List synced organisation skills for a profile', usage: usage[6] },
+      { name: 'skills-toggle', summary: 'Turn profile org skills on, off or inherit for a thread', usage: usage[7] },
+      { name: 'skills-default', summary: 'Set the global default for including profile org skills', usage: usage[8] },
     ],
     async run(input, ctx) {
       const argv = [...input];
@@ -274,11 +451,16 @@ export default async function plugin(bb: BbPluginApi) {
         };
         switch (command) {
           case 'status': {
-            const lines = [`Profiles: ${(await service.profiles()).join(', ') || 'none found'}`, `Global default: ${fallback ?? 'off'}`];
+            const lines = [
+              `Profiles: ${(await service.profiles()).join(', ') || 'none found'}`,
+              `Global default: ${fallback ?? 'off'}`,
+              `Profile skills default: ${skillsDefault ? 'on' : 'off'}`,
+            ];
             if (ctx.projectId) lines.push(`Project default: ${projects.get(ctx.projectId) ?? 'inherit'}`);
             if (ctx.threadId && ctx.projectId) {
               const r = resolve(ctx.threadId, ctx.projectId);
               lines.push(`This thread: ${r.profile ?? 'off'} (from ${r.source}${r.readOnly ? ', read-only' : ''})`);
+              if (r.profile) lines.push(`Profile skills: ${r.skills ? 'on' : 'off'}`);
               if (r.profile && r.only) lines.push(`Connectors: ${r.only.join(', ') || 'none'}`);
               lines.push(`Shares with the threads it starts: ${unshared.has(ctx.threadId) ? 'no' : 'yes, read-only'}`);
             }
@@ -325,6 +507,29 @@ export default async function plugin(bb: BbPluginApi) {
             const access: Access = off ? 'off' : 'allow';
             const name = await setAccess({ profile, connector: connectorName, tool: toolName, access, signal: ctx.signal });
             return out(`${profile}: ${name}/${toolName} is now ${access}.`);
+          }
+          case 'skills': {
+            const profile = await profileArg();
+            const refresh = flag(argv, '--refresh') !== undefined;
+            const listed = await skillsService.list(profile, { refresh, signal: ctx.signal });
+            if (listed.skills.length === 0) return out(`${profile}: no org skills synced.`);
+            const synced = listed.syncedAt ? new Date(listed.syncedAt).toISOString() : 'never';
+            const rows = listed.skills.map(s => `  ${s.id} (${s.files.length} file${s.files.length === 1 ? '' : 's'})`);
+            return out(`${profile}: ${listed.skills.length} skill${listed.skills.length === 1 ? '' : 's'} (synced ${synced})\n${rows.join('\n')}`);
+          }
+          case 'skills-toggle': {
+            const threadId = flag(argv, '--thread') || ctx.threadId;
+            const value = argv[0];
+            if (value !== 'on' && value !== 'off' && value !== 'inherit') throw new UserFacingError(`Usage: ${usage[7]}`);
+            if (!threadId) throw new UserFacingError('No thread here. Add --thread <id>.');
+            await setSkillsOverride(threadSkills, 'skills:', threadId, value);
+            return out(`Thread ${threadId} profile skills set to ${value}.`);
+          }
+          case 'skills-default': {
+            const value = argv[0];
+            if (value !== 'on' && value !== 'off') throw new UserFacingError(`Usage: ${usage[8]}`);
+            await setSkillsDefault(value === 'on');
+            return out(`Global profile skills default set to ${value}.`);
           }
           default:
             return { exitCode: command ? 2 : 0, stdout: `${usage.join('\n')}\n` };

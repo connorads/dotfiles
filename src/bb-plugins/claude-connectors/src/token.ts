@@ -34,3 +34,4 @@ export function needsRefresh(token: Token, now: number): boolean {
 }
 
 export const CONNECTOR_SCOPE = 'user:mcp_servers';
+export const PLUGINS_SCOPE = 'user:plugins';

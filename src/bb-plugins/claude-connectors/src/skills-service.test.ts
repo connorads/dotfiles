@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { UserFacingError } from './service.ts';
+import { SKILLS_CACHE_MIGRATIONS, SqliteSkillCache } from './skills-cache.ts';
+import { SkillsService } from './skills-service.ts';
+import { buildTestZip } from './test-zip.ts';
+
+function makeHarness(opts: {
+  scopes?: string[];
+  plugins?: Record<string, unknown>[];
+  skills?: Record<string, unknown>[];
+  zips?: Record<string, Uint8Array>;
+  fail401Once?: boolean;
+} = {}) {
+  const db = new DatabaseSync(':memory:');
+  for (const sql of SKILLS_CACHE_MIGRATIONS) db.exec(sql);
+  const cache = new SqliteSkillCache(db);
+  let nowMs = 1_000_000;
+  let remaining401 = opts.fail401Once ? 1 : 0;
+  const requests: string[] = [];
+
+  const scopes = opts.scopes ?? ['user:mcp_servers', 'user:plugins'];
+  let tokenVersion = 1;
+
+  const fetchFn = (async (url: string | URL) => {
+    const path = String(url).replace(/^https:\/\/[^/]+/, '');
+    requests.push(path);
+    if (remaining401 > 0) {
+      remaining401--;
+      return new Response('unauthorized', { status: 401 });
+    }
+    if (path.endsWith('/marketplaces')) {
+      return Response.json({
+        marketplaces: [
+          { id: 'mkt_1', name: 'acme/skills', scope: 'org' },
+          { id: 'mkt_2', name: 'anthropic-catalog', scope: 'default' },
+        ],
+      });
+    }
+    if (path.includes('/plugins/list-plugins')) {
+      return Response.json({ plugins: opts.plugins ?? [], has_more: false });
+    }
+    if (path.includes('/skills/list-skills')) {
+      return Response.json({ skills: opts.skills ?? [] });
+    }
+    for (const [key, bytes] of Object.entries(opts.zips ?? {})) {
+      if (path.includes(key)) {
+        return new Response(Buffer.from(bytes), { status: 200, headers: { 'Content-Type': 'application/zip' } });
+      }
+    }
+    return new Response('not found', { status: 404 });
+  }) as typeof fetch;
+
+  const tokenInfo = async (_profile: string, force = false) => {
+    if (force) tokenVersion++;
+    return { accessToken: `tok-${tokenVersion}`, expiresAt: nowMs + 3_600_000, scopes };
+  };
+
+  const service = new SkillsService({
+    tokenInfo,
+    authed: async (profile, run) => {
+      try { return await run(); } catch (error) {
+        if (error instanceof Error && 'status' in error && (error as { status: number }).status === 401) {
+          await tokenInfo(profile, true);
+          return run();
+        }
+        throw error;
+      }
+    },
+    readOrgUuid: async () => '11111111-2222-3333-4444-555555555555',
+    fetch: fetchFn,
+    cache,
+    now: () => nowMs,
+  });
+
+  return {
+    service,
+    requests,
+    advance: (ms: number) => { nowMs += ms; },
+    close: () => db.close(),
+  };
+}
+
+test('sync downloads org plugins and custom skills, skips built-ins, and avoids re-downloading unchanged versions', async () => {
+  const pluginZip = buildTestZip([
+    { name: 'skills/pr-review/SKILL.md', data: '---\nname: pr-review\ndescription: Check house rules.\n---\n# Review\nFollow references/rules.md' },
+    { name: 'skills/pr-review/references/rules.md', data: 'Rule 1: test public APIs.' },
+  ]);
+  const customZip = buildTestZip([
+    { name: 'standup/SKILL.md', data: '---\nname: standup\ndescription: Summarise standup.\n---\n# Standup' },
+  ]);
+
+  const plugins = [
+    { id: 'plug_org', name: 'acme-eng', version: '0003', marketplace_name: 'acme/skills', marketplace_kind: 'org_marketplace', enabled: true },
+    { id: 'plug_cat', name: 'generic-tool', version: '0001', marketplace_name: 'anthropic-catalog', marketplace_kind: 'anthropic_catalog', enabled: true },
+  ];
+  const skills = [
+    { id: 'skill_custom', name: 'standup', description: 'API desc', source: 'plugin', enabled: true, updated_at: '2026-10-01T00:00:00Z' },
+    { id: 'skill_disabled', name: 'old-draft', description: 'Disabled', source: 'plugin', enabled: false, updated_at: '2026-10-01T00:00:00Z' },
+    { id: 'pdf', name: 'pdf', description: 'PDFs', source: 'anthropic', enabled: true, updated_at: '2026-10-01T00:00:00Z' },
+  ];
+
+  const h = makeHarness({
+    plugins,
+    skills,
+    zips: { '/plugins/plug_org/download': pluginZip, '/skills/skill_custom/download': customZip },
+  });
+  try {
+    const listed = await h.service.list('work');
+    assert.deepEqual(listed.skills.map(s => s.id), ['acme-eng:pr-review', 'standup']);
+    assert.equal(listed.syncedAt, 1_000_000);
+
+    // Reading SKILL.md returns text and sibling files; reading reference works; traversal is refused.
+    const md = await h.service.read('work', 'pr-review');
+    assert.equal(md.skill, 'acme-eng:pr-review');
+    assert.match(md.content!, /Follow references\/rules\.md/);
+    assert.deepEqual(md.files, ['SKILL.md', 'references/rules.md']);
+
+    const ref = await h.service.read('work', 'acme-eng:pr-review', 'references/rules.md');
+    assert.equal(ref.content, 'Rule 1: test public APIs.');
+    await assert.rejects(h.service.read('work', 'acme-eng:pr-review', '../escape.md'), UserFacingError);
+
+    // Advance past TTL: list endpoints run again, but unchanged zips are NOT re-downloaded.
+    h.requests.length = 0;
+    h.advance(11 * 60_000);
+    await h.service.sync('work');
+    assert.equal(h.requests.filter(r => r.includes('/download')).length, 0);
+
+    // Remove custom skill upstream: next forced sync removes it from cache.
+    skills.shift();
+    await h.service.sync('work', { force: true });
+    assert.deepEqual(h.service.cachedSummaries('work').map(s => s.id), ['acme-eng:pr-review']);
+  } finally {
+    h.close();
+  }
+});
+
+test('sync refuses profiles lacking user:plugins scope and retries once on 401', async () => {
+  const noScope = makeHarness({ scopes: ['user:mcp_servers'] });
+  try {
+    await assert.rejects(noScope.service.sync('work'), (e: unknown) =>
+      e instanceof UserFacingError && /user:plugins/.test(e.message));
+  } finally {
+    noScope.close();
+  }
+
+  const retry = makeHarness({ fail401Once: true, plugins: [], skills: [] });
+  try {
+    const res = await retry.service.list('work');
+    assert.deepEqual(res.skills, []);
+    assert.ok(retry.requests.filter(r => r.endsWith('/marketplaces')).length >= 2);
+  } finally {
+    retry.close();
+  }
+});

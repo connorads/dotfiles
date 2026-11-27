@@ -7,31 +7,44 @@ import { ConnectorService, UserFacingError, type Run } from './service.ts';
 import { keychainService, parseToken } from './token.ts';
 
 test('a chat pick beats the project default, which beats the global default', () => {
-  assert.deepEqual(resolveChoice('work', 'client', 'home'), { profile: 'work', source: 'thread', readOnly: false, only: null });
-  assert.deepEqual(resolveChoice(undefined, 'client', 'home'), { profile: 'client', source: 'project', readOnly: false, only: null });
-  assert.deepEqual(resolveChoice(undefined, undefined, 'home'), { profile: 'home', source: 'default', readOnly: false, only: null });
-  assert.deepEqual(resolveChoice('off', 'client', 'home'), { profile: null, source: 'thread', readOnly: false, only: null });
-  assert.deepEqual(resolveChoice(undefined, undefined, undefined), { profile: null, source: 'default', readOnly: false, only: null });
+  assert.deepEqual(resolveChoice('work', 'client', 'home'), { profile: 'work', source: 'thread', readOnly: false, only: null, skills: true });
+  assert.deepEqual(resolveChoice(undefined, 'client', 'home'), { profile: 'client', source: 'project', readOnly: false, only: null, skills: true });
+  assert.deepEqual(resolveChoice(undefined, undefined, 'home'), { profile: 'home', source: 'default', readOnly: false, only: null, skills: true });
+  assert.deepEqual(resolveChoice('off', 'client', 'home'), { profile: null, source: 'thread', readOnly: false, only: null, skills: false });
+  assert.deepEqual(resolveChoice(undefined, undefined, undefined), { profile: null, source: 'default', readOnly: false, only: null, skills: false });
 });
 
 test('a started thread gets its owner\'s access read-only, ahead of the project default', () => {
   const owner = { resolved: resolveChoice('work', undefined, undefined), share: true };
-  assert.deepEqual(resolveChoice(undefined, 'client', 'home', { owner }), { profile: 'work', source: 'owner', readOnly: true, only: null });
+  assert.deepEqual(resolveChoice(undefined, 'client', 'home', { owner }), { profile: 'work', source: 'owner', readOnly: true, only: null, skills: true });
   const ownerOff = { resolved: resolveChoice('off', undefined, undefined), share: true };
-  assert.deepEqual(resolveChoice(undefined, 'client', 'home', { owner: ownerOff }), { profile: null, source: 'owner', readOnly: true, only: null });
-  assert.deepEqual(resolveChoice('client', undefined, undefined, { owner }), { profile: 'client', source: 'thread', readOnly: false, only: null });
+  assert.deepEqual(resolveChoice(undefined, 'client', 'home', { owner: ownerOff }), { profile: null, source: 'owner', readOnly: true, only: null, skills: false });
+  assert.deepEqual(resolveChoice('client', undefined, undefined, { owner }), { profile: 'client', source: 'thread', readOnly: false, only: null, skills: true });
 });
 
 test('a started thread gets its owner\'s connector list, and nothing from an owner that does not share', () => {
   const resolved = resolveChoice('work', undefined, undefined, { only: ['Slack'] });
   assert.deepEqual(resolved.only, ['Slack']);
   assert.deepEqual(resolveChoice(undefined, undefined, undefined, { only: ['HubSpot'], owner: { resolved, share: true } }),
-    { profile: 'work', source: 'owner', readOnly: true, only: ['Slack'] });
+    { profile: 'work', source: 'owner', readOnly: true, only: ['Slack'], skills: true });
   assert.equal(resolveChoice(undefined, 'client', 'home', { owner: { resolved, share: false } }).profile, null);
   assert.equal(inScope(null, 'Slack'), true);
   assert.equal(inScope(['slack'], 'Slack'), true);
   assert.equal(inScope(['Slack'], 'HubSpot'), false);
   assert.equal(inScope([], 'Slack'), false);
+});
+
+test('profile skills follow the global default, respect thread overrides, inherit from owners, and stay off without a profile', () => {
+  assert.equal(resolveChoice('work', undefined, undefined, { skillsDefault: false }).skills, false);
+  assert.equal(resolveChoice('work', undefined, undefined, { skillsDefault: false, skills: true }).skills, true);
+  assert.equal(resolveChoice('work', undefined, undefined, { skillsDefault: true, skills: false }).skills, false);
+  assert.equal(resolveChoice('off', undefined, undefined, { skillsDefault: true, skills: true }).skills, false);
+
+  const ownerNoSkills = { resolved: resolveChoice('work', undefined, undefined, { skills: false }), share: true };
+  assert.equal(resolveChoice(undefined, undefined, undefined, { owner: ownerNoSkills, skillsDefault: true }).skills, false);
+  const ownerWithSkills = { resolved: resolveChoice('work', undefined, undefined, { skills: true }), share: true };
+  assert.equal(resolveChoice(undefined, undefined, undefined, { owner: ownerWithSkills, skillsDefault: false }).skills, true);
+  assert.equal(resolveChoice(undefined, undefined, undefined, { owner: { ...ownerWithSkills, share: false } }).skills, false);
 });
 
 test('the owner is the parent, else the origin of a BB workflow run', () => {

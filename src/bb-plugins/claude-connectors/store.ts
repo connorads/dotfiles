@@ -2,13 +2,14 @@
 // section. State arrives by RPC; realtime only says "refetch".
 import { useSyncExternalStore } from 'react';
 import type { PluginRpcClient } from '@get-bb/plugin-sdk/app';
-import type { DraftView, ResolvedView, rpcContract, StateView, ThreadView } from './contracts.ts';
+import type { DraftView, ResolvedView, rpcContract, SkillSummaryRow, StateView, ThreadView } from './contracts.ts';
 
 export type Rpc = PluginRpcClient<typeof rpcContract>;
 export type Target = { kind: 'thread'; threadId: string; projectId: string } | { kind: 'draft'; projectId: string };
 export type Anchor = { top: number; right: number; bottom: number; left: number } | null;
 export type Open = { target: Target; anchor: Anchor; instant: boolean; from?: HTMLElement | null } | null;
 export type Connectors = { list: string[]; error: string | null } | 'loading';
+export type ProfileSkills = { list: SkillSummaryRow[]; syncedAt: number | null; error: string | null } | 'loading';
 /** A popover save: `row` names what is saving; `error` is set once it fails. */
 export type Save = { row: string; error: string | null };
 /** A failed tool-permission change, kept across Back/tab switches until retried or dismissed. */
@@ -19,6 +20,7 @@ interface State {
   threads: ReadonlyMap<string, ThreadView & { projectId: string }>;
   drafts: ReadonlyMap<string, DraftView>;
   connectors: ReadonlyMap<string, Connectors>;
+  skills: ReadonlyMap<string, ProfileSkills>;
   /** Monotonic counter bumped on realtime CHANGED events and explicit refreshes so ToolsPanel stays in sync. */
   revision: number;
   /** Why the last `state` load failed, until one succeeds. */
@@ -41,6 +43,7 @@ function emptyState(): State {
     threads: new Map(),
     drafts: new Map(),
     connectors: new Map(),
+    skills: new Map(),
     revision: 0,
     stateError: null,
     loadErrors: new Map(),
@@ -144,6 +147,8 @@ export function refresh(): Promise<void> {
   bumpRevision();
   const failed = [...state.connectors].filter(([, c]) => c !== 'loading' && c.error !== null).map(([profile]) => profile);
   const connectorRetries = failed.map(profile => loadConnectors(profile));
+  const failedSkills = [...state.skills].filter(([, s]) => s !== 'loading' && s.error !== null).map(([profile]) => profile);
+  const skillRetries = failedSkills.map(profile => loadSkills(profile));
 
   let choicesRun: Promise<void>;
   if (choicesPending) {
@@ -161,7 +166,7 @@ export function refresh(): Promise<void> {
     choicesRun = p;
   }
 
-  return Promise.all([choicesRun, ...connectorRetries]).then(() => undefined);
+  return Promise.all([choicesRun, ...connectorRetries, ...skillRetries]).then(() => undefined);
 }
 
 /** Reloads profiles, defaults and active thread/draft choices; a save waits for this, not for connector lists. */
@@ -242,6 +247,25 @@ export async function loadConnectors(profile: string) {
   }
 }
 
+/** Lists a profile's synced org skills once per session (or on explicit refresh), and retries after failure. */
+export async function loadSkills(profile: string, force = false) {
+  const cached = state.skills.get(profile);
+  if (cached === 'loading' || (!force && cached && cached.error === null)) return;
+  set({ skills: new Map(state.skills).set(profile, 'loading') });
+  try {
+    const result = await rpc().call('skills', { profile, ...(force ? { refresh: true } : {}) });
+    set({
+      skills: new Map(state.skills).set(profile, {
+        list: result.skills,
+        syncedAt: result.syncedAt,
+        error: result.error,
+      }),
+    });
+  } catch (cause) {
+    set({ skills: new Map(state.skills).set(profile, { list: [], syncedAt: null, error: message(cause) }) });
+  }
+}
+
 /** value: a profile, "off", or "inherit". */
 export async function choose(target: Target, value: string) {
   if (target.kind === 'thread') {
@@ -251,6 +275,21 @@ export async function choose(target: Target, value: string) {
     await rpc().call('setDraft', { projectId: target.projectId, value });
     await loadDraft(target.projectId);
   }
+}
+
+export async function setSkillsEnabled(target: Target, value: 'on' | 'off' | 'inherit') {
+  if (target.kind === 'thread') {
+    await rpc().call('setThreadSkills', { threadId: target.threadId, value });
+    await loadThread(target.threadId, target.projectId);
+  } else {
+    await rpc().call('setDraftSkills', { projectId: target.projectId, value });
+    await loadDraft(target.projectId);
+  }
+}
+
+export async function setSkillsDefault(enabled: boolean) {
+  await rpc().call('setSkillsDefault', { enabled });
+  await reloadChoices();
 }
 
 /** Runs one popover save per target; false when another is in flight or this one fails. */

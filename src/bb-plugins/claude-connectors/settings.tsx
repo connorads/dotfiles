@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Retry } from './retry.tsx';
-import { loadConnectors, message, reloadChoices, rpc, setProjectDefault, useConnectors } from './store.ts';
+import { loadConnectors, message, reloadChoices, rpc, setProjectDefault, setSkillsDefault, useConnectors } from './store.ts';
 import { ToolsPanel } from './tools-panel.tsx';
 
 function ProfileSelect({ value, onChange, inherit, label, busy }: { value: string; onChange: (v: string) => void; inherit?: string; label: string; busy: boolean }) {
@@ -86,6 +86,21 @@ export function ConnectorsSettings() {
       </div>
       {globalError && <p className="cc-warn-note" role="status">Profile "{globalVal}" is not available: {globalError}</p>}
       {errorAt('global', 'the global default')}
+      <div className="cc-toolbar">
+        <span className="cc-field-label">Include profile org skills</span>
+        <div className="cc-seg" role="group" aria-label="Include profile org skills by default" aria-busy={saving.has('skillsDefault') || undefined}>
+          <button type="button" data-kind="allow" data-tone="read" aria-pressed={view.skillsDefault}
+            onClick={() => { if (!view.skillsDefault) void run('skillsDefault', 'on', () => setSkillsDefault(true)); }}>
+            On
+          </button>
+          <button type="button" data-kind="off" aria-pressed={!view.skillsDefault}
+            onClick={() => { if (view.skillsDefault) void run('skillsDefault', 'off', () => setSkillsDefault(false)); }}>
+            Off
+          </button>
+        </div>
+        <span className="cc-muted">Applies when a profile is active. Toggle per thread with <kbd>s</kbd>.</span>
+      </div>
+      {errorAt('skillsDefault', 'the profile skills default')}
     </section>
 
     <section className="cc-card">

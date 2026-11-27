@@ -1,25 +1,28 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import {
-  clearToolErrorsForProfile, loadConnectors, loadThread, refresh, registerTarget, reloadChoices,
-  resetStore, setClient, setProjectDefault, setToolError, snapshot, targetFor, type Rpc,
+  clearToolErrorsForProfile, loadConnectors, loadSkills, loadThread, refresh, registerTarget, reloadChoices,
+  resetStore, setClient, setProjectDefault, setSkillsDefault, setToolError, snapshot, targetFor, type Rpc,
 } from '../store.ts';
 
 // A fake server: `failing` names the methods that reject; every call is logged.
 const calls: string[] = [];
 const failing = new Set<string>();
 const connectorErrors = new Map<string, string>();
+const skillErrors = new Map<string, string>();
 const hanging = new Set<string>();
 let threadReplyProfile = 'personal';
+let skillsDefaultReply = true;
 let threadDeferred: { resolve: (value: unknown) => void } | null = null;
 
 const fakeRpc = {
-  call: async (method: string, input: { profile?: string }) => {
+  call: async (method: string, input: { profile?: string; enabled?: boolean }) => {
     calls.push(input?.profile ? `${method}:${input.profile}` : method);
     if (failing.has(method)) throw new Error(`down: ${method}`);
     if (hanging.has(method)) return new Promise(() => {});
     if (method === 'setProject') return null;
-    if (method === 'state') return { profiles: ['personal'], defaultChoice: 'personal', projects: [] };
+    if (method === 'setSkillsDefault') { skillsDefaultReply = Boolean(input?.enabled); return null; }
+    if (method === 'state') return { profiles: ['personal'], defaultChoice: 'personal', skillsDefault: skillsDefaultReply, projects: [] };
     if (method === 'thread') {
       if (threadDeferred) {
         const d = threadDeferred;
@@ -29,7 +32,8 @@ const fakeRpc = {
       return {
         threadId: 'thr_test01',
         own: null,
-        resolved: { profile: threadReplyProfile, source: 'default', readOnly: false, only: null },
+        ownSkills: null,
+        resolved: { profile: threadReplyProfile, source: 'default', readOnly: false, only: null, skills: skillsDefaultReply },
         share: true,
         owner: null,
       };
@@ -37,6 +41,14 @@ const fakeRpc = {
     if (method === 'connectors') {
       const error = connectorErrors.get(input.profile!);
       return { connectors: error ? [] : ['Slack'], error: error ?? null };
+    }
+    if (method === 'skills') {
+      const error = skillErrors.get(input.profile!);
+      return {
+        skills: error ? [] : [{ id: 'acme-eng:review', name: 'review', description: 'Review PRs', plugin: 'acme-eng', fileCount: 2 }],
+        syncedAt: error ? null : 1_000,
+        error: error ?? null,
+      };
     }
     throw new Error(`unexpected ${method}`);
   },
@@ -47,8 +59,10 @@ beforeEach(() => {
   calls.length = 0;
   failing.clear();
   connectorErrors.clear();
+  skillErrors.clear();
   hanging.clear();
   threadReplyProfile = 'personal';
+  skillsDefaultReply = true;
   threadDeferred = null;
   setClient(fakeRpc);
 });
@@ -152,4 +166,16 @@ test('toolErrors persist across views and clear by tool or profile', () => {
   assert.equal(snapshot().toolErrors.size, 1);
   clearToolErrorsForProfile('studio');
   assert.equal(snapshot().toolErrors.size, 0);
+});
+
+test('failed profile skills retry on refresh and setSkillsDefault updates state', async () => {
+  skillErrors.set('studio', 'Missing scope.');
+  await loadSkills('studio');
+  assert.equal((snapshot().skills.get('studio') as { error: string | null }).error, 'Missing scope.');
+  skillErrors.delete('studio');
+  await refresh();
+  const loaded = snapshot().skills.get('studio');
+  assert.ok(loaded && loaded !== 'loading' && loaded.error === null && loaded.list.length === 1);
+  await setSkillsDefault(false);
+  assert.equal(snapshot().view?.skillsDefault, false);
 });
