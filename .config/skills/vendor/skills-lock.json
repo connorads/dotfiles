@@ -163,12 +163,6 @@
       "skillPath": "pstack/skills/ketchup/SKILL.md",
       "computedHash": "f2f883bf6e1e1e9de3936d21faa3c64da9f8e9c103499f6dee8c3eb6d455083e"
     },
-    "landing-page-design": {
-      "source": "elayadesign/ai-design-skills",
-      "sourceType": "github",
-      "skillPath": "skills/landing-page-design/SKILL.md",
-      "computedHash": "98fa8463d5fc56f969d52f24512366d66655271080cb67b43ca0790d8e951bc6"
-    },
     "lavish": {
       "source": "kunchenguid/lavish-axi",
       "sourceType": "github",
@@ -217,12 +211,6 @@
       "sourceType": "github",
       "skillPath": ".agents/skills/merge-risk/SKILL.md",
       "computedHash": "a52ef0604140e50204a14a78e040fa432db555650d71d84c8535808ec3abb47c"
-    },
-    "minimalist-ui": {
-      "source": "Leonxlnx/taste-skill-classics",
-      "sourceType": "github",
-      "skillPath": "skills/minimalist-skill/SKILL.md",
-      "computedHash": "4dabefab2ba3c0d776098b072f14aa7870b53a215609cb630f60cd88d220b113"
     },
     "modern-web-guidance": {
       "source": "GoogleChrome/modern-web-guidance",
@@ -367,12 +355,6 @@
       "sourceType": "github",
       "skillPath": "plugins/visual-pr/skills/visual-pr/SKILL.md",
       "computedHash": "6b0278abf6bf46fcf8ad05ffd545e5d14501422cef0febc9e7e86001a43d1ea3"
-    },
-    "web-animation-design": {
-      "source": "vercel-labs/open-agents",
-      "sourceType": "github",
-      "skillPath": ".agents/skills/web-animation-design/SKILL.md",
-      "computedHash": "5ab3163ce37913cb01408ca0621df49aa920bc87140fa3b3d5092f2d9c1cd624"
     }
   }
 }

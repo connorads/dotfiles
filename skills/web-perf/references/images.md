@@ -60,7 +60,7 @@ eager/lazy split and box reservation, and route the LCP work to fonts
 - **`position:absolute` decorative images cause no CLS by construction** (out of flow)
   - so their only first-load defect is the decode pop, not a shift.
 - Entrance design itself (ease-out, `scale(0.96)` not `scale(0)`, stagger,
-  reduced-motion) belongs to `web-animation-design` - cross-reference, do not restate.
+  reduced-motion) belongs to `animate` - cross-reference, do not restate.
 - <https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/img> ·
   <https://web.dev/articles/optimize-cls>
 

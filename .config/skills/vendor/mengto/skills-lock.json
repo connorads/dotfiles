@@ -7,12 +7,6 @@
       "skillPath": "agent-skills/ui/audit-ai-design-slop/SKILL.md",
       "computedHash": "3397b8c0b2f8510f5eae67351501079e9e7a65189268ff62d7f4ce2b7da99d32"
     },
-    "beautiful-shadows": {
-      "source": "MengTo/Skills",
-      "sourceType": "github",
-      "skillPath": "agent-skills/web-design/beautiful-shadows/SKILL.md",
-      "computedHash": "fc3d904fbe5d14ae18ed8eb5b10e90c561a8093558c93f1a2252361b195d8da1"
-    },
     "no-ai-design-slop": {
       "source": "mengto/skills",
       "sourceType": "github",

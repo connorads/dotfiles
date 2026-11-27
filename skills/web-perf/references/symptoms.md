@@ -558,7 +558,7 @@ is server-side and out of this skill's scope. Ref:
   (e.g. `auto 500px`) or the scrollbar jumps and content shifts (adds CLS). Keeps
   content in the DOM/a11y tree and find-in-page working (unlike `display:none`).
   Prefer transform/opacity (composited) animations over layout-triggering ones
-  (cross-ref `web-animation-design`).
+  (cross-ref `animation-performance`).
 - **Vital**: not a direct first-paint vital - improves render/main-thread cost
   (helps INP); a wrong intrinsic size ADDS CLS.
 - **Confirm**: DevTools Performance - record a scroll; long paint/layout tasks

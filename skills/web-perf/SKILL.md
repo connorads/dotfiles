@@ -141,12 +141,12 @@ causes and fixes live in `references/symptoms.md`.
   single-file): the host owns `<head>`/headers, so hint/cache levers don't
   apply - see the boundary note in `references/static-vs-ssr.md`.
 - Animation design (easing, entrance curves, reduced-motion gating, stagger)
-  is the `web-animation-design` skill; this skill owns the loading/decode
+  is the `animate` skill; this skill owns the loading/decode
   timing that determines whether there is a real image to animate - and
   whether a reveal animation is allowed to gate first paint at all
   (symptoms.md B7).
-- `will-change`, transitions, tabular-nums, text-wrap live in the
-  `make-interfaces-feel-better` skill.
+- `will-change` and transition cost live in the `animation-performance` skill;
+  tabular-nums and text-wrap live in `better-typography`.
 - On React stacks, the DOM resource-hint APIs (`preload`, `preconnect`,
   `prefetchDNS`) are tabulated in the `vercel-react-best-practices` skill;
   this skill adds the framework-agnostic *why* (crossOrigin/CORS, exact-file
