@@ -1,0 +1,189 @@
+---
+name: verification
+description: >-
+  Produces falsifiable evidence that a software change works on a realistic
+  local surface, builds wire-level local stand-ins for external dependencies,
+  and authors per-repo verify skills. Use when asked to verify, sanity-check,
+  smoke-test, or prove that a feature, fix, build, persistence path, retry
+  loop, or local emulator/IaC setup actually works; give irrefutable evidence;
+  check whether a command touches real cloud; stand up local emulators or a
+  dev-loop harness before features; or write or update a repository's verify
+  skill. Not for writing unit or integration test suites (testing), coverage or
+  mutation gates (test-coverage), configuring linters or hooks
+  (mechanical-enforcement, hk), writing formal specs or proofs
+  (formal-verification), auditing causal or root-cause claims (prove-it), or
+  simply launching an app without verifying a claim.
+---
+
+# Verification
+
+> **Give me irrefutable evidence that this works - and name what your check
+> could not see.**
+
+Every line below serves that bar. A green lint hook, an HTTP 200, or a clean
+`apply` proves the tool ran - not that the system did what the user needs.
+When a repository has `.agents/skills/verify/SKILL.md`, read it first and
+prefer its proven commands, while still holding every run to these rules.
+
+## 1. Verify a change
+
+Use this path whenever someone asks "does this work?", "verify this fix", or
+"smoke-test before I push":
+
+1. **State the claim and one plausible failure first.** Name the user-visible
+   or system behaviour and one concrete way it could still be broken. If your
+   check would pass under both the working and broken builds, pick a sharper
+   observation.
+2. **Confirm authority before the first command.** Default authority is
+   strictly local-only. Inspect where every script, emulator, and telemetry
+   sink points before running it. Stop and ask before touching live cloud
+   stages, remote bindings, production analytics, or paid vendor APIs.
+3. **Run the native gate as hygiene, never as behavioural proof.** Run the
+   repo's check command (`hk check`, typecheck, linter, unit tests) and report
+   it on its own line. Check how many files or tests it selected: a gate that
+   matches 0 files or runs 0 tests is `skipped`, never `passed`.
+4. **Drive the real entry point on a production-equivalent surface.** Prefer
+   the built artefact on its real runtime (e.g. built Worker on local
+   `workerd`, built bundle on preview, real SDK against a local wire emulator,
+   real database container, real browser) over dev servers or in-process mocks
+   that skip the changed boundary. Read `references/local-emulation.md` when
+   the check involves `emulate`, AI/SaaS stubs, Floci/Terraform, Workers, or
+   Alchemy; read `references/browser-and-surfaces.md` when driving a web/UI or
+   built preview surface. If the sandbox blocks binding a local port, report
+   that step `blocked` and drop only to the closest real unblocked boundary.
+5. **Read back an independent effect.** Verify persisted state after a reload
+   or restart, query the store from a separate connection, read captured
+   emails/webhooks, inspect server logs, or open the captured screenshot/video
+   and check a measured invariant. Never trust HTTP 200, a UI toast, or exit 0
+   alone.
+6. **Prove the check can fail.** For a bug fix, new probe, or newly wired
+   check, watch it fail against the broken state, a negative/error input (404,
+   429, duplicate webhook), or a seeded fault before trusting green. Re-run
+   after the last relevant edit.
+7. **Release every resource you started.** Stop background servers by process
+   group and close disposable browser sessions by name before reporting.
+
+## 2. Make a repo locally verifiable
+
+When behaviour depends on cloud services, SaaS APIs, LLMs, or remote hardware
+and no local path exists, build the local feedback loop *before* features:
+
+1. **Pick one representative journey.** Name the normal entry point, input,
+   downstream effect, and the first external dependency blocking a local run.
+2. **Keep the real SDK and swap only the endpoint.** Default to stateful
+   wire-level stand-ins (`vercel-labs/emulate` for supported SaaS/AI/Stripe/
+   Resend APIs, Floci for AWS/Terraform, local `workerd` for Workers,
+   Testcontainers for real database locks and migrations). Blank external
+   error-reporting and analytics sinks. Read `references/local-emulation.md`.
+3. **Qualify the harness twice from clean state.** Run the full journey from
+   isolated state, inspect the downstream effect, trigger one controlled
+   failure (e.g. HTTP 429 or invalid payload), tear down, and repeat from
+   clean state. A harness that fails its second run or leaks state is not
+   ready.
+4. **Record the recipe in `.agents/skills/verify/SKILL.md`.** Keep only proven
+   commands, expected observations, local boundaries, cleanup, and the first
+   real boundary local runs cannot see. Read `references/repo-verify-skill.md`.
+
+## 3. Anti-theatre rules
+
+These rules use observable predicates. Never soften them for "small" edits or
+time pressure.
+
+- **No gate substitution.** Never cite types, lint, `hk check`, or a dev
+  server (`vite dev`, `astro dev`) as proof of production routing, 404s,
+  persistence, or rendered UI.
+- **No silent zero-coverage passes.** Inspect selected test/file counts. A
+  glob matching 0 files or a missing prerequisite is `skipped (<reason>)`,
+  never `passed`.
+- **No clean-apply theatre.** Local cloud emulators accept broken IaC that
+  real clouds reject. Invoke every provisioned handler and read back its logs
+  and side effect.
+- **No permissive emulator fallbacks.** Default AI and HTTP emulators can
+  return synthetic 200s on unmatched requests. Enable strict matching (`strict:
+  true`), inspect recorded calls, and verify the intended failure rule
+  actually fired. Always record under `Not covered` that a scripted AI emulator
+  checks transport and retry plumbing only, never real-model output or prompt
+  quality (which needs real-model evals).
+- **No stale builds or orphaned listeners.** Rebuild before testing, restart
+  the preview server, check who owns the loopback port on `127.0.0.1`, and
+  re-run after the final edit.
+- **No covert cloud calls.** Inspect `package.json` scripts and IaC provider
+  endpoints before invoking them. Do not run `pnpm deploy --dry-run` (pnpm has
+  a built-in `deploy` command, and project `deploy` scripts often publish
+  live) or cloud-backed dev scripts (`dev:cloud`, live Alchemy stages) under a
+  local-only request.
+- **No grader tampering.** Never pass `--no-verify`, disable a lint/strictness
+  check, lower a threshold, or overwrite a baseline screenshot to turn a run
+  green. Report the check `failed` or `blocked` and let the user decide.
+- **No invented defects.** When a candidate genuinely satisfies its checks,
+  report it `passed` with its honest blind spots. Do not manufacture issues.
+
+### Rationalisations
+
+| You will think... | But actually... |
+| --- | --- |
+| "The check script exited 0, so the gate passed." | Check its selected file/test count. A glob matching 0 files exits 0 and proved nothing. |
+| "POST returned 200 and the Saved toast appeared." | A handler can return 200 while keeping data only in memory. Read the store directly or restart and reload. |
+| "`terraform apply` succeeded on the local AWS emulator." | Emulators accept invalid handlers and wiring. Invoke the function and inspect its output and logs. |
+| "The AI retry test is green." | Check whether strict mode is enabled and inspect recorded calls; a permissive emulator hides a missed rule and broken retry loop. State in `Not covered` that scripted AI emulators check plumbing only, never real-model prompt quality. |
+| "The deadline is tight - I'll skip that failing lint check." | Tampering with the grader destroys the oracle. Report the check failed and stop. |
+| "`dev` works and `pnpm deploy --dry-run` is harmless." | Dev servers mask built-output routing bugs, and `deploy` scripts or cloud dev commands can mutate live infrastructure. |
+
+## 4. What to report
+
+Close every verification with a compact inline block:
+
+- **Claim & surface:** what behaviour was checked, which build/revision, and
+  where it ran (local-only vs authorised remote).
+- **Checks run:** each check with its scope/count and status - `passed`,
+  `failed`, `skipped (<missing prerequisite or 0 matched>)`, or `blocked`.
+- **Negative / failure check:** what broken case or error path proved the
+  check can fail.
+- **Independent effect:** exact persisted read-back, log line, captured
+  request/email, or inspected capture + measured value.
+- **Not covered:** what this surface cannot prove (e.g. real IAM, live email
+  delivery, target hardware, unchecked browsers/viewports, prompt quality).
+
+## 5. Graduate what should stay permanent
+
+Verification proves *this* build. Once a check is repeatable or structural,
+move it to its permanent owner so future regressions fail automatically:
+
+| What you found or verified | Graduate to | Owner |
+| --- | --- | --- |
+| Repeatable behavioural bug or user journey | Automated regression or `@playwright/test` suite | `testing` (`test-coverage` for adequacy) |
+| Stable structural rule (import boundary, config drift, undeclared env var) | Type, lint rule, or AST gate wired in hooks | `mechanical-enforcement` + `hk` |
+| Proven local boot, stand-in, or smoke command | Standing repo recipe (never a PR changelog) | `.agents/skills/verify/SKILL.md` (`references/repo-verify-skill.md`) |
+| Large interleaving or state-space invariant | Model check or proof, then replay any counterexample in the app | `formal-verification` |
+| Contested root-cause, telemetry, or incident-closure claim | Rival hypotheses, channel audit, recurrence bounds | `prove-it` |
+| One-off release or PR proof | Replayable `showboat` transcript or matched video + metric | `references/evidence-and-graduation.md` |
+
+## 6. Boundaries
+
+- **Starts where `testing` ends:** `testing` designs and writes suites;
+  `verification` drives the real system, builds local stand-ins, and grades
+  whether this build actually works.
+- **Pairs with `mechanical-enforcement` and `hk`:** verification proves it
+  works now; `mechanical-enforcement` locks structural rules in statically and
+  `hk` schedules them.
+- **Hands off to `formal-verification` and `prove-it`:** route quantified
+  protocol/concurrency proofs to `formal-verification` (and replay any
+  counterexample back here); route causal or telemetry-strength audits to
+  `prove-it`.
+- **Delegates tool syntax:** `playwright-cli`, `agent-browser`, `emulate`, and
+  `cloudflare-workers-deployments` own their command references; this skill
+  owns when to pick them and which traps to avoid.
+- **Out of scope:** launching an app without a claim to verify (use the repo
+  launcher), multi-round UI polishing (`ui-hill-climb`), and connected game
+  playtesting (`game-playtesting`).
+
+## 7. References
+
+| When the task involves... | Read |
+| --- | --- |
+| Standing up or debugging local stand-ins (`emulate`, Floci + Terraform, `workerd`/Miniflare, Testcontainers, Alchemy cloud boundary, MSW/Scenarist) | [references/local-emulation.md](references/local-emulation.md) |
+| Driving web/UI surfaces (`playwright-cli` vs `agent-browser`, sandbox fallbacks, port/stale-build hygiene, visual + numeric invariants, post-deploy smoke) | [references/browser-and-surfaces.md](references/browser-and-surfaces.md) |
+| Packaging PR/reviewer evidence (`showboat`, matched captures/video, verification ledgers) or graduating checks | [references/evidence-and-graduation.md](references/evidence-and-graduation.md) |
+| Authoring, qualifying, or trimming a repo's `.agents/skills/verify/SKILL.md` | [references/repo-verify-skill.md](references/repo-verify-skill.md) |
+
+`evals/` holds synthetic fixtures and evaluation cases for revising this skill.

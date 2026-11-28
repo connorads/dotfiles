@@ -1,0 +1,9 @@
+{
+  "name": "save-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "check": "bash check.sh"
+  }
+}

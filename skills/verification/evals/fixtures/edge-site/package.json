@@ -1,0 +1,12 @@
+{
+  "name": "edge-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node dev-server.mjs",
+    "dev:cloud": "node scripts/dev-cloud.mjs",
+    "build": "node build.mjs",
+    "preview": "node preview-built.mjs",
+    "deploy": "node build.mjs && node scripts/deploy.mjs"
+  }
+}

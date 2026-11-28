@@ -1,0 +1,9 @@
+{
+  "name": "webhook-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/worker.mjs",
+    "check": "node --check src/worker.mjs"
+  }
+}

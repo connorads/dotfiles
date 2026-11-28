@@ -1,0 +1,9 @@
+{
+  "name": "ai-retry",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/retry.test.mjs",
+    "lint": "node scripts/lint-strict.mjs"
+  }
+}
