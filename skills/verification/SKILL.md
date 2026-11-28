@@ -4,9 +4,9 @@ description: >-
   Produces falsifiable evidence that a software change works on a realistic
   local surface, builds wire-level local stand-ins for external dependencies,
   and authors per-repo verify skills. Use when asked to verify, sanity-check,
-  smoke-test, or prove that a feature, fix, build, persistence path, retry
-  loop, or local emulator/IaC setup actually works; give irrefutable evidence;
-  check whether a command touches real cloud; stand up local emulators or a
+  smoke-test, or prove that a feature, fix, rewrite, build, persistence path,
+  retry loop, or local emulator/IaC setup actually works; give irrefutable
+  evidence; check whether a command touches real cloud; stand up local emulators or a
   dev-loop harness before features; or write or update a repository's verify
   skill. Not for writing unit or integration test suites (testing), coverage or
   mutation gates (test-coverage), configuring linters or hooks
@@ -25,7 +25,24 @@ Every line below serves that bar. A green lint hook, an HTTP 200, or a clean
 When a repository has `.agents/skills/verify/SKILL.md`, read it first and
 prefer its proven commands, while still holding every run to these rules.
 
-## 1. Verify a change
+## 1. Work at agent scale
+
+Do verification work no human would have the patience to do by hand. The tools
+in `references/` are vetted shortcuts for common boundaries, never a closed
+menu - invent whatever probe, oracle, or sensor best settles the claim:
+
+- **Build custom oracles.** Compare a rewrite differentially against an older
+  build, simple reference, or peer implementation across hundreds or thousands
+  of generated inputs; diff rendered output frame-by-frame; script `SIGKILL`
+  crash loops; or capture real signals (timing, DOM geometry, audio, wire
+  traces) when human-sized spot checks would miss the bug.
+- **Make the proof effortless for a human to judge.** When the change is
+  visual, temporal, or complex, produce an artefact a reviewer can inspect in
+  seconds - an annotated before/after video, a contact sheet of states, a
+  measured invariant, or a replayable `showboat` transcript - rather than only
+  terminal prose.
+
+## 2. Verify a change
 
 Use this path whenever someone asks "does this work?", "verify this fix", or
 "smoke-test before I push":
@@ -63,7 +80,7 @@ Use this path whenever someone asks "does this work?", "verify this fix", or
 7. **Release every resource you started.** Stop background servers by process
    group and close disposable browser sessions by name before reporting.
 
-## 2. Make a repo locally verifiable
+## 3. Make a repo locally verifiable
 
 When behaviour depends on cloud services, SaaS APIs, LLMs, or remote hardware
 and no local path exists, build the local feedback loop *before* features:
@@ -84,7 +101,7 @@ and no local path exists, build the local feedback loop *before* features:
    commands, expected observations, local boundaries, cleanup, and the first
    real boundary local runs cannot see. Read `references/repo-verify-skill.md`.
 
-## 3. Anti-theatre rules
+## 4. Anti-theatre rules
 
 These rules use observable predicates. Never soften them for "small" edits or
 time pressure.
@@ -129,7 +146,7 @@ time pressure.
 | "The deadline is tight - I'll skip that failing lint check." | Tampering with the grader destroys the oracle. Report the check failed and stop. |
 | "`dev` works and `pnpm deploy --dry-run` is harmless." | Dev servers mask built-output routing bugs, and `deploy` scripts or cloud dev commands can mutate live infrastructure. |
 
-## 4. What to report
+## 5. What to report
 
 Close every verification with a compact inline block:
 
@@ -144,7 +161,7 @@ Close every verification with a compact inline block:
 - **Not covered:** what this surface cannot prove (e.g. real IAM, live email
   delivery, target hardware, unchecked browsers/viewports, prompt quality).
 
-## 5. Graduate what should stay permanent
+## 6. Graduate what should stay permanent
 
 Verification proves *this* build. Once a check is repeatable or structural,
 move it to its permanent owner so future regressions fail automatically:
@@ -158,7 +175,7 @@ move it to its permanent owner so future regressions fail automatically:
 | Contested root-cause, telemetry, or incident-closure claim | Rival hypotheses, channel audit, recurrence bounds | `prove-it` |
 | One-off release or PR proof | Replayable `showboat` transcript or matched video + metric | `references/evidence-and-graduation.md` |
 
-## 6. Boundaries
+## 7. Boundaries
 
 - **Starts where `testing` ends:** `testing` designs and writes suites;
   `verification` drives the real system, builds local stand-ins, and grades
@@ -177,7 +194,7 @@ move it to its permanent owner so future regressions fail automatically:
   launcher), multi-round UI polishing (`ui-hill-climb`), and connected game
   playtesting (`game-playtesting`).
 
-## 7. References
+## 8. References
 
 | When the task involves... | Read |
 | --- | --- |

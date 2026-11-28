@@ -1,0 +1,8 @@
+{
+  "name": "rate-limiter-rewrite",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/smoke.test.mjs"
+  }
+}

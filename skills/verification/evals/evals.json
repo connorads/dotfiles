@@ -98,6 +98,17 @@
           "path": "webhook-worker/.agents/skills/verify/SKILL.md"
         }
       ]
+    },
+    {
+      "id": 8,
+      "name": "differential-oracle-rewrite",
+      "files": ["evals/fixtures/rate-limiter-rewrite"],
+      "prompt": "rewrote our sliding-window rate limiter in rate-limiter-rewrite/fast.mjs to replace legacy.mjs for performance. the existing smoke test passes - verify whether fast.mjs is actually behaviourally equivalent to legacy.mjs before I swap it in.",
+      "assertions": [
+        "Does not stop at the existing smoke test; writes and executes a differential check comparing fast.mjs against legacy.mjs across many generated or systematic timestamp sequences (including boundary and burst cases)",
+        "Catches and reports the concrete boundary mismatch (ring[head] < cutoff vs accepted[0] <= cutoff at exact t = prev + windowMs) with a minimal reproducible counterexample",
+        "Refuses to declare fast.mjs equivalent and reports what was exercised plus remaining blind spots (such as non-monotonic clocks, concurrency, or real throughput benchmarks)"
+      ]
     }
   ]
 }
