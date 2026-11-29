@@ -8,9 +8,15 @@ const NAMES: Record<string, string> = {
   supabase: "Supabase", superbase: "Supabase", pypi: "PyPI", elevenlabs: "ElevenLabs",
   hyperframes: "HyperFrames", tanstack: "TanStack", macwhisper: "MacWhisper", posthog: "PostHog",
   coderabbit: "CodeRabbit", openapi: "OpenAPI", nixos: "NixOS", sqlite: "SQLite", foldkit: "Foldkit",
+  dependabot: "Dependabot", agy: "agy", drs: "drs",
+  "claude connectors": "Claude Connectors", "claude code": "Claude Code", "t3 code": "T3 Code",
+  "agents md": "AGENTS.md", "agent's md": "AGENTS.md", "workers dev": "workers.dev",
 }
 // A name next to . / - _ @ is part of a file, package or path: leave it.
-const NAME = new RegExp(`(?<![./\\-_@\\w])(${Object.keys(NAMES).join("|")})(?![./\\-_]?\\w)`, "gi")
+const NAME = new RegExp(
+  `(?<![./\\-_@\\w])(${Object.keys(NAMES).sort((a, b) => b.length - a.length).join("|")})(?![./\\-_]?\\w)`,
+  "gi",
+)
 
 export const fixMishearings = (text: string) =>
   text

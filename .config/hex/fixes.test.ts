@@ -18,9 +18,13 @@ test("public tool names get their official spelling", () => {
   expect(fixMishearings("use superbase with tanstack, posthog and sqlite")).toBe("use Supabase with TanStack, PostHog and SQLite")
   expect(fixMishearings("Pypi, Elevenlabs, hyperframes, macwhisper, coderabbit, openapi, nixos, foldkit"))
     .toBe("PyPI, ElevenLabs, HyperFrames, MacWhisper, CodeRabbit, OpenAPI, NixOS, Foldkit")
+  expect(fixMishearings("check dependabot, upgrade AGY, run DRS, open Claude code, Claude connectors and T3 code"))
+    .toBe("check Dependabot, upgrade agy, run drs, open Claude Code, Claude Connectors and T3 Code")
+  expect(fixMishearings("read agents MD and the agent's MD on workers dev"))
+    .toBe("read AGENTS.md and the AGENTS.md on workers.dev")
 })
 
 test("file names, packages and paths keep their spelling", () => {
-  expect(fixMishearings("edit openapi.yaml, add @tanstack/query, run sqlite3 and supabase-js"))
-    .toBe("edit openapi.yaml, add @tanstack/query, run sqlite3 and supabase-js")
+  expect(fixMishearings("edit openapi.yaml, add @tanstack/query, run sqlite3, supabase-js, agy-swarm and dependabot.yml"))
+    .toBe("edit openapi.yaml, add @tanstack/query, run sqlite3, supabase-js, agy-swarm and dependabot.yml")
 })
