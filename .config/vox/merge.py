@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from operator import attrgetter
 from pathlib import Path
@@ -38,6 +39,8 @@ from typing import NamedTuple
 # Whisper-family models split on breath pauses, so without this a single
 # sentence arrives as three timestamped lines.
 DEFAULT_GAP_MS = 1500
+
+_SHORT_SPEAKER_ID = re.compile(r"^S(\d+)$")
 
 
 class Segment(NamedTuple):
@@ -122,17 +125,67 @@ def read_track(path: Path | None, speaker: str) -> list[Segment]:
     return load_segments(json.loads(path.read_text(encoding="utf-8")), speaker)
 
 
+def load_speaker_map(path: Path | None) -> dict[str, str]:
+    """Read a speaker-label map from JSON; missing or empty yields `{}`.
+
+    Accepts either a recording's `speakers.json` (`{"speakers": {"S1": {"name": ...}}}`)
+    or a flat `{"S1": "Alice Smith"}` / `{"Speaker 1": "Alice Smith"}` object.
+    `S<n>` keys are registered under both `S<n>` and `Speaker <n>` so they match
+    `segments.py`'s display labels as well as raw FluidAudio IDs.
+    """
+    if path is None or not path.is_file() or path.stat().st_size == 0:
+        return {}
+    raw: object = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        return {}
+    entries: object = raw.get("speakers", raw)
+    if not isinstance(entries, dict):
+        return {}
+
+    mapping: dict[str, str] = {}
+    for key, value in entries.items():
+        if not isinstance(key, str):
+            continue
+        name = ""
+        if isinstance(value, str):
+            name = value.strip()
+        elif isinstance(value, dict):
+            raw_name = value.get("name")
+            if isinstance(raw_name, str):
+                name = raw_name.strip()
+        if not name:
+            continue
+        mapping[key] = name
+        match = _SHORT_SPEAKER_ID.match(key)
+        if match:
+            mapping[f"Speaker {match.group(1)}"] = name
+    return mapping
+
+
+def apply_speaker_map(segments: list[Segment], speaker_map: dict[str, str] | None) -> list[Segment]:
+    """Replace diarised speaker labels according to `speaker_map`."""
+    if not speaker_map:
+        return segments
+    return [
+        s._replace(speaker=speaker_map[s.speaker]) if s.speaker in speaker_map else s
+        for s in segments
+    ]
+
+
 def build(
     me: Path | None,
     them: Path | None,
     me_name: str,
     them_name: str,
     gap_ms: int = DEFAULT_GAP_MS,
+    speaker_map: dict[str, str] | None = None,
 ) -> str:
     """The whole filter as one pure-ish function: paths in, markdown out."""
-    timeline = merge_gaps(
-        interleave([read_track(me, me_name), read_track(them, them_name)]), gap_ms
-    )
+    tracks = [
+        apply_speaker_map(read_track(me, me_name), speaker_map),
+        apply_speaker_map(read_track(them, them_name), speaker_map),
+    ]
+    timeline = merge_gaps(interleave(tracks), gap_ms)
     return render(timeline)
 
 
@@ -148,12 +201,20 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_GAP_MS,
         help=f"join same-speaker segments closer than this (default {DEFAULT_GAP_MS})",
     )
+    parser.add_argument(
+        "--speaker-map",
+        type=Path,
+        help="JSON speaker map (e.g. speakers.json) to rename diarised speakers",
+    )
     args = parser.parse_args(argv)
 
     if args.me is None and args.them is None:
         parser.error("at least one of --me/--them is required")
 
-    sys.stdout.write(build(args.me, args.them, args.me_name, args.them_name, args.gap_ms))
+    speaker_map = load_speaker_map(args.speaker_map)
+    sys.stdout.write(
+        build(args.me, args.them, args.me_name, args.them_name, args.gap_ms, speaker_map)
+    )
     return 0
 
 

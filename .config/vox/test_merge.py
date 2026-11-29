@@ -198,3 +198,46 @@ def test_cli_requires_at_least_one_track() -> None:
 
     assert result.returncode != 0
     assert "--me" in result.stderr
+
+
+def test_cli_speaker_map_renames_diarised_speakers_and_merges_collapsed_gaps(
+    tmp_path: Path,
+) -> None:
+    me = write_track(tmp_path / "mic.json", [{"start": 0, "end": 1000, "text": "hey"}])
+    them = write_track(
+        tmp_path / "sys.json",
+        [
+            {"start": 2000, "end": 3000, "text": "hello", "speaker": "Speaker 1"},
+            {"start": 3500, "end": 4500, "text": "again", "speaker": "Speaker 2"},
+        ],
+    )
+    smap = tmp_path / "speakers.json"
+    smap.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "speakers": {
+                    "S1": {"name": "Alice Smith", "source": "auto"},
+                    "S2": {"name": "Alice Smith", "source": "manual"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli("--me", str(me), "--them", str(them), "--speaker-map", str(smap))
+
+    assert result.returncode == 0
+    assert result.stdout == "[00:00:00] Me: hey\n[00:00:02] Alice Smith: hello again\n"
+
+
+def test_cli_missing_speaker_map_is_a_noop(tmp_path: Path) -> None:
+    them = write_track(
+        tmp_path / "sys.json",
+        [{"start": 2000, "end": 3000, "text": "hello", "speaker": "Speaker 1"}],
+    )
+
+    result = run_cli("--them", str(them), "--speaker-map", str(tmp_path / "nope.json"))
+
+    assert result.returncode == 0
+    assert result.stdout == "[00:00:02] Speaker 1: hello\n"

@@ -19,6 +19,7 @@
 #   vox <file>               transcribe an audio/video file that already exists
 #   vox transcribe <path>    re-run transcription on a recording, in place
 #   vox rename <path> <slug> retitle, preserving the timestamp prefix
+#   vox speakers [<path>]    inspect speakers, label/enrol voiceprints, match, list, forget
 #   vox compact [--older 30d]  WAV -> Opus 32k mono, preview + confirm (backfill;
 #                              stop already compacts)
 #   vox prune   [--older 90d]  delete audio, keep transcripts (destructive)
@@ -32,6 +33,7 @@
 #       mic.json sys.json     per-track segments (segments.py), what merge reads
 #       *.asr.json *.diar.json  raw fluidaudiocli output, so a re-segment
 #                             never re-transcribes
+#       speakers.json         optional speaker map (manual or voiceprint auto-match)
 #       transcript.md         merged, name-fixed - the artefact everything consumes
 #       vox.log               voxtap + fluidaudiocli stderr
 #       transcribing.pid      only while transcription runs: "pid start_epoch"
@@ -54,8 +56,8 @@ setopt local_options no_unset
 
 local vox_lib="${VOX_LIB:-$HOME/.config/tmux/scripts/vox-lib.sh}"
 [[ -r "$vox_lib" ]] || {
-	print -u2 "vox: missing vox-lib at $vox_lib"
-	return 1
+  print -u2 "vox: missing vox-lib at $vox_lib"
+  return 1
 }
 # shellcheck source=/dev/null
 source "$vox_lib"
@@ -69,42 +71,43 @@ local vox_voxtap="${VOX_VOXTAP:-voxtap}"
 local vox_merge="${VOX_MERGE:-$HOME/.config/vox/merge.py}"
 local vox_segments="${VOX_SEGMENTS:-$HOME/.config/vox/segments.py}"
 local vox_snapshot="${VOX_SNAPSHOT:-$HOME/.config/vox/snapshot.py}"
+local vox_voiceprints="${VOX_VOICEPRINTS_SCRIPT:-$HOME/.config/vox/voiceprints.py}"
 local vox_python="${VOX_PYTHON:-python3}"
 local vox_fluid=fluidaudiocli
 # BB and other non-login callers do not load .zprofile's mise PATH.
 if ! command -v "$vox_fluid" >/dev/null 2>&1 &&
-	[[ -x "$HOME/.local/share/mise/shims/fluidaudiocli" ]]; then
-	vox_fluid="$HOME/.local/share/mise/shims/fluidaudiocli"
+  [[ -x "$HOME/.local/share/mise/shims/fluidaudiocli" ]]; then
+  vox_fluid="$HOME/.local/share/mise/shims/fluidaudiocli"
 fi
 
 _vox_die() {
-	print -u2 -- "vox: $*"
-	return 1
+  print -u2 -- "vox: $*"
+  return 1
 }
 
 # _vox_slug TEXT - a filename-safe slug: lowercase, non-alphanumerics collapsed
 # to single dashes, no leading or trailing dash. Empty input yields empty output
 # (the caller then keeps the bare timestamp).
 _vox_slug() {
-	emulate -L zsh
-	setopt extended_glob
-	local s=${(L)${1:-}}
-	s=${s//[^a-z0-9]/-}
-	s=${s//-##/-}
-	s=${s##-}
-	s=${s%%-}
-	print -r -- "$s"
+  emulate -L zsh
+  setopt extended_glob
+  local s=${(L)${1:-}}
+  s=${s//[^a-z0-9]/-}
+  s=${s//-##/-}
+  s=${s##-}
+  s=${s%%-}
+  print -r -- "$s"
 }
 
 # _vox_need CMD... - fail with a single clear message if any is missing.
 _vox_need() {
-	local cmd
-	for cmd in "$@"; do
-		command -v "$cmd" >/dev/null 2>&1 || {
-			_vox_die "$cmd not found on PATH"
-			return 1
-		}
-	done
+  local cmd
+  for cmd in "$@"; do
+    command -v "$cmd" >/dev/null 2>&1 || {
+      _vox_die "$cmd not found on PATH"
+      return 1
+    }
+  done
 }
 
 # _vox_await_output PID FILE - wait (up to 10s) for the detached capture to
@@ -112,83 +115,83 @@ _vox_need() {
 # appearing IS "the capture is live". Returns 1 if the process dies or the file
 # never appears.
 _vox_await_output() {
-	local pid=$1 file=$2 waited=0
-	while (( waited < 100 )); do
-		kill -0 "$pid" 2>/dev/null || return 1
-		[[ -e "$file" ]] && return 0
-		sleep 0.1
-		(( waited++ ))
-	done
-	return 1
+  local pid=$1 file=$2 waited=0
+  while ((waited < 100)); do
+    kill -0 "$pid" 2>/dev/null || return 1
+    [[ -e "$file" ]] && return 0
+    sleep 0.1
+    ((waited++))
+  done
+  return 1
 }
 
 # _vox_start [TITLE] [MODE] - detach one voxtap capturing both tracks, and wait until
 # its files exist.
 _vox_start() {
-	local title=${1:-}
-	[[ "$OSTYPE" == darwin* ]] || {
-		_vox_die "recording needs macOS (Core Audio)"
-		return 1
-	}
-	if vox_active; then
-		print -u2 -- "vox: already recording since $(vox_token) ago"
-		print -r -- "$(vox_dir)"
-		return 1
-	fi
-	vox_clear_state
-	command -v "$vox_voxtap" >/dev/null 2>&1 || {
-		_vox_die "$vox_voxtap not found — run drs to install it"
-		return 1
-	}
+  local title=${1:-}
+  [[ "$OSTYPE" == darwin* ]] || {
+    _vox_die "recording needs macOS (Core Audio)"
+    return 1
+  }
+  if vox_active; then
+    print -u2 -- "vox: already recording since $(vox_token) ago"
+    print -r -- "$(vox_dir)"
+    return 1
+  fi
+  vox_clear_state
+  command -v "$vox_voxtap" >/dev/null 2>&1 || {
+    _vox_die "$vox_voxtap not found — run drs to install it"
+    return 1
+  }
 
-	# Refuse rather than half-capture: voxtap exits 1 with one line when the tap
-	# or the mic is unavailable, and a meeting recorded with only your own side
-	# is worse than one you knew not to start. VOX_MIC_ONLY is the deliberate
-	# escape hatch (dictation, or a machine where system audio capture is
-	# refused): the same helper, the tap left out.
-	local -a flags=(--mic "$vox_mic_device")
-	[[ -n "${VOX_MIC_ONLY:-}" ]] && flags+=(--no-sys)
+  # Refuse rather than half-capture: voxtap exits 1 with one line when the tap
+  # or the mic is unavailable, and a meeting recorded with only your own side
+  # is worse than one you knew not to start. VOX_MIC_ONLY is the deliberate
+  # escape hatch (dictation, or a machine where system audio capture is
+  # refused): the same helper, the tap left out.
+  local -a flags=(--mic "$vox_mic_device")
+  [[ -n "${VOX_MIC_ONLY:-}" ]] && flags+=(--no-sys)
 
-	local dir="$VOX_STORE/$(date +%Y-%m-%d-%H%M%S)"
-	local clean
-	clean=$(_vox_slug "$title")
-	[[ -n "$clean" ]] && dir="$dir-$clean"
-	mkdir -p "$dir" || return 1
-	if [[ "${2:-}" == record-only ]]; then
-		: >"$dir/record-only" || return 1
-	fi
+  local dir="$VOX_STORE/$(date +%Y-%m-%d-%H%M%S)"
+  local clean
+  clean=$(_vox_slug "$title")
+  [[ -n "$clean" ]] && dir="$dir-$clean"
+  mkdir -p "$dir" || return 1
+  if [[ "${2:-}" == record-only ]]; then
+    : >"$dir/record-only" || return 1
+  fi
 
-	nohup "$vox_voxtap" record "$dir" "${flags[@]}" \
-		</dev/null >>"$dir/vox.log" 2>&1 &!
-	local pid=$!
+  nohup "$vox_voxtap" record "$dir" "${flags[@]}" \
+    </dev/null >>"$dir/vox.log" 2>&1 &|
+  local pid=$!
 
-	# voxtap creates sys.wav before mic.wav, so the mic file appearing means both
-	# exist and the device is running. A statefile pointing at a corpse would
-	# read RECORDING until the next start, so nothing is recorded until then;
-	# and a start that refused leaves nothing in the store but its reason.
-	_vox_await_output "$pid" "$dir/mic.wav" || {
-		kill -INT "$pid" 2>/dev/null
-		local reason
-		reason=$(tail -n 1 "$dir/vox.log" 2>/dev/null)
-		rm -f "$dir"/{vox.log,mic.wav,sys.wav,record-only}
-		rmdir "$dir" 2>/dev/null
-		reason=${reason#voxtap: }
-		# A usage line means voxtap does not know `record`: vox is a dotfile and
-		# live at once, the helper is nix-built and installed by drs, so between
-		# a commit and the next switch the two disagree on the CLI. Relaying the
-		# usage text says nothing about what to do.
-		case $reason in
-		usage:*) reason='voxtap predates `record` (run drs)' ;;
-		esac
-		_vox_die "the capture did not start${reason:+ — $reason}"
-		return 1
-	}
+  # voxtap creates sys.wav before mic.wav, so the mic file appearing means both
+  # exist and the device is running. A statefile pointing at a corpse would
+  # read RECORDING until the next start, so nothing is recorded until then;
+  # and a start that refused leaves nothing in the store but its reason.
+  _vox_await_output "$pid" "$dir/mic.wav" || {
+    kill -INT "$pid" 2>/dev/null
+    local reason
+    reason=$(tail -n 1 "$dir/vox.log" 2>/dev/null)
+    rm -f "$dir"/{vox.log,mic.wav,sys.wav,record-only}
+    rmdir "$dir" 2>/dev/null
+    reason=${reason#voxtap: }
+    # A usage line means voxtap does not know `record`: vox is a dotfile and
+    # live at once, the helper is nix-built and installed by drs, so between
+    # a commit and the next switch the two disagree on the CLI. Relaying the
+    # usage text says nothing about what to do.
+    case $reason in
+    usage:*) reason='voxtap predates `record` (run drs)' ;;
+    esac
+    _vox_die "the capture did not start${reason:+ — $reason}"
+    return 1
+  }
 
-	vox_write_state "$pid" "$(date +%s)" "$dir"
-	# Starting a new one means you have moved on from whatever was waiting.
-	vox_touch_seen
-	print -u2 -- "vox: recording — \`vox stop\` when done"
-	print -r -- "$dir"
+  vox_write_state "$pid" "$(date +%s)" "$dir"
+  # Starting a new one means you have moved on from whatever was waiting.
+  vox_touch_seen
+  print -u2 -- "vox: recording — \`vox stop\` when done"
+  print -r -- "$dir"
 }
 
 # _vox_halt - SIGINT the capture and wait for the WAV headers to be finalised.
@@ -197,31 +200,31 @@ _vox_start() {
 # voxtap answers INT by flushing both tracks and writing their RIFF sizes before
 # it exits, so waiting for the pid to go IS waiting for readable files.
 _vox_halt() {
-	vox_active || {
-		_vox_die "not recording"
-		return 1
-	}
-	local dir pid
-	dir=$(vox_dir)
-	local -a pids
-	pids=(${=$(vox_pids)})
+  vox_active || {
+    _vox_die "not recording"
+    return 1
+  }
+  local dir pid
+  dir=$(vox_dir)
+  local -a pids
+  pids=(${=$(vox_pids)})
 
-	for pid in "${pids[@]}"; do
-		kill -INT "$pid" 2>/dev/null
-	done
-	# Transcribing before the exit would read a WAV that claims to be empty.
-	local waited=0 alive=1
-	while (( alive && waited < 100 )); do
-		alive=0
-		for pid in "${pids[@]}"; do
-			kill -0 "$pid" 2>/dev/null && alive=1
-		done
-		(( alive )) || break
-		sleep 0.1
-		(( waited++ ))
-	done
-	vox_clear_state
-	print -r -- "$dir"
+  for pid in "${pids[@]}"; do
+    kill -INT "$pid" 2>/dev/null
+  done
+  # Transcribing before the exit would read a WAV that claims to be empty.
+  local waited=0 alive=1
+  while ((alive && waited < 100)); do
+    alive=0
+    for pid in "${pids[@]}"; do
+      kill -0 "$pid" 2>/dev/null && alive=1
+    done
+    ((alive)) || break
+    sleep 0.1
+    ((waited++))
+  done
+  vox_clear_state
+  print -r -- "$dir"
 }
 
 # _vox_stop - halt the capture, then transcribe, merge and compact.
@@ -235,35 +238,35 @@ _vox_halt() {
 # pane or detached by the tmux toggle. $$ is this process: if it dies
 # mid-transcription the marker reads as finished by pid liveness alone.
 _vox_stop() {
-	local dir
-	dir=$(_vox_halt) || return 1
-	vox_write_job "$$" "$(date +%s)" "$dir"
-	_vox_transcribe "$dir"
-	local rc=$?
-	(( rc == 0 )) && _vox_compact_tracks "$dir"/{mic,sys}.wav(N.)
-	vox_clear_job "$dir"
-	# The path even when the transcript came back empty: the recording exists and
-	# its audio is intact, so there is somewhere to go and look either way.
-	print -r -- "$dir"
-	return "$rc"
+  local dir
+  dir=$(_vox_halt) || return 1
+  vox_write_job "$$" "$(date +%s)" "$dir"
+  _vox_transcribe "$dir"
+  local rc=$?
+  ((rc == 0)) && _vox_compact_tracks "$dir"/{mic,sys}.wav(N.)
+  vox_clear_job "$dir"
+  # The path even when the transcript came back empty: the recording exists and
+  # its audio is intact, so there is somewhere to go and look either way.
+  print -r -- "$dir"
+  return "$rc"
 }
 
 # _vox_cancel - halt the capture and delete the recording, transcribing nothing.
 # For the take you knew was wrong before it finished; `vox stop` is the only path
 # that spends transcription time.
 _vox_cancel() {
-	local dir
-	dir=$(_vox_halt) || return 1
-	# Only ever a directory this command created: under the store, and named
-	# with the timestamp prefix vox writes. A recursive delete deserves the
-	# guard even when the path came from our own statefile.
-	if [[ "$dir" == "$VOX_STORE"/* && "${dir:t}" =~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}' ]]; then
-		rm -rf "$dir"
-		print -u2 -- "vox: discarded ${dir:t}"
-	else
-		_vox_die "refusing to delete an unexpected path: $dir"
-		return 1
-	fi
+  local dir
+  dir=$(_vox_halt) || return 1
+  # Only ever a directory this command created: under the store, and named
+  # with the timestamp prefix vox writes. A recursive delete deserves the
+  # guard even when the path came from our own statefile.
+  if [[ "$dir" == "$VOX_STORE"/* && "${dir:t}" =~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}' ]]; then
+    rm -rf "$dir"
+    print -u2 -- "vox: discarded ${dir:t}"
+  else
+    _vox_die "refusing to delete an unexpected path: $dir"
+    return 1
+  fi
 }
 
 # _vox_audio_secs DIR - the recording's length in whole seconds, read from
@@ -271,15 +274,15 @@ _vox_cancel() {
 # file is symlinked to. Best-effort: no ffprobe, or a track it cannot measure,
 # prints nothing and fails. `-.` follows the symlink rather than skipping it.
 _vox_audio_secs() {
-	command -v ffprobe >/dev/null 2>&1 || return 1
-	local track secs
-	for track in "$1"/{mic,sys}.{wav,opus}(N-.) "$1"/source.*(N-.); do
-		secs=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$track" 2>/dev/null)
-		[[ "$secs" =~ '^[0-9]+(\.[0-9]+)?$' ]] || continue
-		printf '%.0f' "$secs"
-		return 0
-	done
-	return 1
+  command -v ffprobe >/dev/null 2>&1 || return 1
+  local track secs
+  for track in "$1"/{mic,sys}.{wav,opus}(N-.) "$1"/source.*(N-.); do
+    secs=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$track" 2>/dev/null)
+    [[ "$secs" =~ '^[0-9]+(\.[0-9]+)?$' ]] || continue
+    printf '%.0f' "$secs"
+    return 0
+  done
+  return 1
 }
 
 # _vox_require_transcript DIR - true when the merge left something to read.
@@ -290,12 +293,12 @@ _vox_audio_secs() {
 # "nobody said anything recognisable" and "transcription fell over", because nothing here can tell them
 # apart and vox.log carries the detail in either case.
 _vox_require_transcript() {
-	local dir=$1
-	[[ -s "$dir/transcript.md" ]] && return 0
-	local secs
-	secs=$(_vox_audio_secs "$dir") || secs=""
-	print -u2 -- "vox: no speech recognised in ${dir:t}${secs:+ ($(vox_human_age "$secs") of audio)} — see $dir/vox.log"
-	return 1
+  local dir=$1
+  [[ -s "$dir/transcript.md" ]] && return 0
+  local secs
+  secs=$(_vox_audio_secs "$dir") || secs=""
+  print -u2 -- "vox: no speech recognised in ${dir:t}${secs:+ ($(vox_human_age "$secs") of audio)} — see $dir/vox.log"
+  return 1
 }
 
 # _vox_report_blanked DIR - warn about a track whose audio is audible but whose
@@ -308,33 +311,33 @@ _vox_require_transcript() {
 # only witness that there was speech to lose, which is why the check is a
 # measurement rather than a rule about any particular cause.
 _vox_report_blanked() {
-	local dir=$1 track audio measured mean msg
-	command -v ffmpeg >/dev/null 2>&1 || return 0
-	for track in mic sys; do
-		audio=$(_vox_track_audio "$dir" "$track") || continue
-		measured=$(ffmpeg -hide_banner -nostats -i "$audio" \
-			-af volumedetect -f null - 2>&1)
-		print -r -- "$measured" | vox_track_blanked "$dir" "$track" || continue
-		# Audible is what it just concluded, so the level always parses here.
-		mean=$(print -r -- "$measured" | vox_mean_volume)
-		msg="vox: ${audio:t} is audible (${mean} dB mean) but transcribed to no segments — the speech was lost, not absent; see $dir/vox.log"
-		print -u2 -- "$msg"
-		print -r -- "$msg" >>"$dir/vox.log"
-	done
+  local dir=$1 track audio measured mean msg
+  command -v ffmpeg >/dev/null 2>&1 || return 0
+  for track in mic sys; do
+    audio=$(_vox_track_audio "$dir" "$track") || continue
+    measured=$(ffmpeg -hide_banner -nostats -i "$audio" \
+      -af volumedetect -f null - 2>&1)
+    print -r -- "$measured" | vox_track_blanked "$dir" "$track" || continue
+    # Audible is what it just concluded, so the level always parses here.
+    mean=$(print -r -- "$measured" | vox_mean_volume)
+    msg="vox: ${audio:t} is audible (${mean} dB mean) but transcribed to no segments — the speech was lost, not absent; see $dir/vox.log"
+    print -u2 -- "$msg"
+    print -r -- "$msg" >>"$dir/vox.log"
+  done
 }
 
 # _vox_track_audio DIR TRACK - the audio a track is stored as: its WAV while
 # the capture's original is there, else the Opus that compacting left.
 # fluidaudiocli and ffmpeg both demux either, so nothing downstream needs to know which.
 _vox_track_audio() {
-	local f
-	for f in "$1/$2".{wav,opus}; do
-		[[ -s "$f" ]] && {
-			print -r -- "$f"
-			return 0
-		}
-	done
-	return 1
+  local f
+  for f in "$1/$2".{wav,opus}; do
+    [[ -s "$f" ]] && {
+      print -r -- "$f"
+      return 0
+    }
+  done
+  return 1
 }
 
 # _vox_scribe AUDIO DIR TRACK DIARISE [OFFSET_MS] - transcribe AUDIO into
@@ -347,58 +350,79 @@ _vox_track_audio() {
 # the audio, writing no JSON, so the file is the success signal rather than the
 # status. stdout carries only the recognised text, already in the JSON.
 _vox_scribe() {
-	local audio=$1 dir=$2 track=$3 diarise=$4 offset_ms=${5:-0}
-	local asr="$dir/$track.asr.json" diar="$dir/$track.diar.json"
-	rm -f "$asr" "$diar"
-	: >"$dir/$track.json"
-	"$vox_fluid" transcribe "$audio" --word-timestamps --output-json "$asr" \
-		>/dev/null 2>>"$dir/vox.log"
-	[[ -s "$asr" ]] || return 1
-	local -a diar_args=()
-	if (( diarise )); then
-		"$vox_fluid" process "$audio" --mode offline --output "$diar" \
-			>/dev/null 2>>"$dir/vox.log" && [[ -s "$diar" ]] || return 1
-		diar_args=(--diar "$diar")
-	fi
-	"$vox_python" "$vox_segments" --asr "$asr" "${diar_args[@]}" \
-		--offset-ms "$offset_ms" >"$dir/$track.json" 2>>"$dir/vox.log"
+  local audio=$1 dir=$2 track=$3 diarise=$4 offset_ms=${5:-0}
+  local asr="$dir/$track.asr.json" diar="$dir/$track.diar.json"
+  rm -f "$asr" "$diar"
+  : >"$dir/$track.json"
+  "$vox_fluid" transcribe "$audio" --word-timestamps --output-json "$asr" \
+    >/dev/null 2>>"$dir/vox.log"
+  [[ -s "$asr" ]] || return 1
+  local -a diar_args=()
+  if ((diarise)); then
+    "$vox_fluid" process "$audio" --mode offline --output "$diar" \
+      >/dev/null 2>>"$dir/vox.log" && [[ -s "$diar" ]] || return 1
+    diar_args=(--diar "$diar")
+  fi
+  "$vox_python" "$vox_segments" --asr "$asr" "${diar_args[@]}" \
+    --offset-ms "$offset_ms" >"$dir/$track.json" 2>>"$dir/vox.log"
 }
 
 # Publish a merged transcript with one rename so readers never see partial output.
 _vox_publish_transcript() {
-	local dir=$1 temporary
-	shift
-	temporary=$(mktemp "$dir/.transcript.XXXXXX") || return 1
-	"$vox_python" "$vox_merge" "$@" >"$temporary" || {
-		rm -f "$temporary"
-		_vox_die "merge failed"
-		return 1
-	}
-	mv -f "$temporary" "$dir/transcript.md"
+  local dir=$1 temporary
+  shift
+  local -a speaker_args=()
+  [[ -s "$dir/speakers.json" ]] && speaker_args=(--speaker-map "$dir/speakers.json")
+  temporary=$(mktemp "$dir/.transcript.XXXXXX") || return 1
+  "$vox_python" "$vox_merge" "$@" "${speaker_args[@]}" >"$temporary" || {
+    rm -f "$temporary"
+    _vox_die "merge failed"
+    return 1
+  }
+  mv -f "$temporary" "$dir/transcript.md"
+}
+
+# _vox_remerge DIR - rebuild transcript.md from existing per-track JSON and
+# optional speakers.json without re-transcribing.
+_vox_remerge() {
+  local dir=$1
+  local -a merge_args=()
+  if [[ -s "$dir/sys.json" || ! -s "$dir/mic.diar.json" ]]; then
+    merge_args=(--me "$dir/mic.json" --them "$dir/sys.json")
+  else
+    # Imported single-track file: occupies the mic slot with diarisation.
+    merge_args=(--me "$dir/mic.json" --me-name Speaker)
+  fi
+  _vox_publish_transcript "$dir" "${merge_args[@]}"
 }
 
 # _vox_transcribe DIR - transcribe whichever tracks exist, then merge. The
 # per-track JSON is kept so a re-merge (changed gap) never
 # re-transcribes.
 _vox_transcribe() {
-	local dir=$1
-	_vox_need "$vox_fluid" "$vox_python" || return 1
+  local dir=$1
+  _vox_need "$vox_fluid" "$vox_python" || return 1
 
-	local track audio diarise
-	for track in mic sys; do
-		audio=$(_vox_track_audio "$dir" "$track") || continue
-		print -u2 -- "vox: transcribing $track…"
-		# Diarise only the system track: the mic is definitionally you, and
-		# diarising it would only invent a second speaker out of noise.
-		[[ "$track" == sys ]] && diarise=1 || diarise=0
-		_vox_scribe "$audio" "$dir" "$track" "$diarise" ||
-			print -u2 -- "vox: transcribing $track failed — see $dir/vox.log"
-	done
-	_vox_report_blanked "$dir"
+  local track audio diarise
+  for track in mic sys; do
+    audio=$(_vox_track_audio "$dir" "$track") || continue
+    print -u2 -- "vox: transcribing $track…"
+    # Diarise only the system track: the mic is definitionally you, and
+    # diarising it would only invent a second speaker out of noise.
+    [[ "$track" == sys ]] && diarise=1 || diarise=0
+    _vox_scribe "$audio" "$dir" "$track" "$diarise" ||
+      print -u2 -- "vox: transcribing $track failed — see $dir/vox.log"
+  done
+  _vox_report_blanked "$dir"
 
-	local -a merge_args=(--me "$dir/mic.json" --them "$dir/sys.json")
-	_vox_publish_transcript "$dir" "${merge_args[@]}" || return 1
-	_vox_require_transcript "$dir"
+  # Best-effort voiceprint match: never blocks or fails a transcription.
+  if [[ -r "$vox_voiceprints" && -s "$dir/sys.diar.json" ]]; then
+    "$vox_python" "$vox_voiceprints" match "$dir" --write 2>>"$dir/vox.log" || true
+  fi
+
+  local -a merge_args=(--me "$dir/mic.json" --them "$dir/sys.json")
+  _vox_publish_transcript "$dir" "${merge_args[@]}" || return 1
+  _vox_require_transcript "$dir"
 }
 
 # _vox_transcribe_file FILE - transcribe an audio/video file that already exists
@@ -406,31 +430,35 @@ _vox_transcribe() {
 # occupies the mic slot; it is diarised because, unlike a live mic capture,
 # an imported file may well hold several people.
 _vox_transcribe_file() {
-	local file=$1
-	_vox_need "$vox_fluid" "$vox_python" || return 1
-	local dir="$VOX_STORE/$(date +%Y-%m-%d-%H%M%S)-$(_vox_slug "${${file:t}:r}")"
-	mkdir -p "$dir" || return 1
-	# A symlink back to the source keeps the directory self-contained for `vox
-	# ls` without copying the (possibly large) original into the store.
-	ln -sfn "${file:A}" "$dir/source.${file:e}" 2>/dev/null
+  local file=$1
+  _vox_need "$vox_fluid" "$vox_python" || return 1
+  local dir="$VOX_STORE/$(date +%Y-%m-%d-%H%M%S)-$(_vox_slug "${${file:t}:r}")"
+  mkdir -p "$dir" || return 1
+  # A symlink back to the source keeps the directory self-contained for `vox
+  # ls` without copying the (possibly large) original into the store.
+  ln -sfn "${file:A}" "$dir/source.${file:e}" 2>/dev/null
 
-	print -u2 -- "vox: transcribing ${file:t}…"
-	# Straight to fluidaudiocli, in whatever container and rate it arrived in:
-	# it resamples and demuxes through Core Audio, so there is nothing here to
-	# normalise and nothing to leave the caller waiting on.
-	_vox_scribe "$file" "$dir" mic 1 || {
-		_vox_die "transcription failed — see $dir/vox.log"
-		return 1
-	}
+  print -u2 -- "vox: transcribing ${file:t}…"
+  # Straight to fluidaudiocli, in whatever container and rate it arrived in:
+  # it resamples and demuxes through Core Audio, so there is nothing here to
+  # normalise and nothing to leave the caller waiting on.
+  _vox_scribe "$file" "$dir" mic 1 || {
+    _vox_die "transcription failed — see $dir/vox.log"
+    return 1
+  }
 
-	local -a merge_args=(--me "$dir/mic.json" --me-name Speaker)
-	_vox_publish_transcript "$dir" "${merge_args[@]}" || return 1
-	# Same contract as `vox stop`: the path either way, the status says whether
-	# there is anything in it.
-	local rc=0
-	_vox_require_transcript "$dir" || rc=1
-	print -r -- "$dir"
-	return "$rc"
+  if [[ -r "$vox_voiceprints" && -s "$dir/mic.diar.json" ]]; then
+    "$vox_python" "$vox_voiceprints" match "$dir" --track mic --write 2>>"$dir/vox.log" || true
+  fi
+
+  local -a merge_args=(--me "$dir/mic.json" --me-name Speaker)
+  _vox_publish_transcript "$dir" "${merge_args[@]}" || return 1
+  # Same contract as `vox stop`: the path either way, the status says whether
+  # there is anything in it.
+  local rc=0
+  _vox_require_transcript "$dir" || rc=1
+  print -r -- "$dir"
+  return "$rc"
 }
 
 # _vox_retranscribe REC - re-run transcription on a recording that already
@@ -444,40 +472,40 @@ _vox_transcribe_file() {
 # duration, and a crash mid-run reads as finished by pid liveness alone. The
 # seen marker is left alone on purpose - a fresh transcript is unread.
 _vox_retranscribe() {
-	local rec=${1:-}
-	[[ -n "$rec" ]] || {
-		_vox_die "usage: vox transcribe <path>"
-		return 1
-	}
-	[[ -d "$rec" ]] || {
-		_vox_die "no such recording: $rec"
-		return 1
-	}
-	local -a tracks=("$rec"/{mic,sys}.{wav,opus}(N.))
-	(( $#tracks )) || {
-		_vox_die "no audio tracks in ${rec:t} (pruned?)"
-		return 1
-	}
-	vox_write_job "$$" "$(date +%s)" "$rec"
-	_vox_transcribe "$rec"
-	local rc=$?
-	vox_clear_job "$rec"
-	print -r -- "$rec"
-	return "$rc"
+  local rec=${1:-}
+  [[ -n "$rec" ]] || {
+    _vox_die "usage: vox transcribe <path>"
+    return 1
+  }
+  [[ -d "$rec" ]] || {
+    _vox_die "no such recording: $rec"
+    return 1
+  }
+  local -a tracks=("$rec"/{mic,sys}.{wav,opus}(N.))
+  (($#tracks)) || {
+    _vox_die "no audio tracks in ${rec:t} (pruned?)"
+    return 1
+  }
+  vox_write_job "$$" "$(date +%s)" "$rec"
+  _vox_transcribe "$rec"
+  local rc=$?
+  vox_clear_job "$rec"
+  print -r -- "$rec"
+  return "$rc"
 }
 
 # _vox_window_secs SPEC - "5m" / "90s" / "1h" / a bare number of minutes, in
 # seconds.
 _vox_window_secs() {
-	local spec=${1:-}
-	local n=${spec%%[a-zA-Z]*} unit=${spec##*[0-9]}
-	[[ -n "$n" && "$n" != *[!0-9]* ]] || return 1
-	case "$unit" in
-	s) print -r -- "$n" ;;
-	'' | m) print -r -- $((n * 60)) ;;
-	h) print -r -- $((n * 3600)) ;;
-	*) return 1 ;;
-	esac
+  local spec=${1:-}
+  local n=${spec%%[a-zA-Z]*} unit=${spec##*[0-9]}
+  [[ -n "$n" && "$n" != *[!0-9]* ]] || return 1
+  case "$unit" in
+  s) print -r -- "$n" ;;
+  '' | m) print -r -- $((n * 60)) ;;
+  h) print -r -- $((n * 3600)) ;;
+  *) return 1 ;;
+  esac
 }
 
 # _vox_grab [WINDOW] - transcribe the live recording up to now, or its last
@@ -491,103 +519,103 @@ _vox_window_secs() {
 # partial run would contradict the final transcript's - so the far side is
 # one `Them`.
 _vox_grab() {
-	local window=${1:-} secs=""
-	vox_active || {
-		_vox_die "not recording — \`vox last\` is the newest transcript"
-		return 1
-	}
-	if [[ -n "$window" ]]; then
-		secs=$(_vox_window_secs "$window") || {
-			_vox_die "can't read the window \"$window\" — try 5m, 90s or 1h"
-			return 1
-		}
-	fi
-	_vox_need "$vox_fluid" "$vox_python" || return 1
-	local dir
-	dir=$(vox_dir)
-	local out
-	out=$(mktemp -d "${TMPDIR:-/tmp}/vox-grab.XXXXXX") || return 1
+  local window=${1:-} secs=""
+  vox_active || {
+    _vox_die "not recording — \`vox last\` is the newest transcript"
+    return 1
+  }
+  if [[ -n "$window" ]]; then
+    secs=$(_vox_window_secs "$window") || {
+      _vox_die "can't read the window \"$window\" — try 5m, 90s or 1h"
+      return 1
+    }
+  fi
+  _vox_need "$vox_fluid" "$vox_python" || return 1
+  local dir
+  dir=$(vox_dir)
+  local out
+  out=$(mktemp -d "${TMPDIR:-/tmp}/vox-grab.XXXXXX") || return 1
 
-	local track
-	local -a last=() tracks=()
-	[[ -n "$secs" ]] && last=(--last "$secs")
-	print -u2 -- "vox: transcribing the call so far…"
-	for track in mic sys; do
-		[[ -s "$dir/$track.wav" ]] || continue
-		tracks+=("$track")
-		{
-			local offset
-			offset=$("$vox_python" "$vox_snapshot" "$dir/$track.wav" "$out/$track.wav" \
-				"${last[@]}" 2>>"$out/vox.log") &&
-				print -r -- "$offset" >"$out/$track.offset" &&
-				_vox_scribe "$out/$track.wav" "$out" "$track" 0 "$offset" ||
-				print -u2 -- "vox: transcribing $track failed — see $out/vox.log"
-		} &
-	done
-	wait
-	(( $#tracks )) || {
-		_vox_die "no audio in ${dir:t} yet"
-		return 1
-	}
+  local track
+  local -a last=() tracks=()
+  [[ -n "$secs" ]] && last=(--last "$secs")
+  print -u2 -- "vox: transcribing the call so far…"
+  for track in mic sys; do
+    [[ -s "$dir/$track.wav" ]] || continue
+    tracks+=("$track")
+    {
+      local offset
+      offset=$("$vox_python" "$vox_snapshot" "$dir/$track.wav" "$out/$track.wav" \
+        "${last[@]}" 2>>"$out/vox.log") &&
+        print -r -- "$offset" >"$out/$track.offset" &&
+        _vox_scribe "$out/$track.wav" "$out" "$track" 0 "$offset" ||
+        print -u2 -- "vox: transcribing $track failed — see $out/vox.log"
+    } &
+  done
+  wait
+  (($#tracks)) || {
+    _vox_die "no audio in ${dir:t} yet"
+    return 1
+  }
 
-	local from_ms=0 f
-	for f in "$out"/{mic,sys}.offset(N); do
-		from_ms=$(<"$f")
-		break
-	done
-	local title=${${dir:t}#[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]}
-	title=${title#-}
-	local from=$(( from_ms / 1000 )) to
-	to=$(vox_elapsed_secs)
-	(( to < from )) && to=$from
-	local -a merge_args=(--me "$out/mic.json" --them "$out/sys.json")
-	{
-		printf '# Call in progress: %s, %02d:%02d:%02d-%02d:%02d:%02d so far. An auto-transcribed draft; Me = me, Them = the other side.\n\n' \
-			"${title:-untitled}" $((from / 3600)) $((from % 3600 / 60)) $((from % 60)) \
-			$((to / 3600)) $((to % 3600 / 60)) $((to % 60))
-		"$vox_python" "$vox_merge" "${merge_args[@]}"
-	} >"$out/grab.md" || {
-		_vox_die "merge failed — see $out/vox.log"
-		return 1
-	}
-	# Same contract as `vox stop`: the path either way, the status says whether
-	# there is anything past the header.
-	local rc=0
-	(( $(wc -l <"$out/grab.md") > 2 )) || {
-		print -u2 -- "vox: no speech recognised in the call so far — see $out/vox.log"
-		rc=1
-	}
-	print -r -- "$out/grab.md"
-	return "$rc"
+  local from_ms=0 f
+  for f in "$out"/{mic,sys}.offset(N); do
+    from_ms=$(<"$f")
+    break
+  done
+  local title=${${dir:t}#[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]}
+  title=${title#-}
+  local from=$((from_ms / 1000)) to
+  to=$(vox_elapsed_secs)
+  ((to < from)) && to=$from
+  local -a merge_args=(--me "$out/mic.json" --them "$out/sys.json")
+  {
+    printf '# Call in progress: %s, %02d:%02d:%02d-%02d:%02d:%02d so far. An auto-transcribed draft; Me = me, Them = the other side.\n\n' \
+      "${title:-untitled}" $((from / 3600)) $((from % 3600 / 60)) $((from % 60)) \
+      $((to / 3600)) $((to % 3600 / 60)) $((to % 60))
+    "$vox_python" "$vox_merge" "${merge_args[@]}"
+  } >"$out/grab.md" || {
+    _vox_die "merge failed — see $out/vox.log"
+    return 1
+  }
+  # Same contract as `vox stop`: the path either way, the status says whether
+  # there is anything past the header.
+  local rc=0
+  (($(wc -l <"$out/grab.md") > 2)) || {
+    print -u2 -- "vox: no speech recognised in the call so far — see $out/vox.log"
+    rc=1
+  }
+  print -r -- "$out/grab.md"
+  return "$rc"
 }
 
 # _vox_ls - every recording, newest first. Names start with the timestamp, so
 # reverse name order IS reverse chronological - no stat call per entry.
 _vox_ls() {
-	local -a dirs=("$VOX_STORE"/*(N/On))
-	(( $#dirs )) || return 0
-	print -rl -- "${dirs[@]}"
+  local -a dirs=("$VOX_STORE"/*(N/On))
+  (($#dirs)) || return 0
+  print -rl -- "${dirs[@]}"
 }
 
 _vox_last() {
-	local -a dirs=("$VOX_STORE"/*(N/On))
-	(( $#dirs )) || {
-		_vox_die "no recordings in $VOX_STORE"
-		return 1
-	}
-	print -r -- "${dirs[1]}"
+  local -a dirs=("$VOX_STORE"/*(N/On))
+  (($#dirs)) || {
+    _vox_die "no recordings in $VOX_STORE"
+    return 1
+  }
+  print -r -- "${dirs[1]}"
 }
 
 _vox_status() {
-	local state
-	state=$(vox_state)
-	case "$state" in
-	RECORDING) print -r -- "RECORDING $(vox_token "$state") $(vox_dir)" ;;
-	TRANSCRIBING) print -r -- "TRANSCRIBING $(vox_token "$state") $(vox_job_dir)" ;;
-	EMPTY) print -r -- "EMPTY $(vox_token "$state")" ;;
-	READY) print -r -- "READY $(vox_token "$state")" ;;
-	*) print -r -- IDLE ;;
-	esac
+  local state
+  state=$(vox_state)
+  case "$state" in
+  RECORDING) print -r -- "RECORDING $(vox_token "$state") $(vox_dir)" ;;
+  TRANSCRIBING) print -r -- "TRANSCRIBING $(vox_token "$state") $(vox_job_dir)" ;;
+  EMPTY) print -r -- "EMPTY $(vox_token "$state")" ;;
+  READY) print -r -- "READY $(vox_token "$state")" ;;
+  *) print -r -- IDLE ;;
+  esac
 }
 
 # _vox_rename REC SLUG - retitle a recording, keeping its timestamp prefix. An
@@ -597,60 +625,60 @@ _vox_status() {
 # scalar `local path=...` empties PATH for the whole function and every external
 # command in it stops resolving.
 _vox_rename() {
-	local rec=${1:-} slug=${2:-}
-	[[ -n "$rec" ]] || {
-		_vox_die "usage: vox rename <path> <slug>"
-		return 1
-	}
-	[[ -d "$rec" ]] || {
-		_vox_die "no such recording: $rec"
-		return 1
-	}
+  local rec=${1:-} slug=${2:-}
+  [[ -n "$rec" ]] || {
+    _vox_die "usage: vox rename <path> <slug>"
+    return 1
+  }
+  [[ -d "$rec" ]] || {
+    _vox_die "no such recording: $rec"
+    return 1
+  }
 
-	# :a absolutises without resolving symlinks, unlike :A. Resolving would make
-	# the printed path jump to the physical one (/var -> /private/var on macOS),
-	# which no longer matches the store path the caller passed in.
-	local full=${rec:a}
-	local base=${full:t} parent=${full:h}
-	[[ "$base" =~ '^([0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6})' ]] || {
-		_vox_die "not a vox recording (no timestamp prefix): $base"
-		return 1
-	}
-	local stamp=${match[1]}
+  # :a absolutises without resolving symlinks, unlike :A. Resolving would make
+  # the printed path jump to the physical one (/var -> /private/var on macOS),
+  # which no longer matches the store path the caller passed in.
+  local full=${rec:a}
+  local base=${full:t} parent=${full:h}
+  [[ "$base" =~ '^([0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6})' ]] || {
+    _vox_die "not a vox recording (no timestamp prefix): $base"
+    return 1
+  }
+  local stamp=${match[1]}
 
-	local clean
-	clean=$(_vox_slug "$slug")
-	local target="$parent/$stamp${clean:+-$clean}"
-	if [[ "$target" != "$full" ]]; then
-		[[ -e "$target" ]] && {
-			_vox_die "already exists: $target"
-			return 1
-		}
-		mv "$full" "$target" || return 1
-		# Renaming the live capture is safe - voxtap's fds follow the inode -
-		# but the statefile would still name the old path, and the pill and
-		# `vox stop` both read it. Naming a recording mid-flight is the normal
-		# case now that the toggle prompts for a title after starting.
-		if vox_active && [[ "$(vox_dir)" == "$full" ]]; then
-			vox_read_state
-			vox_write_state "$_vox_pids" "$_vox_start" "$target"
-		fi
-	fi
-	print -r -- "$target"
+  local clean
+  clean=$(_vox_slug "$slug")
+  local target="$parent/$stamp${clean:+-$clean}"
+  if [[ "$target" != "$full" ]]; then
+    [[ -e "$target" ]] && {
+      _vox_die "already exists: $target"
+      return 1
+    }
+    mv "$full" "$target" || return 1
+    # Renaming the live capture is safe - voxtap's fds follow the inode -
+    # but the statefile would still name the old path, and the pill and
+    # `vox stop` both read it. Naming a recording mid-flight is the normal
+    # case now that the toggle prompts for a title after starting.
+    if vox_active && [[ "$(vox_dir)" == "$full" ]]; then
+      vox_read_state
+      vox_write_state "$_vox_pids" "$_vox_start" "$target"
+    fi
+  fi
+  print -r -- "$target"
 }
 
 # _vox_age_secs SPEC - "30d" / "2w" / "12h" / a bare number of days, in seconds.
 # Pure, so the age arithmetic is testable without touching any recording.
 _vox_age_secs() {
-	local spec=${1:-}
-	local n=${spec%%[a-zA-Z]*} unit=${spec##*[0-9]}
-	[[ -n "$n" && "$n" != *[!0-9]* ]] || return 1
-	case "$unit" in
-	'' | d) print -r -- $((n * 86400)) ;;
-	w) print -r -- $((n * 604800)) ;;
-	h) print -r -- $((n * 3600)) ;;
-	*) return 1 ;;
-	esac
+  local spec=${1:-}
+  local n=${spec%%[a-zA-Z]*} unit=${spec##*[0-9]}
+  [[ -n "$n" && "$n" != *[!0-9]* ]] || return 1
+  case "$unit" in
+  '' | d) print -r -- $((n * 86400)) ;;
+  w) print -r -- $((n * 604800)) ;;
+  h) print -r -- $((n * 3600)) ;;
+  *) return 1 ;;
+  esac
 }
 
 # _vox_stamp_epoch STAMP - a YYYY-MM-DD-HHMMSS prefix as a unix epoch.
@@ -660,12 +688,12 @@ _vox_age_secs() {
 # an old recording look new. zsh's own strftime -r parses it, which dodges the
 # BSD (`date -j -f`) vs GNU (`date -d`) split entirely.
 _vox_stamp_epoch() {
-	local stamp=${1:-}
-	[[ "$stamp" =~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}$' ]] || return 1
-	zmodload -F zsh/datetime b:strftime 2>/dev/null || return 1
-	local epoch
-	strftime -r -s epoch '%Y-%m-%d-%H%M%S' "$stamp" 2>/dev/null || return 1
-	print -r -- "$epoch"
+  local stamp=${1:-}
+  [[ "$stamp" =~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}$' ]] || return 1
+  zmodload -F zsh/datetime b:strftime 2>/dev/null || return 1
+  local epoch
+  strftime -r -s epoch '%Y-%m-%d-%H%M%S' "$stamp" 2>/dev/null || return 1
+  print -r -- "$epoch"
 }
 
 # _vox_track_silent FILE - true when a track carries nobody audible. MONOLOGUE is
@@ -673,10 +701,10 @@ _vox_stamp_epoch() {
 # conservative call for the classifier but NOT for deletion - so `prune --empty`
 # only ever deletes a track whose sibling has content.
 _vox_track_silent() {
-	local kind
-	kind=$(ffmpeg -hide_banner -nostats -i "$1" -af volumedetect -f null - 2>&1 |
-		vox_classify_track)
-	[[ "$kind" == MONOLOGUE ]]
+  local kind
+  kind=$(ffmpeg -hide_banner -nostats -i "$1" -af volumedetect -f null - 2>&1 |
+    vox_classify_track)
+  [[ "$kind" == MONOLOGUE ]]
 }
 
 # _vox_reclaim MODE [--older SPEC] [--empty] [--dry-run] [--force] [PATH...] -
@@ -696,162 +724,162 @@ _vox_track_silent() {
 # Candidate paths go to stdout one per line (so it pipes, like every other
 # subcommand); the preview, totals and confirmation are stderr.
 _vox_reclaim() {
-	local mode=$1
-	shift
-	local older dry=0 force=0 empty=0 aged=0
-	local -a chosen=()
-	[[ "$mode" == compact ]] && older=30d || older=90d
-	while (( $# )); do
-		case "$1" in
-		--older)
-			older=${2:-}
-			aged=1
-			shift 2
-			;;
-		--older=*)
-			older=${1#--older=}
-			aged=1
-			shift
-			;;
-		--empty)
-			empty=1
-			shift
-			;;
-		--dry-run)
-			dry=1
-			shift
-			;;
-		--force)
-			force=1
-			shift
-			;;
-		-*)
-			_vox_die "unknown option \"$1\" — usage: vox $mode [--older 30d] [--empty] [--dry-run] [--force] [path...]"
-			return 1
-			;;
-		*)
-			[[ -d "$1" ]] || {
-				_vox_die "no such recording: $1"
-				return 1
-			}
-			chosen+=("${1:a}")
-			shift
-			;;
-		esac
-	done
-	if (( empty )); then
-		[[ "$mode" == prune ]] || {
-			_vox_die "--empty is a prune option (silence is not worth re-encoding)"
-			return 1
-		}
-		_vox_need ffmpeg || return 1
-	fi
-	# Age is a separate axis from silence: `--empty` alone means "however old",
-	# including a recording made a minute ago. Naming recordings explicitly says
-	# the same thing - you have already chosen them.
-	local ageless=0
-	(( (empty || $#chosen) && ! aged )) && ageless=1
+  local mode=$1
+  shift
+  local older dry=0 force=0 empty=0 aged=0
+  local -a chosen=()
+  [[ "$mode" == compact ]] && older=30d || older=90d
+  while (($#)); do
+    case "$1" in
+    --older)
+      older=${2:-}
+      aged=1
+      shift 2
+      ;;
+    --older=*)
+      older=${1#--older=}
+      aged=1
+      shift
+      ;;
+    --empty)
+      empty=1
+      shift
+      ;;
+    --dry-run)
+      dry=1
+      shift
+      ;;
+    --force)
+      force=1
+      shift
+      ;;
+    -*)
+      _vox_die "unknown option \"$1\" — usage: vox $mode [--older 30d] [--empty] [--dry-run] [--force] [path...]"
+      return 1
+      ;;
+    *)
+      [[ -d "$1" ]] || {
+        _vox_die "no such recording: $1"
+        return 1
+      }
+      chosen+=("${1:a}")
+      shift
+      ;;
+    esac
+  done
+  if ((empty)); then
+    [[ "$mode" == prune ]] || {
+      _vox_die "--empty is a prune option (silence is not worth re-encoding)"
+      return 1
+    }
+    _vox_need ffmpeg || return 1
+  fi
+  # Age is a separate axis from silence: `--empty` alone means "however old",
+  # including a recording made a minute ago. Naming recordings explicitly says
+  # the same thing - you have already chosen them.
+  local ageless=0
+  (((empty || $#chosen) && ! aged)) && ageless=1
 
-	local age
-	age=$(_vox_age_secs "$older") || {
-		_vox_die "bad --older value: $older (try 30d, 2w, 12h)"
-		return 1
-	}
-	local cutoff=$(($(date +%s) - age))
-	# Never touch the capture that is running right now.
-	local live
-	live=$(vox_dir)
+  local age
+  age=$(_vox_age_secs "$older") || {
+    _vox_die "bad --older value: $older (try 30d, 2w, 12h)"
+    return 1
+  }
+  local cutoff=$(($(date +%s) - age))
+  # Never touch the capture that is running right now.
+  local live
+  live=$(vox_dir)
 
-	local -a candidates=() targets=() pool
-	pool=("$VOX_STORE"/*(N/on))
-	(( $#chosen )) && pool=("${chosen[@]}")
-	local dir stamp epoch track
-	local -a audio silent
-	for dir in "${pool[@]}"; do
-		[[ -n "$live" && "$dir" == "$live" ]] && continue
-		stamp=${${dir:t}[1,17]}
-		# The stamp must parse either way: it is also what says "this directory
-		# is a vox recording" rather than something else under the store.
-		epoch=$(_vox_stamp_epoch "$stamp") || continue
-		(( ageless )) || (( epoch < cutoff )) || continue
-		if [[ "$mode" == compact ]]; then
-			audio=("$dir"/*.wav(N.))
-		else
-			audio=("$dir"/*.wav(N.) "$dir"/*.opus(N.))
-		fi
-		(( $#audio )) || continue
-		if (( empty )); then
-			silent=()
-			for track in "${audio[@]}"; do
-				_vox_track_silent "$track" && silent+=("$track")
-			done
-			# All silent means the whole recording captured nothing, which is a
-			# `rm -rf` decision rather than a reclaim one. Only ever drop a
-			# track whose sibling holds the conversation.
-			(( $#silent && $#silent < $#audio )) || continue
-			audio=("${silent[@]}")
-		fi
-		candidates+=("$dir")
-		targets+=("${audio[@]}")
-	done
+  local -a candidates=() targets=() pool
+  pool=("$VOX_STORE"/*(N/on))
+  (($#chosen)) && pool=("${chosen[@]}")
+  local dir stamp epoch track
+  local -a audio silent
+  for dir in "${pool[@]}"; do
+    [[ -n "$live" && "$dir" == "$live" ]] && continue
+    stamp=${${dir:t}[1,17]}
+    # The stamp must parse either way: it is also what says "this directory
+    # is a vox recording" rather than something else under the store.
+    epoch=$(_vox_stamp_epoch "$stamp") || continue
+    ((ageless)) || ((epoch < cutoff)) || continue
+    if [[ "$mode" == compact ]]; then
+      audio=("$dir"/*.wav(N.))
+    else
+      audio=("$dir"/*.wav(N.) "$dir"/*.opus(N.))
+    fi
+    (($#audio)) || continue
+    if ((empty)); then
+      silent=()
+      for track in "${audio[@]}"; do
+        _vox_track_silent "$track" && silent+=("$track")
+      done
+      # All silent means the whole recording captured nothing, which is a
+      # `rm -rf` decision rather than a reclaim one. Only ever drop a
+      # track whose sibling holds the conversation.
+      (($#silent && $#silent < $#audio)) || continue
+      audio=("${silent[@]}")
+    fi
+    candidates+=("$dir")
+    targets+=("${audio[@]}")
+  done
 
-	if (( ! $#candidates )); then
-		if (( $#chosen )); then
-			print -u2 -- "vox: nothing to $mode in the chosen recording(s)"
-		elif (( empty )); then
-			print -u2 -- "vox: nothing to prune (no recording has a silent track beside a spoken one)"
-		else
-			print -u2 -- "vox: nothing to $mode (no recordings older than $older with audio left)"
-		fi
-		return 0
-	fi
+  if ((! $#candidates)); then
+    if (($#chosen)); then
+      print -u2 -- "vox: nothing to $mode in the chosen recording(s)"
+    elif ((empty)); then
+      print -u2 -- "vox: nothing to prune (no recording has a silent track beside a spoken one)"
+    else
+      print -u2 -- "vox: nothing to $mode (no recordings older than $older with audio left)"
+    fi
+    return 0
+  fi
 
-	local total
-	total=$(du -ch "${targets[@]}" 2>/dev/null | tail -1 | awk '{ print $1 }')
-	if (( empty )); then
-		print -u2 -- "vox prune --empty — $#targets silent track(s) in $#candidates recording(s), ${total:-?}:"
-		for track in "${targets[@]}"; do
-			print -u2 -- "  ${track:h:t}/${track:t}"
-		done
-	else
-		print -u2 -- "vox $mode — $#candidates recording(s) older than $older, ${total:-?} of audio:"
-		for dir in "${candidates[@]}"; do
-			print -u2 -- "  ${dir:t}"
-		done
-	fi
+  local total
+  total=$(du -ch "${targets[@]}" 2>/dev/null | tail -1 | awk '{ print $1 }')
+  if ((empty)); then
+    print -u2 -- "vox prune --empty — $#targets silent track(s) in $#candidates recording(s), ${total:-?}:"
+    for track in "${targets[@]}"; do
+      print -u2 -- "  ${track:h:t}/${track:t}"
+    done
+  else
+    print -u2 -- "vox $mode — $#candidates recording(s) older than $older, ${total:-?} of audio:"
+    for dir in "${candidates[@]}"; do
+      print -u2 -- "  ${dir:t}"
+    done
+  fi
 
-	print -rl -- "${candidates[@]}"
+  print -rl -- "${candidates[@]}"
 
-	if (( dry )); then
-		if [[ "$mode" == compact ]]; then
-			print -u2 -- "vox: dry run — would re-encode to Opus 32k mono (~90% of ${total:-?} reclaimed)"
-		else
-			print -u2 -- "vox: dry run — would delete ${total:-?} of audio, keeping transcripts"
-		fi
-		return 0
-	fi
+  if ((dry)); then
+    if [[ "$mode" == compact ]]; then
+      print -u2 -- "vox: dry run — would re-encode to Opus 32k mono (~90% of ${total:-?} reclaimed)"
+    else
+      print -u2 -- "vox: dry run — would delete ${total:-?} of audio, keeping transcripts"
+    fi
+    return 0
+  fi
 
-	if (( ! force )); then
-		local answer
-		if [[ "$mode" == compact ]]; then
-			read -r "answer?Compact $#candidates recording(s) to Opus (~${total:-?} of WAV)? [y/N] "
-		else
-			read -r "answer?DELETE ${total:-?} of audio from $#candidates recording(s)? [y/N] "
-		fi
-		[[ "$answer" == [yY] || "$answer" == [yY][eE][sS] ]] || {
-			print -u2 -- "vox: aborted"
-			return 1
-		}
-	fi
+  if ((! force)); then
+    local answer
+    if [[ "$mode" == compact ]]; then
+      read -r "answer?Compact $#candidates recording(s) to Opus (~${total:-?} of WAV)? [y/N] "
+    else
+      read -r "answer?DELETE ${total:-?} of audio from $#candidates recording(s)? [y/N] "
+    fi
+    [[ "$answer" == [yY] || "$answer" == [yY][eE][sS] ]] || {
+      print -u2 -- "vox: aborted"
+      return 1
+    }
+  fi
 
-	if [[ "$mode" == compact ]]; then
-		_vox_need ffmpeg || return 1
-		_vox_compact_tracks "${targets[@]}"
-	else
-		# Only the audio: transcript.md, the per-track JSON and vox.log stay, so
-		# a pruned recording is still fully readable and re-mergeable.
-		rm -f "${targets[@]}"
-	fi
+  if [[ "$mode" == compact ]]; then
+    _vox_need ffmpeg || return 1
+    _vox_compact_tracks "${targets[@]}"
+  else
+    # Only the audio: transcript.md, the per-track JSON and vox.log stay, so
+    # a pruned recording is still fully readable and re-mergeable.
+    rm -f "${targets[@]}"
+  fi
 }
 
 # _vox_compact_tracks WAV... - re-encode each WAV to Opus beside it, one after
@@ -863,20 +891,135 @@ _vox_reclaim() {
 # -nostdin because stop runs detached from the tmux toggle with whatever stdin
 # it inherited, and ffmpeg reading a non-tty stdin can hang.
 _vox_compact_tracks() {
-	local wav opus
-	for wav in "$@"; do
-		opus="${wav:r}.opus"
-		if ffmpeg -nostdin -hide_banner -loglevel error -y -i "$wav" \
-			-c:a libopus -b:a 32k -ac 1 "$opus" 2>>"${wav:h}/vox.log" && [[ -s "$opus" ]]; then
-			rm -f "$wav"
-		else
-			print -u2 -- "vox: could not compact $wav — see ${wav:h}/vox.log"
-		fi
-	done
+  local wav opus
+  for wav in "$@"; do
+    opus="${wav:r}.opus"
+    if ffmpeg -nostdin -hide_banner -loglevel error -y -i "$wav" \
+      -c:a libopus -b:a 32k -ac 1 "$opus" 2>>"${wav:h}/vox.log" && [[ -s "$opus" ]]; then
+      rm -f "$wav"
+    else
+      print -u2 -- "vox: could not compact $wav — see ${wav:h}/vox.log"
+    fi
+  done
+}
+
+# _vox_resolve_rec [SPEC] - resolve a recording directory from a full path, a
+# bare directory name under $VOX_STORE, or default to the newest recording.
+_vox_resolve_rec() {
+  local spec=${1:-}
+  if [[ -z "$spec" ]]; then
+    local latest
+    latest=$(_vox_last) || return 1
+    print -r -- "$latest"
+    return 0
+  fi
+  if [[ -d "$spec" ]]; then
+    print -r -- "${spec:a}"
+    return 0
+  fi
+  if [[ -d "$VOX_STORE/$spec" ]]; then
+    print -r -- "$VOX_STORE/$spec"
+    return 0
+  fi
+  _vox_die "no such recording: $spec"
+  return 1
+}
+
+# _vox_speakers - inspect, label, enrol, match, or forget speaker voiceprints.
+_vox_speakers() {
+  _vox_need "$vox_python" || return 1
+  [[ -r "$vox_voiceprints" ]] || {
+    _vox_die "missing voiceprints helper at $vox_voiceprints"
+    return 1
+  }
+
+  case "${1:-}" in
+  list)
+    "$vox_python" "$vox_voiceprints" list
+    return $?
+    ;;
+  forget)
+    shift
+    [[ -n "${1:-}" ]] || {
+      _vox_die "usage: vox speakers forget <name>"
+      return 1
+    }
+    "$vox_python" "$vox_voiceprints" forget "$1"
+    return $?
+    ;;
+  match)
+    shift
+    local all=0 dry_run=0 rec_arg=''
+    while (($#)); do
+      case "$1" in
+      --all) all=1 ;;
+      --dry-run) dry_run=1 ;;
+      *) rec_arg=$1 ;;
+      esac
+      shift
+    done
+    local -a flags=(--write)
+    ((dry_run)) && flags=(--dry-run)
+    if ((all)); then
+      local matched_rec
+      local -a matched_recs=()
+      matched_recs=("${(@f)$("$vox_python" "$vox_voiceprints" match-all "$VOX_STORE" "${flags[@]}")}") || return 1
+      if ((! dry_run)); then
+        for matched_rec in "${matched_recs[@]}"; do
+          [[ -d "$matched_rec" ]] || continue
+          _vox_remerge "$matched_rec" || return 1
+        done
+      fi
+      return 0
+    fi
+    local dir
+    dir=$(_vox_resolve_rec "$rec_arg") || return 1
+    "$vox_python" "$vox_voiceprints" match "$dir" "${flags[@]}" || return 1
+    if ((! dry_run)) && [[ -s "$dir/speakers.json" ]]; then
+      _vox_remerge "$dir" || return 1
+    fi
+    return 0
+    ;;
+  unset)
+    shift
+    local rec_arg=''
+    if (($#)) && [[ -d "$1" || -d "$VOX_STORE/$1" ]]; then
+      rec_arg=$1
+      shift
+    fi
+    (($#)) || {
+      _vox_die "usage: vox speakers unset [<path>] S1 [S2 ...]"
+      return 1
+    }
+    local dir
+    dir=$(_vox_resolve_rec "$rec_arg") || return 1
+    "$vox_python" "$vox_voiceprints" unset "$dir" "$@" || return 1
+    _vox_remerge "$dir"
+    return $?
+    ;;
+  esac
+
+  # Either `vox speakers [<path>]` (inspect) or `vox speakers [<path>] S1=Name ...` (set + enrol).
+  local rec_arg=''
+  local -a rest=()
+  if (($#)) && [[ "$1" != *=* && "$1" != -* ]]; then
+    rec_arg=$1
+    shift
+  fi
+  rest=("$@")
+
+  local dir
+  dir=$(_vox_resolve_rec "$rec_arg") || return 1
+  if ((! $#rest)); then
+    "$vox_python" "$vox_voiceprints" show "$dir"
+    return $?
+  fi
+  "$vox_python" "$vox_voiceprints" set "$dir" "${rest[@]}" || return 1
+  _vox_remerge "$dir"
 }
 
 _vox_help() {
-	print -r -- 'vox — record mic + system audio, transcribe locally
+  print -r -- 'vox — record mic + system audio, transcribe locally
 
   vox                      start recording
   vox --name <title>       start recording, titled
@@ -890,6 +1033,10 @@ _vox_help() {
   vox <file>               transcribe an existing audio/video file
   vox transcribe <path>    re-run transcription on a recording, in place
   vox rename <path> <slug> retitle, keeping the timestamp prefix
+  vox speakers [<path>]               inspect speakers and voiceprint matches
+  vox speakers [<path>] S1="Name"     label + enrol speaker(s) and re-merge
+  vox speakers match [<path>|--all]   auto-match voiceprints [--dry-run]
+  vox speakers list | forget <name>   manage stored voiceprints
   vox compact [--older 30d]  WAV -> Opus 32k mono (preview + confirm)
   vox prune   [--older 90d]  delete audio, keep transcripts (destructive)
   vox prune --empty          delete only silent tracks, keeping their siblings
@@ -916,35 +1063,39 @@ case "${1:-}" in
 # file to transcribe, so a mistyped path would silently become a title and
 # record nothing.
 --name)
-	shift
-	_vox_start "${1:-}"
-	;;
+  shift
+  _vox_start "${1:-}"
+  ;;
 stop) _vox_stop ;;
 cancel) _vox_cancel ;;
 status) _vox_status ;;
 ls) _vox_ls ;;
 last) _vox_last ;;
 rename)
-	shift
-	_vox_rename "$@"
-	;;
+  shift
+  _vox_rename "$@"
+  ;;
+speakers)
+  shift
+  _vox_speakers "$@"
+  ;;
 compact | prune)
-	_vox_reclaim "$@"
-	;;
+  _vox_reclaim "$@"
+  ;;
 transcribe)
-	shift
-	_vox_retranscribe "${1:-}"
-	;;
+  shift
+  _vox_retranscribe "${1:-}"
+  ;;
 grab)
-	shift
-	_vox_grab "${1:-}"
-	;;
+  shift
+  _vox_grab "${1:-}"
+  ;;
 -h | --help | help) _vox_help ;;
 *)
-	if [[ -f "$1" ]]; then
-		_vox_transcribe_file "$1"
-	else
-		_vox_die "unknown argument \"$1\" (and no such file) — try \`vox --help\`"
-	fi
-	;;
+  if [[ -f "$1" ]]; then
+    _vox_transcribe_file "$1"
+  else
+    _vox_die "unknown argument \"$1\" (and no such file) — try \`vox --help\`"
+  fi
+  ;;
 esac
