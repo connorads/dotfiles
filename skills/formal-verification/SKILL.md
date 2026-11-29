@@ -127,7 +127,7 @@ report, since checker bugs are fixed release by release.
 |---|---|
 | Choosing a method or tool; cost and industry evidence; whether it is worth it | [references/choosing.md](references/choosing.md) |
 | Any tool's escape hatches, audit commands, trusted base | [references/audit.md](references/audit.md) |
-| Writing, running or reviewing TLA+ / PlusCal / Quint; TLC flags, `.cfg`, liveness, trace validation | [references/tla-plus.md](references/tla-plus.md) |
+| Writing, running or reviewing TLA+ / PlusCal / Quint; TLC or everystate flags, `.cfg`, liveness, trace conformance | [references/tla-plus.md](references/tla-plus.md) |
 | Lean 4 setup, proving loop, acceptance gate, spec pitfalls | [references/lean.md](references/lean.md) |
 | Bend 2 laws and proofs | [references/bend.md](references/bend.md) |
 

@@ -7,6 +7,7 @@ flags with `java -cp tla2tools.jar tlc2.TLC -help`.
 
 - [Setup](#setup)
 - [Running TLC](#running-tlc)
+- [Everystate (fast Rust checker and trace conformance)](#everystate-fast-rust-checker-and-trace-conformance)
 - [Modelling rules](#modelling-rules)
 - [Sanity-check a spec](#sanity-check-a-spec)
 - [Liveness](#liveness)
@@ -50,6 +51,41 @@ java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC \
   `PROPERTY`/`PROPERTIES`, `CONSTRAINT`, `SYMMETRY`, `VIEW`, `CHECK_DEADLOCK`.
   Every `CONSTANT` in the spec needs a value; mismatches are a common LLM
   error.
+
+## Everystate (fast Rust checker and trace conformance)
+
+Verified 2026-11-29 against `everystate` `v0.4.1` (<https://github.com/mattzcarey/everystate/releases/tag/v0.4.1>).
+
+```sh
+everystate -config Spec.cfg -json Spec.tla
+everystate conform -trace run.jsonl Spec.tla
+```
+
+- **When to use it:** use `everystate` for the fast edit-check loop and JSONL
+  trace conformance against existing `.tla` and `.cfg` files (millisecond
+  startup, native executable, machine-readable `-json` verdicts and
+  counterexamples). Cross-check consequential models with Java SANY and TLC
+  before acting on a pass.
+- **Setup:** download a pinned release archive into the project or a scratch
+  directory and verify its published SHA-256 digest before running it.
+- **Exit codes:** `0` pass, `12` invariant violated, `20` trace conformance
+  mismatch (a recorded observation violates the spec's transitions).
+- **Trace conformance rules:**
+  1. Define the explicit mapping from implementation events to spec variables
+     and actions before capturing a trace.
+  2. Start with zero hidden/unobserved steps allowed; widen only with a
+     documented reason.
+  3. Qualify the checker with both one compliant trace (exits `0`) and one
+     deliberately non-conforming trace (exits `20` or `12`).
+  4. Remember scope: a conforming trace proves the model admits the recorded
+     observations. Unobserved code paths and unexecuted interleavings remain
+     open.
+- **Known limits (`v0.4.1`):** upstream's conformance suite reports 383/414
+  matches against TLC with 26 listed differences (including missing SANY
+  semantic checks, unsupported Java overrides, and temporal checking
+  differences) and 4 skips. State is kept in memory only, and TLAPS proof
+  blocks are parsed without being checked. Always run Java SANY + TLC on models
+  whose results drive design or code changes.
 
 ## Modelling rules
 
@@ -99,9 +135,10 @@ java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC \
 
 A model checks a design. To claim anything about code:
 
-- **Trace validation**: log observable events from the implementation and
+- **Trace validation:** log observable events from the implementation and
   check each trace is a behaviour of the spec (Azure CCF in CI found 6 bugs;
-  run TLC depth-first for traces).
+  run TLC depth-first for traces, or run `everystate conform -trace run.jsonl
+  Spec.tla` for fast local JSONL conformance checks).
 - **Model-based test generation**: one test per spec behaviour (MongoDB got
   100% branch coverage).
 - Otherwise report the result as design-only.
