@@ -188,7 +188,7 @@ move it to its permanent owner so future regressions fail automatically:
 | Repeatable behavioural bug or user journey | Automated regression or `@playwright/test` suite | `testing` (`test-coverage` for adequacy) |
 | Stable structural rule (import boundary, config drift, undeclared env var) | Type, lint rule, or AST gate wired in hooks | `mechanical-enforcement` + `hk` |
 | Proven local boot, stand-in, or smoke command | Standing repo recipe (never a PR changelog) | `.agents/skills/verify/SKILL.md` (`references/repo-verify-skill.md`) |
-| Large interleaving or state-space invariant | Model check or proof, then replay any counterexample in the app | `formal-verification` |
+| Large interleaving or state-space invariant | Model check or proof; capture causally ordered JSONL traces at effect/commit boundaries and replay counterexamples in the app | `formal-verification` |
 | Contested root-cause, telemetry, or incident-closure claim | Rival hypotheses, channel audit, recurrence bounds | `prove-it` |
 | One-off release or PR proof | Replayable `showboat` transcript or matched video + metric | `references/evidence-and-graduation.md` |
 
@@ -201,9 +201,10 @@ move it to its permanent owner so future regressions fail automatically:
   works now; `mechanical-enforcement` locks structural rules in statically and
   `hk` schedules them.
 - **Hands off to `formal-verification` and `prove-it`:** route quantified
-  protocol/concurrency proofs to `formal-verification` (and replay any
-  counterexample back here); route causal or telemetry-strength audits to
-  `prove-it`.
+  protocol/concurrency proofs to `formal-verification` (capturing causally
+  ordered JSONL traces at effect/commit boundaries against local stand-ins for
+  conformance checks, and replaying counterexamples back here); route causal or
+  telemetry-strength audits to `prove-it`.
 - **Delegates tool syntax:** `playwright-cli`, `agent-browser`, `emulate`, and
   `cloudflare-workers-deployments` own their command references; this skill
   owns when to pick them and which traps to avoid.

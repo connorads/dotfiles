@@ -87,6 +87,11 @@ browser:
   real pseudo-terminal when behaviour depends on TTY detection, prompts, ANSI
   rendering, or scrollback; assert exit code, stdout/stderr, and filesystem
   effects.
+- **MCP and protocol servers:** exercise protocol version negotiation across
+  supported client eras, validate emitted tool JSON Schemas, check OAuth /
+  client-metadata / JWKS discovery endpoints, send realistic edge-filtered
+  `User-Agent` headers (such as `Claude-User`), and test character-budget or
+  pagination boundaries on large tool responses.
 - **Mobile apps:** drive an actual iOS Simulator or Android Emulator build
   (e.g. `xcrun simctl`, Maestro) rather than only unit-testing view models;
   name real-device blind spots (push notifications, camera, biometrics,

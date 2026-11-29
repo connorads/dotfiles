@@ -11,6 +11,7 @@ production or paid accounts.
 - [AWS and Terraform (Floci)](#aws-and-terraform-floci)
 - [Cloudflare Workers and Alchemy](#cloudflare-workers-and-alchemy)
 - [Databases, crash durability, and HTTP boundaries](#databases-crash-durability-and-http-boundaries)
+- [Recorded-fixture fakes and emulator architecture](#recorded-fixture-fakes-and-emulator-architecture)
 - [Real-model eval hygiene for AI features](#real-model-eval-hygiene-for-ai-features)
 - [Capability and blind-spot ledger](#capability-and-blind-spot-ledger)
 
@@ -100,6 +101,13 @@ practice.
 - **Config vs runtime env:** in deploy-time IaC tools like Alchemy, values
   read at deploy/init time do not vary per request; verify runtime overrides
   against the running Worker env, not init config.
+- **Local Worker state is not local egress:** local `workerd` with local IaC
+  state (`localState()`) still sends outbound `fetch()` requests to real
+  third-party APIs when `.env.local` holds live keys. Inspect outbound base
+  URLs and aim them at a loopback stand-in before claiming a run is local-only.
+- **Workers built without Wrangler:** when a Worker uses an IaC builder rather
+  than `wrangler.jsonc`, verify the built entry export and runtime bindings
+  directly if the test pool does not boot `workerd` from that entry file.
 
 ## Databases, crash durability, and HTTP boundaries
 
@@ -119,6 +127,30 @@ practice.
   intercept those inside the server (MSW / Scenarist with a per-test header
   such as `x-scenarist-test-id` and strict unhandled-request mode) or route
   them to a localhost wire emulator.
+
+## Recorded-fixture fakes and emulator architecture
+
+Choose the narrowest transport layer that proves the claim:
+
+| Need | Default choice | Why |
+| --- | --- | --- |
+| Force UI states inside one frontend | In-process MSW (inside Vite/SSR) | Zero extra processes; strict unhandled-request hooks immediately flag missing route fakes. |
+| Test stateful writes, retries, multi-origin redirects, or reuse across languages | Standalone loopback HTTP server (`127.0.0.1`, ephemeral port) | Exercises real SDK serialisation, retry backoff, and cross-origin header stripping (e.g. dropping `Authorization` on redirect to object storage) from any language. |
+| Compose several external services with shared snapshots/reset | Unified harness (`emulate` / `defineEmulator`) | Pays for the framework only once multiple services need coordinated lifecycle and snapshots. |
+
+When maintaining recorded-fixture HTTP fakes:
+
+- **Match exact path and query parameters by default.** Keep any relaxed
+  matcher (such as pagination fallbacks) in an explicit, minimal allowlist.
+  Wildcard query matching hides wrong offsets, missing filter parameters, and
+  silent fixture drift.
+- **Fail unmatched requests loudly without triggering retry storms.** Return a
+  distinct failure status (`599`, or `400` when the real client SDK retries
+  `5xx` responses across long backoff windows) rather than a catch-all `404` or
+  synthetic `200` that tests can mistake for a normal "not found" response.
+- **Reset recorded state and call logs between cases.** Expose an explicit
+  reset endpoint (for example `POST /_reset`) and call it in test setup so one
+  case's mutations or captured calls cannot leak into the next.
 
 ## Real-model eval hygiene for AI features
 
