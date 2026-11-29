@@ -11,6 +11,8 @@ interface HostPorts {
   onChange(listener: () => Promise<void>): void;
 }
 
+const MAX_AUTO_BATCH = 3;
+
 const completionSchema = z.object({
   key: z.string(), outcome: z.enum(['saved', 'skipped', 'failed']),
   paths: z.array(z.string()).default([]), commit: z.string().default(''), message: z.string(),
@@ -78,28 +80,62 @@ export function installIngestion(bb: BbPluginApi, host: HostPorts, openLedger = 
     if (!active || active.aborted) return;
     const target = await destination();
     if (!target || active.aborted) return;
-    const candidates = (await host.completed()).map(candidate => ({ ...candidate, identity: `${target.projectId}:${target.hostId}:${candidate.identity}` }));
+    const scopePrefix = `${target.projectId}:${target.hostId}:`;
+    const candidates = (await host.completed()).map(candidate => ({ ...candidate, identity: `${scopePrefix}${candidate.identity}` }));
     const ledger = store();
     ledger.baseline(`${target.projectId}:${target.hostId}`, candidates);
+
+    // Separate truly new/changed transcripts from baselined historical or speaker-label-only edits.
+    const toFreeze: Array<{ candidate: Candidate; text: string }> = [];
     for (const candidate of candidates) {
       if (active.aborted || !(await settings.get()).ingestEnabled) return;
       if (ledger.get(revisionKey(candidate))) continue;
       // A changed transcript waits until its earlier revision has finished.
       if (ledger.list().some(row => row.identity === candidate.identity && ['pending', 'dispatching', 'uncertain', 'spawned'].includes(row.state))) continue;
+      if (ledger.isBaselinedHistorical(candidate.identity)) {
+        ledger.skip(candidate);
+        continue;
+      }
       const { text } = await host.transcript(candidate.name);
-      ledger.freeze(candidate, text);
+      if (digest(text) !== candidate.hash) continue;
+      if (ledger.isSpeakerOnlyEdit(candidate.identity, text)) {
+        ledger.skip(candidate, text);
+        continue;
+      }
+      toFreeze.push({ candidate, text });
     }
+
+    // Circuit breaker: a sudden wave of >3 changed transcripts is almost certainly a bulk
+    // backfill/migration, not live recordings finishing. Require explicit `run` or `skip-all`.
+    if (toFreeze.length > MAX_AUTO_BATCH) {
+      bb.log.warn(
+        `vox ingestion: paused auto-dispatch because ${toFreeze.length} transcripts changed at once (limit ${MAX_AUTO_BATCH}). Run \`bb vox ingest skip-all\` to baseline them or \`bb vox ingest run <name>\` for specific calls.`,
+      );
+    } else {
+      for (const item of toFreeze) ledger.freeze(item.candidate, item.text);
+    }
+
+    // Pass 1: settle spawned threads that ended without confirming, and adopt uncertain dispatches.
+    const ports = portsFor(target);
     for (const row of ledger.list()) {
       if (active.aborted) return;
-      if (!row.identity.startsWith(`${target.projectId}:${target.hostId}:`)) continue;
-      if (row.state === 'pending' || row.state === 'dispatching' || row.state === 'uncertain') {
-        await dispatch(ledger, portsFor(target), row);
+      if (!row.identity.startsWith(scopePrefix)) continue;
+      if (row.state === 'dispatching' || row.state === 'uncertain') {
+        await dispatch(ledger, ports, row);
       } else if (row.state === 'spawned' && row.threadId) {
         const thread = await bb.sdk.threads.get({ threadId: row.threadId });
         if (thread.status === 'error' || (thread.status === 'idle' && thread.queuedMessageCount === 0)) {
           ledger.save({ ...row, state: 'failed', error: 'The thread ended without confirming saved Klimble notes. Retry this revision in its existing thread.' });
         }
       }
+    }
+
+    // Pass 2: serialize Klimble writes (at most 1 active ingestion per destination checkout).
+    const scopedRows = ledger.list().filter(row => row.identity.startsWith(scopePrefix));
+    if (scopedRows.some(row => ['dispatching', 'uncertain', 'spawned'].includes(row.state))) return;
+    const nextPending = scopedRows.find(row => row.state === 'pending');
+    if (nextPending && !active.aborted) {
+      await dispatch(ledger, ports, nextPending);
     }
   }
 
@@ -159,6 +195,8 @@ export function installIngestion(bb: BbPluginApi, host: HostPorts, openLedger = 
       ledger.save({ ...row, threadId: context.threadId,
         state: result.outcome === 'saved' ? 'succeeded' : result.outcome === 'skipped' ? 'skipped' : 'failed',
         error: result.outcome === 'failed' ? result.message : null });
+      // Drain the next serialized pending ingestion, if any.
+      void enqueue(reconcile).catch(() => {});
       return `Recorded ${result.outcome} for ${row.name}.`;
     },
   });
@@ -166,7 +204,7 @@ export function installIngestion(bb: BbPluginApi, host: HostPorts, openLedger = 
   bb.cli.register({
     name: 'vox', summary: 'Inspect Vox transcript ingestion into Klimble',
     commands: [
-      { name: 'ingest', summary: 'Inspect, run or retry recording ingestion', usage: 'bb vox ingest status | bb vox ingest run <recording-name> | bb vox ingest retry <revision-key>' },
+      { name: 'ingest', summary: 'Inspect, run, retry or skip recording ingestion', usage: 'bb vox ingest status | bb vox ingest run <recording-name> | bb vox ingest retry <revision-key> | bb vox ingest skip <recording-name> | bb vox ingest skip-all' },
     ],
     async run(argv) {
       if (argv.join(' ') === 'ingest status') {
@@ -209,7 +247,53 @@ export function installIngestion(bb: BbPluginApi, host: HostPorts, openLedger = 
         const row = store().get(key);
         return { exitCode: row?.state === 'uncertain' ? 1 : 0, stdout: JSON.stringify(row && { key: row.key, state: row.state, threadId: row.threadId, error: row.error }) };
       }
-      return { exitCode: 1, stderr: 'Usage: bb vox ingest status | bb vox ingest run <recording-name> | bb vox ingest retry <revision-key>' };
+      if (argv.length === 3 && argv[0] === 'ingest' && argv[1] === 'skip') {
+        let skippedRow: unknown;
+        await enqueue(async () => {
+          const target = await destination();
+          if (!target) throw new Error('Enable a Klimble destination first.');
+          const scopePrefix = `${target.projectId}:${target.hostId}:`;
+          const found = (await host.completed()).find(candidate => candidate.name === argv[2]);
+          if (found) {
+            const candidate = { ...found, identity: `${scopePrefix}${found.identity}` };
+            const { text } = await host.transcript(candidate.name);
+            skippedRow = store().skip(candidate, digest(text) === candidate.hash ? text : '');
+          }
+          for (const row of store().list()) {
+            if (row.name === argv[2] && row.identity.startsWith(scopePrefix) && (row.state === 'failed' || row.state === 'pending')) {
+              store().save({ ...row, state: 'skipped', error: null });
+              skippedRow = store().get(row.key);
+            }
+          }
+          if (!skippedRow) throw new Error(`No matching recording or pending/failed ingestion found for ${argv[2]}.`);
+        });
+        return { exitCode: 0, stdout: JSON.stringify(skippedRow) };
+      }
+      if (argv.join(' ') === 'ingest skip-all') {
+        let count = 0;
+        await enqueue(async () => {
+          const target = await destination();
+          if (!target) throw new Error('Enable a Klimble destination first.');
+          const scopePrefix = `${target.projectId}:${target.hostId}:`;
+          const ledger = store();
+          for (const found of await host.completed()) {
+            const candidate = { ...found, identity: `${scopePrefix}${found.identity}` };
+            const existing = ledger.get(revisionKey(candidate));
+            if (!existing || existing.state === 'failed' || existing.state === 'pending') {
+              ledger.skip(candidate);
+              count++;
+            }
+          }
+          for (const row of ledger.list()) {
+            if (row.identity.startsWith(scopePrefix) && (row.state === 'failed' || row.state === 'pending')) {
+              ledger.save({ ...row, state: 'skipped', error: null });
+              count++;
+            }
+          }
+        });
+        return { exitCode: 0, stdout: JSON.stringify({ skipped: count }) };
+      }
+      return { exitCode: 1, stderr: 'Usage: bb vox ingest status | bb vox ingest run <recording-name> | bb vox ingest retry <revision-key> | bb vox ingest skip <recording-name> | bb vox ingest skip-all' };
     },
   });
 }

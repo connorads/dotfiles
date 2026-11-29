@@ -14,7 +14,8 @@ async function fixture(historical = false) {
   const root = await mkdtemp(join(tmpdir(), 'vox-ingestion-service-'));
   const db = testDatabase(join(root, 'ledger.db'));
   let candidates: Candidate[] = historical ? [{ identity: 'directory-one', name: '2026-10-12-120000-test', path: '/store/test/transcript.md', hash: digest(initialText) }] : [];
-  let text = initialText;
+  const transcriptByName = new Map<string, string>([['2026-10-12-120000-test', initialText]]);
+  let spawnCounter = 0;
   let changed: () => Promise<void> = async () => {};
   let status: 'active' | 'idle' | 'error' = 'active';
   let subscribes = 0;
@@ -27,10 +28,14 @@ async function fixture(historical = false) {
       threads: {
         spawn: async (value: unknown) => {
           const input = z.object({ pluginMetadata: z.record(z.string(), z.unknown()) }).parse(value);
-          metadata.set('thread-one', input.pluginMetadata);
-          return makeThreadResponse({ id: 'thread-one', projectId: 'project-klimble', status: 'active' });
+          const id = spawnCounter++ === 0 ? 'thread-one' : `thread-${spawnCounter}`;
+          metadata.set(id, input.pluginMetadata);
+          return makeThreadResponse({ id, projectId: 'project-klimble', status: 'active' });
         },
-        get: async () => makeThreadResponse({ id: 'thread-one', projectId: 'project-klimble', status }),
+        get: async (value: unknown) => {
+          const id = z.object({ threadId: z.string() }).parse(value).threadId;
+          return makeThreadResponse({ id, projectId: 'project-klimble', status });
+        },
         getPluginMetadata: async (value: unknown) => metadata.get(z.object({ threadId: z.string() }).parse(value).threadId) ?? {},
         updatePluginMetadata: async (value: unknown) => {
           const input = z.object({ threadId: z.string(), set: z.record(z.string(), z.unknown()) }).parse(value);
@@ -50,7 +55,7 @@ async function fixture(historical = false) {
   installIngestion(host.bb, {
     hostId: async () => 'host-one', subscribe: async () => { subscribes++; },
     completed: async () => candidates,
-    transcript: async () => ({ text }),
+    transcript: async name => ({ text: transcriptByName.get(name) ?? initialText }),
     onChange: listener => { changed = listener; },
   }, () => new IngestionLedger(db.database));
   const service = host.harness.runService('transcript-ingestion');
@@ -60,8 +65,18 @@ async function fixture(historical = false) {
   return {
     ...host, root, metadata,
     publish: async (nextText = initialText) => {
-      text = nextText;
-      candidates = [{ identity: 'directory-one', name: '2026-10-12-120000-test', path: '/store/test/transcript.md', hash: digest(text) }];
+      transcriptByName.set('2026-10-12-120000-test', nextText);
+      candidates = [{ identity: 'directory-one', name: '2026-10-12-120000-test', path: '/store/test/transcript.md', hash: digest(nextText) }];
+      await changed();
+    },
+    publishMany: async (items: Array<{ identity: string; name: string; text: string }>) => {
+      for (const item of items) transcriptByName.set(item.name, item.text);
+      candidates = items.map(item => ({
+        identity: item.identity,
+        name: item.name,
+        path: `/store/${item.name}/transcript.md`,
+        hash: digest(item.text),
+      }));
       await changed();
     },
     notify: () => changed(),
@@ -155,5 +170,75 @@ test('historical calls stay skipped until explicitly run; repeated manual runs d
     assert.equal(f.rows()[0]?.state, 'spawned');
     await f.harness.runCli(['ingest', 'run', '2026-10-12-120000-test']);
     assert.equal(f.harness.sdk.callsTo('threads.spawn').length, 1);
+  } finally { await f.close(); }
+});
+
+test('speaker-label-only re-merges and edits to baselined historical calls do not auto-dispatch', async () => {
+  const f = await fixture(true);
+  try {
+    // Editing a baselined historical call stays skipped automatically.
+    await f.publish('[00:00:01] Alice Smith: Test a business summary.\n');
+    assert.equal(f.harness.sdk.callsTo('threads.spawn').length, 0);
+    assert.equal(f.rows().every(row => row.state === 'skipped'), true);
+  } finally { await f.close(); }
+
+  const f2 = await fixture();
+  try {
+    await f2.publish('[00:00:01] Speaker 1: Test a business summary.\n');
+    const row = f2.rows()[0];
+    assert.ok(row);
+    await writeFile(join(f2.root, 'call.md'), '# Call\n\n' + row.hash);
+    await f2.harness.callAgentTool(
+      'vox_ingestion_complete',
+      { key: row.key, outcome: 'saved', paths: ['call.md'], commit: '1234567', message: 'Saved.' },
+      { projectId: 'project-klimble', threadId: 'thread-one' },
+    );
+    // Renaming Speaker 1 -> Alice Smith keeps identical spoken words -> auto-skipped, no send().
+    await f2.publish('[00:00:01] Alice Smith: Test a business summary.\n');
+    assert.equal(f2.harness.sdk.callsTo('threads.send').length, 0);
+    assert.equal(f2.rows()[1]?.state, 'skipped');
+  } finally { await f2.close(); }
+});
+
+test('dispatches are serialized per destination and drain automatically on completion', async () => {
+  const f = await fixture();
+  try {
+    await f.publishMany([
+      { identity: 'dir-1', name: '2026-11-28-100000-one', text: '[00:00:01] Me: First call.\n' },
+      { identity: 'dir-2', name: '2026-11-28-110000-two', text: '[00:00:01] Me: Second call.\n' },
+    ]);
+    // Only the first recording spawns while active; second stays pending.
+    assert.equal(f.harness.sdk.callsTo('threads.spawn').length, 1);
+    assert.equal(f.rows().map(r => r.state).join(','), 'spawned,pending');
+
+    const first = f.rows()[0];
+    assert.ok(first);
+    await f.harness.callAgentTool(
+      'vox_ingestion_complete',
+      { key: first.key, outcome: 'skipped', message: 'Not business.' },
+      { projectId: 'project-klimble', threadId: 'thread-one' },
+    );
+    await until(async () => f.harness.sdk.callsTo('threads.spawn').length === 2);
+    assert.equal(f.rows()[1]?.state, 'spawned');
+  } finally { await f.close(); }
+});
+
+test('bulk change circuit breaker pauses >3 simultaneous transcripts and skip-all baselines them', async () => {
+  const f = await fixture();
+  try {
+    await f.publishMany([
+      { identity: 'd1', name: '2026-11-28-100001-a', text: '[00:00:01] Me: One.\n' },
+      { identity: 'd2', name: '2026-11-28-100002-b', text: '[00:00:01] Me: Two.\n' },
+      { identity: 'd3', name: '2026-11-28-100003-c', text: '[00:00:01] Me: Three.\n' },
+      { identity: 'd4', name: '2026-11-28-100004-d', text: '[00:00:01] Me: Four.\n' },
+    ]);
+    assert.equal(f.harness.sdk.callsTo('threads.spawn').length, 0);
+    assert.equal(f.rows().length, 0);
+
+    const skipped = await f.harness.runCli(['ingest', 'skip-all']);
+    assert.equal(skipped.exitCode, 0);
+    assert.equal(f.rows().length, 4);
+    assert.equal(f.rows().every(r => r.state === 'skipped'), true);
+    assert.equal(f.harness.sdk.callsTo('threads.spawn').length, 0);
   } finally { await f.close(); }
 });

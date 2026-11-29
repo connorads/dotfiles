@@ -8,6 +8,18 @@ export type Candidate = z.infer<typeof candidateSchema>;
 export const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 export const revisionKey = (candidate: Candidate) => digest(`${candidate.identity}\n${candidate.hash}`);
 
+/** Hash spoken words without `[hh:mm:ss] Speaker:` prefixes so speaker-label-only re-merges keep the same speech digest. */
+export function speechDigest(text: string): string {
+  const words = text
+    .split(/\r?\n/)
+    .map(line => line.replace(/^\[\d{2,}:\d{2}:\d{2}\]\s+[^:\n]+:\s*/, '').trim())
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return digest(words);
+}
+
 const rowSchema = candidateSchema.extend({
   key: z.string(), text: z.string(), threadId: z.string().nullable(),
   state: z.enum(['skipped', 'pending', 'dispatching', 'uncertain', 'spawned', 'succeeded', 'failed']),
@@ -53,6 +65,28 @@ export class IngestionLedger {
       for (const candidate of candidates) this.save({ ...candidate, key: revisionKey(candidate), text: '', threadId: null, state: 'skipped', error: null });
       this.db.prepare('INSERT INTO vox_baselines VALUES (?)').run(scope);
     })();
+  }
+  /** True when a recording was baselined as historical (`skipped` with no thread) and never explicitly ingested. */
+  isBaselinedHistorical(identity: string): boolean {
+    const rows = this.list().filter(row => row.identity === identity);
+    return rows.length > 0 && rows.every(row => row.state === 'skipped' && row.threadId === null);
+  }
+  /** True when a recording already completed (`succeeded`/`skipped`) with identical spoken text (speaker-label-only change). */
+  isSpeakerOnlyEdit(identity: string, text: string): boolean {
+    const targetSpeech = speechDigest(text);
+    const completed = this.list().filter(
+      row => row.identity === identity && (row.state === 'succeeded' || row.state === 'skipped') && row.text.length > 0,
+    );
+    return completed.some(row => speechDigest(row.text) === targetSpeech);
+  }
+  skip(candidate: Candidate, text = ''): Ingestion {
+    const key = revisionKey(candidate);
+    const existing = this.get(key);
+    const row: Ingestion = existing
+      ? { ...existing, name: candidate.name, path: candidate.path, text: text || existing.text, state: 'skipped', error: null }
+      : { ...candidate, key, text, threadId: null, state: 'skipped', error: null };
+    this.save(row);
+    return row;
   }
   freeze(candidate: Candidate, text: string): Ingestion | undefined {
     if (digest(text) !== candidate.hash) return undefined;

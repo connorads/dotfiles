@@ -90,11 +90,19 @@ call record, updates the engagement journal and actions, and commits locally.
 Business notes go into Klimble. The personal KB is excluded.
 
 First enablement marks the existing transcript library as skipped. This prevents
-historical calls, including manually filed calls, from being ingested again.
-To process one existing recording deliberately:
+historical calls, including manually filed calls, from being ingested again -
+even if their `transcript.md` is later re-merged (e.g. after backfilling speaker
+voiceprints). Speaker-label-only re-merges on already-ingested recordings are
+also skipped automatically. Dispatches are serialized (at most one active thread
+per Klimble checkout) and a sudden batch of more than three changed transcripts
+pauses auto-dispatch instead of spawning a herd.
+
+To process or skip recordings deliberately:
 
 ```sh
 bb vox ingest run <recording-name>
+bb vox ingest skip <recording-name>
+bb vox ingest skip-all
 ```
 
 The ingestion record survives reloads. A rename keeps the same recording
