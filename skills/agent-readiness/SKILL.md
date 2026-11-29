@@ -65,7 +65,8 @@ Name the owning skill and let it do the work. Don't re-teach its content here.
 |---|---|
 | `lint_config`, `type_check`, `strict_typing`, `formatter`, `cyclomatic_complexity`, `dead_code_detection`, `naming_consistency`, `code_modularization` | `mechanical-enforcement` skill |
 | `pre_commit_hooks` | Extend the repo's existing hook manager if it has one; otherwise the `hk` skill is one route |
-| `unit_tests_*`, `integration_tests_exist`, `test_isolation`, `interactive_qa_*` | `testing` skill |
+| `unit_tests_*`, `integration_tests_exist`, `test_isolation` | `testing` skill |
+| `interactive_qa_*`, `local_services_setup` | `verification` skill |
 | `test_coverage_thresholds`, `code_quality_metrics` | `test-coverage` skill |
 | `deps_pinned`, `min_release_age`, `dependency_update_automation`, `secret_scanning` | `supply-chain-hardening` skill |
 | `structured_logging`, `log_scrubbing`, `distributed_tracing` | `logging-best-practices` skill |

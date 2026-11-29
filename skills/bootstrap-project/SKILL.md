@@ -146,7 +146,8 @@ For the negative hook probe:
 Create `AGENTS.md` from [assets/AGENTS-template.md](assets/AGENTS-template.md)
 using only commands just proved. Create an actual `CLAUDE.md -> AGENTS.md`
 symlink. Add `.agents/skills/verify/SKILL.md` with the project's exact native
-checks and risk-scaled smoke tests.
+checks and risk-scaled smoke tests (use the `verification` skill's
+`references/repo-verify-skill.md` for the template and qualification bar).
 
 Commit guidance separately.
 
