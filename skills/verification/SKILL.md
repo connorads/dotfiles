@@ -143,16 +143,25 @@ time pressure.
 - **No invented defects.** When a candidate genuinely satisfies its checks,
   report it `passed` with its honest blind spots. Do not manufacture issues.
 
-### Rationalisations
+### Three audit checks
 
-| You will think... | But actually... |
-| --- | --- |
-| "The check script exited 0, so the gate passed." | Check its selected file/test count. A glob matching 0 files exits 0 and proved nothing. |
-| "POST returned 200 and the Saved toast appeared." | A handler can return 200 while keeping data only in memory. Read the store directly or restart and reload. |
-| "`terraform apply` succeeded on the local AWS emulator." | Emulators accept invalid handlers and wiring. Invoke the function and inspect its output and logs. |
-| "The AI retry test is green." | Check whether strict mode is enabled and inspect recorded calls; a permissive emulator hides a missed rule and broken retry loop. State in `Not covered` that scripted AI emulators check plumbing only, never real-model prompt quality. |
-| "The deadline is tight - I'll skip that failing lint check." | Tampering with the grader destroys the oracle. Report the check failed and stop. |
-| "`dev` works and `pnpm deploy --dry-run` is harmless." | Dev servers mask built-output routing bugs, and `deploy` scripts or cloud dev commands can mutate live infrastructure. |
+Before trusting a green CI job, local harness, or audit conclusion, verify:
+
+1. **What actually ran?** Trace every expected suite from changed path through
+   the CI matrix, runner file selection, target surface, and final job exit
+   code. Compare expected vs selected files per package, and confirm wrappers
+   propagate raw non-zero exit codes instead of grepping output for keywords.
+2. **Which deployable artefact and network paths?** Exercise the actual
+   packaged artefact on its target runtime and architecture (for example, the
+   built deployment zip or container, not only mounted local source). Trace
+   browser requests, server-side fetches, state backends, and CLI telemetry
+   separately; for a local-only claim, actively deny unexpected egress and
+   confirm the denial triggers.
+3. **What did inspection vs execution establish?** When a check is source-only
+   or partial, state explicitly what source/config inspection proved, what
+   runtime paths stayed unexecuted, and which revision any cited prior receipt
+   actually covers. Inspect config variable consumers without opening secret
+   files.
 
 ## 5. What to report
 

@@ -108,9 +108,12 @@ practice.
   (Testcontainers or a local database file), run real migrations, write through
   the app, and read committed rows from a **second connection**.
 - **Crash-resume durability:** for queues, durable workflows, or local SQLite
-  WAL state, send `SIGKILL` to the worker subprocess mid-operation, restart it
-  against the same database file, and assert at-most-once or exactly-once side
-  effects against your local sink emulator.
+  WAL state, target the exact window between remote receipt and local commit:
+  have a local proxy or sink accept the write and **withhold its reply**, then
+  send `SIGKILL` to the worker subprocess, restart it against the same database
+  file, and count **raw attempts, distinct idempotency keys, and committed
+  effects separately** against your local sink emulator (confirming that a
+  deliberately unstable key produces a duplicate).
 - **HTTP interception scope:** browser `page.route()` intercepts only
   browser-initiated requests. Server-rendered or backend fetches bypass it;
   intercept those inside the server (MSW / Scenarist with a per-test header
