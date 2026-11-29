@@ -8,7 +8,7 @@ ATUIN_AGENT="$FUNCTIONS_DIR/agents/atuin-agent"
 
 setup() {
   setup_test_home
-  unset ATUIN_DB_PATH ATUIN_RECORD_STORE_PATH
+  unset ATUIN_DB_PATH ATUIN_RECORD_STORE_PATH ATUIN_AGENT_CAPTURE
   write_stub atuin <<'STUB'
 #!/usr/bin/env bash
 printf 'db=%s\n' "${ATUIN_DB_PATH-}"
@@ -57,4 +57,42 @@ STUB
 
   [ "$status" -eq 0 ]
   [ "$output" = "alive db=unset records=unset" ]
+}
+
+@test "pauses agent capture subcommands by default without calling atuin" {
+  for args in \
+    "hook claude-code" \
+    "hook codex" \
+    "history start --author pi -- ls" \
+    "history end id-1 --exit 0"; do
+    # shellcheck disable=SC2086
+    run_zsh_function "$ATUIN_AGENT" $args
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+  done
+}
+
+@test "forwards capture subcommands when ATUIN_AGENT_CAPTURE=1" {
+  ATUIN_AGENT_CAPTURE=1 run_zsh_function "$ATUIN_AGENT" hook claude-code
+
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "db=$HOME/.local/share/atuin/agents.db" ]
+  [ "${lines[1]}" = "records=$HOME/.local/share/atuin/agents-records.db" ]
+  [ "${lines[2]}" = "arg=hook" ]
+  [ "${lines[3]}" = "arg=claude-code" ]
+
+  ATUIN_AGENT_CAPTURE=1 run_zsh_function "$ATUIN_AGENT" history start --author pi -- ls
+
+  [ "$status" -eq 0 ]
+  [ "${lines[2]}" = "arg=history" ]
+  [ "${lines[3]}" = "arg=start" ]
+  [ "${lines[4]}" = "arg=--author" ]
+  [ "${lines[5]}" = "arg=pi" ]
+}
+
+@test "pausing as an autoloaded function leaves the caller's shell alive" {
+  run zsh --no-rcs -c 'fpath=("$1" $fpath); autoload -Uz atuin-agent; atuin-agent hook claude-code && print alive' zsh "$FUNCTIONS_DIR/agents"
+
+  [ "$status" -eq 0 ]
+  [ "$output" = "alive" ]
 }

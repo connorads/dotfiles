@@ -81,16 +81,21 @@ blocking force pushes and branch deletion on every repo.
 
 ### Agent command history (atuin)
 
-Shell commands run by coding agents are recorded in atuin with `--author <agent>`,
-in a separate DB: `~/.local/share/atuin/agents.db` (records in `agents-records.db`).
-[`atuin-agent`](../.config/zsh/functions/agents/atuin-agent) is `atuin` with
-`ATUIN_DB_PATH` and `ATUIN_RECORD_STORE_PATH` pointed there; use it to query agent
-history. Claude Code and Codex call it via hook entries (`atuin-agent hook
+Shell commands run by coding agents target a separate atuin DB with
+`--author <agent>`: `~/.local/share/atuin/agents.db` (records in
+`agents-records.db`). [`atuin-agent`](../.config/zsh/functions/agents/atuin-agent)
+is `atuin` with `ATUIN_DB_PATH` and `ATUIN_RECORD_STORE_PATH` pointed there; use
+it to query agent history. Capture is paused by default in `atuin-agent`:
+`hook claude-code`, `hook codex`, `history start`, and `history end` return `0`
+without calling `atuin`. Set `ATUIN_AGENT_CAPTURE=1` to record commands.
+
+Claude Code and Codex call it via hook entries (`atuin-agent hook
 claude-code|codex`) in [.claude/settings.json](../.claude/settings.json) /
 [.codex/hooks.json](../.codex/hooks.json), pi via
 [.pi/agent/extensions/atuin.ts](../.pi/agent/extensions/atuin.ts). All three
-configs are dotfiles-tracked, so machines inherit on pull; atuin ≥18.17 (nix-owned)
-is required. `history.db` holds only your own commands, so Ctrl+R never scans agent
+configs stay wired and dotfiles-tracked so machines inherit on pull without
+invalidating per-machine Codex `/hooks` trust; atuin ≥18.17 (nix-owned) is
+required. `history.db` holds only your own commands, so Ctrl+R never scans agent
 rows: its `$all-user` filter is a `CASE` expression no index serves.
 
 ```bash
