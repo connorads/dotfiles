@@ -130,8 +130,10 @@ time pressure.
 - **No stale builds or orphaned listeners.** Rebuild before testing, restart
   the preview server, check who owns the loopback port on `127.0.0.1`, and
   re-run after the final edit.
-- **No covert cloud calls.** Inspect `package.json` scripts and IaC provider
-  endpoints before invoking them. Do not run `pnpm deploy --dry-run` (pnpm has
+- **No covert cloud calls or live sinks.** Inspect `package.json` scripts,
+  IaC provider endpoints, and local config (`local.tfvars`, `.env`) for
+  unblanked external telemetry or error sinks (Sentry DSNs, analytics,
+  webhooks) before invoking them. Do not run `pnpm deploy --dry-run` (pnpm has
   a built-in `deploy` command, and project `deploy` scripts often publish
   live) or cloud-backed dev scripts (`dev:cloud`, live Alchemy stages) under a
   local-only request.
