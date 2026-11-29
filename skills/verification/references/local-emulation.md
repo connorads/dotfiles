@@ -11,6 +11,7 @@ production or paid accounts.
 - [AWS and Terraform (Floci)](#aws-and-terraform-floci)
 - [Cloudflare Workers and Alchemy](#cloudflare-workers-and-alchemy)
 - [Databases, crash durability, and HTTP boundaries](#databases-crash-durability-and-http-boundaries)
+- [Real-model eval hygiene for AI features](#real-model-eval-hygiene-for-ai-features)
 - [Capability and blind-spot ledger](#capability-and-blind-spot-ledger)
 
 ## Pick by dependency
@@ -115,6 +116,25 @@ practice.
   intercept those inside the server (MSW / Scenarist with a per-test header
   such as `x-scenarist-test-id` and strict unhandled-request mode) or route
   them to a localhost wire emulator.
+
+## Real-model eval hygiene for AI features
+
+When the claim is about prompt quality, tool choice, or agent judgement (which
+`emulate ai` cannot test), keep real-model evals grounded and actionable:
+
+- **Binary pass/fail per failure mode, never 1-5 stars.** Split quality into
+  concrete binary checks (e.g. "asked for clarification on ambiguous edition:
+  pass/fail", "did not invent price: pass/fail"). Likert ratings hide
+  disagreement in a sea of 3s.
+- **Deterministic-first, two-tier scoring.** Handle objective checks with code
+  first (schema validity, tool arguments, persisted fixture state, forbidden
+  strings). Reserve an LLM judge only for the genuinely ambiguous remainder,
+  prefer a different model family from the model under test, and calibrate the
+  judge on labelled pass/fail examples before trusting its pass rate.
+- **Treat "hard to verify" as a product smell.** If neither an agent nor a
+  human can check an AI output without redoing the work from scratch, add a
+  narrower seam, structured trace, citation/provenance, or smaller reviewable
+  unit rather than building a brittle mega-judge.
 
 ## Capability and blind-spot ledger
 

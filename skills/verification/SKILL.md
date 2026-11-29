@@ -35,12 +35,18 @@ menu - invent whatever probe, oracle, or sensor best settles the claim:
   build, simple reference, or peer implementation across hundreds or thousands
   of generated inputs; diff rendered output frame-by-frame; script `SIGKILL`
   crash loops; or capture real signals (timing, DOM geometry, audio, wire
-  traces) when human-sized spot checks would miss the bug.
+  traces) when human-sized spot checks would miss the bug. Read
+  `references/agent-scale-oracles.md` for record-and-replay tapes, N+1 voting,
+  swarm testing, metamorphic invariants, and deterministic simulation.
 - **Make the proof effortless for a human to judge.** When the change is
   visual, temporal, or complex, produce an artefact a reviewer can inspect in
   seconds - an annotated before/after video, a contact sheet of states, a
   measured invariant, or a replayable `showboat` transcript - rather than only
   terminal prose.
+- **Separate building from checking on high-stakes work.** For risky fixes,
+  autonomous loops, or contested claims, hand verification to a fresh
+  read-only verifier given only requirements, run steps, and test diffs - never
+  the writer's reasoning. Read `references/independent-verification.md`.
 
 ## 2. Verify a change
 
@@ -198,8 +204,10 @@ move it to its permanent owner so future regressions fail automatically:
 
 | When the task involves... | Read |
 | --- | --- |
-| Standing up or debugging local stand-ins (`emulate`, Floci + Terraform, `workerd`/Miniflare, Testcontainers, Alchemy cloud boundary, MSW/Scenarist) | [references/local-emulation.md](references/local-emulation.md) |
-| Driving web/UI surfaces (`playwright-cli` vs `agent-browser`, sandbox fallbacks, port/stale-build hygiene, visual + numeric invariants, post-deploy smoke) | [references/browser-and-surfaces.md](references/browser-and-surfaces.md) |
+| Designing agent-scale custom oracles (record-and-replay tapes, reverse-engineered conformance suites, N+1 voting, `--resync` lockstep, delta-debugging, swarm testing, metamorphic relations, DST) | [references/agent-scale-oracles.md](references/agent-scale-oracles.md) |
+| Independent/adversarial verification ("brief with no theory" fresh verifier, holdout/read-only tests, verifying the verifier, tree-bound receipts) | [references/independent-verification.md](references/independent-verification.md) |
+| Standing up or debugging local stand-ins (`emulate`, Floci + Terraform, `workerd`/Miniflare, Testcontainers, Alchemy cloud boundary, MSW/Scenarist, real-model eval hygiene) | [references/local-emulation.md](references/local-emulation.md) |
+| Driving web/UI or non-web surfaces (`playwright-cli` vs `agent-browser`, correlated video + server logs, sandbox fallbacks, port/stale-build hygiene, visual + numeric invariants, CLI/TUI/mobile/audio, post-deploy smoke) | [references/browser-and-surfaces.md](references/browser-and-surfaces.md) |
 | Packaging PR/reviewer evidence (`showboat`, matched captures/video, verification ledgers) or graduating checks | [references/evidence-and-graduation.md](references/evidence-and-graduation.md) |
 | Authoring, qualifying, or trimming a repo's `.agents/skills/verify/SKILL.md` | [references/repo-verify-skill.md](references/repo-verify-skill.md) |
 

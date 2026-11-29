@@ -9,6 +9,7 @@ behind.
 - [Choose the browser driver](#choose-the-browser-driver)
 - [Server, port, and stale-build hygiene](#server-port-and-stale-build-hygiene)
 - [Claim-to-observation matrix](#claim-to-observation-matrix)
+- [Non-web surfaces](#non-web-surfaces)
 - [Authorised remote and post-deploy smoke](#authorised-remote-and-post-deploy-smoke)
 
 ## Choose the browser driver
@@ -70,6 +71,30 @@ actually shows the running candidate and the relevant state.
 | Error states surface cleanly | Inject one controlled failure at the external boundary (404, 429, 503, timeout) and drive the real user action | Observed HTTP status, rendered recovery UI, and server/console log | Trusting Playwright's `requestfailed` listener alone - it fires on network aborts and **misses completed HTTP 404/503 responses** |
 | Canvas / WebGL frame timing | Run on a real GPU (e.g. `--use-angle=metal` on macOS) with realistic scene load | Frame-time measurements on real GPU + visual capture | Software rendering (SwiftShader) cited for frame-rate or shader-perf claims |
 | Offline / PWA / installability | Drive built output on HTTPS or localhost using domain-specific probes (see `pwa` and `web-perf` skills) | Observed offline reload + manifest/SW state | Testing in dev mode or trusting WebKit offline behaviour as Chromium parity |
+
+When recording video for human review (via `playwright-cli video-start` or
+`agent-browser record start/stop`), **correlate server logs with the recording
+timeline** (as workflow wrappers like `proofshot` do) so backend exceptions do
+not hide behind a clean-looking UI, and insert brief `wait` pauses at key
+transitions so the clip plays at human-watchable speed rather than agent speed.
+
+## Non-web surfaces
+
+Apply the same "real entry point + independent effect" discipline outside the
+browser:
+
+- **CLI and TUI / PTY apps:** execute the built binary as a black box against a
+  real pseudo-terminal when behaviour depends on TTY detection, prompts, ANSI
+  rendering, or scrollback; assert exit code, stdout/stderr, and filesystem
+  effects.
+- **Mobile apps:** drive an actual iOS Simulator or Android Emulator build
+  (e.g. `xcrun simctl`, Maestro) rather than only unit-testing view models;
+  name real-device blind spots (push notifications, camera, biometrics,
+  background throttling).
+- **Audio, 3D, shaders, and physical sensors:** check bit-exact audio across
+  chunk boundaries, fixed-camera/fixed-seed contact sheets for rendered frames,
+  or real loopback/hardware captures for latency claims - and always calibrate
+  the sensor and clock offset before quoting a precise millisecond figure.
 
 ## Authorised remote and post-deploy smoke
 
