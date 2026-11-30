@@ -48,10 +48,10 @@ The fnox memory cache is enabled with a 30-minute daemon idle timeout, a
 (`max_cache_ttl = "30m"`). Repeated reads extend the sliding TTL up to the
 30-minute cap, after which the entry expires and requires a fresh decrypt.
 
-High-blast-radius credentials live under `[profiles.sensitive.secrets]` with
-`daemon_cache = false`. They are excluded from ordinary `fnox exec` runs and
-never enter the daemon cache. Run them explicitly with
-`fnox -P sensitive --no-defaults exec -- <command>`.
+High-blast-radius credentials live under `[profiles.sensitive.secrets]` with a
+5-minute sliding TTL (`cache_ttl = "5m"`) and a 15-minute absolute cap
+(`max_cache_ttl = "15m"`). They are excluded from ordinary `fnox exec` runs.
+Run them explicitly with `fnox -P sensitive --no-defaults exec -- <command>`.
 
 Run `fnox daemon stop` to drop the cache immediately. Use `--no-daemon` to bypass
 it for one command. Children retain inherited credentials for their lifetime,
