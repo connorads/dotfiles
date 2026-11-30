@@ -15,9 +15,12 @@ const day = (index: number) => new Date(Date.UTC(2026, 2, 1 + index)).toISOStrin
 function summary(days: Days): SummaryView {
   return {
     total: { ...emptyCost(), usd: days, requests: 1 }, models: [], threads: [], byProvider: { 'claude-code': days },
-    days: Array.from({ length: days }, (_, index) => ({ day: day(index), usd: 1, byProvider: { 'claude-code': 1 } })),
+    tokensByProvider: { 'claude-code': days * 1000 },
+    days: Array.from({ length: days }, (_, index) => ({
+      day: day(index), usd: 1, byProvider: { 'claude-code': 1 }, tokens: 1000, tokensByProvider: { 'claude-code': 1000 },
+    })),
     pricesAt: null, firstDay: day(0), lastDay: day(days - 1), threadInfo: {}, threadCount: 0, projects: [],
-    plans: [], monthUsd: 0, firstAt: 1,
+    plans: [], monthUsd: 0, monthTokens: 0, firstAt: 1,
   };
 }
 
@@ -242,7 +245,7 @@ test('a thread card retry that succeeds moves focus to the card', async () => {
   const view: ThreadView = { ...emptyCost(), usd: 4.2, requests: 3, models: [], pricesAt: null, title: 'Plan the seed catalogue' };
   const app = await loadPluginApp(() => import('./app.tsx'));
   const slot = renderSlot<PluginNavPanelProps, typeof rpcContract>(app.navPanels[0]!, { subPath: 'thread/thread-test' } as PluginNavPanelProps, {
-    rpc: { summary: ({ days }) => summary(days), progress: () => idle, insights: () => ({ points: [] }), series: () => ({ points: [], requests: 0, growth: null }),
+    rpc: { summary: ({ days }) => summary(days), progress: () => idle, insights: () => ({ points: [] }), series: () => ({ points: [], requests: 0, growth: null, tokenGrowth: null }),
       thread: () => { if (fail) throw new Error('Database busy'); return view; } },
   });
   try {

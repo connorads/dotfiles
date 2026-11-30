@@ -1,14 +1,16 @@
 import { providers, type Provider } from './records.ts';
 import type { UsageRow } from './ledger.ts';
-import { pricer } from './report.ts';
+import { pricer, type Unit } from './report.ts';
 import { sumParts, type RateCards } from './prices.ts';
 
 /** One BB thread, or a thread with its sub-threads folded in, over the chosen period. */
 export interface InsightPoint {
-  threadId: string; title: string; provider: Provider; usd: number;
+  threadId: string; title: string; provider: Provider; usd: number; tokens: number;
   requests: number; turns: number; peakContext: number; subThreads: number;
 }
 export type Metric = 'requests' | 'turns' | 'peakContext';
+
+export const pointValue = (point: InsightPoint, unit: Unit) => unit === 'tokens' ? point.tokens : point.usd;
 
 /** Follow parent links to the thread that started the chain. Bounded, so a cycle in bad data cannot hang. */
 export function rootOf(parents: ReadonlyMap<string, string>, threadId: string): string {
@@ -33,7 +35,7 @@ export function foldThreads(points: readonly InsightPoint[], parents: ReadonlyMa
       roots.set(id, { ...point, threadId: id, title: info.title, provider: info.provider, subThreads: id === point.threadId ? 0 : 1 });
       continue;
     }
-    known.usd += point.usd; known.requests += point.requests; known.turns += point.turns;
+    known.usd += point.usd; known.tokens += point.tokens; known.requests += point.requests; known.turns += point.turns;
     known.peakContext = Math.max(known.peakContext, point.peakContext);
     known.subThreads += 1;
   }
@@ -58,40 +60,47 @@ export function stats(values: readonly number[]): Stats {
 
 /** Thread cost in decades, since costs span four orders of magnitude. */
 export const costBins = [
-  { label: 'Under 10¢', lo: 0, hi: 0.1 }, { label: '10¢–$1', lo: 0.1, hi: 1 }, { label: '$1–10', lo: 1, hi: 10 },
-  { label: '$10–100', lo: 10, hi: 100 }, { label: '$100+', lo: 100, hi: Infinity },
+  { label: 'Under 10¢', lo: 0, hi: 0.1 }, { label: '10¢-$1', lo: 0.1, hi: 1 }, { label: '$1-10', lo: 1, hi: 10 },
+  { label: '$10-100', lo: 10, hi: 100 }, { label: '$100+', lo: 100, hi: Infinity },
 ] as const;
-export function histogram(points: readonly InsightPoint[]) {
-  return costBins.map(bin => {
-    const inside = points.filter(point => point.usd >= bin.lo && point.usd < bin.hi);
-    return { ...bin, count: inside.length, usd: inside.reduce((sum, point) => sum + point.usd, 0) };
+/** Thread tokens in decades, covering small single-turn threads up to multi-hundred-million-token runs. */
+export const tokenBins = [
+  { label: 'Under 100k', lo: 0, hi: 100_000 }, { label: '100k-1M', lo: 100_000, hi: 1_000_000 },
+  { label: '1M-10M', lo: 1_000_000, hi: 10_000_000 }, { label: '10M-100M', lo: 10_000_000, hi: 100_000_000 },
+  { label: '100M+', lo: 100_000_000, hi: Infinity },
+] as const;
+export function histogram(points: readonly InsightPoint[], unit: Unit = 'cost') {
+  const bins = unit === 'tokens' ? tokenBins : costBins;
+  return bins.map(bin => {
+    const inside = points.filter(point => { const value = pointValue(point, unit); return value >= bin.lo && value < bin.hi; });
+    return { ...bin, count: inside.length, value: inside.reduce((sum, point) => sum + pointValue(point, unit), 0) };
   });
 }
 
 export const lengthBands: Record<Metric, { label: string; lo: number; hi: number }[]> = {
-  requests: [{ label: '1–10', lo: 1, hi: 10 }, { label: '11–50', lo: 11, hi: 50 }, { label: '51–200', lo: 51, hi: 200 },
-    { label: '201–1,000', lo: 201, hi: 1000 }, { label: '1,000+', lo: 1001, hi: Infinity }],
-  turns: [{ label: '1', lo: 1, hi: 1 }, { label: '2–5', lo: 2, hi: 5 }, { label: '6–20', lo: 6, hi: 20 },
-    { label: '21–50', lo: 21, hi: 50 }, { label: '50+', lo: 51, hi: Infinity }],
-  peakContext: [{ label: 'Under 50k', lo: 0, hi: 49_999 }, { label: '50k–150k', lo: 50_000, hi: 149_999 },
-    { label: '150k–300k', lo: 150_000, hi: 299_999 }, { label: '300k–600k', lo: 300_000, hi: 599_999 },
+  requests: [{ label: '1-10', lo: 1, hi: 10 }, { label: '11-50', lo: 11, hi: 50 }, { label: '51-200', lo: 51, hi: 200 },
+    { label: '201-1,000', lo: 201, hi: 1000 }, { label: '1,000+', lo: 1001, hi: Infinity }],
+  turns: [{ label: '1', lo: 1, hi: 1 }, { label: '2-5', lo: 2, hi: 5 }, { label: '6-20', lo: 6, hi: 20 },
+    { label: '21-50', lo: 21, hi: 50 }, { label: '50+', lo: 51, hi: Infinity }],
+  peakContext: [{ label: 'Under 50k', lo: 0, hi: 49_999 }, { label: '50k-150k', lo: 50_000, hi: 149_999 },
+    { label: '150k-300k', lo: 150_000, hi: 299_999 }, { label: '300k-600k', lo: 300_000, hi: 599_999 },
     { label: '600k+', lo: 600_000, hi: Infinity }],
 };
 
-/** Median cost and cost per request in each length band. Cost per request shows where long threads get dearer. */
-export function byLength(points: readonly InsightPoint[], metric: Metric) {
+/** Median total and per-request average in each length band. Per-request figures show where long threads grow dearer. */
+export function byLength(points: readonly InsightPoint[], metric: Metric, unit: Unit = 'cost') {
   return lengthBands[metric].map(band => {
     const inside = points.filter(point => point[metric] >= band.lo && point[metric] <= band.hi);
-    const usd = inside.reduce((sum, point) => sum + point.usd, 0);
+    const total = inside.reduce((sum, point) => sum + pointValue(point, unit), 0);
     const requests = inside.reduce((sum, point) => sum + point.requests, 0);
-    return { ...band, count: inside.length, median: quantile(inside.map(point => point.usd).sort((a, b) => a - b), 0.5),
-      perRequest: requests ? usd / requests : 0 };
+    return { ...band, count: inside.length, median: quantile(inside.map(point => pointValue(point, unit)).sort((a, b) => a - b), 0.5),
+      perRequest: requests ? total / requests : 0 };
   });
 }
 
-export function byProvider(points: readonly InsightPoint[]) {
+export function byProvider(points: readonly InsightPoint[], unit: Unit = 'cost') {
   return providers.flatMap(provider => {
-    const values = points.filter(point => point.provider === provider).map(point => point.usd);
+    const values = points.filter(point => point.provider === provider).map(point => pointValue(point, unit));
     return values.length ? [{ provider, ...stats(values) }] : [];
   });
 }
@@ -102,21 +111,28 @@ export function requestCosts(rows: readonly UsageRow[], cards: RateCards): numbe
   return rows.map(row => { const parts = price(row); return parts ? sumParts(parts) : 0; });
 }
 
-/** How much dearer the thread's last tenth of requests ran than its first tenth, on average. Null for short threads. */
-export function growth(costs: readonly number[]): number | null {
-  if (costs.length < 20) return null;
-  const tenth = Math.max(1, Math.floor(costs.length / 10));
-  const mean = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
-  const first = mean(costs.slice(0, tenth));
-  return first > 0 ? mean(costs.slice(-tenth)) / first : null;
+/** Each request's total tokens, in order. */
+export function requestTokens(rows: readonly UsageRow[]): number[] {
+  return rows.map(row => row.input + row.cacheRead + row.cacheWrite5m + row.cacheWrite1h + row.output);
+}
+
+/** How much larger the thread's last tenth of requests ran than its first tenth, on average. Null for short threads. */
+export function growth(values: readonly number[]): number | null {
+  if (values.length < 20) return null;
+  const tenth = Math.max(1, Math.floor(values.length / 10));
+  const mean = (items: readonly number[]) => items.reduce((sum, value) => sum + value, 0) / items.length;
+  const first = mean(values.slice(0, tenth));
+  return first > 0 ? mean(values.slice(-tenth)) / first : null;
 }
 
 /** Average consecutive requests into at most `limit` points, so a long thread draws a readable line. */
-export function downsample(costs: readonly number[], limit = 160): { index: number; usd: number }[] {
-  if (costs.length <= limit) return costs.map((usd, index) => ({ index: index + 1, usd }));
+export function downsample(costs: readonly number[], tokenCounts: readonly number[], limit = 160): { index: number; usd: number; tokens: number }[] {
+  if (costs.length <= limit) return costs.map((usd, index) => ({ index: index + 1, usd, tokens: tokenCounts[index] ?? 0 }));
   const size = costs.length / limit;
+  const mean = (items: readonly number[]) => items.reduce((sum, value) => sum + value, 0) / items.length;
   return Array.from({ length: limit }, (_, bucket) => {
-    const slice = costs.slice(Math.floor(bucket * size), Math.floor((bucket + 1) * size));
-    return { index: Math.round((bucket + 0.5) * size), usd: slice.reduce((sum, value) => sum + value, 0) / slice.length };
+    const lo = Math.floor(bucket * size);
+    const hi = Math.floor((bucket + 1) * size);
+    return { index: Math.round((bucket + 0.5) * size), usd: mean(costs.slice(lo, hi)), tokens: mean(tokenCounts.slice(lo, hi)) };
   });
 }

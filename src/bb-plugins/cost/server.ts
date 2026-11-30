@@ -2,8 +2,8 @@ import { cliCommand, defineCli, type BbPluginApi } from '@get-bb/plugin-sdk';
 import { hostContract, rpcContract, type Plan, type Progress, type SummaryView } from './contracts.ts';
 import { Ledger, migrations, type Database, type FileCursor } from './src/ledger.ts';
 import { parseLiteLlm, priceSourceUrl } from './src/prices.ts';
-import { groupProjects, localDay, summarise, threadCost, type ProjectRef } from './src/report.ts';
-import { downsample, foldThreads, growth, requestCosts, rootOf, type InsightPoint } from './src/insights.ts';
+import { groupProjects, localDay, summarise, sumTokens, threadCost, topThreads, type ProjectRef } from './src/report.ts';
+import { downsample, foldThreads, growth, requestCosts, requestTokens, rootOf, type InsightPoint } from './src/insights.ts';
 import type { UsageRow } from './src/ledger.ts';
 import { canonicalProvider, type Provider } from './src/records.ts';
 export { rpcContract } from './contracts.ts';
@@ -216,7 +216,9 @@ export default function plugin(bb: BbPluginApi) {
     const prices = store().prices();
     const cards = prices?.cards ?? {};
     const view = summarise(rowsFor(first.getTime(), group), cards, localDay(first), localDay(now));
-    const monthUsd = summarise(store().rowsSince(month.getTime()), cards, localDay(month), localDay(now)).total.usd;
+    const monthTotal = summarise(store().rowsSince(month.getTime()), cards, localDay(month), localDay(now)).total;
+    const monthUsd = monthTotal.usd;
+    const monthTokens = sumTokens(monthTotal.tokens);
     const info = store().threads(view.threads.flatMap(line => line.threadId ? [line.threadId] : []));
     const list = await bb.sdk.projects.list().catch(() => []);
     const projects = new Map(list.map(project => [project.id, project.name]));
@@ -231,12 +233,13 @@ export default function plugin(bb: BbPluginApi) {
       const projectId = info.get(threadId)?.projectId ?? null;
       return projectId ? { projectId, name: projects.get(projectId) ?? 'Unknown project' } : { projectId: null, name: 'No project' };
     };
-    const shown = new Set(view.threads.slice(0, 200).flatMap(line => line.threadId ? [line.threadId] : []));
-    return { ...view, threads: view.threads.slice(0, 200), threadCount: view.threads.length, pricesAt: prices?.fetchedAt ?? null, firstDay: localDay(first), lastDay: localDay(now),
+    const threads = topThreads(view.threads, 200);
+    const shown = new Set(threads.flatMap(line => line.threadId ? [line.threadId] : []));
+    return { ...view, threads, threadCount: view.threads.length, pricesAt: prices?.fetchedAt ?? null, firstDay: localDay(first), lastDay: localDay(now),
       threadInfo: Object.fromEntries([...info].filter(([id]) => shown.has(id)).map(([id, value]) => [id,
         { title: value.title, projectName: value.projectId ? projects.get(value.projectId) ?? null : null, provider: value.provider }])),
       projects: groupProjects(view.threads, projectOf, projectAt),
-      plans: parsePlans((await settings.get()).plans), monthUsd, firstAt: store().counts().firstAt };
+      plans: parsePlans((await settings.get()).plans), monthUsd, monthTokens, firstAt: store().counts().firstAt };
   }
 
   bb.rpc.register(rpcContract, {
@@ -265,13 +268,15 @@ export default function plugin(bb: BbPluginApi) {
         const fallback = line.providers[0] ?? 'claude-code';
         const meta = describe(line.threadId, fallback);
         return [{ threadId: line.threadId, title: meta?.title ?? 'Untitled thread', provider: meta?.provider ?? fallback,
-          usd: line.usd, ...length, subThreads: 0 }];
+          usd: line.usd, tokens: sumTokens(line.tokens), ...length, subThreads: 0 }];
       });
       return { points: group ? foldThreads(points, store().parents(), id => describe(id)) : points };
     },
     series: async ({ threadId }) => {
-      const costs = requestCosts(store().threadRequests(threadId), store().prices()?.cards ?? {});
-      return { requests: costs.length, points: downsample(costs), growth: growth(costs) };
+      const rows = store().threadRequests(threadId);
+      const costs = requestCosts(rows, store().prices()?.cards ?? {});
+      const tokenCounts = requestTokens(rows);
+      return { requests: costs.length, points: downsample(costs, tokenCounts), growth: growth(costs), tokenGrowth: growth(tokenCounts) };
     },
     progress: async () => progress.state === 'running' ? progress : (await bb.storage.kv.get<Progress>('lastBackfill')) ?? progress,
   });

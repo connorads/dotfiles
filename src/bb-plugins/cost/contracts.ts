@@ -30,14 +30,18 @@ export interface ThreadMeta { title: string; projectName: string | null; provide
 export interface Plan { name: string; usd: number }
 export interface SummaryView extends Summary {
   pricesAt: number | null; firstDay: string; lastDay: string;
-  threadInfo: Record<string, ThreadMeta>; threadCount: number; projects: ProjectLine[]; plans: Plan[]; monthUsd: number; firstAt: number | null;
+  threadInfo: Record<string, ThreadMeta>; threadCount: number; projects: ProjectLine[]; plans: Plan[];
+  monthUsd: number; monthTokens: number; firstAt: number | null;
 }
 export interface Progress {
   state: 'idle' | 'running' | 'failed'; startedAt: number | null; finishedAt: number | null; error: string | null;
   files: number; filesDone: number; bytes: number; bytesDone: number; records: number;
 }
 
-export interface SeriesView { requests: number; points: { index: number; usd: number }[]; growth: number | null }
+export interface SeriesView {
+  requests: number; points: { index: number; usd: number; tokens: number }[];
+  growth: number | null; tokenGrowth: number | null;
+}
 
 const window = { days: z.union([z.literal(7), z.literal(30), z.literal(90)]), group: z.boolean().default(false) };
 export const rpcContract = defineRpcContract({

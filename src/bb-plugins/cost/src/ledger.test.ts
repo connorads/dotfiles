@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { Ledger, migrations } from './ledger.ts';
 import { parseLiteLlm } from './prices.ts';
 import type { UsageRecord } from './records.ts';
-import { groupProjects, summarise, threadCost } from './report.ts';
+import { groupProjects, summarise, sumTokens, threadCost, topThreads, type ThreadLine } from './report.ts';
 
 function ledger() {
   const db = new DatabaseSync(':memory:');
@@ -48,6 +48,10 @@ test('the summary fills empty days, separates usage outside BB, and counts unpri
   const summary = summarise(store.rowsSince(0), cards, '2026-11-01', '2026-11-04');
   assert.deepEqual(summary.days.map(day => [day.day, Math.round(day.usd * 1000)]),
     [['2026-11-01', 0], ['2026-11-02', 0], ['2026-11-03', 68], ['2026-11-04', 0]]);
+  // Unpriced models still count in daily and provider token totals.
+  assert.deepEqual(summary.days.map(day => [day.day, day.tokens, day.tokensByProvider]),
+    [['2026-11-01', 2000, { codex: 2000 }], ['2026-11-02', 0, {}], ['2026-11-03', 5000, { 'claude-code': 5000 }], ['2026-11-04', 0, {}]]);
+  assert.deepEqual(summary.tokensByProvider, { 'claude-code': 5000, codex: 2000 });
   // Usage outside BB groups by directory; a mapped thread never shows its directory.
   assert.deepEqual(summary.threads.map(line => [line.threadId, line.cwd, Math.round(line.usd * 1000), line.providers]),
     [['thr_1', null, 44, ['claude-code']], [null, '/work/game', 24, ['claude-code', 'codex']]]);
@@ -64,8 +68,20 @@ test('projects gather their threads and the CLI usage in their checkouts', () =>
   const { threads } = summarise(store.rowsSince(0), cards, '2026-11-03', '2026-11-03');
   const app = { projectId: 'proj_app', name: 'app' };
   const projects = groupProjects(threads, () => app, cwd => cwd.startsWith('/work/app') ? app : null);
-  assert.deepEqual(projects.map(line => [line.name, line.threads, Math.round(line.usd * 1000), Math.round(line.outsideUsd * 1000)]),
-    [['app', 1, 48, 24], ['scratch', 0, 24, 24]]);
+  assert.deepEqual(projects.map(line => [line.name, line.threads, Math.round(line.usd * 1000), Math.round(line.outsideUsd * 1000), line.outsideTokens]),
+    [['app', 1, 48, 24, 2000], ['scratch', 0, 24, 24, 2000]]);
+});
+
+test('topThreads keeps the union of the top threads by cost and by tokens', () => {
+  const line = (threadId: string, usd: number, input: number): ThreadLine => ({
+    threadId, cwd: null, providers: ['claude-code'], usd, requests: 1, unpricedTokens: 0, lastAt: 1,
+    parts: { input: usd, cacheRead: 0, cacheWrite: 0, output: 0, other: 0 },
+    tokens: { input, cacheRead: 0, cacheWrite: 0, output: 0 },
+  });
+  const lines = [line('dear-1', 10, 500), line('dear-2', 8, 100), line('small', 5, 50), line('unpriced-big', 0, 9_000_000)];
+  const kept = topThreads(lines, 2);
+  assert.deepEqual(kept.map(item => item.threadId), ['dear-1', 'dear-2', 'unpriced-big']);
+  assert.equal(sumTokens(kept[2]!.tokens), 9_000_000);
 });
 
 test('thread lengths count requests, turns and the largest prompt', () => {

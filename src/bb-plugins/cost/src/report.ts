@@ -2,7 +2,9 @@ import { providers as providerOrder, type Provider } from './records.ts';
 import type { UsageRow } from './ledger.ts';
 import { findCard, priceGroup, sumParts, type PricedParts, type RateCards } from './prices.ts';
 
+export type Unit = 'cost' | 'tokens';
 export interface Tokens { input: number; cacheRead: number; cacheWrite: number; output: number }
+export const sumTokens = (tokens: Tokens) => tokens.input + tokens.cacheRead + tokens.cacheWrite + tokens.output;
 /** Dollars at API list prices. Unpriced tokens belong to models the price file does not list. */
 export interface Cost { usd: number; parts: PricedParts; tokens: Tokens; requests: number; unpricedTokens: number; lastAt: number }
 export interface ModelCost extends Cost { model: string; provider: Provider; priced: boolean }
@@ -46,12 +48,16 @@ export function threadCost(rows: readonly UsageRow[], cards: RateCards): ThreadC
   return { ...total, models: [...models.values()].sort((a, b) => b.usd - a.usd || b.requests - a.requests) };
 }
 
-export interface DayCost { day: string; usd: number; byProvider: Partial<Record<Provider, number>> }
+export interface DayCost {
+  day: string; usd: number; byProvider: Partial<Record<Provider, number>>;
+  tokens: number; tokensByProvider: Partial<Record<Provider, number>>;
+}
 /** One BB thread, or for usage outside BB, one working directory (null when the log names none). */
 export interface ThreadLine extends Cost { threadId: string | null; cwd: string | null; providers: Provider[] }
 export interface Summary {
   total: Cost; days: DayCost[]; models: ModelCost[]; threads: ThreadLine[];
   byProvider: Partial<Record<Provider, number>>;
+  tokensByProvider: Partial<Record<Provider, number>>;
 }
 
 /** Fold priced rows into the page's views. `days` lists every day from `firstDay` to `lastDay`, empty ones included. */
@@ -62,15 +68,20 @@ export function summarise(rows: readonly UsageRow[], cards: RateCards, firstDay:
   const models = new Map<string, ModelCost>();
   const threads = new Map<string, ThreadLine>();
   const byProvider: Partial<Record<Provider, number>> = {};
+  const tokensByProvider: Partial<Record<Provider, number>> = {};
   for (const row of rows) {
     const parts = price(row);
     const usd = parts ? sumParts(parts) : 0;
+    const rowTokens = row.input + row.cacheRead + row.cacheWrite5m + row.cacheWrite1h + row.output;
     add(total, row, parts);
     byProvider[row.provider] = (byProvider[row.provider] ?? 0) + usd;
+    tokensByProvider[row.provider] = (tokensByProvider[row.provider] ?? 0) + rowTokens;
     if (row.day) {
-      const day = days.get(row.day) ?? { day: row.day, usd: 0, byProvider: {} };
+      const day = days.get(row.day) ?? { day: row.day, usd: 0, byProvider: {}, tokens: 0, tokensByProvider: {} };
       day.usd += usd;
       day.byProvider[row.provider] = (day.byProvider[row.provider] ?? 0) + usd;
+      day.tokens += rowTokens;
+      day.tokensByProvider[row.provider] = (day.tokensByProvider[row.provider] ?? 0) + rowTokens;
       days.set(row.day, day);
     }
     const modelKey = `${row.provider}\0${row.model}`;
@@ -85,12 +96,23 @@ export function summarise(rows: readonly UsageRow[], cards: RateCards, firstDay:
     threads.set(lineKey, thread);
   }
   const calendar: DayCost[] = [];
-  for (let day = firstDay; day <= lastDay; day = nextDay(day)) calendar.push(days.get(day) ?? { day, usd: 0, byProvider: {} });
+  for (let day = firstDay; day <= lastDay; day = nextDay(day))
+    calendar.push(days.get(day) ?? { day, usd: 0, byProvider: {}, tokens: 0, tokensByProvider: {} });
   return {
-    total, days: calendar, byProvider,
+    total, days: calendar, byProvider, tokensByProvider,
     models: [...models.values()].sort((a, b) => b.usd - a.usd || b.requests - a.requests),
     threads: [...threads.values()].sort((a, b) => b.usd - a.usd || b.lastAt - a.lastAt),
   };
+}
+
+/** Keep the union of the top `limit` threads by cost and by tokens so either lens has an exact top list. */
+export function topThreads(lines: readonly ThreadLine[], limit = 200): ThreadLine[] {
+  if (lines.length <= limit) return [...lines];
+  const byUsd = [...lines].sort((a, b) => b.usd - a.usd || b.lastAt - a.lastAt).slice(0, limit);
+  const seen = new Set(byUsd);
+  const byTokens = [...lines].sort((a, b) => sumTokens(b.tokens) - sumTokens(a.tokens) || b.lastAt - a.lastAt).slice(0, limit);
+  for (const line of byTokens) if (!seen.has(line)) byUsd.push(line);
+  return byUsd;
 }
 
 export function nextDay(day: string): string {
@@ -107,9 +129,9 @@ function merge(into: Cost, from: Cost) {
   for (const key of Object.keys(from.tokens) as (keyof Tokens)[]) into.tokens[key] += from.tokens[key];
 }
 
-/** A BB project, or a directory no project checks out. `outsideUsd` is the part spent outside BB threads, such as a terminal CLI. */
+/** A BB project, or a directory no project checks out. `outside*` is usage outside BB threads, such as a terminal CLI. */
 export interface ProjectLine extends Cost {
-  key: string; name: string; projectId: string | null; threads: number; outsideUsd: number; providers: Provider[];
+  key: string; name: string; projectId: string | null; threads: number; outsideUsd: number; outsideTokens: number; providers: Provider[];
 }
 export interface ProjectRef { projectId: string | null; name: string }
 
@@ -124,9 +146,10 @@ export function groupProjects(lines: readonly ThreadLine[], projectOf: (threadId
     const ref = line.threadId ? projectOf(line.threadId)
       : (line.cwd && projectAt(line.cwd)) || { projectId: null, name: line.cwd ? line.cwd.split('/').filter(Boolean).pop() ?? line.cwd : 'Unknown directory' };
     const key = ref.projectId ?? `dir:${line.threadId ? '' : line.cwd ?? ''}:${ref.name}`;
-    const group = groups.get(key) ?? { ...emptyCost(), key, name: ref.name, projectId: ref.projectId, threads: 0, outsideUsd: 0, providers: [] };
+    const group = groups.get(key) ?? { ...emptyCost(), key, name: ref.name, projectId: ref.projectId, threads: 0, outsideUsd: 0, outsideTokens: 0, providers: [] };
     merge(group, line);
-    if (line.threadId) group.threads += 1; else group.outsideUsd += line.usd;
+    if (line.threadId) group.threads += 1;
+    else { group.outsideUsd += line.usd; group.outsideTokens += sumTokens(line.tokens); }
     group.providers = providerOrder.filter(value => group.providers.includes(value) || line.providers.includes(value));
     groups.set(key, group);
   }

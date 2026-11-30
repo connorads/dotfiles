@@ -83,11 +83,11 @@ function Histogram({ points }: { points: readonly InsightPoint[] }) {
   const max = Math.max(1, ...bins.map(bin => bin.count));
   const total = points.reduce((sum, point) => sum + point.usd, 0);
   return <ol className="cost-histogram">
-    {bins.map(bin => <li key={bin.label} title={`${count(bin.count)} threads, ${usd(bin.usd)} together`}>
+    {bins.map(bin => <li key={bin.label} title={`${count(bin.count)} threads, ${usd(bin.value)} together`}>
       <span className="cost-histogram-count">{count(bin.count)}</span>
       <span className="cost-histogram-bar"><i style={{ height: `${bin.count / max * 100}%` }} /></span>
       <span className="cost-histogram-label">{bin.label}</span>
-      <span className="cost-histogram-share">{total ? percent(bin.usd / total) : '0%'} of spend</span>
+      <span className="cost-histogram-share">{total ? percent(bin.value / total) : '0%'} of spend</span>
     </li>)}
   </ol>;
 }
