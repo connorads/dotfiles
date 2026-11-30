@@ -1,7 +1,9 @@
 # Command credentials
 
 fnox loads command credentials from local encrypted values in
-`~/.config/fnox/config.toml`. Keep encrypted values and private identities outside Git.
+`~/.config/fnox/config.toml`. Always pass `-g` (`--global`) to `fnox set` for
+global credentials so it writes there instead of creating a stray `~/fnox.toml`.
+Keep encrypted values and private identities outside Git.
 See the private machine runbook for device enrolment and recovery details.
 
 New command credentials use fnox rather than exports in `.zshrc.local`.
@@ -96,7 +98,7 @@ Back up the encrypted `config.toml` privately after changing credentials.
 Keep an independent private copy off the Mac; the local snapshot does not cover
 loss of the machine. Refresh both copies after changing credentials.
 
-1. Run `fnox set ELEVENLABS_API_KEY --provider age`. Enter the replacement at the hidden prompt.
+1. Run `fnox set -g ELEVENLABS_API_KEY --provider age`. Enter the replacement at the hidden prompt.
 2. Run `fnox reencrypt --provider age` to consolidate the encrypted values.
 3. Verify voice listing with `fnox exec`, then revoke the old key in ElevenLabs.
 4. Update a private backup of the encrypted config. Keep it outside dotfiles.

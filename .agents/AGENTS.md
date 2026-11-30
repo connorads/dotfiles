@@ -17,7 +17,9 @@
 
 Use `fnox exec -- <command>` for command API credentials; do not add plaintext
 exports to `.zshrc.local`. Read `~/docs/credentials.md`
-before changing credential storage, delivery or machine enrolment. Encrypted
+before changing credential storage, delivery or machine enrolment. Pass `-g` to
+`fnox set` for global credentials so they land in `~/.config/fnox/config.toml`,
+never in `~/fnox.toml`. Encrypted
 credentials and private identities stay local, outside Git. The memory cache
 uses a 10-minute sliding TTL and a 30-minute hard cap (`fnox daemon stop`
 clears it early); sensitive secrets live in `-P sensitive` with caching off.
