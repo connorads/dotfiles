@@ -74,6 +74,15 @@
 !/.codex/skills/playwright-interactive/
 !/.codex/skills/playwright-interactive/**
 
+!/.gemini/
+/.gemini/**
+!/.gemini/config/
+/.gemini/config/**
+!/.gemini/config/AGENTS.md
+!/.gemini/config/skills/
+/.gemini/config/skills/**
+!/.gemini/config/skills/*
+
 !/.t3/
 /.t3/**
 !/.t3/userdata/
