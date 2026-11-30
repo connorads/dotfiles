@@ -304,6 +304,12 @@
       "skillPath": "skills/skill-creator/SKILL.md",
       "computedHash": "2d7f889e6ae93c6c27d699856942c336b5b8644537496987d5571043d059b1dc"
     },
+    "socratic-tutor": {
+      "source": "janestreet/agent_skills",
+      "sourceType": "github",
+      "skillPath": "socratic-tutor/SKILL.md",
+      "computedHash": "a472e23a8edf96c9a28b6e4ddb07ccab849a223231b05068dd9d276991776fc4"
+    },
     "terminal-control": {
       "source": "anomalyco/terminal-control",
       "ref": "v1.2.1",
