@@ -62,3 +62,61 @@ export function formatToolResult(result: unknown, maxTextChars: number): Formatt
   if (parts.length === 0) parts.push({ type: 'text', text: '' });
   return { content: parts, isError: parsed.data.isError === true };
 }
+
+export type ConnectorToolListEntry = {
+  name: string;
+  description?: string;
+  inputSchema?: unknown;
+  [key: string]: unknown;
+};
+
+export type ConnectorToolListPayload = {
+  profile: string;
+  connector: string;
+  mode: string;
+  readOnlyThread: boolean;
+  tools: ConnectorToolListEntry[];
+  note: string;
+};
+
+/**
+ * Formats claude_connectors_list tool payloads as valid JSON within maxChars.
+ * Falls back from pretty JSON -> compact JSON -> schema-omitted JSON -> truncated tool slice
+ * so downstream JSON parsers never break on mid-JSON truncation.
+ */
+export function formatConnectorToolList(payload: ConnectorToolListPayload, maxChars: number): string {
+  const pretty = JSON.stringify(payload, null, 1);
+  if (pretty.length <= maxChars) return pretty;
+
+  const compact = JSON.stringify(payload);
+  if (compact.length <= maxChars) return compact;
+
+  const withoutSchemas = {
+    ...payload,
+    schemasOmitted: true,
+    next: 'Input schemas were omitted to fit the output limit. Call claude_connectors_list with both `connector` and `tool` to inspect one tool\'s inputSchema.',
+    tools: payload.tools.map(({ inputSchema: _schema, ...rest }) => rest),
+  };
+  const compactWithoutSchemas = JSON.stringify(withoutSchemas);
+  if (compactWithoutSchemas.length <= maxChars) return compactWithoutSchemas;
+
+  const kept: Omit<ConnectorToolListEntry, 'inputSchema'>[] = [];
+  for (const entry of withoutSchemas.tools) {
+    const candidate = JSON.stringify({
+      ...withoutSchemas,
+      truncated: true,
+      totalTools: withoutSchemas.tools.length,
+      returnedTools: kept.length + 1,
+      tools: [...kept, entry],
+    });
+    if (candidate.length > maxChars) break;
+    kept.push(entry);
+  }
+  return JSON.stringify({
+    ...withoutSchemas,
+    truncated: true,
+    totalTools: withoutSchemas.tools.length,
+    returnedTools: kept.length,
+    tools: kept,
+  });
+}

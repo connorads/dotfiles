@@ -19,7 +19,7 @@ import {
   type Access, type ConnectorMode, type ConnectorModes, type Overrides,
 } from './src/policy.ts';
 import { PolicyStore } from './src/policy-store.ts';
-import { bounded as boundText, formatToolResult } from './src/result.ts';
+import { bounded as boundText, formatConnectorToolList, formatToolResult } from './src/result.ts';
 import { ConnectorService, UserFacingError, type Run } from './src/service.ts';
 import { formatSkillsInstruction, type SkillSummary } from './src/skill-format.ts';
 import { SKILLS_CACHE_MIGRATIONS, SqliteSkillCache } from './src/skills-cache.ts';
@@ -252,10 +252,13 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.agents.registerTool({
     name: 'claude_connectors_list',
-    description: 'List the claude.ai connectors (Slack, Snowflake, HubSpot, ...) available to this thread, or with `connector` set, that connector\'s tools, access ("allow", "ask", or "off") and input schemas. Off unless the person turns connectors on for this thread; try it when asked to use one of these apps.',
+    description: 'List the claude.ai connectors (Slack, Snowflake, HubSpot, Claude in Chrome, ...) available to this thread, or with `connector` set, that connector\'s tools, access ("allow", "ask", or "off") and input schemas. Pass `tool` with `connector` to inspect one tool\'s full inputSchema when a large connector omits schemas. Off unless the person turns connectors on for this thread; try it when asked to use one of these apps or browser tools.',
     presentation: { label: { pending: 'Listing Claude connectors', completed: 'Listed Claude connectors' } },
-    parameters: z.object({ connector: z.string().min(1).optional().describe('Connector name, such as "Slack". Omit to list connectors.') }),
-    async execute({ connector }, ctx) {
+    parameters: z.object({
+      connector: z.string().min(1).optional().describe('Connector name, such as "Slack" or "Claude in Chrome". Omit to list connectors.'),
+      tool: z.string().min(1).optional().describe('Optional tool name (requires `connector`) to return just that tool and its full inputSchema.'),
+    }),
+    async execute({ connector, tool }, ctx) {
       try {
         const { profile, readOnly, only } = accessOf(ctx.threadId, ctx.projectId);
         if (!connector) {
@@ -280,14 +283,21 @@ export default async function plugin(bb: BbPluginApi) {
           withSchema: true,
           signal: ctx.signal,
         });
-        return bounded({
+        const visible = tools.map(({ overridden: _overridden, ...rest }) => rest);
+        const filtered = tool
+          ? visible.filter(t => t.name === tool || t.name.toLowerCase() === tool.toLowerCase())
+          : visible;
+        if (tool && filtered.length === 0) {
+          throw new UserFacingError(`${found.name} has no tool "${tool}". Call claude_connectors_list with only \`connector\` to list its tools.`);
+        }
+        return formatConnectorToolList({
           profile,
           connector: found.name,
           mode,
           readOnlyThread: readOnly,
-          tools: tools.map(({ overridden: _overridden, ...rest }) => rest),
+          tools: filtered,
           note: 'Tools marked access "ask" prompt the person for approval inline when called via claude_connectors_call. Tools marked access "off" are blocked for the listed reason.',
-        });
+        }, MAX_OUTPUT);
       } catch (error) { return failure(error); }
     },
   });
