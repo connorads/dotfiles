@@ -118,6 +118,10 @@ onboarding.
   about three things. If a brief or page carries more than three messages, cut -
   the big idea is the litmus test for every candidate message (does it express the
   brand plus a few plain words?).
+- **Budget total page copy before drafting.** Models default to 1,000+ words of
+  filler. Cap a landing page at ~250-400 words, cut eyebrow pills, section kickers
+  and repeated beats, and let visuals carry explanation instead of narrating them
+  in prose.
 - **Strip modifiers and filler; what remains is essence.** Cut and polish
   relentlessly; soundbites earn meaning through repetition, so keep them stable.
 - **Perception maps** for multi-audience work: write, in first person, the ideal

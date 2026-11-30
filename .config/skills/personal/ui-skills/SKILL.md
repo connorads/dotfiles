@@ -66,6 +66,9 @@ fails, tell the user the skill is unavailable and continue with the rest.
 
 ## Conflicts
 
+- **Text density:** Keep screens sparse. Cut filler prose, eyebrow kickers,
+  decorative `01/02` numbering, card subtitles and prose that repeats what a
+  visual already shows.
 - **Motion values:** Emil Kowalski's skills (`animate` and its siblings) are
   the default. Use `better-motion` values only inside a `better-interface`
   review, where that suite owns motion.
