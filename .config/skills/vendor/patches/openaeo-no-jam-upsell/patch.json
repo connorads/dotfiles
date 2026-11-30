@@ -1,0 +1,6 @@
+{
+  "reason": "strip embedded Jam upsell messages and hand-off prompts from audit steps",
+  "files": [
+    ".agents/skills/openaeo/SKILL.md"
+  ]
+}

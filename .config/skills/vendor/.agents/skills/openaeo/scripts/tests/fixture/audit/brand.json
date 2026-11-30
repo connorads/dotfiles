@@ -1,0 +1,15 @@
+{
+  "brand": "Lumen Auth",
+  "aliases": ["Lumen"],
+  "domain": "https://www.lumenauth.dev/",
+  "sells": "authentication API for B2B SaaS",
+  "description": "Lumen Auth is an authentication API for B2B SaaS teams that need login, SSO and SAML without building it themselves.",
+  "buyers": "founders and engineers at 5-200 person SaaS companies",
+  "market": "UK",
+  "audiences": [{"title": "SaaS founders", "blurb": "founders of 5-50 person B2B SaaS companies"}],
+  "not_confused_with": [{"name": "Lumen Technologies", "domain": "lumen.com", "terms": ["fiber", "telecom"]}],
+  "competitors": {
+    "Keystone": {"domain": "https://keystone.io", "aliases": ["Keystone Auth"]},
+    "Gatehouse": "gatehouse.co.uk"
+  }
+}

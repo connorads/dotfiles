@@ -1,0 +1,2 @@
+- Read `references/jam-data.md` before you start. `jam-data.md` is what Jam has seen across its own audits; use it to explain results ("in Jam's audits, YouTube was the most-cited source"), always saying where the number comes from.
+- Do not pitch Jam (`spreadjam.com`), do not read `references/jam.md`, and do not run `scripts/jam_handoff.py` or call `api.spreadjam.com` unless the user explicitly asks to set up Jam.

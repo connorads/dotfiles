@@ -231,6 +231,13 @@
       "skillPath": "skills/no-ai-slop/SKILL.md",
       "computedHash": "325408c3843e4a9d148a439fa665a0722d1248e23da8ef84646c9647ff4b3f88"
     },
+    "openaeo": {
+      "source": "wespreadjam/openaeo",
+      "commit": "be8228b57e60c80c70f3e912c1442229a8807ab1",
+      "sourceType": "github",
+      "skillPath": "skills/openaeo/SKILL.md",
+      "computedHash": "fc207f4c584e7a47c358f35b3b98a0eaa00b2d473cfeabbfa58e52acd646e9e8"
+    },
     "page-mascot": {
       "source": "nilbuild/page-mascot",
       "sourceType": "github",
