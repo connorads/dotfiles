@@ -1,10 +1,10 @@
 # 1. Source Nix daemon profile (multi-user) - correct PATH including /nix/var/nix/profiles/default/bin
-[[ -f /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh ]] && \
-  source /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+[[ -f /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh ]] &&
+	source /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
 
 # 2. Set TERMINFO_DIRS before hm-session-vars (which does "export TERM=$TERM" that triggers terminfo lookup)
-[[ -d ~/.nix-profile/share/terminfo ]] && \
-  export TERMINFO_DIRS="$HOME/.nix-profile/share/terminfo${TERMINFO_DIRS:+:$TERMINFO_DIRS}:/usr/share/terminfo"
+[[ -d ~/.nix-profile/share/terminfo ]] &&
+	export TERMINFO_DIRS="$HOME/.nix-profile/share/terminfo${TERMINFO_DIRS:+:$TERMINFO_DIRS}:/usr/share/terminfo"
 
 # 3. Source home-manager session vars (EDITOR, VISUAL, XDG_*, TERMINFO_DIRS).
 #    Standalone home-manager writes these under ~/.nix-profile; as a nix-darwin
@@ -20,8 +20,13 @@ unset _hm_vars
 
 [[ -f "$HOME/.config/telemetry/environment.sh" ]] && source "$HOME/.config/telemetry/environment.sh"
 
-# 4. ~/.local/bin for user executables (XDG standard, zsh function symlinks)
-[[ -d "$HOME/.local/bin" ]] && export PATH="$HOME/.local/bin:$PATH"
+# 4. User executables, mise shims and Homebrew (needed in non-login shells too)
+typeset -U path
+[[ -d /opt/homebrew/sbin ]] && path=(/opt/homebrew/sbin $path)
+[[ -d /opt/homebrew/bin ]] && path=(/opt/homebrew/bin $path)
+[[ -d "$HOME/.local/share/mise/shims" ]] && path=("$HOME/.local/share/mise/shims" $path)
+[[ -d "$HOME/.local/bin" ]] && path=("$HOME/.local/bin" $path)
+export PATH
 
 # 5. Granted (granted.dev): source `assume` so it can export AWS creds into this shell (a subprocess can't)
 alias assume=". assume"
