@@ -88,6 +88,7 @@ local fast_steps = new Mapping<String, Step> {
             ".hk-hooks/skills-no-local-paths.sh",
             ".hk-hooks/adr-unique-number.sh",
             ".hk-hooks/no-gitlinks.sh",
+            ".hk-hooks/no-home-fnox-toml.sh",
             ".hk-hooks/bb-plugins-scope.sh",
             ".hk-hooks/ts-tests.sh"
         )
@@ -1056,6 +1057,45 @@ local fast_steps = new Mapping<String, Step> {
                 tmpdir = true
                 write { ["README.md"] = "probe\n" }
                 before = setup + " && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git add -f README.md"
+                expect { code = 0 }
+            }
+        }
+    }
+
+    // Global fnox secrets belong in ~/.config/fnox/config.toml. Running
+    // `fnox set` from $HOME without `-g` drops a stray fnox.toml in the work
+    // tree root outside srt's deny list, and fnox loads it from every child
+    // directory. Globless, like no-gitlinks, checking only the root dir.
+    ["no-home-fnox-toml"] {
+        check = "bash .hk-hooks/no-home-fnox-toml.sh"
+
+        local setup = "mkdir -p .hk-hooks && cp '{{root}}/.hk-hooks/no-home-fnox-toml.sh' .hk-hooks/"
+
+        tests {
+            ["stray root fnox.toml fails"] {
+                tmpdir = true
+                write { ["fnox.toml"] = "[secrets]\n" }
+                before = setup
+                expect {
+                    code = 1
+                    stdout = "fnox.toml"
+                }
+            }
+
+            ["stray root .fnox.local.toml fails"] {
+                tmpdir = true
+                write { [".fnox.local.toml"] = "[secrets]\n" }
+                before = setup
+                expect {
+                    code = 1
+                    stdout = ".fnox.local.toml"
+                }
+            }
+
+            ["clean root and nested project fnox.toml pass"] {
+                tmpdir = true
+                write { ["proj/fnox.toml"] = "[secrets]\n" }
+                before = setup
                 expect { code = 0 }
             }
         }

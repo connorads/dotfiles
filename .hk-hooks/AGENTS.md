@@ -94,6 +94,9 @@ cite the number, so a repeat makes the citation ambiguous),
 `no-gitlinks` (`~/.hk-hooks/no-gitlinks.sh`: globless, fails when the index
 holds a mode-160000 gitlink; `$HOME` contains other git checkouts, and an add
 that reaches one records a content-free pointer),
+`no-home-fnox-toml` (`~/.hk-hooks/no-home-fnox-toml.sh`: globless, fails when
+`fnox.toml`, `.fnox.toml`, `fnox.local.toml` or `.fnox.local.toml` exists in
+`$HOME`; global credentials belong in `~/.config/fnox/config.toml` via `fnox set -g`),
 `oxlint`
 (first-party JS/TS, correctness **and type-aware** rules, `--deny-warnings`;
 vendored skills and eval-fixture/reference snippets excluded - see the
