@@ -38,7 +38,7 @@
 .cost-column > * { transition: opacity .15s; }
 /* A period or grouping change waits for its reply over the old figures, dimmed; the status line above them stays readable,
    and so does the thread card, whose all-time figures no period or grouping changes. */
-.cost-column[data-pending] > :not(.cost-status, .cost-group-body, .cost-focus) { opacity: .55; }
+.cost-column[data-pending] > :not(.cost-status, .cost-body-controls, .cost-focus) { opacity: .55; }
 /* Where focus lands when a successful Retry removes the focused button: ringed after a keyboard retry only. */
 [data-retry-home]:focus:not(:focus-visible) { outline: none; }
 .cost-status { margin: 0; padding: 0 4px; color: var(--foreground); font-size: 13px; }
@@ -214,10 +214,13 @@ button.cost-title:hover { text-decoration: underline; text-decoration-color: col
 
 /* Header controls */
 .cost-header-controls { display: flex; flex-wrap: wrap; gap: 8px; }
-@container page-header (max-width: 720px) { .cost-header-controls > :first-child { display: none; } }
-/* The body copy shows from a slightly wider page than the header hides its own, so no width lacks both. */
-.cost-group-body { display: none; }
-@container cost (max-width: 760px) { .cost-group-body { display: flex; } }
+@container page-header (max-width: 860px) { .cost-header-controls > :first-child { display: none; } }
+@container page-header (max-width: 540px) { .cost-header-controls > :nth-child(2) { display: none; } }
+/* Body copies show from a slightly wider page than the header hides them, so no width lacks either switch. */
+.cost-body-controls { display: none; flex-wrap: wrap; gap: 8px; }
+.cost-unit-body { display: none; }
+@container cost (max-width: 900px) { .cost-body-controls { display: flex; } }
+@container cost (max-width: 560px) { .cost-unit-body { display: flex; } }
 
 /* Insights */
 .cost-insights { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }

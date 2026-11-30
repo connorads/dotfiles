@@ -7,8 +7,9 @@ Subscription plans do not bill these amounts. The figures show usage in API term
 
 - The thread header chip shows the thread's estimate. Hover over it for the split by token type and model.
   Click it to open the Usage page at that thread. A failed refresh keeps the last estimate on the chip.
-- The **Usage** page in the navigation rail shows the last 7, 30 or 90 days. Pick the period in the page header.
-  - A summary: the total, this month against your plans, the daily average, requests and the unpriced share.
+- The **Usage** page in the navigation rail shows the last 7, 30 or 90 days. Pick the period and measure (**Cost** or **Tokens**) in the page header.
+  - **Cost** shows API-price dollars with a summary of the total, this month against your plans, the daily average, requests and the unpriced share.
+  - **Tokens** switches every view to total tokens (input, cache read, cache write and output), including unpriced models. The summary shows monthly tokens, daily average, tokens per request and the cached prompt share with non-cached tokens.
   - While a new period or grouping loads, the previous figures stay, dimmed and labelled with their own period.
     The thread card's all-time figures stay at full strength.
     A line above them names the period that is loading. A failed load keeps them on screen with a **Retry** button.
@@ -19,14 +20,14 @@ Subscription plans do not bill these amounts. The figures show usage in API term
   - **Threads**: each BB thread, and each directory used outside BB, such as a terminal CLI session.
   - **Projects**: BB projects with their threads. Usage outside BB joins the project whose checkout contains its directory.
     The deepest checkout wins. Checkouts two segments deep or shallower, such as a home directory, never match.
-  - **Models**: cost by model, with a bar for the split between cache reads, cache writes, input and output.
-  - **Insights**: the median, mean and 90th-percentile thread, how concentrated spend is, a histogram of thread costs,
-    and a scatter of cost against length. Length is requests, turns or peak context. A table gives the median cost and
-    cost per request in each length band, and another compares providers.
+  - **Models**: usage by model, with a bar for the split between cache reads, cache writes, input and output.
+  - **Insights**: the median, mean and 90th-percentile thread, how concentrated usage is, a histogram of thread totals,
+    and a scatter against length. Length is requests, turns or peak context. A table gives the median and
+    per-request average in each length band, and another compares providers.
   - **Days**: every day's figures as a table.
 - The header's **With sub-threads** switch folds each sub-thread into the thread that started it, across every view.
-  When the header is too narrow for it, the switch sits at the top of the page. The period label says when sub-threads are folded in.
-- The thread card plots each request's cost over the thread's life and compares its last tenth of requests with its first.
+  When the header is too narrow for the sub-thread or measure switch, they move to the top of the page. The period label says when sub-threads are folded in.
+- The thread card plots each request's cost or tokens over the thread's life and compares its last tenth of requests with its first.
 - `bb cost backfill` reads all history. `bb cost status` shows progress. The [skill](skills/cost/SKILL.md) lists every command.
 
 ## How it reads usage

@@ -6,9 +6,9 @@ import type { Progress, rpcContract, SeriesView, SummaryView, ThreadView } from 
 import { DailyChart } from './chart.tsx';
 import { Insights } from './insights-view.tsx';
 import { Retry } from './retry.tsx';
-import type { Cost, ModelCost, ProjectLine, ThreadLine } from './src/report.ts';
+import { sumTokens, type Cost, type ModelCost, type ProjectLine, type ThreadLine, type Unit } from './src/report.ts';
 import { ago, count, dateLabel, dayLabel, folder, percent, providerName, shortModel, tokens, usd } from './src/format.ts';
-import { periods, setGrouped, setPeriod, useGrouped, usePeriod, type Days } from './src/period.ts';
+import { periods, setGrouped, setPeriod, setUnit, useGrouped, usePeriod, useUnit, type Days } from './src/period.ts';
 import { providers } from './src/records.ts';
 
 type Tab = 'threads' | 'projects' | 'models' | 'insights' | 'days';
@@ -16,11 +16,14 @@ const tabs: { id: Tab; label: string }[] = [
   { id: 'threads', label: 'Threads' }, { id: 'projects', label: 'Projects' }, { id: 'models', label: 'Models' },
   { id: 'insights', label: 'Insights' }, { id: 'days', label: 'Days' }];
 
+const amountOf = (cost: Cost, unit: Unit) => unit === 'tokens' ? sumTokens(cost.tokens) : cost.usd;
+
 /** The page header's controls. The body follows them through the shared store. */
 export function PeriodSwitch() {
   const days = usePeriod();
   return <div className="cost-header-controls">
     <GroupSwitch />
+    <UnitSwitch />
     <div className="cost-segmented" role="radiogroup" aria-label="Period">
       {periods.map(value => <button key={value} type="button" role="radio" aria-checked={days === value}
         onClick={() => setPeriod(value)}>{value} days</button>)}
@@ -34,6 +37,14 @@ function GroupSwitch() {
     title="Grouped counts each sub-thread's usage toward the thread that started it">
     <button type="button" role="radio" aria-checked={!grouped} onClick={() => setGrouped(false)}>Each thread</button>
     <button type="button" role="radio" aria-checked={grouped} onClick={() => setGrouped(true)}>With sub-threads</button>
+  </div>;
+}
+
+function UnitSwitch() {
+  const unit = useUnit();
+  return <div className="cost-segmented" role="radiogroup" aria-label="Measure">
+    <button type="button" role="radio" aria-checked={unit === 'cost'} onClick={() => setUnit('cost')}>Cost</button>
+    <button type="button" role="radio" aria-checked={unit === 'tokens'} onClick={() => setUnit('tokens')}>Tokens</button>
   </div>;
 }
 
@@ -52,6 +63,7 @@ export function UsagePage({ subPath }: PluginNavPanelProps) {
   const rpc = useRpc<typeof rpcContract>();
   const days = usePeriod();
   const grouped = useGrouped();
+  const unit = useUnit();
   const wanted: UsageWindow = { days, grouped };
   const [tab, setTab] = useState<Tab>('threads');
   // The summary on screen and the window it covers: a newer period's reply replaces it only when it lands.
@@ -91,31 +103,34 @@ export function UsagePage({ subPath }: PluginNavPanelProps) {
   if (!data.firstAt) return <Shell pending={pending}>{banner}<Empty progress={progress} /></Shell>;
   return <Shell pending={pending}>
     {banner}
-    {focus && <FocusedThread threadId={focus} />}
-    <Summary data={data} days={shown.days} grouped={shown.grouped} />
+    {focus && <FocusedThread threadId={focus} unit={unit} />}
+    <Summary data={data} days={shown.days} grouped={shown.grouped} unit={unit} />
     <section className="cost-card cost-reveal" style={{ '--i': 2 } as React.CSSProperties}>
-      <DailyChart days={data.days} today={data.lastDay} />
+      <DailyChart days={data.days} today={data.lastDay} unit={unit} />
     </section>
     <section className="cost-card cost-reveal" style={{ '--i': 3 } as React.CSSProperties} data-retry-home>
       <div className="cost-tabs" role="tablist" aria-label="Breakdown">
         {tabs.map(value => <button key={value.id} type="button" role="tab" aria-selected={tab === value.id}
           onClick={() => setTab(value.id)}>{value.label}</button>)}
       </div>
-      {tab === 'threads' && <ThreadTable lines={data.threads} data={data} focus={focus} grouped={shown.grouped} />}
-      {tab === 'projects' && <ProjectTable lines={data.projects} />}
-      {tab === 'models' && <ModelTable models={data.models} />}
-      {tab === 'insights' && <Insights days={shown.days} grouped={shown.grouped} />}
-      {tab === 'days' && <DayTable data={data} />}
+      {tab === 'threads' && <ThreadTable lines={data.threads} data={data} focus={focus} grouped={shown.grouped} unit={unit} />}
+      {tab === 'projects' && <ProjectTable lines={data.projects} unit={unit} />}
+      {tab === 'models' && <ModelTable models={data.models} unit={unit} />}
+      {tab === 'insights' && <Insights days={shown.days} grouped={shown.grouped} unit={unit} />}
+      {tab === 'days' && <DayTable data={data} unit={unit} />}
     </section>
-    <Footer data={data} progress={progress} />
+    <Footer data={data} progress={progress} unit={unit} />
   </Shell>;
 }
 
-// A narrow page header has no room for the sub-thread switch, so the body carries it at the same widths.
+// A narrow page header has no room for the extra switches, so the body carries them at those widths.
 const Shell = ({ children, pending = false }: { children: ReactNode; pending?: boolean }) =>
   <div className="cost-page"><div className="cost-column" aria-busy={pending || undefined} data-pending={pending || undefined}
     data-retry-home>
-    <div className="cost-group-body"><GroupSwitch /></div>
+    <div className="cost-body-controls">
+      <div className="cost-group-body"><GroupSwitch /></div>
+      <div className="cost-unit-body"><UnitSwitch /></div>
+    </div>
     {children}
   </div></div>;
 
@@ -130,40 +145,56 @@ function LoadError({ wanted, showing, error, onRetry }: { wanted: UsageWindow; s
   </div>;
 }
 
-function Summary({ data, days, grouped }: { data: SummaryView; days: number; grouped: boolean }) {
+function Summary({ data, days, grouped, unit }: { data: SummaryView; days: number; grouped: boolean; unit: Unit }) {
   const plans = data.plans.reduce((sum, plan) => sum + plan.usd, 0);
-  const allTokens = data.total.tokens.input + data.total.tokens.cacheRead + data.total.tokens.cacheWrite + data.total.tokens.output;
+  const { tokens: tokenCounts } = data.total;
+  const allTokens = sumTokens(tokenCounts);
+  const promptTokens = tokenCounts.input + tokenCounts.cacheRead + tokenCounts.cacheWrite;
+  const nonCached = tokenCounts.input + tokenCounts.cacheWrite + tokenCounts.output;
+  const cacheShare = promptTokens ? tokenCounts.cacheRead / promptTokens : 0;
   const unpriced = allTokens ? data.total.unpricedTokens / allTokens : 0;
   const dayCount = data.days.length;
+  const tokenBreakdown = parts.map(part => `${partName[part]} ${tokens(tokenCounts[part])}`).join(' · ');
   return <section className="cost-summary cost-reveal" style={{ '--i': 1 } as React.CSSProperties}>
     <div className="cost-hero">
-      <span className="cost-eyebrow">Last {days} days{grouped && ' with sub-threads'} at API prices</span>
-      <strong>{usd(data.total.usd)}</strong>
-      <ProviderSplit byProvider={data.byProvider} total={data.total.usd} />
+      <span className="cost-eyebrow">Last {days} days{grouped && ' with sub-threads'}{unit === 'cost' && ' at API prices'}</span>
+      <strong>{unit === 'tokens' ? tokens(allTokens) : usd(data.total.usd)}</strong>
+      <ProviderSplit byProvider={unit === 'tokens' ? data.tokensByProvider : data.byProvider}
+        total={unit === 'tokens' ? allTokens : data.total.usd} />
     </div>
     <dl className="cost-tiles">
       <div>
         <dt>This month</dt>
-        <dd>{usd(data.monthUsd)}</dd>
-        <dd className="cost-sub">{plans > 0
-          ? <><b>{(data.monthUsd / plans).toFixed(1)}×</b> your {usd(plans)} of plans</>
-          : 'Add plan prices in settings to compare'}</dd>
+        <dd>{unit === 'tokens' ? tokens(data.monthTokens) : usd(data.monthUsd)}</dd>
+        <dd className="cost-sub">{unit === 'tokens'
+          ? `${usd(data.monthUsd)} at API prices`
+          : plans > 0
+            ? <><b>{(data.monthUsd / plans).toFixed(1)}×</b> your {usd(plans)} of plans</>
+            : 'Add plan prices in settings to compare'}</dd>
       </div>
       <div>
         <dt>Daily average</dt>
-        <dd>{usd(data.total.usd / dayCount)}</dd>
+        <dd>{unit === 'tokens' ? tokens(allTokens / dayCount) : usd(data.total.usd / dayCount)}</dd>
         <dd className="cost-sub">over {dayCount} days</dd>
       </div>
       <div>
         <dt>Requests</dt>
         <dd>{count(data.total.requests)}</dd>
-        <dd className="cost-sub">{tokens(allTokens)} tokens</dd>
+        <dd className="cost-sub">{unit === 'tokens'
+          ? `${data.total.requests ? tokens(allTokens / data.total.requests) : '0'} per request`
+          : `${tokens(allTokens)} tokens`}</dd>
       </div>
-      <div title={data.models.filter(model => !model.priced).map(model => model.model).join(', ') || undefined}>
-        <dt>Unpriced</dt>
-        <dd>{percent(unpriced)}</dd>
-        <dd className="cost-sub">of tokens have no list price</dd>
-      </div>
+      {unit === 'tokens'
+        ? <div title={tokenBreakdown}>
+          <dt>Cached</dt>
+          <dd>{percent(cacheShare)}</dd>
+          <dd className="cost-sub">{tokens(nonCached)} non-cached</dd>
+        </div>
+        : <div title={data.models.filter(model => !model.priced).map(model => model.model).join(', ') || undefined}>
+          <dt>Unpriced</dt>
+          <dd>{percent(unpriced)}</dd>
+          <dd className="cost-sub">of tokens have no list price</dd>
+        </div>}
     </dl>
   </section>;
 }
@@ -188,16 +219,18 @@ function useProviderRecord() {
   return (id: string) => known.find(provider => provider.id === id) ?? { id };
 }
 
-function ThreadTable({ lines, data, focus, grouped }: { lines: readonly ThreadLine[]; data: SummaryView; focus: string | null; grouped: boolean }) {
+function ThreadTable({ lines, data, focus, grouped, unit }: { lines: readonly ThreadLine[]; data: SummaryView; focus: string | null; grouped: boolean; unit: Unit }) {
   const navigate = useBbNavigate();
   const provider = useProviderRecord();
   const [all, setAll] = useState(false);
-  const max = Math.max(0.01, ...lines.map(line => line.usd));
-  const visible = all ? lines : lines.slice(0, 25);
-  if (!lines.length) return <p className="cost-blank">No usage in this period.</p>;
+  // Server sends the union of top 200 by cost and top 200 by tokens; sort and slice to 200 for the active measure.
+  const ranked = [...lines].sort((a, b) => amountOf(b, unit) - amountOf(a, unit) || b.lastAt - a.lastAt).slice(0, 200);
+  const max = Math.max(unit === 'tokens' ? 1 : 0.01, ...ranked.map(line => amountOf(line, unit)));
+  const visible = all ? ranked : ranked.slice(0, 25);
+  if (!ranked.length) return <p className="cost-blank">No usage in this period.</p>;
   return <>
     <table className="cost-table">
-      <thead><tr><th>Thread</th><th className="cost-hide-narrow">Last active</th><th className="cost-hide-narrow">Share</th><th className="cost-num">Cost</th></tr></thead>
+      <thead><tr><th>Thread</th><th className="cost-hide-narrow">Last active</th><th className="cost-hide-narrow">Share</th><th className="cost-num">{unit === 'tokens' ? 'Tokens' : 'Cost'}</th></tr></thead>
       <tbody>
         {visible.map((line, index) => {
           const info = line.threadId ? data.threadInfo[line.threadId] : undefined;
@@ -221,29 +254,34 @@ function ThreadTable({ lines, data, focus, grouped }: { lines: readonly ThreadLi
               </span>
             </td>
             <td className="cost-muted cost-hide-narrow">{ago(line.lastAt)}</td>
-            <td className="cost-hide-narrow"><Share value={line.usd / max} /></td>
-            <td className="cost-num"><Amount cost={line} /></td>
+            <td className="cost-hide-narrow"><Share value={amountOf(line, unit) / max} /></td>
+            <td className="cost-num"><Amount cost={line} unit={unit} /></td>
           </tr>;
         })}
       </tbody>
     </table>
-    {lines.length > 25 && <button type="button" className="cost-more" onClick={() => setAll(!all)}>
-      {all ? 'Show top 25' : lines.length < data.threadCount ? `Show top ${lines.length}` : `Show all ${lines.length}`}</button>}
-    {all && lines.length < data.threadCount && <p className="cost-note cost-centre">
-      {count(data.threadCount - lines.length)} more {grouped ? 'thread groups' : 'threads'} each cost {usd(lines[lines.length - 1]!.usd)} or less.</p>}
+    {ranked.length > 25 && <button type="button" className="cost-more" onClick={() => setAll(!all)}>
+      {all ? 'Show top 25' : ranked.length < data.threadCount ? `Show top ${ranked.length}` : `Show all ${ranked.length}`}</button>}
+    {all && ranked.length < data.threadCount && <p className="cost-note cost-centre">
+      {count(data.threadCount - ranked.length)} more {grouped ? 'thread groups' : 'threads'} each {unit === 'tokens'
+        ? `used ${tokens(sumTokens(ranked[ranked.length - 1]!.tokens))} tokens`
+        : `cost ${usd(ranked[ranked.length - 1]!.usd)}`} or less.</p>}
   </>;
 }
 
-function ProjectTable({ lines }: { lines: readonly ProjectLine[] }) {
+function ProjectTable({ lines, unit }: { lines: readonly ProjectLine[]; unit: Unit }) {
   const navigate = useBbNavigate();
-  const max = Math.max(0.01, ...lines.map(line => line.usd));
-  if (!lines.length) return <p className="cost-blank">No usage in this period.</p>;
+  const sorted = [...lines].sort((a, b) => amountOf(b, unit) - amountOf(a, unit) || b.lastAt - a.lastAt);
+  const max = Math.max(unit === 'tokens' ? 1 : 0.01, ...sorted.map(line => amountOf(line, unit)));
+  if (!sorted.length) return <p className="cost-blank">No usage in this period.</p>;
   return <table className="cost-table">
-    <thead><tr><th>Project</th><th className="cost-hide-narrow">Last active</th><th className="cost-hide-narrow">Share</th><th className="cost-num">Cost</th></tr></thead>
+    <thead><tr><th>Project</th><th className="cost-hide-narrow">Last active</th><th className="cost-hide-narrow">Share</th><th className="cost-num">{unit === 'tokens' ? 'Tokens' : 'Cost'}</th></tr></thead>
     <tbody>
-      {lines.map((line, index) => {
+      {sorted.map((line, index) => {
         const threads = line.threads ? `${line.threads} thread${line.threads === 1 ? '' : 's'}` : null;
-        const outside = line.outsideUsd > 0 ? `${usd(line.outsideUsd)} outside BB` : null;
+        const outside = unit === 'tokens'
+          ? line.outsideTokens > 0 ? `${tokens(line.outsideTokens)} outside BB` : null
+          : line.outsideUsd > 0 ? `${usd(line.outsideUsd)} outside BB` : null;
         return <tr key={line.key} className="cost-row" style={{ '--i': Math.min(index, 12) } as React.CSSProperties}
           onClick={line.projectId ? () => navigate.toProject(line.projectId!) : undefined}>
           <td>
@@ -259,55 +297,69 @@ function ProjectTable({ lines }: { lines: readonly ProjectLine[] }) {
             </span>
           </td>
           <td className="cost-muted cost-hide-narrow">{ago(line.lastAt)}</td>
-          <td className="cost-hide-narrow"><Share value={line.usd / max} /></td>
-          <td className="cost-num"><Amount cost={line} /></td>
+          <td className="cost-hide-narrow"><Share value={amountOf(line, unit) / max} /></td>
+          <td className="cost-num"><Amount cost={line} unit={unit} /></td>
         </tr>;
       })}
     </tbody>
   </table>;
 }
 
-function ModelTable({ models }: { models: readonly ModelCost[] }) {
+function ModelTable({ models, unit }: { models: readonly ModelCost[]; unit: Unit }) {
+  const sorted = [...models].sort((a, b) => amountOf(b, unit) - amountOf(a, unit) || b.requests - a.requests);
   return <>
     <div className="cost-mix-legend cost-hide-narrow" aria-hidden>
       <span data-part="cacheRead">Cache read</span><span data-part="cacheWrite">Cache write</span>
       <span data-part="input">Input</span><span data-part="output">Output</span>
     </div>
     <table className="cost-table">
-      <thead><tr><th>Model</th><th className="cost-hide-narrow">Where the dollars go</th><th className="cost-num cost-hide-narrow">Requests</th><th className="cost-num">Cost</th></tr></thead>
+      <thead><tr><th>Model</th><th className="cost-hide-narrow">Where the {unit === 'tokens' ? 'tokens' : 'dollars'} go</th>
+        <th className="cost-num cost-hide-narrow">Requests</th><th className="cost-num">{unit === 'tokens' ? 'Tokens' : 'Cost'}</th></tr></thead>
       <tbody>
-        {models.map((model, index) => <tr key={`${model.provider}:${model.model}`} className="cost-row" style={{ '--i': Math.min(index, 12) } as React.CSSProperties}>
+        {sorted.map((model, index) => <tr key={`${model.provider}:${model.model}`} className="cost-row" style={{ '--i': Math.min(index, 12) } as React.CSSProperties}>
           <td>
             <span className="cost-entity-text">
               <span className="cost-title cost-mono" title={model.model}>{shortModel(model.model)}</span>
-              <span className="cost-meta">{providerName[model.provider]} · {tokens(model.tokens.input + model.tokens.cacheRead + model.tokens.cacheWrite + model.tokens.output)} tokens</span>
+              <span className="cost-meta">{providerName[model.provider]} · {unit === 'tokens'
+                ? model.priced ? usd(model.usd) : 'no price'
+                : `${tokens(sumTokens(model.tokens))} tokens`}</span>
             </span>
           </td>
-          <td className="cost-hide-narrow">{model.priced ? <Mix cost={model} /> : <span className="cost-muted">Not in the price file</span>}</td>
+          <td className="cost-hide-narrow">{unit === 'tokens' || model.priced
+            ? <Mix cost={model} unit={unit} />
+            : <span className="cost-muted">Not in the price file</span>}</td>
           <td className="cost-num cost-muted cost-hide-narrow">{count(model.requests)}</td>
-          <td className="cost-num">{model.priced ? usd(model.usd) : <span className="cost-muted">no price</span>}</td>
+          <td className="cost-num">{unit === 'tokens'
+            ? tokens(sumTokens(model.tokens))
+            : model.priced ? usd(model.usd) : <span className="cost-muted">no price</span>}</td>
         </tr>)}
       </tbody>
     </table>
   </>;
 }
 
-function DayTable({ data }: { data: SummaryView }) {
-  const present = providers.filter(provider => (data.byProvider[provider] ?? 0) > 0);
+function DayTable({ data, unit }: { data: SummaryView; unit: Unit }) {
+  const providerTotals = unit === 'tokens' ? data.tokensByProvider : data.byProvider;
+  const present = providers.filter(provider => (providerTotals[provider] ?? 0) > 0);
+  const format = unit === 'tokens' ? tokens : usd;
   return <table className="cost-table">
     <thead><tr><th>Day</th>{present.map(provider => <th key={provider} className="cost-num cost-hide-narrow">{providerName[provider]}</th>)}<th className="cost-num">Total</th></tr></thead>
     <tbody>
-      {[...data.days].reverse().map(day => <tr key={day.day} className="cost-row-static">
-        <td>{day.day === data.lastDay ? 'Today' : dayLabel(day.day)}</td>
-        {present.map(provider => <td key={provider} className="cost-num cost-muted cost-hide-narrow">{day.byProvider[provider] ? usd(day.byProvider[provider]!) : '—'}</td>)}
-        <td className="cost-num">{day.usd ? usd(day.usd) : <span className="cost-muted">—</span>}</td>
-      </tr>)}
+      {[...data.days].reverse().map(day => {
+        const split = unit === 'tokens' ? day.tokensByProvider : day.byProvider;
+        const total = unit === 'tokens' ? day.tokens : day.usd;
+        return <tr key={day.day} className="cost-row-static">
+          <td>{day.day === data.lastDay ? 'Today' : dayLabel(day.day)}</td>
+          {present.map(provider => <td key={provider} className="cost-num cost-muted cost-hide-narrow">{split[provider] ? format(split[provider]!) : '-'}</td>)}
+          <td className="cost-num">{total ? format(total) : <span className="cost-muted">-</span>}</td>
+        </tr>;
+      })}
     </tbody>
   </table>;
 }
 
-/** The thread the header chip opened: its total, where the dollars went and which models it used. */
-function FocusedThread({ threadId }: { threadId: string }) {
+/** The thread the header chip opened: its total, breakdown by token type and models used. */
+function FocusedThread({ threadId, unit }: { threadId: string; unit: Unit }) {
   const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
   const [view, setView] = useState<ThreadView | null | undefined>(undefined);
@@ -323,6 +375,7 @@ function FocusedThread({ threadId }: { threadId: string }) {
   useEffect(() => { setView(undefined); setFailed(false); void load(); }, [load]);
   useRealtime('usage-changed', load);
   if (view === undefined && !failed) return null;
+  const models = view ? [...view.models].sort((a, b) => amountOf(b, unit) - amountOf(a, unit) || b.requests - a.requests) : [];
   return <section className="cost-card cost-focus cost-reveal" style={{ '--i': 0 } as React.CSSProperties} data-retry-home>
     <header>
       <span className="cost-eyebrow">This thread, all time</span>
@@ -331,15 +384,15 @@ function FocusedThread({ threadId }: { threadId: string }) {
     {view ? <>
       <div className="cost-focus-head">
         <button type="button" className="cost-title" onClick={() => navigate.toThread(threadId)}>{view.title ?? 'Untitled thread'}</button>
-        <strong>{usd(view.usd)}</strong>
+        <strong>{unit === 'tokens' ? tokens(sumTokens(view.tokens)) : usd(view.usd)}</strong>
       </div>
-      <Mix cost={view} labelled />
-      <Growth threadId={threadId} />
+      <Mix cost={view} unit={unit} labelled />
+      <Growth threadId={threadId} unit={unit} />
       <ul className="cost-focus-models">
-        {view.models.map(model => <li key={`${model.provider}:${model.model}`}>
+        {models.map(model => <li key={`${model.provider}:${model.model}`}>
           <span className="cost-mono" title={model.model}>{shortModel(model.model)}</span>
           <span className="cost-muted">{count(model.requests)} {model.requests === 1 ? 'request' : 'requests'}</span>
-          <b>{model.priced ? usd(model.usd) : 'no price'}</b>
+          <b>{unit === 'tokens' ? tokens(sumTokens(model.tokens)) : model.priced ? usd(model.usd) : 'no price'}</b>
         </li>)}
       </ul>
     </> : failed
@@ -350,27 +403,30 @@ function FocusedThread({ threadId }: { threadId: string }) {
 
 const growthHeight = 96;
 
-/** Each request's cost over the thread's life: context grows, so later requests usually cost more. */
-function Growth({ threadId }: { threadId: string }) {
+/** Each request's cost or tokens over the thread's life: context grows, so later requests usually run larger. */
+function Growth({ threadId, unit }: { threadId: string; unit: Unit }) {
   const rpc = useRpc<typeof rpcContract>();
   const [series, setSeries] = useState<SeriesView | null>(null);
   const load = useCallback(() => { rpc.call('series', { threadId }).then(setSeries, () => setSeries(null)); }, [rpc, threadId]);
   useEffect(load, [load]);
   useRealtime('usage-changed', load);
   if (!series || series.points.length < 2) return null;
-  const max = Math.max(...series.points.map(point => point.usd), 0.0001);
+  const value = (point: SeriesView['points'][number]) => unit === 'tokens' ? point.tokens : point.usd;
+  const ratio = unit === 'tokens' ? series.tokenGrowth : series.growth;
+  const max = Math.max(...series.points.map(value), unit === 'tokens' ? 1 : 0.0001);
   const last = series.points[series.points.length - 1]!.index;
   // A viewBox in data units with a non-scaling stroke keeps the line 2px at any width; labels stay in HTML.
   const path = series.points.map((point, index) =>
-    `${index ? 'L' : 'M'}${(point.index - 1) / Math.max(1, last - 1) * 1000},${growthHeight - point.usd / max * (growthHeight - 4)}`).join(' ');
+    `${index ? 'L' : 'M'}${(point.index - 1) / Math.max(1, last - 1) * 1000},${growthHeight - value(point) / max * (growthHeight - 4)}`).join(' ');
+  const verb = unit === 'tokens' ? 'used' : 'cost';
   return <figure className="cost-growth">
     <figcaption>
-      <span>Cost per request across {count(series.requests)} requests</span>
-      {series.growth !== null && <b>{series.growth >= 1.15 ? `The last tenth cost ${series.growth.toFixed(1)}× the first`
-        : series.growth <= 0.87 ? `The last tenth cost ${percent(series.growth)} of the first` : 'Steady cost per request'}</b>}
+      <span>{unit === 'tokens' ? 'Tokens' : 'Cost'} per request across {count(series.requests)} requests</span>
+      {ratio !== null && <b>{ratio >= 1.15 ? `The last tenth ${verb} ${ratio.toFixed(1)}× the first`
+        : ratio <= 0.87 ? `The last tenth ${verb} ${percent(ratio)} of the first` : `Steady ${unit === 'tokens' ? 'tokens' : 'cost'} per request`}</b>}
     </figcaption>
     <div className="cost-growth-plot">
-      <span className="cost-growth-max">{usd(max)}</span>
+      <span className="cost-growth-max">{unit === 'tokens' ? tokens(max) : usd(max)}</span>
       <svg viewBox={`0 0 1000 ${growthHeight}`} preserveAspectRatio="none" height={growthHeight} width="100%" aria-hidden>
         <path d={`${path} L1000,${growthHeight} L0,${growthHeight} Z`} className="cost-growth-area" />
         <path d={path} className="cost-growth-line" vectorEffect="non-scaling-stroke" />
@@ -383,17 +439,19 @@ function Growth({ threadId }: { threadId: string }) {
 const parts = ['cacheRead', 'cacheWrite', 'input', 'output'] as const;
 const partName = { cacheRead: 'Cache read', cacheWrite: 'Cache write', input: 'Input', output: 'Output' };
 
-/** A cost's split by token type, as one bar; `labelled` adds the amounts beneath. */
-function Mix({ cost, labelled = false }: { cost: Cost; labelled?: boolean }) {
-  const total = parts.reduce((sum, part) => sum + cost.parts[part], 0);
+/** A usage figure's split by token type, as one bar; `labelled` adds the amounts beneath. */
+function Mix({ cost, unit, labelled = false }: { cost: Cost; unit: Unit; labelled?: boolean }) {
+  const source = unit === 'tokens' ? cost.tokens : cost.parts;
+  const format = unit === 'tokens' ? tokens : usd;
+  const total = parts.reduce((sum, part) => sum + source[part], 0);
   if (!total) return null;
-  const title = parts.map(part => `${partName[part]} ${usd(cost.parts[part])}`).join(' · ');
+  const title = parts.map(part => `${partName[part]} ${format(source[part])}`).join(' · ');
   return <div className="cost-mix" title={title}>
     <span className="cost-mix-bar" aria-label={title} role="img">
-      {parts.filter(part => cost.parts[part] > 0).map(part => <i key={part} data-part={part} style={{ flexGrow: cost.parts[part] / total }} />)}
+      {parts.filter(part => source[part] > 0).map(part => <i key={part} data-part={part} style={{ flexGrow: source[part] / total }} />)}
     </span>
     {labelled && <span className="cost-mix-labels">
-      {parts.map(part => <span key={part} data-part={part}>{partName[part]} <b>{usd(cost.parts[part])}</b></span>)}
+      {parts.map(part => <span key={part} data-part={part}>{partName[part]} <b>{format(source[part])}</b></span>)}
     </span>}
   </div>;
 }
@@ -401,14 +459,17 @@ function Mix({ cost, labelled = false }: { cost: Cost; labelled?: boolean }) {
 const Share = ({ value }: { value: number }) =>
   <span className="cost-share" aria-hidden><i style={{ width: `${Math.max(1.5, value * 100)}%` }} /></span>;
 
-function Amount({ cost }: { cost: Cost }) {
+function Amount({ cost, unit }: { cost: Cost; unit: Unit }) {
+  if (unit === 'tokens') return <>{tokens(sumTokens(cost.tokens))}</>;
   if (cost.usd === 0 && cost.unpricedTokens > 0) return <span className="cost-muted" title="These models have no list price">no price</span>;
   return <>{usd(cost.usd)}</>;
 }
 
-function Footer({ data, progress }: { data: SummaryView; progress: Progress | null }) {
+function Footer({ data, progress, unit }: { data: SummaryView; progress: Progress | null; unit: Unit }) {
   return <footer className="cost-footer cost-reveal" style={{ '--i': 4 } as React.CSSProperties}>
-    <span>Estimates at LiteLLM list prices{data.pricesAt ? `, updated ${ago(data.pricesAt)}` : ''}. Subscriptions do not bill these amounts.</span>
+    <span>{unit === 'tokens'
+      ? 'Counts from provider session logs. Includes input, cache read, cache write and output tokens.'
+      : `Estimates at LiteLLM list prices${data.pricesAt ? `, updated ${ago(data.pricesAt)}` : ''}. Subscriptions do not bill these amounts.`}</span>
     <span>{progress?.state === 'running'
       ? `Backfill ${progress.bytes ? percent(progress.bytesDone / progress.bytes) : '0%'} · ${count(progress.records)} requests read`
       : data.firstAt ? `History since ${dateLabel(data.firstAt)}` : ''}</span>

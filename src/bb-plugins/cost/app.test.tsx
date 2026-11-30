@@ -5,9 +5,9 @@ import { loadPluginApp, renderSlot, type PluginRpcTestHandlers } from '@get-bb/p
 import type { PluginNavPanelProps, PluginThreadHeaderActionProps } from '@get-bb/plugin-sdk';
 import type { rpcContract, SummaryView, ThreadView } from './contracts.ts';
 import { emptyCost } from './src/report.ts';
-import { setGrouped, setPeriod, type Days } from './src/period.ts';
+import { setGrouped, setPeriod, setUnit, type Days } from './src/period.ts';
 
-afterEach(() => { act(() => { setPeriod(30); setGrouped(false); }); });
+afterEach(() => { act(() => { setPeriod(30); setGrouped(false); setUnit('cost'); }); });
 
 const day = (index: number) => new Date(Date.UTC(2026, 2, 1 + index)).toISOString().slice(0, 10);
 
@@ -332,5 +332,156 @@ test('the chip keeps its estimate when a refresh fails, and an older reply never
     await act(async () => replies[3]!.resolve(view(6.5)));
     await act(async () => replies[2]!.resolve(view(5.1)));
     expect(slot.getByRole('button').textContent).toContain('$6.50');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('switching between cost and tokens updates summary, chart, tables and insights without re-fetching', async () => {
+  let summaryCalls = 0;
+  let insightCalls = 0;
+  const view: SummaryView = {
+    total: {
+      usd: 12.5, requests: 100, unpricedTokens: 4_000_000, lastAt: 1000,
+      parts: { input: 2, cacheRead: 3, cacheWrite: 1.5, output: 6, other: 0 },
+      tokens: { input: 500_000, cacheRead: 9_000_000, cacheWrite: 500_000, output: 200_000 },
+    },
+    byProvider: { 'claude-code': 12.5 },
+    tokensByProvider: { 'claude-code': 6_200_000, antigravity: 4_000_000 },
+    days: [{
+      day: day(0), usd: 12.5, byProvider: { 'claude-code': 12.5 },
+      tokens: 10_200_000, tokensByProvider: { 'claude-code': 6_200_000, antigravity: 4_000_000 },
+    }],
+    models: [
+      {
+        provider: 'claude-code', model: 'claude-opus-5-5', priced: true, usd: 12.5, requests: 60, unpricedTokens: 0, lastAt: 1000,
+        parts: { input: 2, cacheRead: 3, cacheWrite: 1.5, output: 6, other: 0 },
+        tokens: { input: 200_000, cacheRead: 5_500_000, cacheWrite: 300_000, output: 200_000 },
+      },
+      {
+        provider: 'antigravity', model: 'gemini-internal', priced: false, usd: 0, requests: 40, unpricedTokens: 4_000_000, lastAt: 1000,
+        parts: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, other: 0 },
+        tokens: { input: 300_000, cacheRead: 3_500_000, cacheWrite: 200_000, output: 0 },
+      },
+    ],
+    threads: [
+      {
+        threadId: 'thr-priced', cwd: null, providers: ['claude-code'], usd: 12.5, requests: 60, unpricedTokens: 0, lastAt: 1000,
+        parts: { input: 2, cacheRead: 3, cacheWrite: 1.5, output: 6, other: 0 },
+        tokens: { input: 200_000, cacheRead: 1_500_000, cacheWrite: 300_000, output: 200_000 },
+      },
+      {
+        threadId: 'thr-unpriced', cwd: null, providers: ['antigravity'], usd: 0, requests: 40, unpricedTokens: 8_000_000, lastAt: 1000,
+        parts: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, other: 0 },
+        tokens: { input: 300_000, cacheRead: 7_500_000, cacheWrite: 200_000, output: 0 },
+      },
+    ],
+    threadInfo: {
+      'thr-priced': { title: 'Priced thread', projectName: 'Alpha', provider: 'claude-code' },
+      'thr-unpriced': { title: 'Unpriced thread', projectName: 'Beta', provider: 'antigravity' },
+    },
+    threadCount: 2,
+    projects: [],
+    plans: [],
+    pricesAt: null,
+    firstDay: day(0),
+    lastDay: day(0),
+    monthUsd: 12.5,
+    monthTokens: 10_200_000,
+    firstAt: 1,
+  };
+  const slot = await usagePage(async () => { summaryCalls += 1; return view; }, {
+    insights: () => {
+      insightCalls += 1;
+      return {
+        points: [
+          { threadId: 'thr-priced', title: 'Priced thread', provider: 'claude-code', usd: 12.5, tokens: 2_200_000, requests: 60, turns: 4, peakContext: 80_000, subThreads: 0 },
+          { threadId: 'thr-unpriced', title: 'Unpriced thread', provider: 'antigravity', usd: 0, tokens: 8_000_000, requests: 40, turns: 3, peakContext: 90_000, subThreads: 0 },
+        ],
+      };
+    },
+  });
+  try {
+    await waitFor(() => expect(eyebrow(slot)).toBe('Last 30 days at API prices'));
+    expect(slot.container.querySelector('.cost-hero > strong')?.textContent).toBe('$12.50');
+    const firstRowCost = () => slot.container.querySelector('tbody tr .cost-title')?.textContent;
+    expect(firstRowCost()).toBe('Priced thread');
+
+    const measure = slot.getByRole('radiogroup', { name: 'Measure' });
+    fireEvent.click(within(measure).getByRole('radio', { name: 'Tokens' }));
+
+    expect(eyebrow(slot)).toBe('Last 30 days');
+    expect(slot.container.querySelector('.cost-hero > strong')?.textContent).toBe('10.2M');
+    expect(slot.container.textContent).toContain('Cached');
+    expect(slot.container.textContent).toContain('90%');
+    expect(slot.container.textContent).toContain('1.2M non-cached');
+    expect(slot.container.querySelector('.cost-columns > li')?.getAttribute('aria-label')).toContain('10.2M');
+    // Unpriced thread with more tokens moves to the top in token mode.
+    expect(firstRowCost()).toBe('Unpriced thread');
+    expect(summaryCalls).toBe(1);
+
+    fireEvent.click(slot.getByRole('tab', { name: 'Models' }));
+    expect(slot.container.textContent).toContain('Where the tokens go');
+    expect(slot.container.textContent).not.toContain('Not in the price file');
+
+    fireEvent.click(slot.getByRole('tab', { name: 'Insights' }));
+    await waitFor(() => expect(slot.container.textContent).toContain('How thread tokens spread'));
+    expect(slot.container.querySelectorAll('.cost-dot')).toHaveLength(2);
+    expect(insightCalls).toBe(1);
+
+    // Flipping back to cost stays instant without new RPC calls and drops the $0 thread from the log scatter.
+    fireEvent.click(within(measure).getByRole('radio', { name: 'Cost' }));
+    expect(slot.container.textContent).toContain('How thread costs spread');
+    expect(slot.container.querySelectorAll('.cost-dot')).toHaveLength(1);
+    expect(summaryCalls).toBe(1);
+    expect(insightCalls).toBe(1);
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('the thread header chip stays on cost when the Usage page switches to tokens', async () => {
+  act(() => setUnit('tokens'));
+  const app = await loadPluginApp(() => import('./app.tsx'));
+  const view: ThreadView = {
+    ...emptyCost(), usd: 4.2, requests: 3,
+    tokens: { input: 1000, cacheRead: 900_000, cacheWrite: 0, output: 5000 },
+    models: [], pricesAt: null, title: null,
+  };
+  const slot = renderSlot<PluginThreadHeaderActionProps, typeof rpcContract>(app.threadHeaderActions[0]!,
+    { threadId: 'thread-test', projectId: 'project-test', isCompactViewport: false },
+    { rpc: { thread: () => view, summary: unused, insights: unused, series: unused, progress: unused } });
+  try {
+    expect((await slot.findByRole('button')).textContent).toContain('$4.20');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('the focused thread card and growth sparkline switch to tokens', async () => {
+  act(() => setUnit('tokens'));
+  const view: ThreadView = {
+    usd: 4.2, requests: 20, unpricedTokens: 0, lastAt: 1000,
+    parts: { input: 0.5, cacheRead: 1.5, cacheWrite: 0.2, output: 2.0, other: 0 },
+    tokens: { input: 100_000, cacheRead: 4_500_000, cacheWrite: 200_000, output: 200_000 },
+    models: [{
+      provider: 'claude-code', model: 'claude-opus-5-5', priced: true, usd: 4.2, requests: 20, unpricedTokens: 0, lastAt: 1000,
+      parts: { input: 0.5, cacheRead: 1.5, cacheWrite: 0.2, output: 2.0, other: 0 },
+      tokens: { input: 100_000, cacheRead: 4_500_000, cacheWrite: 200_000, output: 200_000 },
+    }],
+    pricesAt: null, title: 'Refactor ledger',
+  };
+  const app = await loadPluginApp(() => import('./app.tsx'));
+  const slot = renderSlot<PluginNavPanelProps, typeof rpcContract>(app.navPanels[0]!, { subPath: 'thread/thread-test' } as PluginNavPanelProps, {
+    rpc: {
+      summary: ({ days }) => summary(days), progress: () => idle, insights: () => ({ points: [] }), thread: () => view,
+      series: () => ({
+        requests: 20, growth: 1.8, tokenGrowth: 2.4,
+        points: [{ index: 1, usd: 0.1, tokens: 100_000 }, { index: 20, usd: 0.3, tokens: 400_000 }],
+      }),
+    },
+  });
+  try {
+    await slot.findByText('Refactor ledger');
+    const card = slot.container.querySelector('.cost-focus')!;
+    expect(card.querySelector('.cost-focus-head strong')?.textContent).toBe('5.0M');
+    expect(card.textContent).toContain('Cache read 4.5M');
+    expect(card.textContent).toContain('Tokens per request across 20 requests');
+    expect(card.textContent).toContain('The last tenth used 2.4× the first');
+    expect(card.querySelector('.cost-growth-max')?.textContent).toBe('400k');
   } finally { slot.lifecycle.unmount(); }
 });

@@ -16,7 +16,15 @@ export function tokens(value: number): string {
   if (value >= 1e9) return `${(value / 1e9).toFixed(1)}B`;
   if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M`;
   if (value >= 1e3) return `${(value / 1e3).toFixed(value >= 1e4 ? 0 : 1)}k`;
-  return String(value);
+  return String(Math.round(value));
+}
+
+/** Compact token counts for axes and tight labels: 0, 50k, 1M, 2.5M, 2B. */
+export function tokensShort(value: number): string {
+  if (value >= 1e9) return `${(value / 1e9).toFixed(value >= 1e10 ? 0 : 1).replace(/\.0$/, '')}B`;
+  if (value >= 1e6) return `${(value / 1e6).toFixed(value >= 1e7 ? 0 : 1).replace(/\.0$/, '')}M`;
+  if (value >= 1e3) return `${(value / 1e3).toFixed(value >= 1e4 ? 0 : 1).replace(/\.0$/, '')}k`;
+  return String(Math.round(value));
 }
 
 export const count = (value: number) => value.toLocaleString('en-US');
