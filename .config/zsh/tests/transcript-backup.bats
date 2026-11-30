@@ -290,3 +290,18 @@ PY
   [ "$status" -eq 0 ]
   [ -n "$(find "$file_remote" -name '*.tar.zst.age' -type f | head -1)" ]
 }
+
+@test "splits large backlogs into multiple verified batches when TRANSCRIPT_BACKUP_BATCH_MB is exceeded" {
+  dd if=/dev/zero of="$P/$UUID_A.jsonl" bs=1048576 count=2 2>/dev/null
+  dd if=/dev/zero of="$HOME/.codex/archived_sessions/rollout-2026-01-01T00-00-00-x.jsonl" bs=1048576 count=2 2>/dev/null
+  touch -t "$OLD" "$P/$UUID_A.jsonl" "$HOME/.codex/archived_sessions/rollout-2026-01-01T00-00-00-x.jsonl"
+
+  TRANSCRIPT_BACKUP_BATCH_MB=2 run "$TB"
+  [ "$status" -eq 0 ]
+
+  local count
+  count=$(find "$TRANSCRIPT_BACKUP_REMOTE" -name '*.tar.zst.age' -type f | wc -l | tr -d ' ')
+  [ "$count" -ge 2 ]
+  [ ! -e "$P/$UUID_A.jsonl" ]
+  [ ! -e "$HOME/.codex/archived_sessions/rollout-2026-01-01T00-00-00-x.jsonl" ]
+}

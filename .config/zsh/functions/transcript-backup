@@ -147,45 +147,69 @@ local stage
 stage=$(mktemp -d "${TMPDIR:-/tmp}/transcript-backup.XXXXXX")
 # EXIT, not `always`: run as a script, a top-level return skips `always`.
 trap "rm -f -- ${(q)stage}/list ${(q)stage}/archive; rmdir -- ${(q)stage} 2>/dev/null" EXIT
-print -rN -- $rel >$stage/list
-tar -C $HOME --null -T $stage/list -cf - | zstd -6 -T0 -q | age -R $recipients >$stage/archive
 
-local sha name got
-sha=$(shasum -a 256 $stage/archive | cut -d' ' -f1)
-name="$(date -u +%Y/%m)/$(date -u +%Y%m%dT%H%M%SZ)-${HOST%%.*}-${sha[1,12]}.tar.zst.age"
+local batch_bytes=$((${TRANSCRIPT_BACKUP_BATCH_MB:-1500} * 1048576))
+local -a batch_files batch_rel
+local batch_total=0 deleted=0 kept=0
+local idx=1 nfiles=$#files
+local sha name sha1 got bf
 
-# On B2 a HEAD counts as a download, which the free daily cap refuses. Names are
-# unique, so skip the existence check; one stream skips the multi-thread
-# uploader's post-copy HEAD.
-rclone copyto --no-check-dest --multi-thread-streams 0 --drive-chunk-size 128M $stage/archive "$remote/$name"
-# Check B2's stored SHA-1 from a listing, not a read-back: free-tier download
-# caps refuse a download, and `rclone cat` then exits 0 with no output.
-local sha1
-sha1=$(shasum -a 1 $stage/archive | cut -d' ' -f1)
-got=$(rclone lsjson --hash --hash-type sha1 --files-only "$remote/${name:h}" --include "/${name:t}" |
-  jq -r '.[0].Hashes.sha1 // empty')
-if [[ -z $got || $got != $sha1 ]]; then
-  print -u2 "transcript-backup: verification failed for $name; nothing deleted"
-  return 1
-fi
+while ((idx <= nfiles)); do
+  batch_files=()
+  batch_rel=()
+  batch_total=0
+  while ((idx <= nfiles)); do
+    f=$files[idx]
+    if ((batch_bytes > 0 && $#batch_files > 0 && batch_total + size[$f] > batch_bytes)); then
+      break
+    fi
+    batch_files+=($f)
+    batch_rel+=(${f#$HOME/})
+    batch_total=$((batch_total + size[$f]))
+    idx=$((idx + 1))
+  done
 
-mkdir -p $state_dir
-print -r -- "$(date -u +%FT%TZ)"$'\037'"$name"$'\037'"$sha"$'\037'"${#files}"$'\037'"$total" >>$state_dir/ledger
-print "transcript-backup: uploaded $name (${#files} files, $((total / 1048576))M)"
+  print -rN -- $batch_rel >$stage/list
+  tar -C $HOME --null -T $stage/list -cf - | zstd -6 -T0 -q | age -R $recipients >$stage/archive
+
+  sha=$(shasum -a 256 $stage/archive | cut -d' ' -f1)
+  name="$(date -u +%Y/%m)/$(date -u +%Y%m%dT%H%M%SZ)-${HOST%%.*}-${sha[1,12]}.tar.zst.age"
+
+  # On B2 a HEAD counts as a download, which the free daily cap refuses. Names are
+  # unique, so skip the existence check; one stream skips the multi-thread
+  # uploader's post-copy HEAD.
+  rclone copyto --no-check-dest --multi-thread-streams 0 --drive-chunk-size 128M -v --stats 30s $stage/archive "$remote/$name"
+  # Check stored SHA-1 from a listing, not a read-back: free-tier download
+  # caps refuse a download, and `rclone cat` then exits 0 with no output.
+  sha1=$(shasum -a 1 $stage/archive | cut -d' ' -f1)
+  got=$(rclone lsjson --hash --hash-type sha1 --files-only "$remote/${name:h}" --include "/${name:t}" |
+    jq -r '.[0].Hashes.sha1 // empty')
+  if [[ -z $got || $got != $sha1 ]]; then
+    print -u2 "transcript-backup: verification failed for $name; nothing deleted"
+    return 1
+  fi
+  rm -f -- $stage/archive $stage/list
+
+  mkdir -p $state_dir
+  print -r -- "$(date -u +%FT%TZ)"$'\037'"$name"$'\037'"$sha"$'\037'"${#batch_files}"$'\037'"$batch_total" >>$state_dir/ledger
+  print "transcript-backup: uploaded $name (${#batch_files} files, $((batch_total / 1048576))M)"
+
+  if ((prune)); then
+    # Delete only what is byte-for-byte the file we archived: a session resumed
+    # since selection has a new size or mtime and stays.
+    for bf in $batch_files; do
+      if zstat -H st -- $bf 2>/dev/null && [[ $st[size] == $size[$bf] && $st[mtime] == $mtime[$bf] ]]; then
+        rm -f -- $bf
+        deleted=$((deleted + 1))
+      else
+        kept=$((kept + 1))
+      fi
+    done
+  fi
+done
 
 ((prune)) || return 0
 
-# Delete only what is byte-for-byte the file we archived: a session resumed
-# since selection has a new size or mtime and stays.
-local deleted=0 kept=0
-for f in $files; do
-  if zstat -H st -- $f 2>/dev/null && [[ $st[size] == $size[$f] && $st[mtime] == $mtime[$f] ]]; then
-    rm -f -- $f
-    deleted=$((deleted + 1))
-  else
-    kept=$((kept + 1))
-  fi
-done
 local d
 for d in $sidecars; do
   if [[ -d $d ]]; then find $d -depth -type d -empty -delete; fi
