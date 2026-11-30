@@ -41,17 +41,48 @@ before `stop()`, but only a fresh session is deterministic.
 ## Make actions visible
 
 **The screencast records no cursor.** Not the OS pointer, not a synthetic
-one - `page.mouse.move()` moves an invisible thing. Run
-`video-show-actions` on the session before the scripted run and the recording
-gains both an animated pointer and a callout naming each action:
+one - `page.mouse.move()` moves an invisible thing. Choose the cursor
+mechanism by audience:
 
-```bash
-playwright-cli -s=take1 video-show-actions --duration=600 --position=top-right
+- **Quick verification take:** run `video-show-actions` on the session before
+  the scripted run (`--cursor pointer` is default; `--cursor none` keeps only
+  the callouts). It annotates `run-code` actions without extra script code:
+
+  ```bash
+  playwright-cli -s=take1 video-show-actions --duration=600 --position=top-right
+  ```
+
+- **Human-watched demo:** skip `video-show-actions` / `page.screencast.showActions()`.
+  Its cursor disappears after `duration` ms between steps, and its corner debug
+  labels (`"Mouse move"`, `"Press \"Escape\""`) read poorly at PR playback
+  scale. Mount a persistent Shadow-DOM cursor (`popover="manual"` top layer)
+  with a standard arrow SVG and a click ripple instead; skip custom
+  pointing-hand SVGs (hover styles and the ripple already signal interaction).
+
+## Overlays that stay up during an action
+
+`page.screencast.showOverlay(html, { duration })` blocks until the overlay
+disappears. Passing `{ duration }` before `page.keyboard.press('Escape')` hides
+the keycap *before* the keypress runs. When an action must happen whilst the
+overlay is on screen, omit `duration` and dispose the returned handle in a
+`finally` block:
+
+```js
+const hud = await page.screencast.showOverlay(html);
+try {
+  await page.waitForTimeout(450);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(900);
+} finally {
+  await hud.dispose().catch(() => {});
+}
 ```
 
-`--cursor pointer` is the default; `--cursor none` disables the pointer and
-keeps the callouts. It annotates `run-code` actions, not just CLI-driven ones,
-so it replaces any hand-rolled cursor overlay entirely.
+Position bottom-centre keycap/caption HUDs inside `showOverlay` with
+`position: absolute; left: 0; right: 0; bottom: 34px; display: flex; justify-content: center`
+and size text (`~20px`) for ~50% PR-player scale. Do not swallow
+`page.screencast.stop()` errors - Playwright writes the file during `stop()`,
+so a rejected `stop()` means no valid recording was saved.
 
 ## Work in two phases
 
