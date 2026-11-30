@@ -280,3 +280,13 @@ PY
   [ -e "$P/$sid_10.jsonl" ]
   [ ! -e "$P/$sid_20.jsonl" ]
 }
+
+@test "reads configured remote from ~/.config/transcript-backup/remote when env override is unset" {
+  local file_remote="$BATS_TEST_TMPDIR/file-remote"
+  printf '%s\n' "$file_remote" >"$HOME/.config/transcript-backup/remote"
+  unset TRANSCRIPT_BACKUP_REMOTE
+
+  run "$TB"
+  [ "$status" -eq 0 ]
+  [ -n "$(find "$file_remote" -name '*.tar.zst.age' -type f | head -1)" ]
+}

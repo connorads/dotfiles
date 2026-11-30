@@ -132,6 +132,8 @@ fi
 local remote
 if [[ -n ${TRANSCRIPT_BACKUP_REMOTE:-} ]]; then
   remote=$TRANSCRIPT_BACKUP_REMOTE
+elif [[ -s $cfg/remote ]]; then
+  remote=${"$(<$cfg/remote)"//$'\n'/}
 else
   local B2_KEY_ID B2_APPLICATION_KEY B2_BUCKET
   source ${TRANSCRIPT_BACKUP_ENV:-$cfg/b2.env}
