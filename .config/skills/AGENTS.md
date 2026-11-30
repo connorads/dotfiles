@@ -21,7 +21,8 @@ at ~zero session cost.
 | **Autoload (global)** | `~/.agents/skills/` | Yes - every session | Every session | Symlink into `~/.agents/skills/` + `skillsync` for Claude Code |
 
 `~/.agents/skills/` is the single autoload root: Codex, opencode, pi and Amp
-read it natively; `skillsync` links it to `~/.claude/skills` for Claude Code.
+read it natively; `skillsync` links it to `~/.claude/skills` (Claude Code) and
+`~/.gemini/config/skills` (Antigravity).
 Rationale: [`~/docs/adr/0002-agents-root.md`](../../docs/adr/0002-agents-root.md).
 
 ## Rubric

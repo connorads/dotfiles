@@ -17,10 +17,23 @@ emulate -L zsh
 local verbose=0 dry_run=0 prune=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -v|--verbose) verbose=1; shift ;;
-    -n|--dry-run) dry_run=1; verbose=1; shift ;;
-    -p|--prune) prune=1; shift ;;
-    *) print -u2 "Unknown option: $1"; return 1 ;;
+  -v | --verbose)
+    verbose=1
+    shift
+    ;;
+  -n | --dry-run)
+    dry_run=1
+    verbose=1
+    shift
+    ;;
+  -p | --prune)
+    prune=1
+    shift
+    ;;
+  *)
+    print -u2 "Unknown option: $1"
+    return 1
+    ;;
   esac
 done
 
@@ -28,12 +41,16 @@ local canonical="$HOME/.agents/skills"
 if [[ ! -d "$canonical" ]]; then
   # Pruning doesn't need a canonical dir (it only removes stale links); a plain
   # sync does (nothing to create from).
-  (( prune )) || { print -u2 "No skills at $canonical"; return 1; }
+  ((prune)) || {
+    print -u2 "No skills at $canonical"
+    return 1
+  }
   canonical=""
 fi
 
 typeset -A paths=(
-  [claude-code]="$HOME/.claude/skills"
+  [claude - code]="$HOME/.claude/skills"
+  [antigravity]="$HOME/.gemini/config/skills"
 )
 # Only Claude Code needs an arm: its user scope is ~/.claude/skills and it does
 # not read $canonical. Codex, opencode, pi and Amp all read ~/.agents/skills
@@ -66,7 +83,7 @@ _relpath() {
 
   # Find common prefix length
   local i=1 common=0
-  while (( i <= $#from_parts && i <= $#to_parts )); do
+  while ((i <= $#from_parts && i <= $#to_parts)); do
     [[ "${from_parts[i]}" == "${to_parts[i]}" ]] || break
     ((common++))
     ((i++))
@@ -75,27 +92,28 @@ _relpath() {
   # Build relative path
   local -a rel_parts
   local j
-  for (( j = common + 1; j <= $#from_parts; j++ )); do
+  for ((j = common + 1; j <= $#from_parts; j++)); do
     rel_parts+=("..")
   done
-  for (( j = common + 1; j <= $#to_parts; j++ )); do
+  for ((j = common + 1; j <= $#to_parts; j++)); do
     rel_parts+=("${to_parts[j]}")
   done
 
   print -r -- "${(j:/:)rel_parts}"
 }
 
-for agent dir in "${(@kv)paths}"; do
+for agent in "${(@k)paths}"; do
+  local dir="${paths[$agent]}"
   # Remove legacy directory symlink
   if [[ -L "$dir" ]]; then
-    (( verbose )) && echo "Removing directory symlink: $dir"
-    if (( ! dry_run )); then
+    ((verbose)) && echo "Removing directory symlink: $dir"
+    if ((! dry_run)); then
       command rm "$dir"
     fi
   fi
 
   # Create skills dir
-  if (( ! dry_run )); then
+  if ((! dry_run)); then
     command mkdir -p "$dir"
   fi
 
@@ -106,8 +124,8 @@ for agent dir in "${(@kv)paths}"; do
 
     local rel
     rel=$(_relpath "$dir" "$canonical/$skill")
-    (( verbose )) && echo "Creating: $target -> $rel"
-    if (( ! dry_run )); then
+    ((verbose)) && echo "Creating: $target -> $rel"
+    if ((! dry_run)); then
       command ln -s "$rel" "$target"
     fi
     ((created++))
@@ -115,11 +133,11 @@ for agent dir in "${(@kv)paths}"; do
 
   # Prune stale symlinks (symlinks only, target no longer resolves). Real dirs
   # and live links are left untouched.
-  if (( prune )); then
+  if ((prune)); then
     for link in "$dir"/*(N@); do
       [[ -e "$link" ]] && continue
-      (( verbose )) && echo "Pruning: $link"
-      if (( ! dry_run )); then
+      ((verbose)) && echo "Pruning: $link"
+      if ((! dry_run)); then
         command rm "$link"
       fi
       ((pruned++))
@@ -128,6 +146,6 @@ for agent dir in "${(@kv)paths}"; do
 done
 
 echo "Created $created symlinks"
-if (( prune )); then
+if ((prune)); then
   echo "Pruned $pruned symlinks"
 fi
