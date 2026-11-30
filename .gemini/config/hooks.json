@@ -1,0 +1,16 @@
+{
+  "safety-guards": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|read_file|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/guard-antigravity.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

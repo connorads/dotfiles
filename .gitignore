@@ -79,6 +79,7 @@
 !/.gemini/config/
 /.gemini/config/**
 !/.gemini/config/AGENTS.md
+!/.gemini/config/hooks.json
 !/.gemini/config/skills/
 /.gemini/config/skills/**
 !/.gemini/config/skills/*
