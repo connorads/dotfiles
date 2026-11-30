@@ -31,7 +31,8 @@ small set instead of whichever names happen to come to mind.
 | Task | Load in this order | Conditional |
 | --- | --- | --- |
 | Build or redesign an app screen, dashboard, settings, tool UI | `ui-design` → `ui-design-playbook` → `interface-taste` → `accessibility` | `shadcn` if `components.json` exists; `modern-web-guidance` for native dialogs, popovers, forms, anchor positioning |
-| Build or redesign a public page: landing, marketing, portfolio, product page | `design-taste-frontend` → `accessibility` | `inspo` when the user wants references or the direction is open |
+| Build or redesign a public page: landing, marketing, portfolio, product page | `design-taste-frontend` → `accessibility` | `brand-positioning` + `voice` first when copy is open; `inspo` when references or direction are open |
+| Conceptual or animated diagrams | `diagram-design` | `explainer-motion` or `canvas-film` when animated |
 | Add or fix motion | `animate` → `animation-performance` | `choreograph` for several elements moving together; `gestures` for drag, swipe or sheets; `apple-design` for momentum and spring physics |
 | Review a screen or page that exists | `better-interface` (it loads its `better-*` owners) | `break-ui` for worst-case data; `review-animations` for motion; `audit-ai-design-slop` when it looks generic or AI-made |
 | Review a diff or pull request with UI changes | `interface-review` | `review-animations` when the diff changes motion |
@@ -49,7 +50,11 @@ small set instead of whichever names happen to come to mind.
 | accessibility | `~/skills/accessibility/SKILL.md` |
 | inspo | `~/skills/inspo/SKILL.md` |
 | ui-hill-climb | `~/skills/ui-hill-climb/SKILL.md` |
+| canvas-film | `~/skills/canvas-film/SKILL.md` |
+| brand-positioning | `~/.config/skills/personal/brand-positioning/SKILL.md` |
 | design-taste-frontend | `~/.config/skills/vendor/.agents/skills/design-taste-frontend/SKILL.md` |
+| diagram-design | `~/.config/skills/vendor/.agents/skills/diagram-design/SKILL.md` |
+| explainer-motion | `~/.config/skills/vendor/.agents/skills/explainer-motion/SKILL.md` |
 | shadcn | `~/.config/skills/vendor/.agents/skills/shadcn/SKILL.md` |
 | modern-web-guidance | `~/.config/skills/vendor/.agents/skills/modern-web-guidance/SKILL.md` |
 | animate, animation-performance, choreograph, gestures, review-animations, break-ui, apple-design | `~/.config/skills/vendor/emilkowalski/.agents/skills/<name>/SKILL.md` |

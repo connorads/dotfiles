@@ -165,6 +165,9 @@ Two lanes, same shape, different rigour:
 - **Exploratory mode (human-reviewed)** - iterate live with the user on real
   tasks when the output is subjective or the user prefers a conversational
   loop. Capture the outputs and feedback; the human review is the eval.
+- **Inbox mode (high-judgement skills)** - for fuzzy taste skills (voice,
+  design, code review), log live corrections into an inbox without derailing
+  the task, then batch-distil them into rules and lint checks.
 
 Fresh sessions matter in both lanes: leftover authoring context masks exactly
 the gaps you're testing for.
@@ -216,6 +219,8 @@ contents list. Then verify the things a script can't:
 
 - Description states what *and* when, with the trigger words users actually
   type - and doesn't summarise the workflow.
+- Autoloaded or global skills actually load in every agent harness you use
+  (e.g. Claude Code, Codex, Antigravity).
 - Every bundled file is reachable from SKILL.md; references are one level
   deep from the skill root.
 - No machine-specific paths; bundled scripts are referenced relative to the

@@ -61,8 +61,8 @@ Selection is the weak link: the early, feasible, unoriginal candidate wins by de
 - Score per attribute - caller-facing simplicity first, then cost of change, failure behaviour, fit with the codebase's existing idiom - never a single overall mark. The named trade-off is the deliverable.
 - Apply the deletion test: prefer the candidate that removes the most future obligation.
 - Eliminate by demonstrated infeasibility ("needs X the platform doesn't have"), never by early preference.
-- On a one-way door, have a fresh-context subagent judge the sketches against the rubric without being told which one you favour.
-- Synthesis is a win, not a cop-out: graft a runner-up's best idea onto the winner.
+- On a one-way door, have a fresh-context subagent (ideally a different model family on subjective calls) judge the sketches against the rubric without being told which one you favour.
+- Synthesis is a win only across compatible grammars: graft a runner-up's mechanism or component onto the winner, never mash up incompatible aesthetics or mental models.
 
 Done when: a recommendation exists with the per-attribute comparison, and every rejected candidate has a stated reason.
 
