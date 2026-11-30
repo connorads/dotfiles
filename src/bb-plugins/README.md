@@ -122,6 +122,11 @@ to the repository's BB project.
 [Audio Preview](audio-preview/README.md) previews audio files in BB's file
 panel with waveform scrubbing, playback controls and same-folder take switching.
 
+[Obsidian](obsidian/README.md) previews `.obsidian/` vault notes inside BB's file
+panel with `[[wikilinks]]`, `![[embeds]]`, callouts, backlinks, an inline local
+graph, a full-page Vault graph panel, and `Alt+O` Quick Switcher. Non-vault Markdown
+files keep `file-links` missing-link and thread-capture recovery.
+
 [File Links](file-links/README.md) resolves missing Markdown file links against
 the workspace and project captures. Duplicate matches require a choice.
 
