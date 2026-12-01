@@ -37,7 +37,7 @@ Run the steps in order. Each step has a check. Stop at a failed check and fix it
    Google calls separate pages for every query variation, fan-out queries included, scaled content abuse ([official](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide)). One page per buyer question, not per keyword.
 
 2. **Access gate.** Run `uv run scripts/probe.py <url>`, or `--base http://127.0.0.1:PORT` for a local build.
-   Check: no `NO_H1_RAW`, `THIN_RAW_HTML` or `H1_ONLY_AFTER_JS`; the answer block, table and prices are in `raw/<slug>.html`.
+   Check: no `NO_H1_RAW`, `THIN_RAW_HTML`, `H1_ONLY_AFTER_JS` or `PRICES_ONLY_AFTER_JS`; the answer block, table and prices are in `raw/<slug>.html`.
    If this fails, stop copy work and fix gate 1 first. Microsoft says AI systems may not render content hidden in tabs or expandable menus, and warns against core facts only in PDFs or images ([official](https://about.ads.microsoft.com/en/blog/post/october-2025/optimizing-your-content-for-inclusion-in-ai-search-answers)).
 
 3. **Title, H1 and meta name the entities.** Name both products, the category and the segment in plain words. Keep the title and H1 aligned.
@@ -351,5 +351,7 @@ Off-site levers, in order:
 2. Profiles on the review platforms buyers in the category use. Domains with profiles on platforms such as Trustpilot, G2, Capterra and Yelp had 3x the chance of being a ChatGPT source ([correlation](https://seranking.com/blog/chatgpt-citation-factors/)). Ask before any review-request flow.
 3. Inclusion in independent comparisons and category lists, earned with real data, not bought.
 4. Named concepts and data that others can cite.
+
+**Accuracy and namesake checks.** When an AI answer states a wrong fact about the brand (old price, wrong plan limit, wrong category), fetch the URLs that answer cited and label each `states` or `silent` (`practitioner`): a `states` URL is a fixable source, while `silent` points to model memory or vague first-party copy (step 6). Also check for namesake confusion (another business with the same name) and diff the brand description across your own surfaces (title, meta, `Organization` schema with `sameAs`, `/about`) and major third-party profiles (`practitioner`; report concrete factual mismatches, never a composite score).
 
 Do not buy or fake mentions. Google: "seeking inauthentic 'mentions' across the web isn't as helpful as it might seem" ([official](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide)).

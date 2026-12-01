@@ -174,6 +174,7 @@ annotation shows on the Performance chart. official
   measured zero. official
   [perf report](https://support.google.com/webmasters/answer/7576553)
   List the file names you actually received. Do not assume them.
+
 - **API.** `searchanalytics.query` needs the `webmasters.readonly` scope.
   `rowLimit` is 1-25,000 (default 1,000); page with `startRow`. Rows grouped
   by `date` sort oldest first. Queries grouped by page and query cost the
@@ -246,7 +247,8 @@ The only first-party citation counts from an AI answer engine.
    the UI export. `vf:bing-ai-performance-api` official
    [API reference](https://learn.microsoft.com/en-us/dotnet/api/microsoft.bing.webmaster.api.interfaces.iwebmasterapi?view=bing-webmaster-dotnet)
 7. Use the data to pick pages: grounding queries with citations to a weak
-   page, and money pages with zero citations.
+   page, and money pages with zero citations. Probe the cited URL list with
+   `probe.py --urls-file` to catch dead pages, `noindex` or `REDIRECT_TO_HOME`.
 
 ## 5. GA4
 
@@ -285,16 +287,25 @@ was not. experiment
 [SparkToro](https://sparktoro.com/blog/new-research-ais-are-highly-inconsistent-when-recommending-brands-or-products-marketers-should-take-care-when-tracking-ai-visibility/)
 
 1. **Fix the prompt set.** Build it from GSC queries, Bing grounding queries
-   and the customer's own words from sales calls or reviews. Write it to a
-   file. Keep the wording neutral and unchanged between runs. practitioner
+   and the customer's own words from sales calls or reviews. Mix plain buyer
+   wording with industry jargon. Keep branded prompts in a separate accuracy
+   bucket and exclude them from visibility rates. Write the set to a file and
+   keep the wording neutral and unchanged between runs. practitioner
    [account-canvas-hq#16](https://github.com/linliangz/account-canvas-hq/issues/16)
+
 2. **Run each prompt N times per engine** in clean sessions: signed out or a
    fresh profile, no memory, location stated in the prompt for local
-   queries. Record engine, date, run count and the raw answer text to a file.
+   queries. Record engine, model version (or `unobservable` in consumer apps),
+   date, run count and the raw answer text to a file.
+
 3. **Score two things separately** per run: `cited` (a link to the site) and
    `recommended` (the brand is named as a fit). Cited is not recommended.
+   Own pages with high `cited` and low `recommended` are Gate 3 -> Gate 4
+   rewrite targets (`references/pages.md` §8).
+
 4. **Check brand matches by hand** on a sample. A generic word in the brand
    name ("Core", "Pulse") produces false positives.
+
 5. **Report `k of n runs`** per prompt and engine. Compute rates and
    intervals in code:
 
@@ -303,6 +314,7 @@ was not. experiment
    ```
 
    Two rates whose intervals overlap are not a change.
+
 6. Never report a single run, a screenshot or a personalised answer as a
    result.
 
@@ -343,5 +355,6 @@ A recurring job reruns, diffs and reports. It never acts beyond SEO paths.
    [sobitas#224](https://github.com/declared-as-ala/sobitas-project/issues/224)
 4. **Never** change the prompt wording, the thresholds or the brand regex
    between runs without saying so in the report. A changed method breaks
-   the comparison.
+   the comparison. Also flag any engine model-version change between runs as
+   a reporting artefact (like section 1.2) before treating rate moves as real.
 5. A missing source in a run is `SKIPPED (<reason>)`, never zero.

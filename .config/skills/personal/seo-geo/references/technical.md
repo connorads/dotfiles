@@ -28,7 +28,9 @@ for a local build. A flag counts as fixed only when it is gone from that rerun.
 | Flag | Means | Usual cause -> fix | Do not claim |
 |---|---|---|---|
 | `STATUS_x` | Final status is x, not 200 | 403/429: WAF or bot rule (section 2). 5xx: origin. 404: route missing | "The real bot is blocked" from a 403 under a spoofed UA |
+| `CF_CHALLENGE` | `Cf-Mitigated: challenge` header [cf-challenge] | Cloudflare Managed, Interactive or JS challenge intercepted the fetch | "Verified bots are blocked": on a spoofed bot UA this is `UNRESOLVED` until logs settle it (section 2) |
 | `REDIRECT_CHAIN` | 2+ hops to the final URL | http -> www -> apex chains. Redirect each variant to the final URL in one hop | "Lost ranking" (Google follows chains; it is latency and crawl waste) |
+| `REDIRECT_TO_HOME` | Non-root URL redirects to `/` | Catch-all or mass redirect to the homepage (section 7) | A clean redirect: Google treats mass homepage redirects as soft 404s [g-move] |
 | `NOINDEX` | `<meta name="robots">` holds noindex | Template or env flag left on. Remove it server-side | "Removed with JS is fine": Google may skip JS on noindex pages [g-js] |
 | `X_ROBOTS_NOINDEX` | `X-Robots-Tag: noindex` header | Host or platform header (Vercel previews, section 4) | That the page HTML is at fault |
 | `NO_TITLE` | No `<title>` in raw HTML | Client-set title (`document.title`). Render it on the server | - |
@@ -50,6 +52,7 @@ for a local build. A flag counts as fixed only when it is gone from that rerun.
 | `H1_ONLY_AFTER_JS` | h1 exists only after JS | Same | - |
 | `CANONICAL_CHANGES_WITH_JS` | Raw and rendered canonicals differ | Client router or head manager rewrites it. Emit the final canonical server-side | Which value Google uses |
 | `JSONLD_ONLY_AFTER_JS` | JSON-LD appears only after JS | Tag manager or client component injects it. Emit it in server HTML | "No schema". It exists; non-JS fetchers miss it |
+| `PRICES_ONLY_AFTER_JS` | Currency amounts appear in rendered DOM, not raw HTML | Client-fetched pricing table on an otherwise SSR page. Render prices in server HTML | "No prices": browsers see them; non-JS AI crawlers miss them |
 | `RENDER_FAILED` | Chrome render failed or timed out | No Chrome (`SKIPPED`), or the page never settles | Any render finding for this URL |
 
 ### Robots flags (need `--robots` or `--robots-file`; gate 1)
@@ -296,6 +299,9 @@ raw HTML has content -> 200 -> no noindex (meta + header) -> self canonical
 - Sitemaps: follow redirects (`curl -L`), gunzip `.xml.gz`, recurse into index files. Limit
   50 MB uncompressed or 50,000 URLs per file [g-sitemap]. Sample `<loc>` URLs: each should
   return 200 with no redirect.
+- Cited URLs: when Bing AI Performance or a prompt panel lists cited URLs on the site, probe
+  them with `probe.py --urls-file cited.txt`. Fix `STATUS_4xx`, `NOINDEX` and
+  `REDIRECT_TO_HOME` on cited pages before writing new content.
 
 ## 6. Discovery writes (ask first)
 
@@ -361,6 +367,41 @@ Bot hits by status and IP from a combined-format log (experiment: tested on a sa
 awk -F'"' 'match($6,/GPTBot|OAI-SearchBot|ChatGPT-User|ClaudeBot|Claude-SearchBot|Claude-User|PerplexityBot|Perplexity-User|Googlebot|Bingbot|Applebot|CCBot/){split($3,s," ");split($1,ip," ");print substr($6,RSTART,RLENGTH),s[1],ip[1]}' access.log | sort | uniq -c | sort -rn | head -30
 ```
 
+For JSON-lines CDN logs, keep the client IP so you can verify it against the owner's range
+file below (official schemas: Cloudflare Logpush `http_requests` [cf-logpush] and Vercel Log
+Drains [vercel-drains]; in Vercel drains `proxy.userAgent` is a string array and
+`proxy.statusCode == -1` marks background ISR revalidation):
+
+```sh
+python3 - logs.jsonl <<'EOF'
+import collections, json, re, sys
+BOTS = re.compile(r"OAI-SearchBot|ChatGPT-User|GPTBot|Claude-SearchBot|Claude-User|ClaudeBot|PerplexityBot|Perplexity-User|Googlebot|Bingbot|Applebot|CCBot")
+counts = collections.Counter()
+for line in open(sys.argv[1]):
+    try: o = json.loads(line)
+    except ValueError: continue
+    p = o.get("proxy") or {}
+    ua = o.get("ClientRequestUserAgent") or p.get("userAgent") or ""
+    if isinstance(ua, list): ua = ua[0] if ua else ""
+    m = BOTS.search(str(ua))
+    if not m: continue
+    status = o.get("EdgeResponseStatus") if "EdgeResponseStatus" in o else p.get("statusCode")
+    ip = o.get("ClientIP") or p.get("clientIp") or "-"
+    path = o.get("ClientRequestPath") or p.get("path") or "-"
+    counts[(m.group(0), status, ip, path)] += 1
+for (bot, st, ip, path), n in counts.most_common(30):
+    print(f"{n}\t{bot}\t{st}\t{ip}\t{path}")
+EOF
+```
+
+Two useful slices from verified bot logs:
+
+- Split **live user-fetch hits** (`ChatGPT-User`, `Claude-User`, `Perplexity-User`) from
+  search and training crawlers. Live-fetch paths show pages assistants are reading on demand.
+- Diff 200-status sitemap paths against paths seen in the log to spot pages no AI bot
+  fetched. Only claim "zero hits" when the log is unsampled and covers the full window;
+  otherwise label the gap `SKIPPED (sampled logs)`.
+
 Verify an IP against a range file (experiment: 66.249.66.1 verified as Googlebot):
 
 ```sh
@@ -382,6 +423,8 @@ Logs prove which bots reached which pages with which status. They do not prove c
 [ccbot]: https://commoncrawl.org/ccbot
 [cf-acc]: https://developers.cloudflare.com/ai-crawl-control/
 [cf-block]: https://developers.cloudflare.com/bots/additional-configurations/block-ai-bots/
+[cf-challenge]: https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/interstitial-challenge-pages/detect-challenge-response/
+[cf-logpush]: https://developers.cloudflare.com/logs/logpush/logpush-job/datasets/zone/http_requests/
 [cf-robots]: https://developers.cloudflare.com/bots/additional-configurations/managed-robots-txt/
 [gbp-links]: https://support.google.com/business/answer/13769188
 [g-canon]: https://developers.google.com/search/docs/crawling-indexing/consolidate-duplicate-urls
@@ -411,4 +454,5 @@ Logs prove which bots reached which pages with which status. They do not prove c
 [pplx]: https://docs.perplexity.ai/docs/resources/perplexity-crawlers
 [schema-branchof]: https://schema.org/branchOf
 [vercel-bots]: https://vercel.com/docs/bot-management
+[vercel-drains]: https://vercel.com/docs/drains
 [vercel-kb]: https://vercel.com/kb/guide/are-vercel-preview-deployment-indexed-by-search-engines

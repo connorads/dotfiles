@@ -215,6 +215,10 @@ PLACEHOLDER = re.compile(
     r"|\bplaceholder\b",
     re.IGNORECASE,
 )
+PRICE_RE = re.compile(
+    r"(?:[$€£]\s?\d[\d,.]*|\b\d[\d,.]*\s?(?:USD|GBP|EUR)\b)",
+    re.IGNORECASE,
+)
 
 
 # ---------------------------------------------------------------- fetching
@@ -777,8 +781,18 @@ def audit(url: str, prod_url: str, args, ua: str, chrome: str | None, soft404_do
     f = row["flags"]
     if r["status"] != 200:
         f.append(f"STATUS_{r['status']}")
+    if (h.get("cf-mitigated") or "").lower() == "challenge":
+        f.append("CF_CHALLENGE")
+        if args.ua != "browser":
+            row["verdict"] = "UNRESOLVED"
     if len(r["chain"]) > 1:
         f.append("REDIRECT_CHAIN")
+    if (
+        r["chain"]
+        and urllib.parse.urlsplit(url).path.rstrip("/")
+        and not urllib.parse.urlsplit(r["final_url"]).path.rstrip("/")
+    ):
+        f.append("REDIRECT_TO_HOME")
     if r["bytes"] < EMPTY_BYTES:
         f.append("EMPTY_BODY")
     if "noindex" in raw["robots"].lower():
@@ -849,6 +863,8 @@ def audit(url: str, prod_url: str, args, ua: str, chrome: str | None, soft404_do
                 f.append("CANONICAL_CHANGES_WITH_JS")
             if set(rd["jsonld_types"]) - set(raw["jsonld_types"]):
                 f.append("JSONLD_ONLY_AFTER_JS")
+            if PRICE_RE.search(rd["_text"]) and not PRICE_RE.search(raw["_text"]):
+                f.append("PRICES_ONLY_AFTER_JS")
         else:
             f.append("RENDER_FAILED")
 
@@ -1137,9 +1153,9 @@ def main() -> int:
             print("\t".join(table_row(r, False)))
         for rb in robots:
             print_robots(rb)
-        if any("UA_DIFFERS" in r["flags"] for r in rows):
+        if any(r.get("verdict") == "UNRESOLVED" for r in rows):
             print(
-                "note: UA_DIFFERS is UNRESOLVED - a spoofed UA proves only the UA rule; logs or Search Console settle it"
+                "note: UA_DIFFERS / bot-UA CF_CHALLENGE is UNRESOLVED - a spoofed UA proves only the UA/edge rule; logs or Search Console settle it"
             )
     if args.out:
         write_out(Path(args.out), rows, robots)

@@ -128,6 +128,68 @@ def test_base_rewrites_origin_and_accepts_production_canonical():
     assert "CANONICAL_ELSEWHERE" not in row["flags"]
 
 
+def test_cloudflare_challenge_header_flags_and_marks_unresolved():
+    challenge_html = (
+        "<!doctype html><html><head><title>Just a moment...</title></head><body>"
+        + ("<p>Checking browser</p>" * 40)
+        + "</body></html>"
+    )
+    with serve(
+        {"/": (403, {"Cf-Mitigated": "challenge", "CF-Ray": "abc123-LHR"}, challenge_html)}
+    ) as base:
+        bot_row = rows(run("--json", base + "/").stdout)[0]
+        browser_row = rows(run("--ua", "browser", "--json", base + "/").stdout)[0]
+    assert "CF_CHALLENGE" in bot_row["flags"]
+    assert "STATUS_403" in bot_row["flags"]
+    assert "EMPTY_BODY" not in bot_row["flags"]
+    assert bot_row.get("verdict") == "UNRESOLVED"
+    assert "CF_CHALLENGE" in browser_row["flags"]
+    assert browser_row.get("verdict") is None
+
+
+def test_redirect_to_home_flags_subpath_only():
+    home = (200, {}, page(FILLER, jsonld=[LAYOUT_GRAPH]))
+    dest = (200, {}, page(FILLER, jsonld=[LAYOUT_GRAPH]))
+    with serve(
+        {
+            "/": home,
+            "/new-post": dest,
+            "/old-to-home": (301, {"Location": "/"}, ""),
+            "/old-to-new": (301, {"Location": "/new-post"}, ""),
+        }
+    ) as base:
+        to_home = rows(run("--json", base + "/old-to-home").stdout)[0]
+        to_new = rows(run("--json", base + "/old-to-new").stdout)[0]
+        root = rows(run("--json", base + "/").stdout)[0]
+    assert "REDIRECT_TO_HOME" in to_home["flags"]
+    assert "REDIRECT_TO_HOME" not in to_new["flags"]
+    assert "REDIRECT_TO_HOME" not in root["flags"]
+
+
+def test_prices_only_after_js_flags_ssr_page_with_client_prices(tmp_path):
+    fake_chrome = tmp_path / "fake-chrome.py"
+    rendered_html = page(FILLER + " Starter plan £29/month, Pro £79/month.", jsonld=[LAYOUT_GRAPH])
+    fake_chrome.write_text(
+        f"#!/usr/bin/env python3\nimport sys\nprint({rendered_html!r})\n", encoding="utf-8"
+    )
+    fake_chrome.chmod(0o755)
+    with serve(
+        {
+            "/pricing-js": (200, {}, page(FILLER, jsonld=[LAYOUT_GRAPH])),
+            "/pricing-ssr": (200, {}, rendered_html),
+        }
+    ) as base:
+        js_row = rows(
+            run("--render", "--chrome", str(fake_chrome), "--json", base + "/pricing-js").stdout
+        )[0]
+        ssr_row = rows(
+            run("--render", "--chrome", str(fake_chrome), "--json", base + "/pricing-ssr").stdout
+        )[0]
+    assert "PRICES_ONLY_AFTER_JS" in js_row["flags"]
+    assert "JS_DEPENDENT_CONTENT" not in js_row["flags"]
+    assert "PRICES_ONLY_AFTER_JS" not in ssr_row["flags"]
+
+
 # ---------------------------------------------------------------- JSON-LD
 
 LAYOUT_GRAPH = {
