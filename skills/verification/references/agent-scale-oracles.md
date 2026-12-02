@@ -6,12 +6,35 @@ matches the claim.
 
 ## Contents
 
+- [Real-corpus back-testing](#real-corpus-back-testing)
 - [Record-and-replay tapes](#record-and-replay-tapes)
 - [Reverse-engineered conformance suites](#reverse-engineered-conformance-suites)
 - [Differential testing at scale](#differential-testing-at-scale)
 - [Swarm testing (feature-omission diversity)](#swarm-testing-feature-omission-diversity)
 - [Oracle-free metamorphic relations](#oracle-free-metamorphic-relations)
 - [Deterministic simulation testing (DST)](#deterministic-simulation-testing-dst)
+
+## Real-corpus back-testing
+
+Use for parsers, schemas, mappers, or API/MCP adapters when synthetic fixtures
+miss real-world quirks (odd encodings, legacy taxonomy variants, hidden markup,
+or scale/precision drift):
+
+1. **Prefer a public bulk dump over live API polling.** Use an official daily
+   archive, bulk snapshot, or public schema registry instead of burning live
+   API quotas. Confirm authority first when a run is local-only or requires
+   credentials.
+2. **Bound disk, network, and runtime upfront.** Download one bounded slice
+   into `/tmp` or scratch storage. Cap archive size, record count, and
+   wall-clock time, and stream or batch records instead of loading whole dumps
+   into memory.
+3. **Pair replay with an independent oracle.** Run hundreds or thousands of
+   real records through the candidate alongside a simple secondary parser (for
+   example, a stdlib parser in another language), strict schema check, or
+   metamorphic invariants (determinism, hidden-text non-leakage).
+4. **Bucket, shrink, and graduate.** Group mismatches by defect class, shrink
+   each class into a minimal synthetic regression fixture, and commit only those
+   fixtures to `testing`. Leave bulk dumps and raw payloads outside git.
 
 ## Record-and-replay tapes
 
