@@ -49,7 +49,7 @@ if [[ ! -d "$canonical" ]]; then
 fi
 
 typeset -A paths=(
-  [claude - code]="$HOME/.claude/skills"
+  [claude_code]="$HOME/.claude/skills"
   [antigravity]="$HOME/.gemini/config/skills"
 )
 # Only Claude Code needs an arm: its user scope is ~/.claude/skills and it does

@@ -17,6 +17,8 @@ setup() {
   [ "$status" -eq 0 ]
   assert_symlink_target "$HOME/.claude/skills/git-skill" "../../.agents/skills/git-skill"
   assert_symlink_target "$HOME/.claude/skills/tmux-skill" "../../.agents/skills/tmux-skill"
+  assert_symlink_target "$HOME/.gemini/config/skills/git-skill" "../../../.agents/skills/git-skill"
+  assert_symlink_target "$HOME/.gemini/config/skills/tmux-skill" "../../../.agents/skills/tmux-skill"
 }
 
 @test "removes a legacy directory symlink before creating skill links" {
