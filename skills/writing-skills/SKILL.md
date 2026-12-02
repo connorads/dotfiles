@@ -152,7 +152,7 @@ before first shipping rather than mid-draft.
 
 ### 3. Test
 
-Two lanes, same shape, different rigour:
+Three lanes, same shape, different rigour:
 
 - **Eval mode** - write realistic prompts (messy, specific, the kind a real
   user types - clean sanitised prompts hide triggering failures). Run each
@@ -164,7 +164,10 @@ Two lanes, same shape, different rigour:
   harness and the by-hand fallback.
 - **Exploratory mode (human-reviewed)** - iterate live with the user on real
   tasks when the output is subjective or the user prefers a conversational
-  loop. Capture the outputs and feedback; the human review is the eval.
+  loop, or when the skill mutates external accounts (signups, OAuth consoles,
+  billing portals) where fanning out `--runs 3` in parallel is unsafe. Put
+  deterministic helpers under `tests/` and run one live pass (or a local fake).
+  Capture the outputs and feedback; the human review is the eval.
 - **Inbox mode (high-judgement skills)** - for fuzzy taste skills (voice,
   design, code review), log live corrections into an inbox without derailing
   the task, then batch-distil them into rules and lint checks.
@@ -228,7 +231,9 @@ contents list. Then verify the things a script can't:
   fallback.
 - Bundled scripts and resources are reviewed as executable or instructive
   content: flag network access, broad filesystem access, secret handling, or
-  any path that could move data outside the user's intent.
+  any path that could move data outside the user's intent. When a skill touches
+  credentials, keep raw secrets out of argv, stdout, and tool artifacts (such as
+  browser snapshots) by piping straight into a mode-`0600` file via a script.
 - The skill's executable claims - commands, flags, type names, API fields, and
   any environmental assumption the procedure rests on (what another process can
   see, whether a tool exists in that context) - are spot-checked against the

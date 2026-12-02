@@ -555,3 +555,29 @@ EOF
 	[[ "$output" != *"Kafka 2.4"* ]]
 	[[ "$output" != *"3.12+"* ]]
 }
+
+@test "non-executable script with shebang warns while executable script passes" {
+	local skill="$BATS_TEST_TMPDIR/script-exec"
+	make_skill "$skill" "script-exec"
+	mkdir -p "$skill/scripts"
+	cat >>"$skill/SKILL.md" <<'EOF'
+
+Run `scripts/helper.sh`.
+EOF
+	cat >"$skill/scripts/helper.sh" <<'EOF'
+#!/usr/bin/env bash
+echo ok
+EOF
+
+	run "$SCRIPT" "$skill"
+
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"warning: script has shebang but is not executable (chmod +x): scripts/helper.sh"* ]]
+
+	chmod +x "$skill/scripts/helper.sh"
+
+	run "$SCRIPT" "$skill"
+
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"0 error(s), 0 warning(s)"* ]]
+}

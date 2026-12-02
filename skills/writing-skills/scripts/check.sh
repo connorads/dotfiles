@@ -151,6 +151,14 @@ for rel in ${files[@]+"${files[@]}"}; do
 	grep -qF "$(basename "$rel")" "$skill_md" || warn "possible orphan: $rel is never referenced from SKILL.md"
 done
 
+# Executable bit: scripts with a shebang should be directly runnable.
+for rel in ${files[@]+"${files[@]}"}; do
+	[[ $rel == scripts/* ]] || continue
+	if [[ ! -x $dir/$rel ]] && head -n 1 "$dir/$rel" | grep -q '^#!'; then
+		warn "script has shebang but is not executable (chmod +x): $rel"
+	fi
+done
+
 # Long references need a table of contents: partial reads of a long file
 # silently lose scope. 300 lines matches the guidance in spec-and-packaging.md.
 for rel in ${files[@]+"${files[@]}"}; do
