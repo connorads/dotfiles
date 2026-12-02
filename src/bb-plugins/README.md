@@ -186,6 +186,11 @@ swaps between Off and your last set. Turning it off restores the sidebar.
 previous grouping (`project` or `machine`) and global recent threads
 (`chronological`). Press `Alt+R` or click the sidebar footer clock button.
 
+## Auto retitle
+
+[Auto Retitle](auto-retitle/README.md) regenerates a visible user or fork
+thread's title once after the third user turn if you have not renamed it.
+
 ## Chat links
 
 [External Links](external-links/README.md) adds an arrow beside chat web links.

@@ -1,0 +1,25 @@
+{
+  "name": "bb-plugin-auto-retitle",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "bb": ">=0.50", "bbPluginSdk": ">=0.6.132" },
+  "bb": {
+    "name": "Auto Retitle",
+    "description": "Regenerate a thread's title once after the third user turn if it has not been renamed.",
+    "branding": { "icon": "Pencil" },
+    "server": "./server.ts",
+    "skills": []
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test src/decide.test.ts server.test.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "bb plugin build",
+    "dev": "bb plugin dev"
+  },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "0.6.132",
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

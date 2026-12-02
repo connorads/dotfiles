@@ -27,6 +27,17 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 
 ## Open: SDK gaps
 
+### No title provenance or rename lifecycle event
+
+- Found: 2026-12-02, auto-retitle, BB 0.50.1, SDK 0.6.132
+- Wanted: regenerate a drifted thread title once without overwriting a title the user edited by hand.
+- Gap: `ThreadResponse` has no `titleSource` (`auto` | `manual` | `explicit`) field, and `bb.events.on` emits no `thread.renamed` event.
+- Workaround: [auto-retitle](../auto-retitle/server.ts) records `thread.title` in `bb.storage.kv` on `thread.created` or after turn 1 `thread.idle` and skips regeneration if `thread.title` diverges before turn 3. A manual rename during turn 1 before the first idle cannot be distinguished from BB's async initial title generation.
+- Ask: expose `titleSource` on `ThreadResponse` (or pass a `preserveManual` option to `threads.experimental_regenerateTitle`) and emit a `thread.renamed` lifecycle event.
+- Status: open
+- Category: sdk-gap
+- Evidence: `start-server.js` `regenerateThreadTitle` and `threadSchema`; [decide.ts](../auto-retitle/src/decide.ts)
+
 ### Plugins cannot contribute dynamic skills to the `/` menu
 
 - Found: 2026-11-27, claude-connectors, SDK 0.6.104
