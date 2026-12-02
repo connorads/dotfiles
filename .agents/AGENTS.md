@@ -158,7 +158,8 @@ Keep `AGENTS.md`, `CLAUDE.md`, docs, and code comments in sync with reality.
 
 Route durable learnings to their strongest home *as you learn them*, not batched to task-end:
 mechanically checkable -> `## Enforcement`; a decision's *why* -> `## Intent`; external research
--> KB vault (`~/git/kb/notes/`); a durable **domain** rule, gotcha or framing -> the catalogue
+-> primary source URLs in KB inbox (`~/git/kb/inbox/`, never standalone agent-synthesised notes
+directly into `~/git/kb/notes/` without curated primary sources); a durable **domain** rule, gotcha or framing -> the catalogue
 skill that owns it (`architecture`, `testing`, `typescript`, `mechanical-enforcement`, ...);
 a reusable procedure no skill owns -> a new-skill candidate via `writing-skills`.
 Don't derail the task: capture the candidate, then *propose* the skill edit with its diff.
