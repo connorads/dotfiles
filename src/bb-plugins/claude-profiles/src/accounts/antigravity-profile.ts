@@ -1,4 +1,4 @@
-import { mkdir, lstat, chmod, writeFile, utimes, readdir } from 'node:fs/promises';
+import { mkdir, lstat, stat, chmod, writeFile, utimes, readdir, symlink, unlink, readlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
 // Isolation relies on undocumented agy storage behaviour, so only a release checked
@@ -16,9 +16,77 @@ export function antigravityProfilePath(home: string, id: string) {
   return join(home, '.local/share/agy-profiles', id);
 }
 async function directory(path: string) {
-  const stat = await lstat(path);
-  if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Account directories must be real directories.');
+  const info = await lstat(path);
+  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Account directories must be real directories.');
 }
+async function statOrNull(path: string) {
+  try { return await stat(path); } catch { return null; }
+}
+async function lstatOrNull(path: string) {
+  try { return await lstat(path); } catch { return null; }
+}
+async function linkManaged(source: string, target: string) {
+  const existing = await lstatOrNull(target);
+  if (existing) {
+    if (!existing.isSymbolicLink()) return;
+    if (await readlink(target) === source) return;
+    await unlink(target);
+  }
+  await symlink(source, target);
+}
+const shQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+
+async function materialiseAntigravityConfig(home: string, profileHome: string) {
+  const configDir = join(profileHome, '.gemini/config');
+  await mkdir(configDir, { recursive: true, mode: 0o700 });
+
+  const agentsFile = join(home, '.agents/AGENTS.md');
+  if ((await statOrNull(agentsFile))?.isFile())
+    await linkManaged(agentsFile, join(configDir, 'AGENTS.md'));
+
+  const sourceSkills = join(home, '.agents/skills');
+  if ((await statOrNull(sourceSkills))?.isDirectory()) {
+    const targetSkills = join(configDir, 'skills');
+    await mkdir(targetSkills, { recursive: true, mode: 0o700 });
+    const liveSkills = new Set<string>();
+    for (const name of await readdir(sourceSkills)) {
+      if (name.startsWith('.')) continue;
+      const source = join(sourceSkills, name);
+      if (!(await statOrNull(source))?.isDirectory()) continue;
+      liveSkills.add(name);
+      await linkManaged(source, join(targetSkills, name));
+    }
+    for (const name of await readdir(targetSkills)) {
+      if (liveSkills.has(name)) continue;
+      const target = join(targetSkills, name);
+      if (!(await lstatOrNull(target))?.isSymbolicLink()) continue;
+      const dest = await readlink(target);
+      if (dest.startsWith(`${sourceSkills}/`)) await unlink(target);
+    }
+  }
+
+  const guardScript = join(home, '.claude/hooks/guard-antigravity.py');
+  if ((await statOrNull(guardScript))?.isFile()) {
+    const hooks = {
+      'safety-guards': {
+        PreToolUse: [
+          {
+            matcher: 'run_command|read_file|write_file|edit_file',
+            hooks: [
+              {
+                type: 'command',
+                command: `HOME=${shQuote(home)} python3 ${shQuote(guardScript)}`,
+                timeout: 10,
+              },
+            ],
+          },
+        ],
+      },
+    };
+    await writeFile(join(configDir, 'hooks.json'), `${JSON.stringify(hooks, null, 2)}\n`, { mode: 0o600 });
+  }
+}
+
 export async function prepareAntigravityProfile(home: string, id: string) {
   const profile = antigravityProfilePath(home, id);
   await mkdir(profile, { recursive: true, mode: 0o700 });
@@ -26,12 +94,14 @@ export async function prepareAntigravityProfile(home: string, id: string) {
   await chmod(profile, 0o700);
   const cache = join(profile, 'home/.gemini/antigravity-cli/cache');
   await mkdir(cache, { recursive: true, mode: 0o700 });
-  await directory(join(profile, 'home'));
+  const profileHome = join(profile, 'home');
+  await directory(profileHome);
   const marker = join(cache, 'antigravity-keyring-unavailable');
   await writeFile(marker, 'file-session\n', { mode: 0o600 });
   // The native fallback expires its negative Keychain cache by modification time.
   const future = new Date(Date.now() + 10 * 365 * 86400_000);
   await utimes(marker, future, future);
+  await materialiseAntigravityConfig(home, profileHome);
   return profile;
 }
 

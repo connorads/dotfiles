@@ -71,7 +71,7 @@ Isolated profiles live under `~/.local/share/agy-profiles/`, outside Git.
 The shared agent secret-file policies block reads and writes to that directory.
 The launcher blocks Keychain access and uses the native file-storage fallback.
 It supports macOS with the verified agy release and refuses other versions.
-Its private `HOME` also isolates user settings, skills and tool configuration.
+Its private `HOME` isolates credentials and Antigravity state while materialising shared `~/.agents/AGENTS.md`, `~/.agents/skills/` and the `PreToolUse` safety guard hook on launch.
 The [ACP guide](https://antigravity.google/docs/ide/extensions/acp) documents transport and sign-in.
 
 ## Claude account connectors
