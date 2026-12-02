@@ -89,6 +89,7 @@ Scale verification to risk: config tweak -> smoke test; user-facing feature -> r
 When validating a hypothesis (mine, a ticket's, a report's), isolate the claim it stands or falls on and run the cheapest observation that discriminates it from the rival explanation; evidence consistent with every explanation verifies nothing.
 When writing plans, include how each step will be verified.
 Report required checks as passed, failed or skipped. A successful hook exit does not prove every check ran; name skipped checks and their missing prerequisites.
+Read the `verification` skill for falsifiable evidence, local stand-ins and authoring per-repo verify skills.
 
 ## Deletion Safety
 

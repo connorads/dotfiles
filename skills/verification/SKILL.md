@@ -3,16 +3,17 @@ name: verification
 description: >-
   Produces falsifiable evidence that a software change works on a realistic
   local surface, builds wire-level local stand-ins for external dependencies,
-  and authors per-repo verify skills. Use when asked to verify, sanity-check,
-  smoke-test, or prove that a feature, fix, rewrite, build, persistence path,
-  retry loop, or local emulator/IaC setup actually works; give irrefutable
-  evidence; check whether a command touches real cloud; stand up local emulators or a
-  dev-loop harness before features; or write or update a repository's verify
-  skill. Not for writing unit or integration test suites (testing), coverage or
-  mutation gates (test-coverage), configuring linters or hooks
-  (mechanical-enforcement, hk), writing formal specs or proofs
-  (formal-verification), auditing causal or root-cause claims (prove-it), or
-  simply launching an app without verifying a claim.
+  and authors per-repo verify skills. Use when finishing, verifying,
+  sanity-checking, smoke-testing, or proving that a feature, fix, rewrite,
+  build, persistence path, retry loop, or local emulator/IaC setup works;
+  giving irrefutable evidence; checking whether a command touches real cloud;
+  standing up local emulators or a dev-loop harness before features; or
+  writing or updating a repository's verify skill. Not for writing unit or
+  integration test suites (testing), coverage or mutation gates
+  (test-coverage), configuring linters or hooks (mechanical-enforcement, hk),
+  writing formal specs or proofs (formal-verification), auditing causal or
+  root-cause claims (prove-it), or simply launching an app without verifying a
+  claim.
 ---
 
 # Verification
