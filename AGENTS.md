@@ -211,3 +211,4 @@ Keep personal vocabulary and business mappings in ignored local files.
 Before committing, inspect the staged diff for private source material, including comments, fixture data and locally authored vendor patches.
 Treat upstream names as public examples unless evidence connects them to private work. Capitalisation alone is not evidence.
 Keep privacy audit reports and sensitive search terms outside tracked files. Never record removed identifiers in commit messages.
+The `private-terms` pre-commit gate enforces an untracked local blocklist at `~/.config/hk/private-terms.txt` when present on a machine (see [.hk-hooks/AGENTS.md](./.hk-hooks/AGENTS.md)).

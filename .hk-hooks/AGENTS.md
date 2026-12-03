@@ -97,6 +97,12 @@ that reaches one records a content-free pointer),
 `no-home-fnox-toml` (`~/.hk-hooks/no-home-fnox-toml.sh`: globless, fails when
 `fnox.toml`, `.fnox.toml`, `fnox.local.toml` or `.fnox.local.toml` exists in
 `$HOME`; global credentials belong in `~/.config/fnox/config.toml` via `fnox set -g`),
+`private-terms` (`~/.hk-hooks/private-terms.py`: globless, scans staged paths
+and added lines against case-insensitive regexes - one per line, ignoring blanks
+and `#` comments - in the untracked local file `~/.config/hk/private-terms.txt`,
+overridable with `HK_PRIVATE_TERMS_FILE`; warns and skips when the local file is
+absent, blocks staging `.config/hk/` even under `add -f`, and reports file and
+line numbers without echoing matched terms),
 `oxlint`
 (first-party JS/TS, correctness **and type-aware** rules, `--deny-warnings`;
 vendored skills and eval-fixture/reference snippets excluded - see the

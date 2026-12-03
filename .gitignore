@@ -15,6 +15,7 @@
 # boundary and defend against future un-ignore churn.
 /.claude-profiles/
 /.config/claude-profiles/
+/.config/hk/
 /.secrets/
 /.zshrc.local
 

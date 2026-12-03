@@ -89,6 +89,7 @@ local fast_steps = new Mapping<String, Step> {
             ".hk-hooks/adr-unique-number.sh",
             ".hk-hooks/no-gitlinks.sh",
             ".hk-hooks/no-home-fnox-toml.sh",
+            ".hk-hooks/private-terms.py",
             ".hk-hooks/bb-plugins-scope.sh",
             ".hk-hooks/ts-tests.sh"
         )
@@ -677,6 +678,65 @@ local fast_steps = new Mapping<String, Step> {
     // tracked generic launcher implementation, but not concrete profile names.
     ["claude-profile-leak-guard"] {
         check = "python3 .hk-hooks/claude-profile-leak-guard.py"
+    }
+
+    // Local-only private-terms blocklist: block staged public-content leaks
+    // without tracking sensitive search terms in git. Reads one regex per line
+    // from ~/.config/hk/private-terms.txt (overridable via HK_PRIVATE_TERMS_FILE
+    // for tests); warns and skips when the local file is absent (fresh host / CI).
+    ["private-terms"] {
+        check = "python3 .hk-hooks/private-terms.py"
+
+        local setup = "mkdir -p .hk-hooks && cp '{{root}}/.hk-hooks/private-terms.py' .hk-hooks/ && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git init -q ."
+
+        tests {
+            ["a staged line matching the blocklist fails with file and line"] {
+                tmpdir = true
+                write {
+                    ["terms.txt"] = "# synthetic test terms\n\\bzephyr-corp\\b\n"
+                    ["notes.md"] = "Heading\nMeeting with Zephyr-Corp tomorrow.\n"
+                }
+                env { ["HK_PRIVATE_TERMS_FILE"] = "terms.txt" }
+                before = setup + " && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git add -f notes.md"
+                expect {
+                    code = 1
+                    stderr = "notes.md:2:"
+                }
+            }
+
+            ["clean staged content passes"] {
+                tmpdir = true
+                write {
+                    ["terms.txt"] = "\\bzephyr-corp\\b\n"
+                    ["notes.md"] = "Meeting with Acme tomorrow.\n"
+                }
+                env { ["HK_PRIVATE_TERMS_FILE"] = "terms.txt" }
+                before = setup + " && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git add -f notes.md"
+                expect { code = 0 }
+            }
+
+            ["a missing blocklist warns and skips"] {
+                tmpdir = true
+                write { ["notes.md"] = "Meeting with Zephyr-Corp tomorrow.\n" }
+                env { ["HK_PRIVATE_TERMS_FILE"] = "nonexistent-terms.txt" }
+                before = setup + " && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git add -f notes.md"
+                expect {
+                    code = 0
+                    stderr = "blocklist absent"
+                }
+            }
+
+            ["staging the blocklist file itself fails"] {
+                tmpdir = true
+                write { [".config/hk/private-terms.txt"] = "zephyr-corp\n" }
+                env { ["HK_PRIVATE_TERMS_FILE"] = "nonexistent-terms.txt" }
+                before = setup + " && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git add -f .config/hk/private-terms.txt"
+                expect {
+                    code = 1
+                    stderr = ".config/hk/private-terms.txt"
+                }
+            }
+        }
     }
 
     // The agy-profile launcher runs only the agy release whose isolation was
