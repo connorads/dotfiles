@@ -230,7 +230,7 @@ _cf_as_setup() {
     print -r -- "Step 2/2: Paste CLOUDFLARE_ACCOUNT_ID (32-char hex ID from the browser URL: https://dash.cloudflare.com/<account-id>/api-tokens)."
     fnox -P "$fnox_profile" set -g CLOUDFLARE_ACCOUNT_ID --provider age || return $?
   fi
-  fnox reencrypt --provider age || return $?
+  fnox -P "$fnox_profile" --no-defaults reencrypt --provider age || return $?
   print -r -- "Configured ${fnox_profile}. Verify with: cf-as ${short} cf auth whoami"
 }
 
@@ -246,7 +246,7 @@ _cf_as_rotate() {
 
   print -r -- "Create a replacement token in the opened Cloudflare tab, then paste CLOUDFLARE_API_TOKEN below."
   fnox -P "$fnox_profile" set -g CLOUDFLARE_API_TOKEN --provider age --open || return $?
-  fnox reencrypt --provider age || return $?
+  fnox -P "$fnox_profile" --no-defaults reencrypt --provider age || return $?
 }
 
 if (($# == 0)); then

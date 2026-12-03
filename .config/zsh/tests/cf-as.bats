@@ -150,7 +150,7 @@ EOF
   grep -qE '^ARGS: \[-P\] \[cf-acme-write\] \[set\] \[-g\] \[CLOUDFLARE_API_TOKEN\] \[--provider\] \[age\] \[--url\] \[https://dash\.cloudflare\.com/\?to=/0123456789abcdef0123456789abcdef/api-tokens&.*edit.*\] \[--open\]$' "$TEST_LOG"
   grep -qFx 'ARGS: [-P] [cf-acme-write] [set] [-g] [CLOUDFLARE_ACCOUNT_ID] [--provider] [age]' "$TEST_LOG"
   grep -qFx 'STDIN: 0123456789abcdef0123456789abcdef' "$TEST_LOG"
-  grep -qFx 'ARGS: [reencrypt] [--provider] [age]' "$TEST_LOG"
+  grep -qFx 'ARGS: [-P] [cf-acme-write] [--no-defaults] [reencrypt] [--provider] [age]' "$TEST_LOG"
 }
 
 @test "cf-as setup auto-detects account ID when --account is omitted" {
@@ -173,7 +173,7 @@ EOF
   run "$CF_AS" rotate main-write
   [ "$status" -eq 0 ]
   grep -qFx 'ARGS: [-P] [cf-main-write] [set] [-g] [CLOUDFLARE_API_TOKEN] [--provider] [age] [--open]' "$TEST_LOG"
-  grep -qFx 'ARGS: [reencrypt] [--provider] [age]' "$TEST_LOG"
+  grep -qFx 'ARGS: [-P] [cf-main-write] [--no-defaults] [reencrypt] [--provider] [age]' "$TEST_LOG"
 }
 
 @test "cf-as works when autoloaded in zsh" {
