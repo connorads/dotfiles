@@ -1,0 +1,269 @@
+#!/usr/bin/env zsh
+# cf-as: run Cloudflare commands and manage account tokens via global fnox profiles
+emulate -L zsh
+setopt pipefail
+
+_cf_as_usage() {
+  cat <<'EOF'
+Usage:
+  cf-as <profile> [--] <command...>               Run command with global fnox profile cf-<profile>
+  cf-as list                                      List configured cf-* fnox profiles
+  cf-as token-url <read|write> [--name <label>] [--account <id>]
+                                                  Print pre-filled Cloudflare Account API token URL
+  cf-as setup <profile> [read|write] [--account <id>]
+                                                  Open token URL, store token + account ID in fnox, reencrypt
+  cf-as rotate <profile>                          Re-open saved token URL, update token in fnox, reencrypt
+
+Notes:
+  - Profile names map to global fnox profiles named `cf-<profile>` (a leading `cf-` is accepted).
+  - Read-only profiles (`*-read`, `*-ro`) use the fnox daemon cache.
+  - All other profiles (including `*-write`, `*-deploy`) pass `--no-daemon` so Touch ID prompts each time.
+EOF
+}
+
+_cf_as_require_fnox() {
+  if ! (($+commands[fnox])); then
+    print -u2 "cf-as: fnox not found on PATH"
+    return 127
+  fi
+}
+
+_cf_as_urlencode() {
+  local input="$1" out="" i ch ord
+  local LC_ALL=C
+  for ((i = 1; i <= ${#input}; i++)); do
+    ch="${input[i]}"
+    case "$ch" in
+    [a-zA-Z0-9._~-]) out+="$ch" ;;
+    *)
+      printf -v ord '%%%02X' "'$ch"
+      out+="$ord"
+      ;;
+    esac
+  done
+  print -r -- "$out"
+}
+
+_cf_as_normalise_profile() {
+  local raw="$1"
+  local short="${raw#cf-}"
+  if [[ -z "$short" || "$short" == "default" || ! "$short" =~ '^[a-z0-9][a-z0-9_-]*$' ]]; then
+    print -u2 "cf-as: invalid profile name '$raw' (use lowercase letters, digits, '-' or '_'; not 'default')"
+    return 2
+  fi
+  print -r -- "$short"
+}
+
+_cf_as_token_url() {
+  local preset="${1:-}"
+  if [[ -z "$preset" ]]; then
+    print -u2 "cf-as token-url: missing preset (use 'read' or 'write')"
+    return 2
+  fi
+  shift
+
+  local mode="" default_name="" perms_json=""
+  case "$preset" in
+  read | ro)
+    mode="read"
+    default_name="Cloudflare Local Read-Only"
+    perms_json='[{"key":"account_settings","type":"read"},{"key":"account_analytics","type":"read"},{"key":"account_logs","type":"read"},{"key":"workers_scripts","type":"read"},{"key":"workers_kv_storage","type":"read"},{"key":"workers_routes","type":"read"},{"key":"workers_r2","type":"read"},{"key":"d1","type":"read"},{"key":"queues","type":"read"},{"key":"page","type":"read"},{"key":"zone","type":"read"},{"key":"zone_settings","type":"read"},{"key":"dns","type":"read"},{"key":"logs","type":"read"}]'
+    ;;
+  write | deploy)
+    mode="write"
+    default_name="Cloudflare Local Deploy"
+    perms_json='[{"key":"account_settings","type":"read"},{"key":"workers_scripts","type":"edit"},{"key":"workers_kv_storage","type":"edit"},{"key":"workers_routes","type":"edit"},{"key":"workers_r2","type":"edit"},{"key":"d1","type":"edit"},{"key":"queues","type":"edit"},{"key":"page","type":"edit"},{"key":"zone","type":"read"}]'
+    ;;
+  *)
+    print -u2 "cf-as token-url: unknown preset '$preset' (expected 'read' or 'write')"
+    return 2
+    ;;
+  esac
+
+  local name="$default_name" account_seg=":account"
+  while (($# > 0)); do
+    case "$1" in
+    --name)
+      if (($# < 2)); then
+        print -u2 "cf-as token-url: --name requires a value"
+        return 2
+      fi
+      name="$2"
+      shift 2
+      ;;
+    --account)
+      if (($# < 2)); then
+        print -u2 "cf-as token-url: --account requires a value"
+        return 2
+      fi
+      if [[ ! "$2" =~ '^[A-Za-z0-9:_-]+$' ]]; then
+        print -u2 "cf-as token-url: invalid account ID '$2'"
+        return 2
+      fi
+      account_seg="$2"
+      shift 2
+      ;;
+    *)
+      print -u2 "cf-as token-url: unexpected argument '$1'"
+      return 2
+      ;;
+    esac
+  done
+
+  local enc_perms enc_name
+  enc_perms="$(_cf_as_urlencode "$perms_json")"
+  enc_name="$(_cf_as_urlencode "$name")"
+  print -r -- "https://dash.cloudflare.com/?to=/${account_seg}/api-tokens&permissionGroupKeys=${enc_perms}&name=${enc_name}"
+}
+
+_cf_as_list() {
+  _cf_as_require_fnox || return $?
+  local out line found=0 short rest
+  out="$(fnox profiles)" || return $?
+  while IFS= read -r line; do
+    if [[ "$line" =~ '^[[:space:]]*cf-([^[:space:]]+)[[:space:]]*(.*)$' ]]; then
+      short="${match[1]}"
+      rest="${match[2]}"
+      print -r -- "${short}  (fnox: cf-${short}) ${rest}"
+      found=1
+    fi
+  done <<<"$out"
+  if ((! found)); then
+    print -r -- "No cf-* profiles found in fnox. Run: cf-as setup <profile> <read|write>"
+  fi
+}
+
+_cf_as_setup() {
+  _cf_as_require_fnox || return $?
+  if (($# < 1)); then
+    print -u2 "cf-as setup: missing profile name (example: cf-as setup main-read)"
+    return 2
+  fi
+  local short
+  short="$(_cf_as_normalise_profile "$1")" || return $?
+  shift
+
+  local preset="" account_id=""
+  while (($# > 0)); do
+    case "$1" in
+    --account)
+      if (($# < 2)); then
+        print -u2 "cf-as setup: --account requires a value"
+        return 2
+      fi
+      account_id="$2"
+      shift 2
+      ;;
+    read | ro | write | deploy)
+      preset="$1"
+      shift
+      ;;
+    *)
+      print -u2 "cf-as setup: unexpected argument '$1'"
+      return 2
+      ;;
+    esac
+  done
+
+  if [[ -z "$preset" ]]; then
+    case "$short" in
+    *-read | *-ro) preset="read" ;;
+    *-write | *-deploy) preset="write" ;;
+    *)
+      print -u2 "cf-as setup: specify 'read' or 'write' (or end the profile name in -read/-write)"
+      return 2
+      ;;
+    esac
+  fi
+
+  local fnox_profile="cf-${short}"
+  local -a url_args=("$preset" --name "fnox ${fnox_profile}")
+  if [[ -n "$account_id" ]]; then
+    url_args+=(--account "$account_id")
+  fi
+
+  local url
+  url="$(_cf_as_token_url "${url_args[@]}")" || return $?
+
+  fnox -P "$fnox_profile" set -g CLOUDFLARE_API_TOKEN --provider age --url "$url" --open || return $?
+  if [[ -n "$account_id" ]]; then
+    printf '%s' "$account_id" | fnox -P "$fnox_profile" set -g CLOUDFLARE_ACCOUNT_ID --provider age || return $?
+  else
+    fnox -P "$fnox_profile" set -g CLOUDFLARE_ACCOUNT_ID --provider age || return $?
+  fi
+  fnox reencrypt --provider age || return $?
+  print -r -- "Configured ${fnox_profile}. Verify with: cf-as ${short} cf auth whoami"
+}
+
+_cf_as_rotate() {
+  _cf_as_require_fnox || return $?
+  if (($# != 1)); then
+    print -u2 "cf-as rotate: expected one profile name (example: cf-as rotate main-write)"
+    return 2
+  fi
+  local short fnox_profile
+  short="$(_cf_as_normalise_profile "$1")" || return $?
+  fnox_profile="cf-${short}"
+
+  fnox -P "$fnox_profile" set -g CLOUDFLARE_API_TOKEN --provider age --open || return $?
+  fnox reencrypt --provider age || return $?
+}
+
+if (($# == 0)); then
+  _cf_as_usage >&2
+  return 2
+fi
+
+case "$1" in
+-h | --help | help)
+  _cf_as_usage
+  return 0
+  ;;
+list)
+  shift
+  _cf_as_list "$@"
+  return $?
+  ;;
+token-url)
+  shift
+  _cf_as_token_url "$@"
+  return $?
+  ;;
+setup)
+  shift
+  _cf_as_setup "$@"
+  return $?
+  ;;
+rotate)
+  shift
+  _cf_as_rotate "$@"
+  return $?
+  ;;
+esac
+
+_cf_as_require_fnox || return $?
+
+local short fnox_profile
+short="$(_cf_as_normalise_profile "$1")" || return $?
+shift
+
+if [[ "${1:-}" == "--" ]]; then
+  shift
+fi
+
+if (($# == 0)); then
+  print -u2 "cf-as: missing command to run (example: cf-as ${short} cf auth whoami)"
+  return 2
+fi
+
+fnox_profile="cf-${short}"
+local -a fnox_flags=(-P "$fnox_profile" --no-defaults)
+
+# Only explicitly read-only profiles use the fnox daemon cache; write/deploy
+# and unlabelled profiles fail closed with --no-daemon so Touch ID prompts.
+case "$short" in
+*-read | *-ro) ;;
+*) fnox_flags+=(--no-daemon) ;;
+esac
+
+fnox "${fnox_flags[@]}" exec --only 'CLOUDFLARE_*' -- "$@"
