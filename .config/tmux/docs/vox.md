@@ -215,8 +215,8 @@ Change as a set:
   waiting, `! 1` red for a recording that transcribed to nothing. It reads the
   lib, so the EMPTY pill needed no change here.
   Deliberately the *opposite* treatment to caffeine's bright peach
-  alarm - muted subtext0 on the surface1 data-pill shade - because it is visible
-  during screen shares and should read as ambient chrome. READY is the one
+  alarm - muted subtext0 on the surface1 data-pill shade - for quiet,
+  low-noise status-bar styling rather than an alarm. READY is the one
   exception, in the agent dots' unread blue, and it can only appear once the
   capture has stopped. Elapsed uses `human_age`, not mm:ss, which would tick in
   15 s jumps at this `status-interval` and read as broken.

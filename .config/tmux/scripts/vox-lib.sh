@@ -49,11 +49,11 @@ VOX_SEENFILE=${VOX_SEENFILE:-$HOME/.cache/tmux-vox.seen}
 # `mv` and nothing can drift out of sync. Only the timestamp prefix is parsed.
 VOX_STORE=${VOX_STORE:-$HOME/Recordings/vox}
 
-# RECORDING pill colour — catppuccin subtext0, the muted data-pill foreground
+# RECORDING pill colour - catppuccin subtext0, the muted data-pill foreground
 # shared with disk/git, on surface1. Deliberately *not* a bright accent: the
-# pill is visible during screen shares, so it must read as ambient chrome
-# rather than an alarm. Still clears WCAG AA on #45475a. TRANSCRIBING shares it:
-# it is the same ongoing, uninteresting work.
+# pill uses low-noise status-bar styling rather than an alarm. Still clears
+# WCAG AA on #45475a. TRANSCRIBING shares it: it is the same ongoing,
+# uninteresting work.
 VOX_COLOUR=a6adc8
 
 # READY pill colour — catppuccin blue, the SAME blue the agent dots use for

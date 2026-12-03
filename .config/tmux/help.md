@@ -248,8 +248,8 @@ reconciler clears it within 5 minutes regardless, and at every login.
 ## Recording (status bar)
 
 A muted pill (macOS, width ≥ 80) follows one recording from start to read - your
-mic and the system's own audio, to two tracks. It is deliberately quiet rather
-than an accent colour, because it is visible during screen shares; only the
+mic and the system's own audio, to two tracks. It uses quiet, low-noise
+status-bar styling rather than an accent colour; only the
 "ready" state, which cannot appear mid-recording, uses the same blue as an unread
 agent tab. `Ctrl+b Alt+v` starts and stops a recording; `Ctrl+b Alt+Shift+V` opens the
 picker, which also marks everything as looked at.

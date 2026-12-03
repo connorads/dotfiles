@@ -1,5 +1,5 @@
-/* BB theme variables, so light and dark follow the app. The live pill stays
-   muted on purpose: it shows during screen shares and should read as chrome. */
+/* BB theme variables, so light and dark follow the app. The live pill uses
+   muted, low-noise status-bar styling on purpose. */
 :root {
   --vx-ready: var(--timeline-accent, oklch(72% .09 250));
   --vx-empty: var(--destructive-text, oklch(65% .19 22));
