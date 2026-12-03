@@ -136,7 +136,11 @@ reviewer finding that disagrees with a written spec does not settle it.
 
 Include:
 
-- Before-and-after screenshot pairs with the same content and viewport.
+- Real-pixel before-and-after comparison with the same content and viewport:
+  use `ui-before-after` to build an interactive split-slider showcase (plus
+  annotated zoomed crops for subtle visual fixes and a lockstep split-screen
+  video when motion or cold-load behaviour changed). Never substitute
+  hand-coded HTML/SVG mockups for real captures.
 - Behaviour fixed, in user terms, with data and money fixes first.
 - A measurement table with the method and sample count. Name any figure you
   retracted during the run.
@@ -163,7 +167,8 @@ Close browser sessions and stop harness servers. List anything left behind.
 
 Load one when a finding needs it: `ui-design-playbook` for visual rules,
 `accessibility` for keyboard and screen reader fixes, `web-perf` for first
-load, `ui-design` for reshaping a task flow, `pr-before-after` to put the
+load, `ui-design` for reshaping a task flow, `ui-before-after` to present the
+baseline-to-final visual and motion comparison, `pr-before-after` to put the
 comparison in a pull request, and `prove-it` to test a doubtful claim.
 
 ## References
