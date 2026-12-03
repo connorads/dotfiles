@@ -22,17 +22,24 @@ fi
     printf 'STDIN: %s\n' "$stdin_data"
   fi
 } >>"$TEST_LOG"
-if [ "${1:-}" = "profiles" ]; then
-  printf '%s\n' "${FNOX_PROFILES_OUT:-Available profiles:
+  if [ "${1:-}" = "profiles" ]; then
+    printf '%s\n' "${FNOX_PROFILES_OUT:-Available profiles:
   default (4 secrets)
   sensitive (2 secrets)
   tailnet-read (2 secrets)
   cf-main-read (2 secrets)
   cf-main-write (2 secrets)
   cf-acme-read (2 secrets)}"
-  exit 0
-fi
-exit "${FNOX_EXIT:-0}"
+    exit 0
+  fi
+  if [ "${4:-}" = "exec" ] && [ -n "${FNOX_DETECT_OUT:-}" ]; then
+    printf '%s\n' "$FNOX_DETECT_OUT"
+    exit 0
+  fi
+  if [ "${4:-}" = "exec" ] && [ -n "${FNOX_DETECT_FAIL:-}" ]; then
+    exit 1
+  fi
+  exit "${FNOX_EXIT:-0}"
 EOF
 }
 
@@ -139,10 +146,27 @@ EOF
 @test "cf-as setup infers preset, opens token URL, stores account ID, and reencrypts" {
   run "$CF_AS" setup acme-write --account 0123456789abcdef0123456789abcdef
   [ "$status" -eq 0 ]
+  [[ "$output" == *"Step 1/2:"*"CLOUDFLARE_API_TOKEN"* ]]
   grep -qE '^ARGS: \[-P\] \[cf-acme-write\] \[set\] \[-g\] \[CLOUDFLARE_API_TOKEN\] \[--provider\] \[age\] \[--url\] \[https://dash\.cloudflare\.com/\?to=/0123456789abcdef0123456789abcdef/api-tokens&.*edit.*\] \[--open\]$' "$TEST_LOG"
   grep -qFx 'ARGS: [-P] [cf-acme-write] [set] [-g] [CLOUDFLARE_ACCOUNT_ID] [--provider] [age]' "$TEST_LOG"
   grep -qFx 'STDIN: 0123456789abcdef0123456789abcdef' "$TEST_LOG"
   grep -qFx 'ARGS: [reencrypt] [--provider] [age]' "$TEST_LOG"
+}
+
+@test "cf-as setup auto-detects account ID when --account is omitted" {
+  export FNOX_DETECT_OUT=$'abcdef0123456789abcdef0123456789\037Acme Account'
+  run "$CF_AS" setup acme-read
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Step 2/2: Detected CLOUDFLARE_ACCOUNT_ID for Acme Account (abcdef0123456789abcdef0123456789)."* ]]
+  grep -qFx 'STDIN: abcdef0123456789abcdef0123456789' "$TEST_LOG"
+}
+
+@test "cf-as setup prints labelled account ID prompt when auto-detect fails" {
+  export FNOX_DETECT_FAIL=1
+  run "$CF_AS" setup acme-read
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Step 2/2: Paste CLOUDFLARE_ACCOUNT_ID"* ]]
+  grep -qFx 'ARGS: [-P] [cf-acme-read] [set] [-g] [CLOUDFLARE_ACCOUNT_ID] [--provider] [age]' "$TEST_LOG"
 }
 
 @test "cf-as rotate reuses saved URL via --open and reencrypts" {

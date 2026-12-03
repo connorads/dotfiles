@@ -133,6 +133,31 @@ _cf_as_list() {
   fi
 }
 
+_cf_as_detect_account() {
+  local fnox_profile="$1"
+  (($+commands[python3])) || return 1
+  fnox -P "$fnox_profile" --no-defaults exec --only CLOUDFLARE_API_TOKEN -- python3 -c '
+import json, os, sys, urllib.request
+tok = os.environ.get("CLOUDFLARE_API_TOKEN", "")
+if not tok:
+    sys.exit(1)
+req = urllib.request.Request(
+    "https://api.cloudflare.com/client/v4/accounts",
+    headers={"Authorization": f"Bearer {tok}"},
+)
+try:
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        data = json.load(resp)
+except Exception:
+    sys.exit(1)
+res = data.get("result") or []
+if not data.get("success") or len(res) != 1:
+    sys.exit(1)
+acct = res[0]
+print(acct["id"] + "\x1f" + acct.get("name", ""))
+' 2>/dev/null
+}
+
 _cf_as_setup() {
   _cf_as_require_fnox || return $?
   if (($# < 1)); then
@@ -185,10 +210,24 @@ _cf_as_setup() {
   local url
   url="$(_cf_as_token_url "${url_args[@]}")" || return $?
 
+  print -r -- "Step 1/2: Create the token in the opened Cloudflare tab, then paste CLOUDFLARE_API_TOKEN below."
   fnox -P "$fnox_profile" set -g CLOUDFLARE_API_TOKEN --provider age --url "$url" --open || return $?
+
+  if [[ -z "$account_id" ]]; then
+    local detected="" detected_id="" detected_name=""
+    if detected="$(_cf_as_detect_account "$fnox_profile")" && [[ -n "$detected" ]]; then
+      IFS=$'\037' read -r detected_id detected_name <<<"$detected"
+      if [[ -n "$detected_id" ]]; then
+        account_id="$detected_id"
+        print -r -- "Step 2/2: Detected CLOUDFLARE_ACCOUNT_ID for ${detected_name:-account} (${account_id})."
+      fi
+    fi
+  fi
+
   if [[ -n "$account_id" ]]; then
     printf '%s' "$account_id" | fnox -P "$fnox_profile" set -g CLOUDFLARE_ACCOUNT_ID --provider age || return $?
   else
+    print -r -- "Step 2/2: Paste CLOUDFLARE_ACCOUNT_ID (32-char hex ID from the browser URL: https://dash.cloudflare.com/<account-id>/api-tokens)."
     fnox -P "$fnox_profile" set -g CLOUDFLARE_ACCOUNT_ID --provider age || return $?
   fi
   fnox reencrypt --provider age || return $?
@@ -205,6 +244,7 @@ _cf_as_rotate() {
   short="$(_cf_as_normalise_profile "$1")" || return $?
   fnox_profile="cf-${short}"
 
+  print -r -- "Create a replacement token in the opened Cloudflare tab, then paste CLOUDFLARE_API_TOKEN below."
   fnox -P "$fnox_profile" set -g CLOUDFLARE_API_TOKEN --provider age --open || return $?
   fnox reencrypt --provider age || return $?
 }
