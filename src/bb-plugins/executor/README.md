@@ -64,7 +64,7 @@ flowchart LR
   then its parent or BB workflow origin thread, then its project default, then
   the global default (which can also be Off). Press `p` in the `⌥E` popover or
   use **Project defaults** in Settings → Executor to bind a project (for example
-  Klimble) to its own scoped connection. No CLI switch command is exposed so
+  Acme) to its own scoped connection. No CLI switch command is exposed so
   agents stay within the human-configured connection.
   Connections with the same approval mode share tool schemas. Model and browser
   modes use separate tool names, schemas and instructions. Turning a thread off

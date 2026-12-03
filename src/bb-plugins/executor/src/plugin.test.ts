@@ -20,7 +20,7 @@ async function setup(options: { autoApprove?: boolean; guardDevice?: boolean } =
     sdk: {
       projects: {
         list: async () => [
-          { id: "proj-klimble", name: "Klimble" } as never,
+          { id: "proj-acme", name: "Acme" } as never,
           { id: "proj-untrusted", name: "Untrusted" } as never,
         ],
       },
@@ -541,7 +541,7 @@ test("checkAll merges skills({}) apps with search({ limit: 1 }) apps so multi-ap
       unavailableApps: [],
       remaining: 99,
     });
-    const id = await t.connect("Rex", "c_rex");
+    const id = await t.connect("Northwind", "c_northwind");
     await t.rpc("check", { id, force: true });
     const conn = (await t.state()).connections.find((c) => c.id === id);
     assert.equal(conn?.health.state, "ok");
@@ -553,13 +553,13 @@ test("checkAll merges skills({}) apps with search({ limit: 1 }) apps so multi-ap
 test("project defaults override global default, support off, survive reload, and inherit into child/workflow threads", async () => {
   const t = await setup();
   try {
-    await t.connect("Rex", "c_rex");
-    const klimble = await t.connect("Klimble", "c_klimble");
+    await t.connect("Northwind", "c_northwind");
+    const acme = await t.connect("Acme", "c_acme");
     const cf = await t.connect("Cloudflare", "c_cf");
     await t.reload();
 
-    // Set Klimble project default to Klimble connection, and Untrusted project default to Off.
-    await t.rpc("setProjectChoice", { projectId: "proj-klimble", choice: { kind: "connection", id: klimble } });
+    // Set Acme project default to Acme connection, and Untrusted project default to Off.
+    await t.rpc("setProjectChoice", { projectId: "proj-acme", choice: { kind: "connection", id: acme } });
     await t.rpc("setProjectChoice", { projectId: "proj-untrusted", choice: { kind: "off" } });
 
     const callWhoami = async (threadId: string, projectId: string) => {
@@ -568,8 +568,8 @@ test("project defaults override global default, support off, survive reload, and
       return JSON.parse((result.content[0] as { text: string }).text).connection as string;
     };
 
-    assert.equal(await callWhoami("thr-k1", "proj-klimble"), "c_klimble");
-    assert.equal(await callWhoami("thr-other", "proj-other"), "c_rex");
+    assert.equal(await callWhoami("thr-a1", "proj-acme"), "c_acme");
+    assert.equal(await callWhoami("thr-other", "proj-other"), "c_northwind");
     const untrustedTools = (await t.harness.behavior.resolveAgentConfiguration(
       makePluginAgentConfigurationContext({ thread: { id: "thr-u1" } as never, project: { id: "proj-untrusted" } as never }),
     )).tools;
@@ -581,16 +581,16 @@ test("project defaults override global default, support off, survive reload, and
     assert.ok(hook);
     await hook(makeMessageDispatchHookContext({
       thread: { id: "thr-worker", parentThreadId: null, originPluginId: "workflows", lifecycleOwnerThreadId: "thr-parent" } as never,
-      project: { id: "proj-klimble" } as never,
+      project: { id: "proj-acme" } as never,
     }));
-    assert.equal(await callWhoami("thr-worker", "proj-klimble"), "c_cf");
-    assert.deepEqual(await t.rpc("threadOwner", { threadId: "thr-worker", projectId: "proj-klimble" }), { kind: "connection", id: cf });
+    assert.equal(await callWhoami("thr-worker", "proj-acme"), "c_cf");
+    assert.deepEqual(await t.rpc("threadOwner", { threadId: "thr-worker", projectId: "proj-acme" }), { kind: "connection", id: cf });
 
     // Global default can be set to Off while project defaults still resolve.
     await t.rpc("setDefault", { choice: { kind: "off" } });
     await t.reload();
-    assert.equal(await callWhoami("thr-k1", "proj-klimble"), "c_klimble");
-    assert.equal(await callWhoami("thr-worker", "proj-klimble"), "c_cf");
+    assert.equal(await callWhoami("thr-a1", "proj-acme"), "c_acme");
+    assert.equal(await callWhoami("thr-worker", "proj-acme"), "c_cf");
     const otherTools = (await t.harness.behavior.resolveAgentConfiguration(
       makePluginAgentConfigurationContext({ thread: { id: "thr-other" } as never, project: { id: "proj-other" } as never }),
     )).tools;

@@ -27,8 +27,8 @@ export function installIngestion(bb: BbPluginApi, host: HostPorts, openLedger = 
   });
 }): void {
   const settings = bb.settings.define({
-    ingestEnabled: { type: 'boolean', label: 'Ingest completed recordings into Klimble', default: false },
-    ingestProject: { type: 'project', label: 'Klimble project', default: '' },
+    ingestEnabled: { type: 'boolean', label: 'Ingest completed recordings into notes project', default: false },
+    ingestProject: { type: 'project', label: 'Notes project', default: '' },
   });
   let ledger: IngestionLedger | undefined;
   const store = () => ledger ??= openLedger();
@@ -42,7 +42,7 @@ export function installIngestion(bb: BbPluginApi, host: HostPorts, openLedger = 
     const project = await bb.sdk.projects.get({ projectId: config.ingestProject });
     const source = project.sources.find(source => source.hostId === hostId && source.isDefault)
       ?? project.sources.find(source => source.hostId === hostId);
-    if (!source) throw new Error('The Klimble project needs a checkout on the Vox recording host.');
+    if (!source) throw new Error('The configured notes project needs a checkout on the Vox recording host.');
     return { projectId: project.id, root: source.path, hostId };
   }
 
@@ -125,12 +125,12 @@ export function installIngestion(bb: BbPluginApi, host: HostPorts, openLedger = 
       } else if (row.state === 'spawned' && row.threadId) {
         const thread = await bb.sdk.threads.get({ threadId: row.threadId });
         if (thread.status === 'error' || (thread.status === 'idle' && thread.queuedMessageCount === 0)) {
-          ledger.save({ ...row, state: 'failed', error: 'The thread ended without confirming saved Klimble notes. Retry this revision in its existing thread.' });
+          ledger.save({ ...row, state: 'failed', error: 'The thread ended without confirming saved notes. Retry this revision in its existing thread.' });
         }
       }
     }
 
-    // Pass 2: serialize Klimble writes (at most 1 active ingestion per destination checkout).
+    // Pass 2: serialize destination writes (at most 1 active ingestion per destination checkout).
     const scopedRows = ledger.list().filter(row => row.identity.startsWith(scopePrefix));
     if (scopedRows.some(row => ['dispatching', 'uncertain', 'spawned'].includes(row.state))) return;
     const nextPending = scopedRows.find(row => row.state === 'pending');
@@ -169,11 +169,11 @@ export function installIngestion(bb: BbPluginApi, host: HostPorts, openLedger = 
 
   bb.agents.registerTool({
     name: 'vox_ingestion_complete',
-    description: 'Confirm that this Vox ingestion saved checked notes in Klimble, skipped non-business content, or failed. Call after committing saved notes.',
+    description: 'Confirm that this Vox ingestion saved checked notes in the configured project, skipped irrelevant content, or failed. Call after committing saved notes.',
     parameters: completionSchema,
     execute: async (result, context) => {
       const target = await destination();
-      if (!target || context.projectId !== target.projectId) throw new Error('This is not the configured Klimble project.');
+      if (!target || context.projectId !== target.projectId) throw new Error('This is not the configured notes project.');
       const ledger = store();
       const row = ledger.get(result.key);
       if (!row || (row.threadId && row.threadId !== context.threadId)) throw new Error('This ingestion revision does not belong to this thread.');
@@ -186,7 +186,7 @@ export function installIngestion(bb: BbPluginApi, host: HostPorts, openLedger = 
         let provenance = false;
         for (const relative of result.paths) {
           const path = resolve(target.root, relative);
-          if (!path.startsWith(resolve(target.root) + sep) || !path.endsWith('.md')) throw new Error('Saved notes must be Markdown inside Klimble.');
+          if (!path.startsWith(resolve(target.root) + sep) || !path.endsWith('.md')) throw new Error('Saved notes must be Markdown inside the configured notes project.');
           const file = await bb.sdk.files.read({ hostId: target.hostId, path });
           if (file.content.includes(row.hash)) provenance = true;
         }
@@ -202,7 +202,7 @@ export function installIngestion(bb: BbPluginApi, host: HostPorts, openLedger = 
   });
 
   bb.cli.register({
-    name: 'vox', summary: 'Inspect Vox transcript ingestion into Klimble',
+    name: 'vox', summary: 'Inspect Vox transcript ingestion',
     commands: [
       { name: 'ingest', summary: 'Inspect, run, retry or skip recording ingestion', usage: 'bb vox ingest status | bb vox ingest run <recording-name> | bb vox ingest retry <revision-key> | bb vox ingest skip <recording-name> | bb vox ingest skip-all' },
     ],
@@ -216,7 +216,7 @@ export function installIngestion(bb: BbPluginApi, host: HostPorts, openLedger = 
         let key = '';
         await enqueue(async () => {
           const target = await destination();
-          if (!target) throw new Error('Enable a Klimble destination first.');
+          if (!target) throw new Error('Enable an ingestion destination first.');
           const found = (await host.completed()).find(candidate => candidate.name === argv[2]);
           if (!found) throw new Error('That recording has no completed, non-empty transcript.');
           const candidate = { ...found, identity: `${target.projectId}:${target.hostId}:${found.identity}` };
@@ -240,7 +240,7 @@ export function installIngestion(bb: BbPluginApi, host: HostPorts, openLedger = 
           const row = store().get(key);
           if (!row || row.state !== 'failed' || !row.threadId) throw new Error('Only a failed ingestion with a known thread can be retried.');
           const target = await destination();
-          if (!target || !row.identity.startsWith(`${target.projectId}:${target.hostId}:`)) throw new Error('Enable the matching Klimble destination first.');
+          if (!target || !row.identity.startsWith(`${target.projectId}:${target.hostId}:`)) throw new Error('Enable the matching ingestion destination first.');
           store().save({ ...row, state: 'pending', error: null });
           await dispatch(store(), portsFor(target), { ...row, state: 'pending', error: null });
         });
@@ -251,7 +251,7 @@ export function installIngestion(bb: BbPluginApi, host: HostPorts, openLedger = 
         let skippedRow: unknown;
         await enqueue(async () => {
           const target = await destination();
-          if (!target) throw new Error('Enable a Klimble destination first.');
+          if (!target) throw new Error('Enable an ingestion destination first.');
           const scopePrefix = `${target.projectId}:${target.hostId}:`;
           const found = (await host.completed()).find(candidate => candidate.name === argv[2]);
           if (found) {
@@ -273,7 +273,7 @@ export function installIngestion(bb: BbPluginApi, host: HostPorts, openLedger = 
         let count = 0;
         await enqueue(async () => {
           const target = await destination();
-          if (!target) throw new Error('Enable a Klimble destination first.');
+          if (!target) throw new Error('Enable an ingestion destination first.');
           const scopePrefix = `${target.projectId}:${target.hostId}:`;
           const ledger = store();
           for (const found of await host.completed()) {

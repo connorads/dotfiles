@@ -996,15 +996,15 @@ it('chip: reflects live, degraded, reauth and unreachable health states', async 
 it('popover: inspector tray shows discovered apps, inline Sign in on reauth, Retry on offline and Check all', async () => {
   const rich = stateOf({
     connections: [
-      connection('rex', 'Rex', {
+      connection('northwind', 'Northwind', {
         isDefault: true,
-        host: 'rex.connoradams.co.uk',
-        webUrl: 'https://rex.connoradams.co.uk',
+        host: 'northwind.example.com',
+        webUrl: 'https://northwind.example.com',
         health: {
           state: 'ok',
           checkedAt: Date.now(),
           message: null,
-          apps: [{ app: 'GitHub', account: 'connorads', ok: true, reason: null }],
+          apps: [{ app: 'GitHub', account: 'alice', ok: true, reason: null }],
           toolCount: 142,
         },
       }),
@@ -1012,8 +1012,8 @@ it('popover: inspector tray shows discovered apps, inline Sign in on reauth, Ret
         status: 'signed-out',
         health: { state: 'reauth', checkedAt: Date.now(), message: 'Executor rejected this sign-in.', apps: [], toolCount: null },
       }),
-      connection('wed', 'Wedding', {
-        host: 'rex.connoradams.co.uk',
+      connection('staging', 'Staging', {
+        host: 'northwind.example.com',
         health: { state: 'unreachable', checkedAt: Date.now(), message: 'Could not reach host.', apps: [], toolCount: null },
       }),
     ],
@@ -1022,7 +1022,7 @@ it('popover: inspector tray shows discovered apps, inline Sign in on reauth, Ret
   const overlay = renderSlot(app.appOverlays[0]!, {}, {
     rpc: {
       state: () => rich,
-      threadChoice: () => ({ kind: 'connection', id: 'rex' }),
+      threadChoice: () => ({ kind: 'connection', id: 'northwind' }),
       checkAll: () => null,
       check: () => null,
       signIn: () => null,
@@ -1030,7 +1030,7 @@ it('popover: inspector tray shows discovered apps, inline Sign in on reauth, Ret
   });
   act(() => toggle('t-inspect', 'keyboard'));
   expect(await overlay.findByText('GitHub')).toBeTruthy();
-  expect(overlay.getByText(/connorads/)).toBeTruthy();
+  expect(overlay.getByText(/alice/)).toBeTruthy();
   expect(overlay.getAllByText(/Live · 142 tools/).length).toBeGreaterThan(0);
 
   fireEvent.click(overlay.getByRole('button', { name: 'Check all' }));
@@ -1043,23 +1043,23 @@ it('popover: inspector tray shows discovered apps, inline Sign in on reauth, Ret
   await waitFor(() => expect(overlay.rpcCalls.find(c => c.method === 'signIn')?.input).toEqual({ id: 'cf', method: 'browser' }));
 
   // Focus offline row and press r to retry check.
-  const wedRow = overlay.getByRole('button', { name: /^3 Wedding/ });
-  fireEvent.focus(wedRow);
-  expect(await overlay.findByText('Could not reach rex.connoradams.co.uk')).toBeTruthy();
+  const stagingRow = overlay.getByRole('button', { name: /^3 Staging/ });
+  fireEvent.focus(stagingRow);
+  expect(await overlay.findByText('Could not reach northwind.example.com')).toBeTruthy();
   fireEvent.keyDown(overlay.getByRole('dialog'), { key: 'r' });
-  await waitFor(() => expect(overlay.rpcCalls.find(c => c.method === 'check')?.input).toEqual({ id: 'wed', force: true }));
+  await waitFor(() => expect(overlay.rpcCalls.find(c => c.method === 'check')?.input).toEqual({ id: 'staging', force: true }));
 });
 
 it('settings: supports Check, Reconnect, app pills and browser approval checkbox', async () => {
   const rich = stateOf({
     connections: [
-      connection('rex', 'Rex', {
+      connection('northwind', 'Northwind', {
         isDefault: true,
         health: {
           state: 'ok',
           checkedAt: Date.now(),
           message: null,
-          apps: [{ app: 'Cloudflare MCP', account: 'Connor (Read only)', ok: true, reason: null }],
+          apps: [{ app: 'Cloudflare MCP', account: 'Alice (Read only)', ok: true, reason: null }],
           toolCount: 3772,
         },
       }),
@@ -1077,9 +1077,9 @@ it('settings: supports Check, Reconnect, app pills and browser approval checkbox
   expect(await slot.findByText('Cloudflare MCP')).toBeTruthy();
   expect(slot.getByText('1 live')).toBeTruthy();
   fireEvent.click(slot.getByRole('button', { name: 'Check' }));
-  await waitFor(() => expect(slot.rpcCalls.find(c => c.method === 'check')?.input).toEqual({ id: 'rex', force: true }));
+  await waitFor(() => expect(slot.rpcCalls.find(c => c.method === 'check')?.input).toEqual({ id: 'northwind', force: true }));
   fireEvent.click(slot.getByRole('button', { name: 'Reconnect' }));
-  await waitFor(() => expect(slot.rpcCalls.find(c => c.method === 'signIn')?.input).toEqual({ id: 'rex', method: 'browser' }));
+  await waitFor(() => expect(slot.rpcCalls.find(c => c.method === 'signIn')?.input).toEqual({ id: 'northwind', method: 'browser' }));
 
   fireEvent.change(slot.getByRole('textbox', { name: 'Connection URL' }), { target: { value: 'https://mcp.executor.sh/mcp?connection=c_9' } });
   fireEvent.click(slot.getByRole('checkbox'));
@@ -1093,11 +1093,11 @@ it('settings: supports Check, Reconnect, app pills and browser approval checkbox
 it('project defaults: chip, draft, popover p shortcut and settings Projects table stay in sync', async () => {
   let view = stateOf({
     connections: [
-      connection('rex', 'Rex', { isDefault: true }),
-      connection('klimble', 'Klimble'),
+      connection('northwind', 'Northwind', { isDefault: true }),
+      connection('acme', 'Acme'),
     ],
     projects: [
-      { id: 'p-klimble', name: 'Klimble', choice: { kind: 'connection', id: 'klimble' } },
+      { id: 'p-acme', name: 'Acme', choice: { kind: 'connection', id: 'acme' } },
       { id: 'p-other', name: 'Other', choice: null },
     ],
   });
@@ -1122,30 +1122,30 @@ it('project defaults: chip, draft, popover p shortcut and settings Projects tabl
     },
   };
   const overlay = renderSlot(app.appOverlays[0]!, {}, { rpc: handlers });
-  const chip = renderSlot(app.threadHeaderActions[0]!, { threadId: 't-proj', projectId: 'p-klimble', isCompactViewport: false } as never, { rpc: handlers });
-  const btn = await chip.findByRole('button', { name: 'Executor: Klimble (project)' });
-  expect(btn.textContent).toBe('Klimble · project');
+  const chip = renderSlot(app.threadHeaderActions[0]!, { threadId: 't-proj', projectId: 'p-acme', isCompactViewport: false } as never, { rpc: handlers });
+  const btn = await chip.findByRole('button', { name: 'Executor: Acme (project)' });
+  expect(btn.textContent).toBe('Acme · project');
 
-  // Open popover for p-klimble: top row shows Project default -> Klimble, and p toggles project default.
+  // Open popover for p-acme: top row shows Project default -> Acme, and p toggles project default.
   fireEvent.click(btn);
-  expect(await overlay.findByRole('button', { name: /Project default.*Klimble/ })).toBeTruthy();
-  const resetBtn = overlay.getByRole('button', { name: /Klimble is Klimble's default/ });
+  expect(await overlay.findByRole('button', { name: /Project default.*Acme/ })).toBeTruthy();
+  const resetBtn = overlay.getByRole('button', { name: /Acme is Acme's default/ });
   fireEvent.click(resetBtn);
   await waitFor(() => expect(overlay.rpcCalls.find(c => c.method === 'setProjectChoice')?.input).toEqual({
-    projectId: 'p-klimble',
+    projectId: 'p-acme',
     choice: { kind: 'default' },
   }));
-  await chip.findByRole('button', { name: 'Executor: Rex (default)' });
+  await chip.findByRole('button', { name: 'Executor: Northwind (default)' });
   overlay.unmount();
   chip.unmount();
 
   // Settings shows Global default and Project defaults selects.
   const settings = renderSlot(app.settingsSections[0]!, {}, { rpc: handlers });
-  const projSelect = await settings.findByRole('combobox', { name: 'Klimble default connection' });
-  fireEvent.change(projSelect, { target: { value: 'c:klimble' } });
+  const projSelect = await settings.findByRole('combobox', { name: 'Acme default connection' });
+  fireEvent.change(projSelect, { target: { value: 'c:acme' } });
   await waitFor(() => expect(settings.rpcCalls.find(c => c.method === 'setProjectChoice')?.input).toEqual({
-    projectId: 'p-klimble',
-    choice: { kind: 'connection', id: 'klimble' },
+    projectId: 'p-acme',
+    choice: { kind: 'connection', id: 'acme' },
   }));
   const globalSelect = settings.getByRole('combobox', { name: 'Global default' });
   fireEvent.change(globalSelect, { target: { value: 'off' } });

@@ -49,7 +49,7 @@ from a terminal. No shortcut fires while a vox dialog is open.
   `name` from `list`). An agent can answer "what did they just say about
   pricing?" with no keypress.
 
-### Automatic ingestion into Klimble
+### Automatic transcript ingestion
 
 The plugin watches completed transcripts from both BB and terminal recordings.
 `vox --record-only` creates a `record-only` marker before capture starts.
@@ -72,29 +72,29 @@ start ingestion. Empty transcripts and live grabs are ignored.
 flowchart LR
   Transcript[Completed Vox transcript] --> Watch[Existing host watcher]
   Watch --> Ledger[Plugin ingestion record]
-  Ledger --> Thread[BB thread in Klimble]
-  Thread --> Notes[Call record, engagement journal and actions]
+  Ledger --> Thread[BB thread in notes project]
+  Thread --> Notes[Call record, journal and actions]
 ```
 
 Ingestion is off until its destination is configured:
 
 ```sh
-bb plugin config vox-recorder set ingestProject <klimble-project-id>
+bb plugin config vox-recorder set ingestProject <notes-project-id>
 bb plugin config vox-recorder set ingestEnabled true
 bb vox ingest status
 ```
 
 The destination needs a checkout on the recording host. Threads use that checkout
-and the Codex provider. The agent reads its business instructions, saves a dated
-call record, updates the engagement journal and actions, and commits locally.
-Business notes go into Klimble. The personal KB is excluded.
+and the Codex provider. The agent reads the destination workspace's `AGENTS.md`,
+saves a dated call record, updates the relevant notes and actions, and commits
+locally. Notes go into the configured destination project.
 
 First enablement marks the existing transcript library as skipped. This prevents
 historical calls, including manually filed calls, from being ingested again -
 even if their `transcript.md` is later re-merged (e.g. after backfilling speaker
 voiceprints). Speaker-label-only re-merges on already-ingested recordings are
 also skipped automatically. Dispatches are serialized (at most one active thread
-per Klimble checkout) and a sudden batch of more than three changed transcripts
+per destination checkout) and a sudden batch of more than three changed transcripts
 pauses auto-dispatch instead of spawning a herd.
 
 To process or skip recordings deliberately:
@@ -111,7 +111,7 @@ Only the latest published revision can be recovered after BB was offline.
 The existing 15-second host rescan repairs missed watch notifications.
 
 A created thread is recorded as `spawned`. It becomes `succeeded` only after the
-agent calls `vox_ingestion_complete` and the plugin reads the saved Klimble note
+agent calls `vox_ingestion_complete` and the plugin reads the saved note
 with matching transcript provenance. An idle or errored thread without that
 confirmation becomes `failed`. Retry uses its existing thread:
 

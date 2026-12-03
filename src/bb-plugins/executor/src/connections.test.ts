@@ -60,15 +60,15 @@ test("keeps browser delivery and scope, rejects unsupported modes", () => {
 
 test("resolveHierarchy follows thread → owner → project → global default", () => {
   const connections = [
-    { id: "rex", name: "Rex", url: "https://x/mcp?connection=rex" },
-    { id: "klimble", name: "Klimble", url: "https://x/mcp?connection=klimble" },
+    { id: "northwind", name: "Northwind", url: "https://x/mcp?connection=northwind" },
+    { id: "acme", name: "Acme", url: "https://x/mcp?connection=acme" },
     { id: "cf", name: "Cloudflare", url: "https://x/mcp?connection=cf" },
   ];
   const base = {
     thread: { kind: "default" as const },
     owner: null,
-    project: { kind: "connection" as const, id: "klimble" },
-    globalDefault: { kind: "connection" as const, id: "rex" },
+    project: { kind: "connection" as const, id: "acme" },
+    globalDefault: { kind: "connection" as const, id: "northwind" },
     connections,
   };
   assert.deepEqual(resolveHierarchy(base), { kind: "connection", connection: connections[1], source: "project" });
@@ -79,7 +79,7 @@ test("resolveHierarchy follows thread → owner → project → global default",
     kind: "connection", connection: connections[2], source: "owner",
   });
   assert.deepEqual(resolveHierarchy({ ...base, owner: { kind: "off", source: "thread" } }), { kind: "off", source: "owner" });
-  assert.deepEqual(resolveHierarchy({ ...base, thread: { kind: "connection", id: "rex" }, owner: { kind: "off", source: "thread" } }), {
+  assert.deepEqual(resolveHierarchy({ ...base, thread: { kind: "connection", id: "northwind" }, owner: { kind: "off", source: "thread" } }), {
     kind: "connection", connection: connections[0], source: "thread",
   });
 });

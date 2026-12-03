@@ -105,18 +105,18 @@ def test_match_respects_distance_margin_and_self_exclusion_after_rename(tmp_path
     store = tmp_path / "vp.json"
     rec_a = _make_recording(
         tmp_path,
-        "2026-11-01-100000-mark",
+        "2026-11-01-100000-alice",
         {"S1": (60.0, 200, _basis(0))},
     )
     rec_b = _make_recording(
         tmp_path,
-        "2026-11-02-100000-ben",
+        "2026-11-02-100000-bob",
         {"S1": (60.0, 200, _basis(90))},
     )
-    assert _run_cli(store, "set", str(rec_a), "S1=Mark").returncode == 0
-    assert _run_cli(store, "set", str(rec_b), "S1=Ben").returncode == 0
+    assert _run_cli(store, "set", str(rec_a), "S1=Alice").returncode == 0
+    assert _run_cli(store, "set", str(rec_b), "S1=Bob").returncode == 0
 
-    # New call close to Mark (angle 15 deg => cos_dist ~ 0.034, runner-up Ben ~ 0.74)
+    # New call close to Alice (angle 15 deg => cos_dist ~ 0.034, runner-up Bob ~ 0.74)
     rec_new = _make_recording(
         tmp_path,
         "2026-11-05-100000-unnamed",
@@ -125,12 +125,12 @@ def test_match_respects_distance_margin_and_self_exclusion_after_rename(tmp_path
     res = _run_cli(store, "match", str(rec_new), "--write")
     assert res.returncode == 0
     assigned = vp.load_recording_speakers(rec_new)
-    assert assigned["S1"].name == "Mark"
+    assert assigned["S1"].name == "Alice"
     assert assigned["S1"].source == "auto"
     assert assigned["S1"].distance is not None
     assert assigned["S1"].distance < 0.05
 
-    # Ambiguous voice halfway between Mark (0) and Ben (90) at 45 deg: margin = 0 -> no auto match.
+    # Ambiguous voice halfway between Alice (0) and Bob (90) at 45 deg: margin = 0 -> no auto match.
     rec_ambig = _make_recording(
         tmp_path,
         "2026-11-06-100000-ambig",
@@ -143,7 +143,7 @@ def test_match_respects_distance_margin_and_self_exclusion_after_rename(tmp_path
     # Renamed copy of rec_a (same timestamp prefix!) must NOT match its own stored exemplar.
     rec_a_renamed = _make_recording(
         tmp_path,
-        "2026-11-01-100000-mark-renamed",
+        "2026-11-01-100000-alice-renamed",
         {"S1": (60.0, 200, _basis(0))},
     )
     outcome = vp.match_recording(rec_a_renamed, vp.load_store(store))
@@ -153,10 +153,10 @@ def test_match_respects_distance_margin_and_self_exclusion_after_rename(tmp_path
 
 def test_one_to_one_assignment_and_manual_preservation(tmp_path: Path) -> None:
     store = tmp_path / "vp.json"
-    rec_mark = _make_recording(tmp_path, "2026-11-01-100000-mark", {"S1": (60.0, 200, _basis(0))})
-    assert _run_cli(store, "set", str(rec_mark), "S1=Mark").returncode == 0
+    rec_alice = _make_recording(tmp_path, "2026-11-01-100000-alice", {"S1": (60.0, 200, _basis(0))})
+    assert _run_cli(store, "set", str(rec_alice), "S1=Alice").returncode == 0
 
-    # Two speakers in the same call both close to Mark: only the closer one claims Mark.
+    # Two speakers in the same call both close to Alice: only the closer one claims Alice.
     rec_two = _make_recording(
         tmp_path,
         "2026-11-05-100000-call",
@@ -168,7 +168,7 @@ def test_one_to_one_assignment_and_manual_preservation(tmp_path: Path) -> None:
     assert _run_cli(store, "match", str(rec_two), "--write").returncode == 0
     assigned = vp.load_recording_speakers(rec_two)
     assert set(assigned.keys()) == {"S2"}
-    assert assigned["S2"].name == "Mark"
+    assert assigned["S2"].name == "Alice"
 
     # Manual label on S2 must never be overwritten by a subsequent match pass.
     assert _run_cli(store, "set", str(rec_two), "S2=Manual Override", "--no-enroll").returncode == 0
@@ -180,8 +180,8 @@ def test_one_to_one_assignment_and_manual_preservation(tmp_path: Path) -> None:
 
 def test_unset_and_forget_clean_up_store(tmp_path: Path) -> None:
     store = tmp_path / "vp.json"
-    rec = _make_recording(tmp_path, "2026-11-01-100000-mark", {"S1": (60.0, 200, _basis(0))})
-    assert _run_cli(store, "set", str(rec), "S1=Mark").returncode == 0
+    rec = _make_recording(tmp_path, "2026-11-01-100000-alice", {"S1": (60.0, 200, _basis(0))})
+    assert _run_cli(store, "set", str(rec), "S1=Alice").returncode == 0
     assert len(vp.load_store(store)) == 1
 
     assert _run_cli(store, "unset", str(rec), "S1").returncode == 0

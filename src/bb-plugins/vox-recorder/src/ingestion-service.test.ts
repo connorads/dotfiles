@@ -21,20 +21,20 @@ async function fixture(historical = false) {
   let subscribes = 0;
   const metadata = new Map<string, Record<string, unknown>>();
   const host = createFakePluginHost({
-    pluginId: 'vox-recorder', settings: { ingestEnabled: true, ingestProject: 'project-klimble' },
+    pluginId: 'vox-recorder', settings: { ingestEnabled: true, ingestProject: 'project-notes' },
     sdk: {
       subscribe: () => () => {},
-      projects: { get: async () => ({ id: 'project-klimble', sources: [{ hostId: 'host-one', path: root, isDefault: true }] }) },
+      projects: { get: async () => ({ id: 'project-notes', sources: [{ hostId: 'host-one', path: root, isDefault: true }] }) },
       threads: {
         spawn: async (value: unknown) => {
           const input = z.object({ pluginMetadata: z.record(z.string(), z.unknown()) }).parse(value);
           const id = spawnCounter++ === 0 ? 'thread-one' : `thread-${spawnCounter}`;
           metadata.set(id, input.pluginMetadata);
-          return makeThreadResponse({ id, projectId: 'project-klimble', status: 'active' });
+          return makeThreadResponse({ id, projectId: 'project-notes', status: 'active' });
         },
         get: async (value: unknown) => {
           const id = z.object({ threadId: z.string() }).parse(value).threadId;
-          return makeThreadResponse({ id, projectId: 'project-klimble', status });
+          return makeThreadResponse({ id, projectId: 'project-notes', status });
         },
         getPluginMetadata: async (value: unknown) => metadata.get(z.object({ threadId: z.string() }).parse(value).threadId) ?? {},
         updatePluginMetadata: async (value: unknown) => {
@@ -94,22 +94,22 @@ async function until(predicate: () => Promise<boolean>) {
   }
 }
 
-test('a store notification spawns one Klimble thread with frozen input and provenance', async () => {
+test('a store notification spawns one destination thread with frozen input and provenance', async () => {
   const f = await fixture();
   try {
     await Promise.all([f.publish(), f.notify(), f.notify()]);
     const calls = f.harness.sdk.callsTo('threads.spawn');
     assert.equal(calls.length, 1);
     const args = z.object({ projectId: z.string(), prompt: z.string(), environment: z.object({ workspace: z.object({ path: z.string() }) }) }).parse(calls[0]?.[0]);
-    assert.equal(args.projectId, 'project-klimble');
+    assert.equal(args.projectId, 'project-notes');
     assert.equal(args.environment.workspace.path, f.root);
-    assert.match(args.prompt, /Do not save anything in the personal KB vault/);
+    assert.match(args.prompt, /Write only inside this workspace/);
     assert.ok(args.prompt.includes(initialText));
     assert.equal(f.rows()[0]?.state, 'spawned');
   } finally { await f.close(); }
 });
 
-test('saving confirmation checks real Klimble files and rejects missing provenance or a different thread', async () => {
+test('saving confirmation checks real destination files and rejects missing provenance or a different thread', async () => {
   const f = await fixture();
   try {
     await f.publish();
@@ -117,11 +117,11 @@ test('saving confirmation checks real Klimble files and rejects missing provenan
     assert.ok(row);
     const result = { key: row.key, outcome: 'saved', paths: ['call.md'], commit: '1234567', message: 'Checks passed.' };
     await writeFile(join(f.root, 'call.md'), '# No provenance\n');
-    await assert.rejects(f.harness.callAgentTool('vox_ingestion_complete', result, { projectId: 'project-klimble', threadId: 'thread-one' }), /transcript hash/);
+    await assert.rejects(f.harness.callAgentTool('vox_ingestion_complete', result, { projectId: 'project-notes', threadId: 'thread-one' }), /transcript hash/);
     await writeFile(join(f.root, 'call.md'), '# Call\n\n' + row.hash);
-    await assert.rejects(f.harness.callAgentTool('vox_ingestion_complete', result, { projectId: 'project-klimble', threadId: 'thread-wrong' }), /does not belong/);
-    await assert.rejects(f.harness.callAgentTool('vox_ingestion_complete', { ...result, paths: ['../outside.md'] }, { projectId: 'project-klimble', threadId: 'thread-one' }), /inside Klimble/);
-    await f.harness.callAgentTool('vox_ingestion_complete', result, { projectId: 'project-klimble', threadId: 'thread-one' });
+    await assert.rejects(f.harness.callAgentTool('vox_ingestion_complete', result, { projectId: 'project-notes', threadId: 'thread-wrong' }), /does not belong/);
+    await assert.rejects(f.harness.callAgentTool('vox_ingestion_complete', { ...result, paths: ['../outside.md'] }, { projectId: 'project-notes', threadId: 'thread-one' }), /inside the configured notes project/);
+    await f.harness.callAgentTool('vox_ingestion_complete', result, { projectId: 'project-notes', threadId: 'thread-one' });
     assert.equal(f.rows()[0]?.state, 'succeeded');
     await f.notify();
     assert.equal(f.harness.sdk.callsTo('threads.spawn').length, 1);
@@ -142,7 +142,7 @@ test('an idle thread without saved-note confirmation fails; retry and retranscri
     assert.equal(retried.exitCode, 0);
     assert.equal(f.harness.sdk.callsTo('threads.spawn').length, 1);
     assert.equal(f.harness.sdk.callsTo('threads.send').length, 1);
-    await f.harness.callAgentTool('vox_ingestion_complete', { key: row.key, outcome: 'skipped', message: 'No business content.' }, { projectId: 'project-klimble', threadId: 'thread-one' });
+    await f.harness.callAgentTool('vox_ingestion_complete', { key: row.key, outcome: 'skipped', message: 'No relevant content.' }, { projectId: 'project-notes', threadId: 'thread-one' });
     await f.publish(initialText + '[00:00:02] Me: A revision.\n');
     assert.equal(f.harness.sdk.callsTo('threads.spawn').length, 1);
     assert.equal(f.harness.sdk.callsTo('threads.send').length, 2);
@@ -191,7 +191,7 @@ test('speaker-label-only re-merges and edits to baselined historical calls do no
     await f2.harness.callAgentTool(
       'vox_ingestion_complete',
       { key: row.key, outcome: 'saved', paths: ['call.md'], commit: '1234567', message: 'Saved.' },
-      { projectId: 'project-klimble', threadId: 'thread-one' },
+      { projectId: 'project-notes', threadId: 'thread-one' },
     );
     // Renaming Speaker 1 -> Alice Smith keeps identical spoken words -> auto-skipped, no send().
     await f2.publish('[00:00:01] Alice Smith: Test a business summary.\n');
@@ -216,7 +216,7 @@ test('dispatches are serialized per destination and drain automatically on compl
     await f.harness.callAgentTool(
       'vox_ingestion_complete',
       { key: first.key, outcome: 'skipped', message: 'Not business.' },
-      { projectId: 'project-klimble', threadId: 'thread-one' },
+      { projectId: 'project-notes', threadId: 'thread-one' },
     );
     await until(async () => f.harness.sdk.callsTo('threads.spawn').length === 2);
     assert.equal(f.rows()[1]?.state, 'spawned');

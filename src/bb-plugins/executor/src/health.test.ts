@@ -58,8 +58,8 @@ test("chooses safe search probe arguments from tool schema", () => {
 test("derives host and web URL for hosted and self-hosted Executor endpoints", () => {
   assert.equal(hostFor("https://mcp.executor.sh/mcp?connection=c_1"), "mcp.executor.sh");
   assert.equal(webUrlFor("https://mcp.executor.sh/mcp?connection=c_1"), "https://app.executor.sh");
-  assert.equal(hostFor("https://rex.connoradams.co.uk/mcp?connection=c_2"), "rex.connoradams.co.uk");
-  assert.equal(webUrlFor("https://rex.connoradams.co.uk/mcp?connection=c_2"), "https://rex.connoradams.co.uk");
+  assert.equal(hostFor("https://northwind.example.com/mcp?connection=c_2"), "northwind.example.com");
+  assert.equal(webUrlFor("https://northwind.example.com/mcp?connection=c_2"), "https://northwind.example.com");
 });
 
 test("parses skills({}) apps, prefers display name over opaque app_ UUIDs, and merges with search({})", () => {
@@ -75,7 +75,7 @@ test("parses skills({}) apps, prefers display name over opaque app_ UUIDs, and m
         {
           app: "app_f88e8ec7-b610-4f2c-91dd-e6c1b4bfd0ff",
           name: "Executor",
-          reason: "AppEvaluationFailed (HTTP 502): Could not reach rex.connoradams.co.uk to load skills. Recovery: Try again. Reference: abc.",
+          reason: "AppEvaluationFailed (HTTP 502): Could not reach northwind.example.com to load skills. Recovery: Try again. Reference: abc.",
         },
       ],
     },
@@ -84,7 +84,7 @@ test("parses skills({}) apps, prefers display name over opaque app_ UUIDs, and m
     content: [],
     structuredContent: {
       items: [{ path: 'tools["cloudflare-mcp"].zones_list' }],
-      namespaces: [{ path: 'tools["cloudflare-mcp"]', app: "Cloudflare MCP", accounts: "service: acc_1 (Connor (Read only))" }],
+      namespaces: [{ path: 'tools["cloudflare-mcp"]', app: "Cloudflare MCP", accounts: "service: acc_1 (Alice (Read only))" }],
       remaining: 3771,
       unavailableApps: [],
     },
@@ -92,8 +92,8 @@ test("parses skills({}) apps, prefers display name over opaque app_ UUIDs, and m
   const merged = mergeInventories(skillsInv, searchInv);
   assert.deepEqual(merged, {
     apps: [
-      { app: "Executor", account: null, ok: false, reason: "HTTP 502: Could not reach rex.connoradams.co.uk to load skills." },
-      { app: "Cloudflare MCP", account: "Connor (Read only)", ok: true, reason: null },
+      { app: "Executor", account: null, ok: false, reason: "HTTP 502: Could not reach northwind.example.com to load skills." },
+      { app: "Cloudflare MCP", account: "Alice (Read only)", ok: true, reason: null },
       { app: "FreeAgent", account: null, ok: true, reason: null },
       { app: "Google", account: null, ok: true, reason: null },
     ],
