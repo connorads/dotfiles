@@ -179,6 +179,17 @@
     '';
   };
 
+  # Must sort before 100-macos.conf, which includes /etc/ssh/crypto/apple.conf
+  # (^ecdh-sha2-nistp256). services.openssh.extraConfig writes 100-nix-darwin.conf
+  # after it, where OpenSSH's first-match-wins ignores KexAlgorithms.
+  environment.etc."ssh/ssh_config.d/050-pqc.conf".text = ''
+    Host *
+      KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,mlkem768nistp256-sha256,ecdh-sha2-nistp384,ecdh-sha2-nistp521
+  '';
+  environment.etc."ssh/sshd_config.d/050-pqc.conf".text = ''
+    KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,mlkem768nistp256-sha256
+  '';
+
   # -- Tailscale (CLI, no GUI) --
   # Runs open-source `tailscaled` at boot (launchd daemon).
   #

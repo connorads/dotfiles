@@ -58,6 +58,9 @@ let
     bat
 
     # Networking
+    curl
+    openssh
+    openssl
     wget
     tailscale
 

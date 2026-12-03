@@ -259,7 +259,7 @@ flowchart LR
 ### Public access options
 
 - **Tailscale funnel** (public internet): `tsp up --public [port]`
-- **Cloudflared quick tunnel** (unauthenticated, ephemeral): `cloudflared tunnel --url http://localhost:PORT`
+- **Cloudflared quick tunnel** (unauthenticated, ephemeral; requires outbound UDP/7844 QUIC): `cloudflared tunnel --post-quantum --url http://localhost:PORT`
 
 ## Remote Shell Execution
 
