@@ -68,6 +68,8 @@ SECRET_PATHS = (
     ".bb/machine-environment-key",
     ".config/.wrangler/config",
     "Library/Preferences/.wrangler/config",
+    ".config/cloudflare/config",
+    "Library/Preferences/cloudflare/config",
 )
 
 # Env marker for a deliberate opt-out (no human confirmation needed).

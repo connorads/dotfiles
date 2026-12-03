@@ -13,7 +13,8 @@
       "~/.codex/auth.json","~/.pi/agent/auth.json","~/.local/share/opencode/auth.json",
       "~/.grok/auth.json","~/.local/share/amp/secrets.json","~/.config/hcloud",
       "~/.local/share/atuin/key","~/.bb/auth.json","~/.bb/auth-secret","~/.bb/machine-environment-key",
-      "~/.config/.wrangler/config","~/Library/Preferences/.wrangler/config"],
+      "~/.config/.wrangler/config","~/Library/Preferences/.wrangler/config",
+      "~/.config/cloudflare/config","~/Library/Preferences/cloudflare/config"],
     "allowRead": [],
     "allowWrite": [".","./**","$TMPDIR/**","/private/tmp/**","/tmp/**",
       "~/.cache/**","~/Library/Caches/**","~/.local/share/pnpm/**","~/.npm/**"],
@@ -24,6 +25,7 @@
       "~/.grok/auth.json","~/.local/share/amp/secrets.json","~/.config/hcloud",
       "~/.local/share/atuin/key","~/.bb/auth.json","~/.bb/auth-secret","~/.bb/machine-environment-key",
       "~/.config/.wrangler/config","~/Library/Preferences/.wrangler/config",
+      "~/.config/cloudflare/config","~/Library/Preferences/cloudflare/config",
       "~/git/dotfiles","~/.zshenv"]
   }
 }

@@ -26,6 +26,7 @@
       "~/.cloudflared",
       "~/.codex/auth.json",
       "~/.config/.wrangler/config",
+      "~/.config/cloudflare/config",
       "~/.config/fnox",
       "~/.config/gcloud",
       "~/.config/gh",
@@ -47,7 +48,8 @@
       "~/.ssh",
       "~/.zshrc.local",
       "~/Library/Keychains",
-      "~/Library/Preferences/.wrangler/config"
+      "~/Library/Preferences/.wrangler/config",
+      "~/Library/Preferences/cloudflare/config"
     ],
     "allowRead": [
       "~/.local/share/opencode/auth.json"
@@ -77,6 +79,7 @@
       "~/.cloudflared",
       "~/.codex/auth.json",
       "~/.config/.wrangler/config",
+      "~/.config/cloudflare/config",
       "~/.config/fnox",
       "~/.config/gcloud",
       "~/.config/gh",
@@ -100,6 +103,7 @@
       "~/.zshrc.local",
       "~/Library/Keychains",
       "~/Library/Preferences/.wrangler/config",
+      "~/Library/Preferences/cloudflare/config",
       "~/git/dotfiles"
     ]
   }

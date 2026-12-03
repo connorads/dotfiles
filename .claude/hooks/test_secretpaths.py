@@ -53,6 +53,8 @@ class TestMatches:
             "cat ~/.bb/machine-environment-key",
             "cat ~/.config/.wrangler/config/default.toml",
             "cat ~/Library/Preferences/.wrangler/config/default.toml",
+            "cat ~/.config/cloudflare/config/default.json",
+            "cat ~/Library/Preferences/cloudflare/config/default.json",
         ],
     )
     def test_flagged(self, command: str) -> None:
@@ -93,6 +95,7 @@ class TestNonMatches:
             "ls ~/.bb/thread-storage",
             "sqlite3 ~/.local/share/atuin/history.db .tables",
             "cat ~/.config/.wrangler/logs/latest.log",
+            "cat ~/.config/cloudflare/cache/state.json",
         ],
     )
     def test_not_flagged(self, command: str) -> None:

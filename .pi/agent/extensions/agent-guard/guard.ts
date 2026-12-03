@@ -43,6 +43,8 @@ export const SECRET_PATHS = [
   ".bb/machine-environment-key",
   ".config/.wrangler/config",
   "Library/Preferences/.wrangler/config",
+  ".config/cloudflare/config",
+  "Library/Preferences/cloudflare/config",
 ] as const;
 
 // pi reads its own login token; every other agent's stays denied.
