@@ -70,6 +70,34 @@ fnox exec -- elevenlabs say "Hello" --output /tmp/hello.mp3
 Speech generation consumes ElevenLabs credits. Direct injection does not isolate
 an agent from files or other processes running as your user.
 
+## Cloudflare
+
+Keep `cf` and `wrangler` logged out of their default OAuth profiles so unbound
+commands fail fast. Store account-scoped API tokens (`CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID`) under named global fnox profiles (`cf-<account>-read`
+and `cf-<account>-write`), never under top-level `[secrets]`.
+
+Use `cf-as` (dual-mode PATH command in `.config/zsh/functions/cf-as`) to run
+Cloudflare commands and manage tokens:
+
+```sh
+cf-as list                                    # list configured cf-* profiles
+cf-as main-read cf workers list               # cached read-only execution
+cf-as main-write wrangler deploy              # forces --no-daemon (Touch ID each run)
+cf-as setup main-read                         # opens pre-filled token URL, stores token + account ID
+cf-as setup acme-read --account <account-id>  # skips the dashboard account picker
+cf-as rotate main-write                       # re-opens the saved token URL and updates the token
+cf-as token-url write --name "CI Deploy"      # prints a pre-filled Account API token URL
+```
+
+`cf-as` passes `--no-defaults` and `--only 'CLOUDFLARE_*'` so unrelated global
+secrets never enter Cloudflare commands. Read-only profiles (`*-read`, `*-ro`)
+use the fnox memory cache; all other profiles pass `--no-daemon` so Touch ID
+prompts on every invocation. Keep production accounts read-only locally and
+deploy them from GitHub Actions using an account-owned API token in GitHub
+Secrets. Pin `account_id` in each repo's `wrangler.jsonc` or
+`cloudflare.config.ts` as a failsafe.
+
 ## Additional services and machines
 
 Test each consumer with dummy credentials before moving its real credential.

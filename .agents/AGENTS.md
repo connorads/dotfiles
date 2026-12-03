@@ -26,6 +26,11 @@ clears it early); sensitive secrets live in `-P sensitive` with a 5-minute
 sliding TTL and a 15-minute hard cap.
 Do not print credentials with `fnox get`, `env` or debugging output.
 
+Cloudflare CLIs (`cf`, `wrangler`) have no default login. Run `cf-as list` to
+inspect available global `fnox` Cloudflare profiles, and invoke commands with
+`cf-as <profile> <command>` (prefer `*-read` profiles for inspection; write
+profiles force Touch ID).
+
 Do not echo secrets. If checking format or prefix, use `printenv VAR_NAME | head -c 5`.
 
 Do not read or write secret paths (`~/.ssh`, `~/.aws`, `~/.config/gh`, ... - the srt
