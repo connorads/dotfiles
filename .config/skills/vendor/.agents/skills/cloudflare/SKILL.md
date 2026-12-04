@@ -7,6 +7,8 @@ description: Discover and choose Cloudflare products for apps, APIs, AI agents, 
 
 Help agents discover what they can build with Cloudflare and choose the products that fit. Start with the user's goal, recommend relevant Cloudflare products, then load the product-specific skills or references needed to implement the solution.
 
+Default to [Vite+](https://developers.cloudflare.com/workers/vite-plugin/vite-plus/index.md) with the [Cloudflare Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/) for new Workers and supported Vite-based apps. Preserve existing toolchains during unrelated changes.
+
 ## Choose the CLI
 
 <!-- LOCAL PATCH (connorads dotfiles): tool versions and installation remain under local runtime and package protections -->
@@ -165,6 +167,11 @@ Work out whether the fix belongs in the zone's Cloudflare configuration or at th
 
 Cloudflare documentation: <https://developers.cloudflare.com/llms.txt>
 Cloudflare changelog: <https://developers.cloudflare.com/changelog/index.md>
+
+## Cloudflare product feedback
+
+<!-- LOCAL PATCH (connorads dotfiles): Cloudflare product feedback requires an explicit user request and approval of the redacted report -->
+If you encounter a Cloudflare bug, blocker, or workaround, note it in the task summary. Draft a product feedback report only when the user explicitly asks to send one; then follow [Agent feedback](https://developers.cloudflare.com/cf/agent-feedback/index.md) for the submission options. Show the redacted report to the user and submit it only with their explicit approval. Skip reporting if there is no concrete Cloudflare issue.
 
 ## Skill feedback
 

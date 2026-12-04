@@ -1,0 +1,6 @@
+{
+  "reason": "Cloudflare product feedback requires an explicit user request and approval of the redacted report",
+  "files": [
+    ".agents/skills/cloudflare/SKILL.md"
+  ]
+}

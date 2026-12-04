@@ -11,7 +11,7 @@
       "source": "callstack/agent-device",
       "sourceType": "github",
       "skillPath": "skills/agent-device/SKILL.md",
-      "computedHash": "05bf7924a812e72a55eccfc728311c2e2fe36c4367e51126ea27780b758907e2"
+      "computedHash": "ab488fd302d9857e22f0bbdbd549539c0ab130c8a5e57bc61289c58cd3fb2179"
     },
     "benchmark-checklist": {
       "source": "cursor/plugins",
@@ -43,7 +43,7 @@
       "source": "cloudflare/skills",
       "sourceType": "github",
       "skillPath": "skills/cloudflare/SKILL.md",
-      "computedHash": "c87fdf5939f1c0b86dc895af18dbff1be369707fc3f1cd9cc038c3c3be5c694f"
+      "computedHash": "b152ac907608cda7de4f67414315908d62583d50c83e182321cc52dc4f2a5850"
     },
     "code-simplification": {
       "source": "addyosmani/agent-skills",
@@ -68,7 +68,7 @@
       "source": "cathrynlavery/diagram-design",
       "sourceType": "github",
       "skillPath": "skills/diagram-design/SKILL.md",
-      "computedHash": "d48c9ab592486435222c760c347b99e6e27d89b103aaf6b2808b2dec2b57d466"
+      "computedHash": "45fd5074301f4caaf500049f00da7e6e5fa7cdacda106e823ada264b7c44f3a5"
     },
     "effect": {
       "source": "kitlangton/skills",
@@ -80,7 +80,7 @@
       "source": "vercel-labs/emulate",
       "sourceType": "github",
       "skillPath": "skills/emulate/SKILL.md",
-      "computedHash": "19879f745b890fd2d5694fc3338d3ff4cbae29129bf67a307de26429f01b8f42"
+      "computedHash": "ca0b10096012225e7ca384de54f6cb4cbb5fed8af9d504d55b8d42082f00bddb"
     },
     "explain-then-fix": {
       "source": "jnsahaj/skills",
@@ -236,7 +236,7 @@
       "commit": "be8228b57e60c80c70f3e912c1442229a8807ab1",
       "sourceType": "github",
       "skillPath": "skills/openaeo/SKILL.md",
-      "computedHash": "fc207f4c584e7a47c358f35b3b98a0eaa00b2d473cfeabbfa58e52acd646e9e8"
+      "computedHash": "d12c20a4c5371f9078dee7a199c2da2fcaa5c73b6c9e8548cb6fdccb30cf178d"
     },
     "page-mascot": {
       "source": "nilbuild/page-mascot",
@@ -254,7 +254,7 @@
       "source": "vercel-labs/portless",
       "sourceType": "github",
       "skillPath": "skills/portless/SKILL.md",
-      "computedHash": "17c9eec1f9266a28b4048698a4b040c63a791dcfe37cc7e7c6adde53a059cb46"
+      "computedHash": "e2feef73cf718a7f367847d3cbc3e6be417a66fe1131b73fc694f1e87bdcf32d"
     },
     "pr-lens": {
       "source": "coldteadotai/pr-lens",
@@ -278,7 +278,7 @@
       "source": "remotion-dev/skills",
       "sourceType": "github",
       "skillPath": "skills/remotion-best-practices/SKILL.md",
-      "computedHash": "269ff3a2eef0fcbb17e01ee5dbf1488438156e60091703f65932185fca239728"
+      "computedHash": "a3fa3a2e4dec900c3d77face87276c75888da901cf65f4c3ce5581ce7880f521"
     },
     "reverse-engineer-anything": {
       "source": "morluto/rea",
@@ -297,7 +297,7 @@
       "source": "shadcn-ui/ui",
       "sourceType": "github",
       "skillPath": "skills/shadcn/SKILL.md",
-      "computedHash": "388962d16c7a4f13aaeee0d8f128e50a87df8553d42ef7988c39c0e1c74a40e8"
+      "computedHash": "4dee4ec2edcaf15a52f1a9288e35695376dfebc601a942277a96fa4eb40f1ef9"
     },
     "show-me": {
       "source": "humanlayer/skills",

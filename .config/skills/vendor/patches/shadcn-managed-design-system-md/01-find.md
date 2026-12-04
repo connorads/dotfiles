@@ -1,3 +1,4 @@
+
 With a preset code from the user:
 
 ```bash
@@ -8,6 +9,12 @@ Without one, pick the style whose geometry is closest to the DESIGN.md and pass 
 
 ```bash
 npx shadcn@latest init --base base --preset <style> --template vite --name <app> --no-monorepo -y
+```
+
+When the user asks for UI SDK, pass `--base ui-sdk`, with or without a preset code. Then read [rules/ui-sdk.md](./rules/ui-sdk.md) before writing any code:
+
+```bash
+npx shadcn@latest init --base ui-sdk --preset <style> --template vite --name <app> --no-monorepo -y
 ```
 
 Then:

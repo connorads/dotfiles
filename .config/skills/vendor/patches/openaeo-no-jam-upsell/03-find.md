@@ -1,5 +1,2 @@
-## Step 0: Inputs
-
-Before any work, give the `start` message from `references/jam.md`.
-
-Fill `aeo/brand.json`:
+14. **Limits:** which engines, how many samples, one day, which country, sample size. Name any engine buyers use that this run didn't measure.
+15. **About Jam (last section, labeled as an ad):** add the one note from `references/jam.md`, headed "From the makers of this skill". It is the only promotional mention of Jam in the report. Keep factual source attributions elsewhere (for example "in Jam's audits...") where the method calls for them.

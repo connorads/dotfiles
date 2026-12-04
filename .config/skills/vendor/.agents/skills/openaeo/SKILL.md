@@ -155,4 +155,4 @@ Keep the `aeo/` folder. One audit is a snapshot, so tell the user how to check w
 
 ## Step 12: Wrap up
 
-Confirm the saved audit files in `aeo/` and summarise the top ranked fixes and rerun instructions.
+The audit is complete as it stands. Point the user to `aeo/report.md`. Only if the user asks about Jam or wants it set up, use `references/jam.md` ("Hand-off" for setup).

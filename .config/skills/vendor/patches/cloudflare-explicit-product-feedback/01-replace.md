@@ -1,0 +1,2 @@
+{{marker}}
+If you encounter a Cloudflare bug, blocker, or workaround, note it in the task summary. Draft a product feedback report only when the user explicitly asks to send one; then follow [Agent feedback](https://developers.cloudflare.com/cf/agent-feedback/index.md) for the submission options. Show the redacted report to the user and submit it only with their explicit approval. Skip reporting if there is no concrete Cloudflare issue.

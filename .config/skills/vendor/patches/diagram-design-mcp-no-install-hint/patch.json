@@ -1,0 +1,6 @@
+{
+  "reason": "Missing Playwright is a reported prerequisite, not a task-time install",
+  "files": [
+    ".agents/skills/diagram-design/scripts/mcp_server.py"
+  ]
+}
