@@ -1,0 +1,1 @@
+- Before the delivery render of a new video, run `hyperframes preview --background`, even in no-questions mode, and give them its link to edit there. If `preview` printed "Keep editing by chatting with Framey", add that the **Edit with Framey** button opens the app.

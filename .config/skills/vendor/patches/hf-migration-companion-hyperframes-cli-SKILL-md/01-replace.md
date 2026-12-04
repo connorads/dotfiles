@@ -6,4 +6,4 @@ Use the managed installed CLI and provision missing tools through the local tool
 
 # HyperFrames CLI
 
-Run `hyperframes <command>` using the managed installed CLI, never a project's own scripts or wrapper unless the person names that command. It needs Node.js 22+ and FFmpeg. Every command has `--help`; most take `--json`, and a failure prints `✗ …`, a `Fix:` line and exits non-zero.
+Run `hyperframes <command>` using the managed installed CLI, never a project's own scripts or wrapper unless the person names that command. Unattended jobs (no TTY) use the same managed CLI, whose release the local tool workflow pins (`references/unattended.md`). It needs Node.js 22.19+ and FFmpeg. Every command has `--help`; most take `--json`, and a failure prints `✗ …`, a `Fix:` line and exits non-zero.

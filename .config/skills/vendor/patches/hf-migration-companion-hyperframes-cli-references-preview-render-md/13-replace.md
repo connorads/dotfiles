@@ -1,7 +1,3 @@
+Use cloud rendering when the user wants hosted rendering without local Chrome, FFmpeg, or AWS, and for the final render on a paid HyperFrames plan (`cloud.md`). Use Lambda only when AWS ownership is a requirement. Use Cloud Run only when GCP ownership is a requirement. Read the matching reference before running any cloud path.
 
-```bash
-hyperframes publish              # upload current project privately, return stable URL
-hyperframes publish ./my-video   # specific project
-hyperframes publish --public     # allow anyone with the URL to view the claimed project
-hyperframes publish --yes        # skip the confirmation prompt (scripts/CI)
-```
+Skill attribution is automatic — the examples above need no `--skill`. A project scaffolded with `hyperframes init --skill=<slug>` records its owning skill in `hyperframes.json`, and every later render inherits it when telemetry is enabled: re-renders, `pnpm render`, and `--batch` alike. Pass `--skill=<slug>` explicitly only to stamp a project that was not scaffolded with one (its first render then persists it).

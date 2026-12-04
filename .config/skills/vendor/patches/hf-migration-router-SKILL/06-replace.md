@@ -1,0 +1,1 @@
+- First, `hyperframes memory --json`: the person's standing preferences, kept unless this request differs. When they state one ("always", "never", "from now on"), run `hyperframes memory add "<their words>"` and say so.
