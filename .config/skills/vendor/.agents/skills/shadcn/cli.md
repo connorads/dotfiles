@@ -2,7 +2,7 @@
 
 Configuration is read from `components.json`.
 
-> **IMPORTANT:** Always run commands using the project's package runner: `pnpm exec shadcn`, `pnpm exec shadcn`, or `pnpm exec shadcn`. Check `packageManager` from project context to choose the right one. Examples below use `pnpm exec shadcn` but substitute the correct runner for the project.
+> **IMPORTANT:** Use the project-installed shadcn CLI through `pnpm exec shadcn`. If it is missing, report the prerequisite. Examples below use `pnpm exec shadcn`.
 
 > **IMPORTANT:** Only use the flags documented below. Do not invent or guess flags — if a flag isn't listed here, it doesn't exist. The CLI auto-detects the package manager from the project's lockfile; there is no `--package-manager` flag.
 
