@@ -204,6 +204,12 @@ Labelled browser and generic editor controls use distinct destination icons.
 ten-minute pauses, date changes and the confirmed start of a conversation.
 Assistant times represent the message start.
 
+## Markdown details
+
+[Markdown Details](markdown-details/README.md) styles native `<details>`
+disclosures in chat and file Markdown previews with borderless toggles,
+`Shift+Click` / `Shift+Enter` sibling folding and scroll-eviction state memory.
+
 UI decorations use [plugin content scripts](docs/dom-decorations.md) with stock BB.
 
 ## Workflow timers

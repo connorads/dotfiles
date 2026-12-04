@@ -21,6 +21,7 @@
   "handsfree": true,
   "lazygit": true,
   "machine-health": true,
+  "markdown-details": true,
   "message-drafts": false,
   "mobile-home-spacing": true,
   "nix-mise-environment": true,

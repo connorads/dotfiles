@@ -1627,3 +1627,14 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 - Status: open
 - Category: provider
 - Evidence: `provider-acp/dist/host.js` (`buildPromptContentBlocks`), live `agy 1.5.15 acp` `initialize` (`_meta.antigravity.systemPrompt.append: true`) and turn-1 transcript inspection.
+
+### Incremental Markdown streaming splits inside open `<details>` blocks
+
+- Found: 2026-12-04, markdown-details, BB 0.50.1
+- Wanted: Native `<details><summary>` disclosures with GitHub-style blank lines (required by CommonMark for nested Markdown lists and fenced code) stream cleanly without mid-block splits or open-state resets.
+- Gap: `ConversationMessageContent` splits streaming assistant replies across blank-line boundaries into two sibling `MarkdownPreview` blocks (`settled` and `tail`). When a `<details>` block contains a blank line after `</summary>`, the incremental splitter can split across that blank line mid-stream, temporarily leaking unclosed body content until the turn finishes and resets native `open` state across the settled hand-off.
+- Workaround: [Markdown Details](../markdown-details/details.ts) keys open state monotonically across `[data-timeline-row-id]` (spanning both previews) and restores explicit user toggles on merge and virtualised remount; final settled Markdown heals once streaming finishes.
+- Ask: Track open HTML `<details>` tags in the incremental block splitter so a `<details>` block settles atomically only after its matching `</details>` arrives (or stays in the live tail until closed).
+- Status: open
+- Category: app-bug
+- Evidence: Installed BB 0.50.1 `thread-detail-BHTBAR-8.js` (`incrementalBlocks` splitter) and [Markdown Details](../markdown-details/details.test.ts).
