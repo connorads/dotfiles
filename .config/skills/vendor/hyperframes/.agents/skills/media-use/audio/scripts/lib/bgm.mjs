@@ -36,16 +36,8 @@ function pyOk(probe) {
   const { cmd, args } = pythonInvocation(["-c", probe]);
   return spawnSync(cmd, args, { stdio: "ignore" }).status === 0;
 }
-// `python -m pip`, not a bare `pip` binary: a Homebrew/system Python often
-// exposes only `python3`/`pip3` on PATH, so a plain `pip` spawn silently
-// no-ops (ENOENT) and the documented "auto-installed on demand" path never
-// actually installs. `-m pip` also guarantees the packages land in the SAME
-// interpreter pyOk() probes — a bare `pip`/`pip3` could resolve to a
-// different Python installation than `python3` if more than one is on PATH.
-function pipInstall(deps) {
-  const { cmd, args } = pythonInvocation(["-m", "pip", "install", "-q", ...deps]);
-  return spawnSync(cmd, args, { stdio: "ignore" }).status === 0;
-}
+// LOCAL PATCH (connorads dotfiles): Python packages are prerequisites. The
+// engine uses only what is already installed and never runs pip at task time.
 
 // ── retrieval (HeyGen music library) ──────────────────────────────────────────
 export async function retrieveBgm({ query, headers, hyperframesDir, hasVoice, anomalies }) {
@@ -140,12 +132,9 @@ export function generateBgmDetached({
 
   const lyriaConfigured = !!lyriaKey() && !!lyriaRecipe && existsSync(lyriaRecipe);
 
-  // Make a backend runnable: prefer Lyria when configured (install google-genai
-  // on demand), else ensure local MusicGen deps. Installs are synchronous here —
-  // generation itself is detached, so the engine still returns promptly.
-  if (lyriaConfigured && !pyOk(LYRIA_PY_PROBE)) pipInstall(LYRIA_PY_DEPS);
+  // Prefer Lyria when configured and google-genai is installed, else local
+  // MusicGen when its packages are installed. Missing packages are reported.
   const useLyria = lyriaConfigured && pyOk(LYRIA_PY_PROBE);
-  if (!useLyria && !pyOk(BGM_PY_PROBE)) pipInstall(BGM_PY_DEPS);
 
   const fd = openSync(log, "w");
   if (useLyria) {
@@ -200,8 +189,8 @@ export function generateBgmDetached({
   return {
     disabled: true,
     reason: lyriaConfigured
-      ? `Lyria configured but google-genai uninstallable, and local MusicGen unavailable (pip install ${BGM_PY_DEPS.join(" ")})`
-      : `no Lyria key/recipe and local MusicGen deps unavailable (pip install ${BGM_PY_DEPS.join(" ")})`,
+      ? `Lyria configured but ${LYRIA_PY_DEPS.join(" ")} not installed, and local MusicGen unavailable (missing prerequisites: ${BGM_PY_DEPS.join(" ")}; report them, do not install them)`
+      : `no Lyria key/recipe and local MusicGen deps unavailable (missing prerequisites: ${BGM_PY_DEPS.join(" ")}; report them, do not install them)`,
   };
 }
 
