@@ -31,8 +31,8 @@ test('prepareAntigravityProfile materialises AGENTS.md, skills and guard hooks f
   await symlink(join(home, 'skills/verification'), join(home, '.agents/skills/verification'));
   await mkdir(join(home, '.agents/skills/.system'), { recursive: true });
   await writeFile(join(home, '.agents/AGENTS.md'), '# Global rules\n');
-  await mkdir(join(home, '.claude/hooks'), { recursive: true });
-  await writeFile(join(home, '.claude/hooks/guard-antigravity.py'), '# guard\n');
+  await mkdir(join(home, '.local/bin'), { recursive: true });
+  await writeFile(join(home, '.local/bin/agent-guard'), '#!/bin/sh\n');
 
   const profile = await prepareAntigravityProfile(home, 'secondary');
   const configDir = join(profile, 'home/.gemini/config');
@@ -44,7 +44,7 @@ test('prepareAntigravityProfile materialises AGENTS.md, skills and guard hooks f
 
   const hooks = JSON.parse(await readFile(join(configDir, 'hooks.json'), 'utf8'));
   const cmd = hooks['safety-guards'].PreToolUse[0].hooks[0].command;
-  assert.equal(cmd, `HOME='${home}' python3 '${join(home, '.claude/hooks/guard-antigravity.py')}'`);
+  assert.equal(cmd, `HOME='${home}' '${join(home, '.local/bin/agent-guard')}' antigravity`);
 
   // Profile-owned real dirs survive re-prepare; removed canonical skills are pruned.
   await mkdir(join(configDir, 'skills/profile-local'), { recursive: true });

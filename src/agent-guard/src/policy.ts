@@ -408,13 +408,14 @@ const ANTIGRAVITY_PATH_ARGS = ["Path", "AbsolutePath", "TargetFile", "FilePath"]
 
 export type AntigravityReply =
   | { readonly decision: "allow" }
-  | { readonly decision: "ask" | "deny"; readonly reason: string };
+  | { readonly decision: "deny"; readonly reason: string };
 
 export function antigravityReply(decision: Decision): AntigravityReply {
-  return decision.kind === "pass" ? { decision: "allow" } : { decision: decision.kind, reason: decision.reason };
+  const effective = askAsDeny(decision);
+  return effective.kind === "pass" ? { decision: "allow" } : { decision: "deny", reason: effective.reason };
 }
 
-/** Antigravity PreToolUse (camelCase `toolCall`). Replies allow, ask or deny JSON on stdout. */
+/** Antigravity PreToolUse (camelCase `toolCall`). Replies allow or deny JSON on stdout (ask maps to deny because ACP full mode auto-approves ask/force_ask). */
 export function evaluateAntigravity(payload: unknown, opts: AdapterOptions = {}): HookOutput {
   const reply = (decision: Decision): HookOutput => ({
     exitCode: 0,

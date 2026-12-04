@@ -163,13 +163,14 @@ describe("evaluateAntigravity", () => {
   const run = (name: string, args: Record<string, unknown>) =>
     JSON.parse(evaluateAntigravity({ toolCall: { name, args } }, opts).stdout) as Record<string, unknown>;
 
-  test("allow, deny and ask replies", () => {
+  test("allow and deny replies (ask fails closed with approval guidance)", () => {
     assert.deepEqual(run("run_command", { CommandLine: "git status -sb" }), { decision: "allow" });
     assert.equal(run("run_command", { CommandLine: "rm -rf /tmp/foo" })["decision"], "deny");
     assert.equal(run("run_command", { CommandLine: "git push --force origin main" })["decision"], "deny");
     const ask = run("run_command", { CommandLine: "bun pm trust esbuild" });
-    assert.equal(ask["decision"], "ask");
+    assert.equal(ask["decision"], "deny");
     assert.match(String(ask["reason"]), /bun pm trust/);
+    assert.match(String(ask["reason"]), /explicit approval/);
   });
 
   test("secret hatch and gh pr merge", () => {

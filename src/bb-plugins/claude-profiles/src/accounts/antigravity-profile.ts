@@ -65,8 +65,8 @@ async function materialiseAntigravityConfig(home: string, profileHome: string) {
     }
   }
 
-  const guardScript = join(home, '.claude/hooks/guard-antigravity.py');
-  if ((await statOrNull(guardScript))?.isFile()) {
+  const guardLauncher = join(home, '.local/bin/agent-guard');
+  if ((await statOrNull(guardLauncher))?.isFile()) {
     const hooks = {
       'safety-guards': {
         PreToolUse: [
@@ -75,7 +75,7 @@ async function materialiseAntigravityConfig(home: string, profileHome: string) {
             hooks: [
               {
                 type: 'command',
-                command: `HOME=${shQuote(home)} python3 ${shQuote(guardScript)}`,
+                command: `HOME=${shQuote(home)} ${shQuote(guardLauncher)} antigravity`,
                 timeout: 10,
               },
             ],

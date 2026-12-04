@@ -48,9 +48,10 @@ def test_denies_shell_secret_path_and_honours_bypass() -> None:
     assert run_hook(command("SECRETS_OK=1 cat ~/.ssh/id_ed25519")) == {"decision": "allow"}
 
 
-def test_asks_for_supply_chain_bypass() -> None:
+def test_denies_supply_chain_bypass() -> None:
     res = run_hook(command("pnpm install --ignore-scripts=false"))
-    assert res["decision"] == "ask"
+    assert res["decision"] == "deny"
+    assert "explicit approval" in str(res["reason"])
 
 
 def test_denies_file_tool_secret_path() -> None:

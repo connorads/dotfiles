@@ -7,7 +7,7 @@ It is erasable TypeScript with only `node:` built-ins, so the same files run in 
 | --- | --- | --- |
 | Claude Code | `agent-guard claude` | Native ask JSON |
 | Codex | `agent-guard codex` | None: ask becomes exit 2 with approval guidance |
-| Antigravity | `agent-guard antigravity` | Native `{"decision":"ask"}` |
+| Antigravity | `agent-guard antigravity` | None under ACP full mode: ask becomes `{"decision":"deny"}` with approval guidance |
 | OpenCode | `evaluateOpenCode()` in-process | Native effect |
 | Pi | `piDecision()` / `evaluatePi()` in-process | Interactive confirmation (`ctx.ui.confirm`); blocks headless |
 
