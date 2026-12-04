@@ -47,6 +47,7 @@ wt-clean | wtc         # reap worktrees whose PR merged, and their branches
 wt-remove [path]       # remove one managed worktree
 wtu | wts              # worktree TUI | fzf switch
 wt-prune | wt-repair   # fix stale or moved worktree metadata
+gh-attach [-R repo] [--md] <file>...  # upload images/videos to GitHub user-attachments (`gh attach`)
 ghcl [owner]           # fzf clone from GitHub
 ghcl-org <org>         # bulk-clone or re-sync an org into cwd
 ghfzf [pr|issue|run]   # fzf triage for PRs, issues and Actions runs

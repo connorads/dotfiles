@@ -1,0 +1,231 @@
+#!/usr/bin/env zsh
+# gh-attach: upload images or videos to GitHub user-attachments and print URLs
+# usage: gh-attach [-R [HOST/]OWNER/REPO] [--md] <file[#alt]>...
+emulate -L zsh
+setopt pipefail
+zmodload zsh/stat
+
+local usage="usage: gh-attach [-R [HOST/]OWNER/REPO] [--md] <file[#alt]>..."
+local repo="" md=0
+local -a raw_args=()
+
+while (($#)); do
+  case $1 in
+  -h | --help)
+    print -r -- "$usage"
+    return 0
+    ;;
+  -R | --repo)
+    if (($# < 2)) || [[ -z "$2" ]]; then
+      print -u2 -r -- "gh-attach: $1 requires [HOST/]OWNER/REPO"
+      return 1
+    fi
+    repo=$2
+    shift 2
+    ;;
+  --repo=*)
+    repo=${1#--repo=}
+    if [[ -z "$repo" ]]; then
+      print -u2 -r -- "gh-attach: --repo requires [HOST/]OWNER/REPO"
+      return 1
+    fi
+    shift
+    ;;
+  --md)
+    md=1
+    shift
+    ;;
+  --)
+    shift
+    raw_args+=("$@")
+    break
+    ;;
+  -*)
+    print -u2 -r -- "gh-attach: unknown option: $1"
+    return 1
+    ;;
+  *)
+    raw_args+=("$1")
+    shift
+    ;;
+  esac
+done
+
+if ((${#raw_args} == 0)); then
+  print -u2 -r -- "gh-attach: at least one file is required"
+  print -u2 -r -- "$usage"
+  return 1
+fi
+
+local host="" owner_repo=""
+if [[ -n "$repo" ]]; then
+  local -a parts=("${(@s:/:)repo}")
+  if ((${#parts} == 2)) && [[ -n "${parts[1]}" && -n "${parts[2]}" ]]; then
+    host=${GH_HOST:-github.com}
+    owner_repo="$repo"
+  elif ((${#parts} == 3)) && [[ -n "${parts[1]}" && -n "${parts[2]}" && -n "${parts[3]}" ]]; then
+    host=${parts[1]}
+    owner_repo="${parts[2]}/${parts[3]}"
+  else
+    print -u2 -r -- "gh-attach: invalid --repo '$repo' (expected [HOST/]OWNER/REPO)"
+    return 1
+  fi
+  local host_lc=${host:l}
+  if [[ "$host_lc" != "github.com" && "$host_lc" != *.ghe.com ]]; then
+    print -u2 -r -- "gh-attach: attaching files is not supported on GitHub Enterprise Server ($host)"
+    return 1
+  fi
+fi
+
+local -a paths=() alts=() ctypes=() kinds=() sizes=()
+local max_image=$((10 * 1024 * 1024))
+local max_video=$((100 * 1024 * 1024))
+
+local arg file_path file_alt ext ct kind size
+for arg in "${raw_args[@]}"; do
+  if [[ -e "$arg" ]]; then
+    file_path=$arg
+    file_alt=""
+  elif [[ "$arg" == *#* ]]; then
+    file_path=${arg%%#*}
+    file_alt=${arg#*#}
+  else
+    file_path=$arg
+    file_alt=""
+  fi
+
+  if [[ ! -f "$file_path" || ! -r "$file_path" ]]; then
+    print -u2 -r -- "gh-attach: unreadable file: $file_path"
+    return 1
+  fi
+
+  size=$(zstat +size -- "$file_path") || {
+    print -u2 -r -- "gh-attach: could not stat: $file_path"
+    return 1
+  }
+  if ((size <= 0)); then
+    print -u2 -r -- "gh-attach: empty file: $file_path"
+    return 1
+  fi
+
+  ext=${file_path:e:l}
+  case "$ext" in
+  png)
+    ct="image/png"
+    kind="image"
+    ;;
+  jpg | jpeg)
+    ct="image/jpeg"
+    kind="image"
+    ;;
+  gif)
+    ct="image/gif"
+    kind="image"
+    ;;
+  webp)
+    ct="image/webp"
+    kind="image"
+    ;;
+  svg)
+    ct="image/svg+xml"
+    kind="image"
+    ;;
+  mp4)
+    ct="video/mp4"
+    kind="video"
+    ;;
+  mov)
+    ct="video/quicktime"
+    kind="video"
+    ;;
+  webm)
+    ct="video/webm"
+    kind="video"
+    ;;
+  *)
+    print -u2 -r -- "gh-attach: unsupported file type '.$ext' ($file_path); supported: png, jpg, jpeg, gif, webp, svg, mp4, mov, webm"
+    return 1
+    ;;
+  esac
+
+  if [[ "$kind" == "image" && size -gt max_image ]]; then
+    print -u2 -r -- "gh-attach: $file_path exceeds 10 MiB image limit"
+    return 1
+  fi
+  if [[ "$kind" == "video" ]]; then
+    if ((size > max_video)); then
+      print -u2 -r -- "gh-attach: $file_path exceeds 100 MiB video limit"
+      return 1
+    fi
+    if [[ -n "$file_alt" ]]; then
+      print -u2 -r -- "gh-attach: cannot set alt text on video: $file_path"
+      return 1
+    fi
+  fi
+
+  paths+=("$file_path")
+  alts+=("$file_alt")
+  ctypes+=("$ct")
+  kinds+=("$kind")
+  sizes+=("$size")
+done
+
+local repo_id=""
+if [[ -n "$owner_repo" ]]; then
+  repo_id=$(gh api --hostname "$host" "repos/${owner_repo}" --jq .id) || return 1
+else
+  local repo_rec html_url
+  repo_rec=$(gh api 'repos/{owner}/{repo}' --jq '[.id, .html_url] | join("\u001f")') || return 1
+  IFS=$'\037' read -r repo_id html_url <<<"$repo_rec"
+  host=${html_url#http://}
+  host=${host#https://}
+  host=${host%%/*}
+  local host_lc=${host:l}
+  if [[ "$host_lc" != "github.com" && "$host_lc" != *.ghe.com ]]; then
+    print -u2 -r -- "gh-attach: attaching files is not supported on GitHub Enterprise Server ($host)"
+    return 1
+  fi
+fi
+
+if [[ ! "$repo_id" =~ ^[0-9]+$ ]]; then
+  print -u2 -r -- "gh-attach: could not resolve numeric repository_id"
+  return 1
+fi
+
+local i enc_name enc_ct upload_url asset_url label
+for ((i = 1; i <= ${#paths}; i++)); do
+  file_path=${paths[i]}
+  file_alt=${alts[i]}
+  ct=${ctypes[i]}
+  kind=${kinds[i]}
+  size=${sizes[i]}
+
+  enc_name=$(jq -rn --arg v "${file_path:t}" '$v | @uri') || return 1
+  enc_ct=$(jq -rn --arg v "$ct" '$v | @uri') || return 1
+  upload_url="https://uploads.${host}/user-attachments/assets?name=${enc_name}&content_type=${enc_ct}&repository_id=${repo_id}"
+
+  asset_url=$(gh api --method POST "$upload_url" \
+    -H "Accept: application/vnd.github+json" \
+    -H "Content-Type: application/octet-stream" \
+    -H "Content-Length: ${size}" \
+    --input "$file_path" \
+    --jq .url) || return 1
+
+  if [[ -z "$asset_url" || "$asset_url" == "null" ]]; then
+    print -u2 -r -- "gh-attach: upload returned no asset URL for $file_path"
+    return 1
+  fi
+
+  if ((md)) && [[ "$kind" == "image" ]]; then
+    if [[ -n "$file_alt" ]]; then
+      label=$file_alt
+    else
+      label=${${file_path:t}:r}
+      label=${label//./ }
+    fi
+    label=${label//\]/\\]}
+    print -r -- "![${label}](${asset_url})"
+  else
+    print -r -- "$asset_url"
+  fi
+done

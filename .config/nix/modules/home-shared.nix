@@ -155,6 +155,7 @@
     settings = {
       git_protocol = "ssh";
       aliases = {
+        attach = ''!exec gh-attach "$@"'';
         co = "pr checkout";
       };
     };
