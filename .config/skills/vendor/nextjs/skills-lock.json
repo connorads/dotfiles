@@ -36,6 +36,12 @@
       "sourceType": "github",
       "skillPath": "skills/next-partial-prefetching-optimizer/SKILL.md",
       "computedHash": "c4d4d98b669a36694762293387d9a14a4242daa025453a21d766311e5eda759e"
+    },
+    "next-performance": {
+      "source": "vercel/next.js",
+      "sourceType": "github",
+      "skillPath": "skills/next-performance/SKILL.md",
+      "computedHash": "2fb210201ecac38fa78da58ddeab7df296212f9522426ab4f69a010521c33123"
     }
   }
 }
