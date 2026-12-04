@@ -27,6 +27,7 @@ const activeMounts = new WeakMap<Document, () => void>();
 
 export const MARKDOWN_DETAILS_CSS = `
 [data-markdown-preview] details {
+  --md-table-start-offset: 0px;
   margin-block: 2px 4px;
 }
 
@@ -58,6 +59,16 @@ export const MARKDOWN_DETAILS_CSS = `
 
 [data-markdown-preview] details > summary:first-of-type::-webkit-details-marker {
   display: none;
+}
+
+[data-markdown-preview] details > summary:first-of-type:has(strong) {
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+
+[data-markdown-preview] details > summary:first-of-type strong {
+  font-weight: 600;
+  color: var(--foreground);
 }
 
 [data-markdown-preview] details > summary:first-of-type::before {
@@ -116,6 +127,13 @@ export const MARKDOWN_DETAILS_CSS = `
 
 [data-markdown-preview] details > :last-child:not(summary) > :last-child {
   margin-block-end: 0 !important;
+}
+
+/* Keep BB breakout tables aligned inside the disclosure column instead of crossing the rail or clipping right. */
+[data-markdown-preview] details div:has(> div > table) {
+  width: 100% !important;
+  max-width: 100% !important;
+  margin-inline: 0 !important;
 }
 
 [data-markdown-preview] details details {

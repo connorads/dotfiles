@@ -47,6 +47,8 @@ describe('mountMarkdownDetails', () => {
     const style = document.head.querySelector(`style[${STYLE_ATTR}]`);
     expect(style).not.toBeNull();
     expect(style?.textContent).toContain('[data-markdown-preview] details');
+    expect(style?.textContent).toContain('--md-table-start-offset: 0px');
+    expect(style?.textContent).toContain('summary:first-of-type:has(strong)');
     expect(style?.textContent).toContain('forced-colors: active');
     expect(style?.textContent).toContain('details[open] > summary:first-of-type::before');
     expect(style?.textContent).toContain('min-height: 44px');
