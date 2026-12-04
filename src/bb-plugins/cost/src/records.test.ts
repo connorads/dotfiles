@@ -190,10 +190,9 @@ test('Grok Build nets cached tokens out of inputTokens per turn and model', () =
   assert.deepEqual(result.sessions, { 'grok-1': '/work/demo' });
 });
 
-test('canonicalProvider maps BB ACP and sandbox provider IDs to cost providers', () => {
+test('canonicalProvider maps BB ACP provider IDs to cost providers', () => {
   assert.equal(canonicalProvider('acp-antigravity'), 'antigravity');
   assert.equal(canonicalProvider('acp-antigravity-profile-secondary'), 'antigravity');
-  assert.equal(canonicalProvider('antigravity-sandbox'), 'antigravity');
   assert.equal(canonicalProvider('acp-opencode'), 'opencode');
   assert.equal(canonicalProvider('acp-grok'), 'grok');
   assert.equal(canonicalProvider('acp-omp'), 'omp');

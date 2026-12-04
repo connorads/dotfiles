@@ -8,7 +8,7 @@ export type Provider = typeof providers[number];
 /** Map a BB thread `providerId` (including ACP variants) to its canonical cost provider. */
 export function canonicalProvider(providerId: string): Provider | undefined {
   if ((providers as readonly string[]).includes(providerId)) return providerId as Provider;
-  if (providerId === 'acp-antigravity' || providerId.startsWith('acp-antigravity-') || providerId === 'antigravity-sandbox') return 'antigravity';
+  if (providerId === 'acp-antigravity' || providerId.startsWith('acp-antigravity-')) return 'antigravity';
   if (providerId === 'acp-opencode') return 'opencode';
   if (providerId === 'acp-grok') return 'grok';
   if (providerId === 'acp-gemini' || providerId === 'gemini-cli') return 'gemini';
