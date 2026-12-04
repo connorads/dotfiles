@@ -24,6 +24,17 @@ into a temporary bucket. No release-age gate, signature check or security scan i
 implied by installing a skill. Runtime dependencies still obey the existing
 quarantine and install-script protections.
 
+## Helper script
+
+[`scripts/refresh.py`](scripts/refresh.py) runs the mechanical steps below:
+`plan`, `snapshot`, `fetch`, `prepare`, `changed`, `install` and `add`. Read
+`python3 -I scripts/refresh.py --help` for each command's flags. It verifies
+copies, provenance and baselines; it does not patch, review or commit. Build
+the vendor-shaped preview, re-derive patches and review the diff yourself.
+
+Run every command with absolute paths from `~`. An agent harness can drop an
+untracked `.claude/` directory into any directory its shell enters.
+
 ## 1. Record the baseline
 
 From the home work-tree:
