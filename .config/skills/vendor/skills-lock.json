@@ -13,12 +13,6 @@
       "skillPath": "skills/agent-device/SKILL.md",
       "computedHash": "ab488fd302d9857e22f0bbdbd549539c0ab130c8a5e57bc61289c58cd3fb2179"
     },
-    "benchmark-checklist": {
-      "source": "cursor/plugins",
-      "sourceType": "github",
-      "skillPath": "pstack/skills/benchmark-checklist/SKILL.md",
-      "computedHash": "adc8a48e433402b97a9b6f9393496ee0c02ae437cfc1aba709411c56fd6fb778"
-    },
     "caveman": {
       "source": "JuliusBrussee/caveman",
       "ref": "v5.1.0",
@@ -51,12 +45,6 @@
       "sourceType": "github",
       "skillPath": "skills/code-simplification/SKILL.md",
       "computedHash": "48e59225ea45232623e47d35d4ac6028fb2f37a9fbbc0563313d67bab448f664"
-    },
-    "correct": {
-      "source": "cursor/plugins",
-      "sourceType": "github",
-      "skillPath": "pstack/skills/correct/SKILL.md",
-      "computedHash": "63f55b279f1298d3cabe91999063920cdc2a2f16a671cb8fbd87ddecc7fde216"
     },
     "diagram-design": {
       "source": "cathrynlavery/diagram-design",
@@ -150,12 +138,6 @@
       "sourceType": "github",
       "skillPath": "skills/i-have-adhd/SKILL.md",
       "computedHash": "894c54f32643b3ff9f626bbb758f12a704c354dbf8ce6b4939f7971a16827ae1"
-    },
-    "ketchup": {
-      "source": "cursor/plugins",
-      "sourceType": "github",
-      "skillPath": "pstack/skills/ketchup/SKILL.md",
-      "computedHash": "f2f883bf6e1e1e9de3936d21faa3c64da9f8e9c103499f6dee8c3eb6d455083e"
     },
     "lavish": {
       "source": "kunchenguid/lavish-axi",
@@ -311,12 +293,6 @@
       "sourceType": "github",
       "skillPath": "skills/terminal-control/SKILL.md",
       "computedHash": "a73180ed6111ffefe4964e90b978ac3f9c4c207507ce97a5a3dc9a9dc7a12874"
-    },
-    "thermo-nuclear-code-quality-review": {
-      "source": "cursor/plugins",
-      "sourceType": "github",
-      "skillPath": "cursor-team-kit/skills/thermo-nuclear-code-quality-review/SKILL.md",
-      "computedHash": "705eb32106f0fec9c9e9b4afccb6156f17f6e8829368e54cd5b53f10e4374340"
     },
     "typesafe-ai": {
       "source": "typesafe-ai/skills",

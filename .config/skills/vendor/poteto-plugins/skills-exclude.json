@@ -9,7 +9,6 @@
   "pr-review-canvas": "Cursor team-kit PR walkthrough page chore; overlaps tstack, visual-pr, pr-lens and merge-risk.",
   "review-and-ship": "Cursor team-kit review and ship chore; overlaps tstack, visual-pr, pr-lens and merge-risk.",
   "run-smoke-tests": "Cursor team-kit smoke-test runner chore; overlaps tstack, visual-pr, pr-lens and merge-risk.",
-  "thermo-nuclear-code-quality-review": "Already vendored in the unsorted bucket from cursor/plugins.",
   "thermos": "Needs Cursor plugin subagent types that are not available here.",
   "weekly-review": "Cursor team-kit commit digest chore; overlaps tstack, visual-pr, pr-lens and merge-risk.",
   "what-did-i-get-done": "Cursor team-kit commit digest chore; overlaps tstack, visual-pr, pr-lens and merge-risk.",

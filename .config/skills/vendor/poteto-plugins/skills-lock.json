@@ -2,241 +2,265 @@
   "version": 2,
   "skills": {
     "architect": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/architect/SKILL.md",
       "computedHash": "53de961f6f525ef7f953cb51d5eb226ac22e6a5d1f407c93c2b3855d190764f7"
     },
     "arena": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/arena/SKILL.md",
       "computedHash": "ed43dc42e29eeeb0417563e60c38660257e8b5bfa0e74e1429e46efec8eb030e"
     },
     "automate-me": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/automate-me/SKILL.md",
       "computedHash": "b12417973647b7ff367d7e4f01c2d125f4d8ae777e770afd01f75e63e0f96b96"
     },
+    "benchmark-checklist": {
+      "source": "cursor/plugins",
+      "sourceType": "github",
+      "skillPath": "pstack/skills/benchmark-checklist/SKILL.md",
+      "computedHash": "adc8a48e433402b97a9b6f9393496ee0c02ae437cfc1aba709411c56fd6fb778"
+    },
     "cli-for-agents": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "cli-for-agent/skills/cli-for-agents/SKILL.md",
       "computedHash": "5df9f6410070f67a43a2ee7f7b424ec490bfdb581996c9aaa4cb2acb2c2b51d6"
     },
     "control-cli": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "cursor-team-kit/skills/control-cli/SKILL.md",
       "computedHash": "5d995de261563ebd1686c6156bf8ec5009438c27c980384073017bdde4ae1b87"
     },
     "control-ui": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "cursor-team-kit/skills/control-ui/SKILL.md",
       "computedHash": "6f0bd87953f7393fad7bf47889392fe2a10590394a2348bc168fc7d90b1da56a"
     },
+    "correct": {
+      "source": "cursor/plugins",
+      "sourceType": "github",
+      "skillPath": "pstack/skills/correct/SKILL.md",
+      "computedHash": "63f55b279f1298d3cabe91999063920cdc2a2f16a671cb8fbd87ddecc7fde216"
+    },
     "deslop": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "cursor-team-kit/skills/deslop/SKILL.md",
       "computedHash": "104e1041830c5ad58da3805289a77dbba4eee7dd96d4547b3eaeecbd761618d8"
     },
     "figure-it-out": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/figure-it-out/SKILL.md",
       "computedHash": "91b1b9c41b7f5ac07ee1d3dee613c36b130ba518bc939087e3bb961e8adf3ed7"
     },
     "how": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/how/SKILL.md",
       "computedHash": "54c7cd81e0e11c6e2d5f9624f91a1c69f604ee92b88368d301b44705cc188ee0"
     },
     "interrogate": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/interrogate/SKILL.md",
       "computedHash": "045f246dfe39773180d8c66deaf2532fcecaf4b3b738a0ab711001d50ef6305a"
     },
+    "ketchup": {
+      "source": "cursor/plugins",
+      "sourceType": "github",
+      "skillPath": "pstack/skills/ketchup/SKILL.md",
+      "computedHash": "f2f883bf6e1e1e9de3936d21faa3c64da9f8e9c103499f6dee8c3eb6d455083e"
+    },
     "poteto-mode": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/poteto-mode/SKILL.md",
       "computedHash": "313223dcdf8cdceac63c8fd70bfb2cf705f601a0832a8c9480c0fba07f3e0ab2"
     },
     "principle-boundary-discipline": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-boundary-discipline/SKILL.md",
       "computedHash": "df77b174306c40eb928ed625e5e8470c42df67c3cb683f411c61b621b6597f6f"
     },
     "principle-build-the-lever": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-build-the-lever/SKILL.md",
       "computedHash": "59797ba268f393ece1fc3c8eff184e7600ee1c3369bfcf57bbb274ea0aa6bcd0"
     },
     "principle-encode-lessons-in-structure": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-encode-lessons-in-structure/SKILL.md",
       "computedHash": "37ea93d32aaa006e210ab7d7eac965fe9b81fa502a4046a92194f8caee47654b"
     },
     "principle-exhaust-the-design-space": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-exhaust-the-design-space/SKILL.md",
       "computedHash": "b08836202d1b61bd27b6f90f2c86a0fa4627b290c91f1da2982d2de7feec1a30"
     },
     "principle-experience-first": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-experience-first/SKILL.md",
       "computedHash": "0a440a7ab04ebb5879621cef7bf1f1b079407916dd9feb58be33ea615681cf36"
     },
     "principle-fix-root-causes": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-fix-root-causes/SKILL.md",
       "computedHash": "36f13720c9d74fd8cfd212a69f78c894ea13d6f30f530e0de34fa7e49e774661"
     },
     "principle-foundational-thinking": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-foundational-thinking/SKILL.md",
       "computedHash": "0c56997c2f37ba58f5fdea3e863530be3b702fe9a94b81ed1a1ac5a4ee82dde6"
     },
     "principle-guard-the-context-window": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-guard-the-context-window/SKILL.md",
       "computedHash": "c7085ee6a9bad23fa2ce0b20787d5a4ee4dd0588daca57c298ae13bdfe9a7b32"
     },
     "principle-laziness-protocol": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-laziness-protocol/SKILL.md",
       "computedHash": "0e48a9f60c80b0f0d2cff50e19db23e5601b5fa823bea4c469e46dce36f974f2"
     },
     "principle-make-operations-idempotent": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-make-operations-idempotent/SKILL.md",
       "computedHash": "217e2fd7ad4a8849b85031b69f5861dfd0b98759068afd8e6a6da89d897a6cfd"
     },
     "principle-migrate-callers-then-delete-legacy-apis": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-migrate-callers-then-delete-legacy-apis/SKILL.md",
       "computedHash": "321228b0c6a0819fa9e482cab03675d3fa09092274b345ae38f03fc21925b0c4"
     },
     "principle-minimize-reader-load": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-minimize-reader-load/SKILL.md",
       "computedHash": "6253f364bb5098109fd558bc191798305bbcf97174a6c049de074aa63da6fe26"
     },
     "principle-never-block-on-the-human": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-never-block-on-the-human/SKILL.md",
       "computedHash": "43cab73e61231b7e3d42320b4b9a155f030e8b0cb12f5b4f3fa3ecbb33bf7f87"
     },
     "principle-outcome-oriented-execution": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-outcome-oriented-execution/SKILL.md",
       "computedHash": "2d6e6e88cbcaf3a41109121c4413cb7ac798d06bec8bfe090e62cfd024c74e61"
     },
     "principle-prove-it-works": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-prove-it-works/SKILL.md",
       "computedHash": "254562aeadc6bfde954fd0796f6ef92fef65433d85914c125226190c86fd3683"
     },
     "principle-redesign-from-first-principles": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-redesign-from-first-principles/SKILL.md",
       "computedHash": "7c1c3a0179a5d212ae1d2383862fc23db9f391f391db6cfab55e94e815e57b03"
     },
     "principle-separate-before-serializing-shared-state": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-separate-before-serializing-shared-state/SKILL.md",
       "computedHash": "7b80f80ec8b663b7c361b41ba8b12fc819ccd626ccbda564178d7e7416297249"
     },
     "principle-sequence-verifiable-units": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-sequence-verifiable-units/SKILL.md",
       "computedHash": "8ab15e99857fe0a7f219ef3406790de460ece93aef6feac8fe129254dffc881a"
     },
     "principle-subtract-before-you-add": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-subtract-before-you-add/SKILL.md",
       "computedHash": "33cdba57824aa912487bb97c90137f2a0a883c0140a16166ab874bd1b9ef4165"
     },
     "principle-type-system-discipline": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/principle-type-system-discipline/SKILL.md",
       "computedHash": "d8cbd4d0a52864135d6a16face00c3baf154e22d0d76ba8281594ebf0a26a87c"
     },
     "reflect": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/reflect/SKILL.md",
       "computedHash": "a9a3c0cd67c8b8b8385996d6d3b131b00f3d88c250389fae0ecb68cfc69a10fb"
     },
     "setup-pstack": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/setup-pstack/SKILL.md",
       "computedHash": "8ae5b563cfd2da33bf6d1ccc6b27d0c1da634d56db75e1780a944d2d8acbc762"
     },
     "show-me-your-work": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/show-me-your-work/SKILL.md",
       "computedHash": "9ef1ac232e30fe06ba5632aa73c3fda1bae853986db8fe77be33a35c247019c5"
     },
     "tdd": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/tdd/SKILL.md",
       "computedHash": "68e88858fbba684d45d84ae985b6e249d4214205d3a21b43160e13051e0bf33f"
     },
+    "thermo-nuclear-code-quality-review": {
+      "source": "cursor/plugins",
+      "sourceType": "github",
+      "skillPath": "cursor-team-kit/skills/thermo-nuclear-code-quality-review/SKILL.md",
+      "computedHash": "705eb32106f0fec9c9e9b4afccb6156f17f6e8829368e54cd5b53f10e4374340"
+    },
     "thermo-nuclear-review": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "thermos/skills/thermo-nuclear-review/SKILL.md",
       "computedHash": "1a0407b118f3b6ec39e2b6f3d19bce61d83d211427166c221ddd630e580807c0"
     },
     "typescript-best-practices": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/typescript-best-practices/SKILL.md",
       "computedHash": "5a47e1f482fe717f49c3bed02b2de938e49709e67f4148d2e7811b0949df6dc9"
     },
     "unslop": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/unslop/SKILL.md",
       "computedHash": "95677977105bf83a3d83d5bb700c2241e9c24063ccadd8cdce13a75a23a9e9f1"
     },
     "verify-this": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "cursor-team-kit/skills/verify-this/SKILL.md",
       "computedHash": "7958491f09111eef93ced1aa3d5ab4533b5a37c0c4a5932f0cf05e251e873c83"
     },
     "why": {
-      "source": "poteto/plugins",
+      "source": "cursor/plugins",
       "sourceType": "github",
       "skillPath": "pstack/skills/why/SKILL.md",
       "computedHash": "09f83d75568846484cac9727ef939fc588e105910e7d50056210a7fdcc5497ed"
