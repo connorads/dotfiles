@@ -6,7 +6,7 @@
   "engines": { "bb": ">=0.46", "bbPluginSdk": ">=0.6.37" },
   "bb": {
     "name": "Worker Attention",
-    "description": "Tell the origin thread and send a push notification when a hidden workflow worker waits for tool approval.",
+    "description": "Tell the origin thread and send a push notification when a hidden workflow worker waits for tool approval or Pi extension input.",
     "branding": { "icon": "BellRing" },
     "server": "./server.ts",
     "skills": []

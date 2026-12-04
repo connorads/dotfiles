@@ -16,9 +16,9 @@ type Subject =
   | { kind: 'tool_use'; title?: string; name?: string; [key: string]: unknown };
 
 /** The interaction fields the decision reads, a subset of the SDK's PendingInteraction. */
-export type PendingApproval = {
+export type PendingInteraction = {
   id: string;
-  payload: { kind: string; subject?: Subject; reason?: string | null };
+  payload: { kind: string; subject?: Subject; reason?: string | null; title?: string | null };
 };
 
 export type Alert = {
@@ -56,28 +56,33 @@ export function summarise(subject: Subject | undefined): string {
 
 /**
  * Hidden workflow workers have no parent thread, so BB sends their approval
- * prompts to nobody. Return an alert for those prompts only; visible threads
- * already reach the user through BB's own notifications.
+ * and Pi extension prompts to nobody. Visible threads reach the user through
+ * BB's own notifications.
  */
-export function decide(thread: WorkerThread, interaction: PendingApproval): Alert | null {
-  if (interaction.payload.kind !== 'approval') return null;
+export function decide(thread: WorkerThread, interaction: PendingInteraction): Alert | null {
+  const { kind, title, subject } = interaction.payload;
+  const piPrompt = kind === 'provider-pi/extension-ui';
+  if (kind !== 'approval' && !piPrompt) return null;
   if (thread.visibility !== 'hidden') return null;
   if (thread.originPluginId !== 'workflows') return null;
   const owner = thread.lifecycleOwnerThreadId;
   if (!owner) return null;
 
   const name = thread.title ?? thread.titleFallback ?? thread.id;
-  const what = summarise(interaction.payload.subject);
+  const what = piPrompt ? clip(title ?? 'a Pi extension prompt') : summarise(subject);
+  const needs = piPrompt ? 'input' : 'approval';
   return {
     interactionId: interaction.id,
     workerThreadId: thread.id,
     ownerThreadId: owner,
-    pushTitle: 'Workflow worker needs approval',
+    pushTitle: `Workflow worker needs ${needs}`,
     pushBody: `${name}: ${what}`,
     ownerMessage: [
-      `[worker-attention] Workflow worker @thread:${thread.id} (${name}) is waiting for approval and will not continue until someone answers.`,
+      `[worker-attention] Workflow worker @thread:${thread.id} (${name}) is waiting for ${needs} and will not continue until someone answers.`,
       `It wants: ${what}`,
-      'Tell the user, and point them to that thread to approve or deny it. Do not try to approve it yourself.',
+      piPrompt
+        ? 'Tell the user, and point them to that thread to answer the prompt. Leave the response to the user.'
+        : 'Tell the user, and point them to that thread to approve or deny it. Do not try to approve it yourself.',
     ].join('\n'),
   };
 }

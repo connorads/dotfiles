@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { decide, summarise, type PendingApproval, type WorkerThread } from './decide.ts';
+import { decide, summarise, type PendingInteraction, type WorkerThread } from './decide.ts';
 
 const worker: WorkerThread = {
   id: 'thr_worker',
@@ -10,9 +10,14 @@ const worker: WorkerThread = {
   lifecycleOwnerThreadId: 'thr_owner',
 };
 
-const archive: PendingApproval = {
+const archive: PendingInteraction = {
   id: 'int_1',
-  payload: { kind: 'approval', reason: null, subject: { kind: 'command', command: 'gh repo archive connorads/aikira --yes', cwd: null } },
+  payload: { kind: 'approval', reason: null, subject: { kind: 'command', command: 'gh repo archive example-org/example-repo --yes', cwd: null } },
+};
+
+const piPrompt = {
+  id: 'int_pi',
+  payload: { kind: 'provider-pi/extension-ui', title: 'Allow package install?' },
 };
 
 test('alerts the owner when a hidden workflow worker waits for approval', () => {
@@ -21,13 +26,26 @@ test('alerts the owner when a hidden workflow worker waits for approval', () => 
   assert.equal(alert.ownerThreadId, 'thr_owner');
   assert.equal(alert.workerThreadId, 'thr_worker');
   assert.equal(alert.interactionId, 'int_1');
-  assert.equal(alert.pushBody, 'integrate: gh repo archive connorads/aikira --yes');
+  assert.equal(alert.pushBody, 'integrate: gh repo archive example-org/example-repo --yes');
   assert.match(alert.ownerMessage, /@thread:thr_worker/);
   assert.match(alert.ownerMessage, /gh repo archive/);
 });
 
+test('alerts the owner when a hidden workflow worker waits for Pi extension input', () => {
+  const alert = decide(worker, piPrompt);
+  assert.ok(alert);
+  assert.equal(alert.ownerThreadId, 'thr_owner');
+  assert.equal(alert.workerThreadId, 'thr_worker');
+  assert.equal(alert.interactionId, 'int_pi');
+  assert.equal(alert.pushTitle, 'Workflow worker needs input');
+  assert.equal(alert.pushBody, 'integrate: Allow package install?');
+  assert.match(alert.ownerMessage, /@thread:thr_worker/);
+  assert.match(alert.ownerMessage, /Allow package install\?/);
+});
+
 test('ignores visible threads, which BB already notifies about', () => {
   assert.equal(decide({ ...worker, visibility: 'visible' }, archive), null);
+  assert.equal(decide({ ...worker, visibility: 'visible' }, piPrompt), null);
 });
 
 test('ignores hidden threads from other plugins', () => {
@@ -38,7 +56,7 @@ test('ignores workers with no owner to tell', () => {
   assert.equal(decide({ ...worker, lifecycleOwnerThreadId: null }, archive), null);
 });
 
-test('ignores non-approval interactions such as questions', () => {
+test('ignores other interaction kinds', () => {
   assert.equal(decide(worker, { id: 'int_2', payload: { kind: 'request_answer' } }), null);
 });
 

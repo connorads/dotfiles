@@ -1,13 +1,13 @@
 # Worker Attention
 
-Alerts you when a hidden workflow worker is waiting for tool approval.
+Alerts you when a hidden workflow worker is waiting for tool approval or Pi extension input.
 
 BB spawns workflow workers as hidden threads with a lifecycle owner and no parent. Their approval prompts reach nobody: push notifications skip hidden threads, the child-needs-attention notice needs a parent, and the run keeps showing "running". See [Workflow worker approvals reach nobody](../docs/sdk-frictions.md#workflow-worker-approvals-reach-nobody).
 
-On `interaction.pending`, for an approval on a hidden thread whose `originPluginId` is `workflows` and that has a lifecycle owner, the plugin:
+On `interaction.pending`, the plugin handles approvals and `provider-pi/extension-ui` prompts on hidden threads with `originPluginId` set to `workflows` and a lifecycle owner.
 
-1. sends a push notification (title "Workflow worker needs approval", body "worker: command"), linked to the worker thread;
-2. sends a message to the owner thread naming the worker and the command, so the coordinating agent tells you.
+1. It sends a push notification with the worker name and command or prompt title. The notification links to the worker thread.
+2. It sends the same details to the owner thread so the coordinating agent can direct you to the prompt.
 
 It never approves or denies anything. Visible threads are left to BB's own notifications.
 
