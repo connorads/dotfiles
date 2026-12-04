@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { lex, parseCommand, resolveCommand, type Token } from "../src/shell.ts";
+import { isLoneCommand, lex, parseCommand, resolveCommand, type Token } from "../src/shell.ts";
 
 function texts(tokens: readonly Token[]): string[] {
   return tokens.map((t) => (t.kind === "word" ? t.text : `<${t.kind}:${t.text}>`));
@@ -94,11 +94,19 @@ describe("resolveCommand", () => {
     assert.deepEqual(resolveCommand(["1AB=x", "cmd"]).argv, ["1AB=x", "cmd"]);
   });
 
-  test("unwraps sudo, env, command, nice, timeout and xargs", () => {
+  test("unwraps sudo, env, command, nice and timeout", () => {
     assert.deepEqual(resolveCommand(["sudo", "-u", "root", "env", "-i", "A=1", "rm", "-rf", "x"]).argv, ["rm", "-rf", "x"]);
     assert.deepEqual(resolveCommand(["command", "-p", "git", "push"]).argv, ["git", "push"]);
     assert.deepEqual(resolveCommand(["nice", "-n", "5", "timeout", "10", "ls"]).argv, ["ls"]);
-    assert.deepEqual(resolveCommand(["xargs", "-0", "-I", "{}", "rm", "{}"]).argv, ["rm", "{}"]);
+  });
+
+  test("xargs yields nested argv so policy inspects it without calling it lone", () => {
+    const r = resolveCommand(["xargs", "-0", "-I", "{}", "rm", "{}"]);
+    assert.deepEqual(r.argv, ["xargs", "-0", "-I", "{}", "rm", "{}"]);
+    assert.deepEqual(r.nested, [{ kind: "argv", argv: ["rm", "{}"] }]);
+    assert.deepEqual(resolveCommand(["xargs", "-a", "prs.txt", "gh", "pr", "merge"]).nested, [
+      { kind: "argv", argv: ["gh", "pr", "merge"] },
+    ]);
   });
 
   test("wrapper env assignments count", () => {
@@ -134,5 +142,22 @@ describe("parseCommand", () => {
   test("heredoc fed to a shell is nested; fed to cat is not", () => {
     assert.deepEqual(parseCommand("bash <<'EOF'\nls\nEOF").segments[0]!.nested, [{ kind: "source", text: "ls\n" }]);
     assert.deepEqual(parseCommand("cat <<'EOF'\nls\nEOF").segments[0]!.nested, []);
+  });
+});
+
+describe("isLoneCommand", () => {
+  test("one plain command, surrounding whitespace allowed", () => {
+    for (const command of ["gh pr merge 1", "  git reset --hard\n", "MUTATE_OK=1 gh stack merge", "gh pr merge 'a;b'"]) {
+      assert.ok(isLoneCommand(command), command);
+    }
+  });
+
+  test("separators, substitutions, redirects, heredocs and nested commands are not lone", () => {
+    const chained = [
+      "a && b", "a || b", "a; b", "a | b", "a & b", "a\nb", "(a)", "echo $(a)", "echo `a`", "diff <(a) b",
+      "a > out", "a 2>&1", "a < in", "cat <<EOF\nx\nEOF", "bash -c 'a'", "eval a", "find . -exec rm {} ;",
+      "xargs -a prs.txt gh pr merge", "FOO=1", "", "echo 'unclosed",
+    ];
+    for (const command of chained) assert.ok(!isLoneCommand(command), command);
   });
 });

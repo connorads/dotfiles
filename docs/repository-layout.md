@@ -57,7 +57,7 @@ Detail lives in each file's header comment or the linked subsystem doc.
 | [.config/vox/](../.config/vox/) | `vox` merge filter and vocabulary map; docs: [.config/tmux/docs/vox.md](../.config/tmux/docs/vox.md) |
 | [~/src/codex-recover](../src/codex-recover/README.md) | `agent recover` (Python). Tests: `cd ~/src/codex-recover && uv run --group dev pytest -c pyproject.toml` |
 | [~/src/handoff](../src/handoff/README.md) | `handoff` (Python). Tests: `cd ~/src/handoff && uv run --group dev pytest -c pyproject.toml` |
-| [~/src/agent-guard](../src/agent-guard/README.md) | One PreToolUse policy core for Claude Code, Codex, Antigravity, OpenCode and pi. Tests: `pnpm test` there |
+| [~/src/agent-guard](../src/agent-guard/README.md) | One PreToolUse policy core for Claude Code, Codex, Antigravity, Grok CLI, OpenCode and pi. Tests: `pnpm test` there |
 | [~/src/bb-plugins](../src/bb-plugins/README.md) | BB plugins: one pnpm workspace, one dir per plugin, installed by `path:` source. Tests: `pnpm -r test` there |
 | [~/.bb/AGENTS.md](../.bb/AGENTS.md) | Native global BB instructions; [loading and maintenance](bb.md#global-instructions-and-feedback) |
 | [~/.config/bb/preferences.json](../.config/bb/preferences.json) | File-managed BB thread shortcuts; [installation and ownership](../src/bb-plugins/preferences/README.md) |

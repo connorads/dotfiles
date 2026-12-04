@@ -11,28 +11,32 @@
 // mentions a path or flag never trips them. The exemption is per segment:
 // `git commit -m x && cat <secret>` still denies the second command.
 //
-// Adapters map a Decision onto each host's hook contract. Hosts without an
-// interactive ask (Codex, Pi) turn ask into a denial that tells the agent to
-// get the user's explicit approval.
+// An ask carries a tier. Tier 3 (merges, exposure, secret paths, supply-chain
+// bypasses) needs a human. Tier 2 (worktree wipes) also accepts an automatic
+// reviewer such as Codex's guardian. Each adapter names who would answer its
+// host's prompt (PromptSignal), and resolveAsk() keeps the ask only when that
+// answerer suffices and the command runs alone, so a prompt shows exactly what
+// runs. Every other ask becomes a denial with approval guidance.
 
+import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 
 import { checkDestructive, checkWorktreeWipe, gitSubcommand, isCommit } from "./destructive.ts";
 import { accountEmails, checkEmailEgress, inputText, mayHoldAddress } from "./email-egress.ts";
+import { hasCurrentCodexAskRules, matchesCodexPromptPrefix } from "./codex-rules.ts";
+import { checkExposure } from "./exposure.ts";
 import { checkGithub, scanRawGithub } from "./github.ts";
 import {
   buildSecretIndex,
   checkShellWords,
   checkToolPath,
   currentSecretIndex,
-  isBypassed,
   matchSecret,
   scanRawSecrets,
-  SECRETS_BYPASS_VAR,
-  shellSecretDeny,
+  shellSecretAsk,
   type SecretContext,
 } from "./secret-paths.ts";
-import { parseCommand, segmentFromArgv, type Segment } from "./shell.ts";
+import { commandName, isLoneCommand, parseCommand, segmentFromArgv, type Segment } from "./shell.ts";
 import { checkPreferPnpm, checkSupplyChain, scanRawSupplyChain } from "./supply-chain.ts";
 import { isLocalCurl, stripAttribution } from "./claude-extras.ts";
 
@@ -48,6 +52,8 @@ export type PolicyName =
   | "prefer_pnpm"
   | "supply_chain_bypass"
   | "email_egress"
+  | "exposure"
+  | "approval_bypass"
   | "policy_input";
 
 export interface Pass {
@@ -66,6 +72,8 @@ export interface Ask {
   readonly kind: "ask";
   readonly policy: PolicyName;
   readonly reason: string;
+  /** 3: only a human may approve. 2: an automatic reviewer may approve too. */
+  readonly tier: 2 | 3;
 }
 
 export type Decision = Pass | Deny | Ask;
@@ -77,8 +85,6 @@ export type Request =
 export interface PolicyOptions {
   /** Home-relative secret paths the calling agent may read (its own login token). */
   readonly own?: readonly string[];
-  /** Deny `gh pr merge` itself. Off for Claude, whose permissions.ask rule gates it. Default true. */
-  readonly coverPrMerge?: boolean;
   readonly home?: string;
   /** Working directory for bare relative paths. */
   readonly cwd?: string;
@@ -92,22 +98,21 @@ export type AgentName = "claude" | "codex" | "antigravity" | "opencode" | "pi" |
 
 export interface AgentProfile {
   readonly own: readonly string[];
-  readonly coverPrMerge: boolean;
 }
 
 // Claude and Antigravity keep their credentials outside the denyRead list,
 // so they exempt nothing; every other agent's token stays denied to them.
 export const AGENT_PROFILES: Readonly<Record<AgentName, AgentProfile>> = {
-  claude: { own: [], coverPrMerge: false },
-  codex: { own: [".codex/auth.json"], coverPrMerge: true },
-  antigravity: { own: [], coverPrMerge: true },
-  opencode: { own: [".local/share/opencode/auth.json"], coverPrMerge: true },
-  pi: { own: [".pi/agent/auth.json"], coverPrMerge: true },
-  grok: { own: [".grok/auth.json"], coverPrMerge: true },
-  eval: { own: [], coverPrMerge: true },
+  claude: { own: [] },
+  codex: { own: [".codex/auth.json"] },
+  antigravity: { own: [] },
+  opencode: { own: [".local/share/opencode/auth.json"] },
+  pi: { own: [".pi/agent/auth.json"] },
+  grok: { own: [".grok/auth.json"] },
+  eval: { own: [] },
 };
 
-/** deny > ask > pass; a denial with no bypass beats one with a bypass; else first wins. */
+/** deny > ask > pass; a denial with no bypass beats one with a bypass; a tier 3 ask beats tier 2; else first wins. */
 export function strongest(decisions: Iterable<Decision | undefined>): Decision {
   let deny: Deny | undefined;
   let ask: Ask | undefined;
@@ -115,7 +120,7 @@ export function strongest(decisions: Iterable<Decision | undefined>): Decision {
     if (decision?.kind === "deny") {
       if (decision.bypass === undefined) return decision;
       deny ??= decision;
-    } else if (decision?.kind === "ask") ask ??= decision;
+    } else if (decision?.kind === "ask" && (ask === undefined || decision.tier > ask.tier)) ask = decision;
   }
   return deny ?? ask ?? PASS;
 }
@@ -166,8 +171,7 @@ function expand(source: string, inherited: ReadonlyMap<string, string>, depth: n
 const COMMIT_FILE_FLAGS: ReadonlySet<string> = new Set(["-F", "--file", "-t", "--template"]);
 
 /** Message files a commit reads: a secret there would land in history. */
-function checkCommitFiles(argv: readonly string[], env: ReadonlyMap<string, string>, ctx: SecretContext): Deny | undefined {
-  if (isBypassed(env, SECRETS_BYPASS_VAR)) return undefined;
+function checkCommitFiles(argv: readonly string[], ctx: SecretContext): Ask | undefined {
   const args = gitSubcommand(argv.slice(1))?.[1] ?? [];
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
@@ -176,14 +180,13 @@ function checkCommitFiles(argv: readonly string[], env: ReadonlyMap<string, stri
     else if (arg.startsWith("--file=") || arg.startsWith("--template=")) file = arg.slice(arg.indexOf("=") + 1);
     else if (/^-[Ft]./.test(arg)) file = arg.slice(2);
     const found = file === undefined ? undefined : matchSecret(file, ctx);
-    if (found) return shellSecretDeny(found);
+    if (found) return shellSecretAsk(found);
   }
   return undefined;
 }
 
 interface Context {
   readonly secrets: SecretContext;
-  readonly coverPrMerge: boolean;
 }
 
 function context(options: PolicyOptions): Context {
@@ -195,7 +198,6 @@ function context(options: PolicyOptions): Context {
       home: options.home ?? homedir(),
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
     },
-    coverPrMerge: options.coverPrMerge ?? true,
   };
 }
 
@@ -205,11 +207,12 @@ function* unitDecisions(unit: Unit, ctx: Context): Generator<Decision | undefine
   yield checkDestructive(argv, env);
   yield checkWorktreeWipe(argv, env);
   if (isCommit(argv)) {
-    yield checkCommitFiles(argv, env, ctx.secrets);
+    yield checkCommitFiles(argv, ctx.secrets);
     return;
   }
-  yield checkShellWords(segment.words, env, ctx.secrets);
-  yield checkGithub(argv, env, ctx.coverPrMerge);
+  yield checkShellWords(segment.words, ctx.secrets);
+  yield checkGithub(argv, env);
+  yield checkExposure(argv);
   yield checkPreferPnpm(argv, env);
   yield checkSupplyChain(argv, segment.words);
 }
@@ -227,7 +230,7 @@ function* shellDecisions(command: string, ctx: Context): Generator<Decision | un
   for (const unit of acc.units) yield* unitDecisions(unit, ctx);
   for (const source of acc.incomplete) {
     yield scanRawSecrets(source, ctx.secrets);
-    yield scanRawGithub(source, ctx.coverPrMerge);
+    yield scanRawGithub(source);
     yield scanRawSupplyChain(source);
   }
 }
@@ -249,11 +252,22 @@ export interface HookOutput {
   readonly stderr: string;
 }
 
+/** Who would answer the host's approval prompt: the user, an automatic reviewer, or nobody. */
+export type PromptSignal = "human" | "reviewer" | "none";
+
 export interface AdapterOptions {
   readonly home?: string;
   readonly secretPaths?: readonly string[];
   /** Claude account addresses; loaded from the Claude configs under home when absent. */
   readonly emails?: readonly string[];
+  /** Host environment; process.env when absent. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  /** Whether BB routes Claude full-access approvals to the user; asks `bb` when absent. */
+  readonly claudeFullAccessApprovals?: () => boolean;
+  /** Whether an interactive `agy` runs this hook; walks the process tree when absent. */
+  readonly antigravityPromptable?: () => boolean;
+  /** In-process hosts (OpenCode, Pi): who answers their prompt. Default "human". */
+  readonly promptSignal?: PromptSignal;
 }
 
 const SILENT: HookOutput = { exitCode: 0, stdout: "", stderr: "" };
@@ -272,7 +286,6 @@ function policyOptions(agent: AgentName, opts: AdapterOptions, cwd: string | und
   const profile = AGENT_PROFILES[agent];
   return {
     own: profile.own,
-    coverPrMerge: profile.coverPrMerge,
     ...(opts.home === undefined ? {} : { home: opts.home }),
     ...(opts.secretPaths === undefined ? {} : { secretPaths: opts.secretPaths }),
     ...(cwd === undefined ? {} : { cwd }),
@@ -300,13 +313,33 @@ function shellCommand(value: unknown): string | Deny | undefined {
 }
 
 const NO_PROMPT_TAIL =
-  " This host cannot prompt, so the command is blocked: ask the user in chat for explicit approval, and have them run it if they agree.";
+  " No prompt here can reach the approver this needs, so the command is blocked: ask the user in chat for explicit "
+  + "approval, and have them run it if they agree.";
+const LONE_TAIL =
+  " An approval prompt must show exactly what runs, so this command has to run alone: no chaining (&&, ||, ;, |, &), "
+  + "substitutions, subshells, `bash -c` or similar wrappers, or redirects. Run it as one plain command.";
 
-/** For hosts with no interactive ask: ask becomes a denial naming the approval route. */
+/** Ask becomes a denial naming the approval route. */
 export function askAsDeny(decision: Decision): Decision {
   return decision.kind === "ask"
     ? { kind: "deny", policy: decision.policy, reason: decision.reason + NO_PROMPT_TAIL }
     : decision;
+}
+
+/**
+ * Keep an ask only for a lone command whose prompt reaches an approver its
+ * tier accepts: a human for tier 3, a human or reviewer for tier 2.
+ */
+export function resolveAsk(decision: Decision, signal: PromptSignal, loneCanonical: boolean): Decision {
+  if (decision.kind !== "ask") return decision;
+  if (!loneCanonical) return { kind: "deny", policy: decision.policy, reason: decision.reason + LONE_TAIL };
+  if (signal === "human" || (signal === "reviewer" && decision.tier === 2)) return decision;
+  return askAsDeny(decision);
+}
+
+/** A path request, or a shell command that runs alone. */
+function lone(command: string | undefined): boolean {
+  return command === undefined || isLoneCommand(command);
 }
 
 // --- Claude Code ---
@@ -333,6 +366,30 @@ function claudeJson(hookSpecificOutput: Record<string, unknown>): HookOutput {
     stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", ...hookSpecificOutput } }) + "\n",
     stderr: "",
   };
+}
+
+/** BB's provider-claude-code `fullAccessApprovalsEnabled`; false when `bb` cannot say. */
+function bbFullAccessApprovals(env: Readonly<Record<string, string | undefined>>): boolean {
+  try {
+    const out = execFileSync(env["BB_CLI"] || "bb", ["plugin", "config", "provider-claude-code", "--json"], {
+      timeout: 3000,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return record(record(JSON.parse(out))?.["values"])?.["fullAccessApprovalsEnabled"] === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * In bypassPermissions under BB, an ask reaches the user only when BB routes
+ * full-access approvals to them; otherwise nobody answers it.
+ */
+function claudeSignal(input: Record<string, unknown>, opts: AdapterOptions): PromptSignal {
+  const env = opts.env ?? process.env;
+  if (str(input["permission_mode"]) !== "bypassPermissions" || !env["BB_THREAD_ID"]) return "human";
+  return (opts.claudeFullAccessApprovals ?? (() => bbFullAccessApprovals(env)))() ? "human" : "none";
 }
 
 /**
@@ -367,7 +424,8 @@ export function evaluateClaude(payload: unknown, opts: AdapterOptions = {}): Hoo
     if (egress) decisions.push(egress);
   }
 
-  const decision = strongest(decisions);
+  const raw = strongest(decisions);
+  const decision = raw.kind === "ask" ? resolveAsk(raw, claudeSignal(input, opts), lone(command)) : raw;
   if (decision.kind === "deny") return claudeDeny(decision.reason);
   if (decision.kind === "ask") return claudeJson({ permissionDecision: "ask", permissionDecisionReason: decision.reason });
 
@@ -387,7 +445,37 @@ export function evaluateClaude(payload: unknown, opts: AdapterOptions = {}): Hoo
 
 // --- Codex ---
 
-/** Codex PreToolUse: deny (and ask, which Codex cannot prompt for) exit 2 with the reason on stderr. */
+// Codex's parser reads only plain words; `$`, backticks, escapes, globs, `!`,
+// or a word-initial `~` or `#` can stop an ask.rules prefix from matching.
+const CODEX_UNPLAIN_RE = /[$`\\*?[\]{}!]|(?:^|\s)[~#]/;
+const CODEX_PREFIX_TAIL =
+  " Codex prompts for this only as a plain command that ~/.codex/rules/ask.rules lists, such as `gh pr merge 12` or "
+  + "`git reset --hard`, with no env prefix, wrapper, variables or globs. Run it in that form, or ask the user in chat to run it.";
+
+/**
+ * Bypass mode has no approver. Inside BB, Codex's automatic reviewer answers
+ * prompts. A standalone Codex asks the user.
+ */
+function codexSignal(input: Record<string, unknown>, env: Readonly<Record<string, string | undefined>>): PromptSignal {
+  if (str(input["permission_mode"]) === "bypassPermissions") return "none";
+  return env["BB_THREAD_ID"] || env["BB_SERVER_URL"] || env["BB_HOST_DAEMON_PORT"] ? "reviewer" : "human";
+}
+
+/** True when an intact live ask.rules matches the command, so Codex itself prompts. */
+function codexPrompts(
+  command: string | undefined,
+  home: string,
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
+  if (command === undefined || CODEX_UNPLAIN_RE.test(command)) return false;
+  const segment = parseCommand(command).segments[0];
+  return segment !== undefined && matchesCodexPromptPrefix(segment.words) && hasCurrentCodexAskRules(home, env);
+}
+
+/**
+ * Codex PreToolUse. Deny: exit 2 with the reason on stderr. Codex hooks cannot
+ * ask, so a kept ask passes silently only when live ask.rules prompts for it.
+ */
 export function evaluateCodex(payload: unknown, opts: AdapterOptions = {}): HookOutput {
   const input = record(payload);
   if (!input) return claudeDeny(inputDeny("payload is not an object").reason);
@@ -396,13 +484,22 @@ export function evaluateCodex(payload: unknown, opts: AdapterOptions = {}): Hook
   if (!tool || !toolInput) return claudeDeny(inputDeny("hook payload is missing tool_name or tool_input").reason);
   const options = policyOptions("codex", opts, str(input["cwd"]));
   const decisions: Decision[] = [];
+  let command: string | undefined;
   const parsed = shellCommand(toolInput["command"]);
   if (typeof parsed === "object") decisions.push(parsed);
-  else if (parsed !== undefined) decisions.push(decide({ kind: "shell", command: parsed }, options));
+  else if (parsed !== undefined) {
+    command = parsed;
+    decisions.push(decide({ kind: "shell", command }, options));
+  }
   const egress = emailDecision(tool, toolInput, opts);
   if (egress) decisions.push(egress);
-  const decision = askAsDeny(strongest(decisions));
-  return decision.kind === "pass" ? SILENT : claudeDeny(decision.reason);
+  const env = opts.env ?? process.env;
+  const decision = resolveAsk(strongest(decisions), codexSignal(input, env), lone(command));
+  if (decision.kind === "pass") return SILENT;
+  if (decision.kind === "ask") {
+    return codexPrompts(command, opts.home ?? homedir(), env) ? SILENT : claudeDeny(decision.reason + CODEX_PREFIX_TAIL);
+  }
+  return claudeDeny(decision.reason);
 }
 
 // --- Antigravity ---
@@ -412,20 +509,53 @@ const ANTIGRAVITY_PATH_ARGS = ["Path", "AbsolutePath", "TargetFile", "FilePath"]
 
 export type AntigravityReply =
   | { readonly decision: "allow" }
-  | { readonly decision: "deny"; readonly reason: string };
+  | { readonly decision: "deny" | "force_ask"; readonly reason: string };
 
+/** Pass allows, ask forces Antigravity's prompt, deny denies. */
 export function antigravityReply(decision: Decision): AntigravityReply {
-  const effective = askAsDeny(decision);
-  return effective.kind === "pass" ? { decision: "allow" } : { decision: "deny", reason: effective.reason };
+  if (decision.kind === "pass") return { decision: "allow" };
+  return { decision: decision.kind === "ask" ? "force_ask" : "deny", reason: decision.reason };
 }
 
-/** Antigravity PreToolUse (camelCase `toolCall`). Replies allow or deny JSON on stdout (ask maps to deny because ACP full mode auto-approves ask/force_ask). */
+const AGY_NO_PROMPT_FLAGS: ReadonlySet<string> = new Set(["--dangerously-skip-permissions", "--print", "-p"]);
+
+/**
+ * True when an interactive `agy` runs this hook: an `agy` among the nearest
+ * five ancestors, none started headless or with permissions skipped. ACP full
+ * mode (BB) auto-approves force_ask, and its agent is not `agy`.
+ */
+function agyPromptable(): boolean {
+  try {
+    const agy: string[][] = [];
+    let pid = process.ppid;
+    for (let n = 0; n < 5 && pid > 1; n += 1) {
+      const out = execFileSync("ps", ["-ww", "-o", "ppid=,args=", "-p", String(pid)], {
+        timeout: 1000,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      const match = /^\s*(\d+)\s+(.*)$/s.exec(out.trim());
+      if (!match) break;
+      const args = match[2]!.split(/\s+/);
+      if (commandName(args[0]) === "agy") agy.push(args);
+      pid = Number(match[1]);
+    }
+    return agy.length > 0 && agy.every((args) => !args.some((arg) => AGY_NO_PROMPT_FLAGS.has(arg)));
+  } catch {
+    return false;
+  }
+}
+
+/** Antigravity PreToolUse (camelCase `toolCall`). Replies allow, force_ask or deny JSON on stdout. */
 export function evaluateAntigravity(payload: unknown, opts: AdapterOptions = {}): HookOutput {
-  const reply = (decision: Decision): HookOutput => ({
-    exitCode: 0,
-    stdout: JSON.stringify(antigravityReply(decision)) + "\n",
-    stderr: "",
-  });
+  const reply = (decision: Decision, command?: string): HookOutput => {
+    const signal = decision.kind === "ask" && (opts.antigravityPromptable ?? agyPromptable)() ? "human" : "none";
+    return {
+      exitCode: 0,
+      stdout: JSON.stringify(antigravityReply(resolveAsk(decision, signal, lone(command)))) + "\n",
+      stderr: "",
+    };
+  };
   const input = record(payload);
   if (!input) return reply(inputDeny("payload is not an object"));
   const toolCall = record(input["toolCall"]);
@@ -436,7 +566,7 @@ export function evaluateAntigravity(payload: unknown, opts: AdapterOptions = {})
   if (name === "run_command") {
     const parsed = shellCommand(args["CommandLine"]);
     if (typeof parsed === "object") return reply(parsed);
-    return reply(parsed === undefined ? PASS : decide({ kind: "shell", command: parsed }, options));
+    return parsed === undefined ? reply(PASS) : reply(decide({ kind: "shell", command: parsed }, options), parsed);
   }
   if (ANTIGRAVITY_PATH_TOOLS.has(name)) {
     const decisions = ANTIGRAVITY_PATH_ARGS.map((key) => str(args[key]))
@@ -466,9 +596,12 @@ export function evaluateOpenCode(event: OpenCodePermission, opts: AdapterOptions
     return { kind: "deny", policy: "policy_input", reason: "Guarded action has no resources to inspect, so it is blocked." };
   }
   const options = policyOptions("opencode", opts, opts.cwd);
+  const signal = opts.promptSignal ?? "human";
   return strongest(
     event.resources.map((resource) =>
-      decide(shell ? { kind: "shell", command: resource } : { kind: "path", path: resource }, options),
+      shell
+        ? resolveAsk(decide({ kind: "shell", command: resource }, options), signal, isLoneCommand(resource))
+        : decide({ kind: "path", path: resource }, options),
     ),
   );
 }
@@ -482,7 +615,7 @@ export interface PiBlock {
   readonly reason: string;
 }
 
-/** Pi tool call decision, ask included, for a host that can prompt the user. */
+/** Pi tool call decision. An ask remains only for a lone command and a human approver (opts.promptSignal, default human). */
 export function piDecision(
   toolName: string,
   input: Record<string, unknown>,
@@ -493,7 +626,8 @@ export function piDecision(
   if (name === "bash") {
     const parsed = shellCommand(input["command"]);
     if (typeof parsed === "object") return parsed;
-    return parsed === undefined ? PASS : decide({ kind: "shell", command: parsed }, options);
+    if (parsed === undefined) return PASS;
+    return resolveAsk(decide({ kind: "shell", command: parsed }, options), opts.promptSignal ?? "human", isLoneCommand(parsed));
   }
   if (PI_PATH_TOOLS.has(name)) {
     const path = str(input["path"]);
@@ -508,7 +642,7 @@ export function evaluatePi(
   input: Record<string, unknown>,
   opts: AdapterOptions & { readonly cwd?: string } = {},
 ): PiBlock | undefined {
-  const final = askAsDeny(piDecision(toolName, input, opts));
+  const final = piDecision(toolName, input, { ...opts, promptSignal: "none" });
   return final.kind === "pass" ? undefined : { block: true, reason: final.reason };
 }
 
@@ -563,10 +697,14 @@ export function evaluateGrok(payload: unknown, opts: AdapterOptions = {}): HookO
   const options = policyOptions("grok", opts, cwd);
 
   const decisions: Decision[] = [];
+  let command: string | undefined;
   if (GROK_SHELL_TOOLS.has(tool)) {
     const parsed = shellCommand(toolInput["command"]);
     if (typeof parsed === "object") decisions.push(parsed);
-    else if (parsed !== undefined) decisions.push(decide({ kind: "shell", command: parsed }, options));
+    else if (parsed !== undefined) {
+      command = parsed;
+      decisions.push(decide({ kind: "shell", command }, options));
+    }
   }
   const pathFields = GROK_PATH_FIELDS.get(tool);
   if (pathFields) {
@@ -580,14 +718,10 @@ export function evaluateGrok(payload: unknown, opts: AdapterOptions = {}): HookO
     if (egress) decisions.push(egress);
   }
 
-  const decision = strongest(decisions);
+  const mode = str(input["permissionMode"]) ?? str(input["permission_mode"]);
+  const decision = resolveAsk(strongest(decisions), mode === "bypassPermissions" ? "none" : "human", lone(command));
   if (decision.kind === "deny") return claudeDeny(decision.reason);
   if (decision.kind === "ask") {
-    const mode = str(input["permissionMode"]) ?? str(input["permission_mode"]);
-    if (mode === "bypassPermissions") {
-      const denied = askAsDeny(decision);
-      return denied.kind === "pass" ? SILENT : claudeDeny(denied.reason);
-    }
     return {
       exitCode: 0,
       stdout: JSON.stringify({ decision: "ask", reason: decision.reason }) + "\n",

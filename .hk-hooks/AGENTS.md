@@ -172,7 +172,8 @@ core in-process. A staged core file therefore also typechecks
 `src/opencode-plugins` and the pi extension, and `ts-tests.sh` also runs the
 `src/opencode-plugins`, `.config/opencode` and pi `agent-guard` suites. The
 `secret-path-parity` step checks agent-guard's fallback secret list against
-srt `denyRead` and its wiring into Claude Code, Codex, pi and OpenCode.
+srt `denyRead`, Codex's `ask.rules` parity, and its wiring into Claude Code,
+Codex, Grok CLI, pi and OpenCode.
 `permission-parity` checks that `agent-guard claude` covers Bash in
 `.claude/settings.json`.
 

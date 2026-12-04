@@ -31,9 +31,6 @@ test("ordinary commands and unknown tools pass", async () => {
 
 test("denials block with the core's reason and never prompt", async () => {
   const ctx = context(true);
-  const secret = await bash("cat ~/.ssh/id_example", ctx);
-  assert.equal(secret?.block, true);
-  assert.match(secret.reason, /SECRETS_OK=1/);
   assert.equal((await bash("rm -rf build", ctx))?.block, true);
   assert.equal((await bash("git add -A", ctx))?.block, true);
   assert.equal((await guardToolCall("read", { path: `${HOME}/.aws/credentials` }, ctx))?.block, true);
@@ -49,6 +46,20 @@ test("ask prompts when a UI is attached and runs the call on approval", async ()
   const ctx = context(true, async () => true);
   assert.equal(await bash("pnpm install --ignore-scripts=false", ctx), undefined);
   assert.deepEqual(ctx.prompts, ["agent-guard: supply_chain_bypass"]);
+});
+
+test("a shell secret path asks, and an env prefix does not bypass it", async () => {
+  const ctx = context(true);
+  assert.equal(await bash("SECRETS_OK=1 cat ~/.ssh/id_example", ctx), undefined);
+  assert.deepEqual(ctx.prompts, ["agent-guard: secret_path"]);
+});
+
+test("a chained ask blocks without prompting, so a prompt shows exactly what runs", async () => {
+  const ctx = context(true);
+  const result = await bash("pwd && bun pm trust left-pad", ctx);
+  assert.equal(result?.block, true);
+  assert.match(result.reason, /run alone/);
+  assert.deepEqual(ctx.prompts, []);
 });
 
 test("ask blocks when the user declines the prompt", async () => {

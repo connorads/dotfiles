@@ -6,26 +6,29 @@ import { checkDestructive } from "../src/destructive.ts";
 import {
   checkGithub,
   graphqlDocMutates,
+  graphqlMutationFields,
   graphqlQueryDoc,
   IMPLICIT_WRITE,
   isPrMerge,
   MERGE,
+  PR_MERGE,
   PROTECTION,
   scanRawGithub,
+  UNINSPECTED_GRAPHQL,
 } from "../src/github.ts";
-import { decide, strongest, type Decision } from "../src/policy.ts";
+import { askAsDeny, decide, resolveAsk, strongest, type Ask, type Decision } from "../src/policy.ts";
 import { parseCommand } from "../src/shell.ts";
 import { checkPreferPnpm, checkSupplyChain } from "../src/supply-chain.ts";
 import { fixtureOptions } from "./helpers.ts";
 
-function gh(command: string, cover = false): ReturnType<typeof checkGithub> {
+function gh(command: string): ReturnType<typeof checkGithub> {
   const decisions: Decision[] = [];
   for (const segment of parseCommand(command).segments) {
-    const d = checkGithub(segment.argv, segment.env, cover);
+    const d = checkGithub(segment.argv, segment.env);
     if (d) decisions.push(d);
   }
   const result = strongest(decisions);
-  return result.kind === "deny" ? result : undefined;
+  return result.kind === "pass" ? undefined : result;
 }
 
 function argv(command: string): readonly string[] {
@@ -33,8 +36,27 @@ function argv(command: string): readonly string[] {
 }
 
 describe("destructive", () => {
-  test("force-push reason steers to lease or the user", () => {
-    assert.match(checkDestructive(argv("git push -f"))!.reason, /force-with-lease/);
+  test("force-push reason hands the push to the user", () => {
+    assert.match(checkDestructive(argv("git push -f"))!.reason, /Ask the user to run the push/);
+  });
+  test("force-with-lease denies; standalone force-if-includes passes", () => {
+    for (const command of [
+      "git push --force-with-lease",
+      "git push --force-with-lease=main:abc",
+      "git push --force-if-includes --force-with-lease",
+    ]) {
+      assert.equal(checkDestructive(argv(command))?.policy, "destructive", command);
+    }
+    assert.equal(checkDestructive(argv("git push --force-if-includes")), undefined);
+  });
+  test("bb interaction approvals deny with no bypass", () => {
+    for (const command of ["bb thread interactions approve i1", "$BB_CLI thread interactions grant i1", "bb thread interactions respond i1 '{}'"]) {
+      const d = checkDestructive(argv(command));
+      assert.equal(d?.policy, "approval_bypass", command);
+      assert.equal(d?.bypass, undefined);
+    }
+    assert.equal(checkDestructive(argv("bb thread interactions show i1")), undefined);
+    assert.equal(checkDestructive(argv("bb thread interactions deny i1")), undefined);
   });
   test("rm reason names trash", () => {
     assert.match(checkDestructive(argv("rm -rf x"))!.reason, /trash/);
@@ -117,6 +139,7 @@ describe("destructive", () => {
       assert.equal(d.kind, "ask");
       assert.equal(d.policy, "worktree_wipe");
       assert.match(d.reason, /WIPE_OK=1/);
+      assert.ok(d.kind === "ask" && d.tier === 2);
     });
     test(`WIPE_OK=1 bypasses worktree wipe: ${command}`, () => {
       assert.equal(decide({ kind: "shell", command: `WIPE_OK=1 ${command}` }, fixtureOptions()).kind, "pass");
@@ -160,7 +183,7 @@ describe("github", () => {
     const d = gh("gh api -X POST repos/foo/bar/issues/1/comments -f body=hi")!;
     assert.match(d.reason, /MUTATE_OK=1/);
     assert.match(d.reason, /POST/);
-    assert.equal(d.bypass, "MUTATE_OK");
+    assert.ok(d.kind === "deny" && d.bypass === "MUTATE_OK");
   });
 
   test("hatched implicit write is the implicit decision", () => {
@@ -185,11 +208,10 @@ describe("github", () => {
     }
   });
 
-  test("gh pr merge and gh stack merge only when covered", () => {
-    assert.equal(gh("gh pr merge 1 --squash", true), MERGE);
-    assert.equal(gh("gh pr merge 1 --squash", false), undefined);
-    assert.equal(gh("gh stack merge", true), MERGE);
-    assert.equal(gh("gh stack merge", false), undefined);
+  test("gh pr merge and gh stack merge ask at tier 3", () => {
+    assert.equal(gh("gh pr merge 1 --squash"), PR_MERGE);
+    assert.equal(gh("MUTATE_OK=1 gh stack merge"), PR_MERGE);
+    assert.equal(PR_MERGE.tier, 3);
     assert.ok(isPrMerge(["gh", "-R", "o/r", "pr", "merge"]));
     assert.ok(isPrMerge(["gh", "-R", "o/r", "stack", "merge"]));
     assert.ok(!isPrMerge(["gh", "pr", "view"]));
@@ -209,12 +231,15 @@ describe("github", () => {
   });
 
   test("raw fallback mirrors the token path", () => {
-    assert.equal(scanRawGithub("gh api repos/foo/bar -X POST 'x", false)?.bypass, "MUTATE_OK");
-    assert.equal(scanRawGithub("MUTATE_OK=1 gh api repos/foo/bar -X POST 'x", false), undefined);
-    assert.equal(scanRawGithub("MUTATE_OK=1 gh api -X PUT repos/a/b/pulls/1/merge 'x", false), MERGE);
-    assert.equal(scanRawGithub("gh pr merge 1 'x", true), MERGE);
-    assert.equal(scanRawGithub("gh stack merge 'x", true), MERGE);
-    assert.equal(scanRawGithub("gh api repos/foo/bar --jq 'x", false), undefined);
+    const hatchable = scanRawGithub("gh api repos/foo/bar -X POST 'x");
+    assert.ok(hatchable?.kind === "deny" && hatchable.bypass === "MUTATE_OK");
+    assert.equal(scanRawGithub("MUTATE_OK=1 gh api repos/foo/bar -X POST 'x"), undefined);
+    assert.equal(scanRawGithub("MUTATE_OK=1 gh api -X PUT repos/a/b/pulls/1/merge 'x"), MERGE);
+    assert.equal(scanRawGithub("MUTATE_OK=1 gh api graphql -X POST -f query='mutation{mergePullRequest(input:{})"), MERGE);
+    assert.equal(scanRawGithub("gh pr merge 1 'x"), PR_MERGE);
+    assert.equal(scanRawGithub("gh stack merge 'x"), PR_MERGE);
+    assert.equal(scanRawGithub("gh pr merge 1; gh api -X PUT repos/a/b/pulls/1/merge 'x"), MERGE);
+    assert.equal(scanRawGithub("gh api repos/foo/bar --jq 'x"), undefined);
   });
 });
 
@@ -261,13 +286,15 @@ describe("supply chain bypass (isolated from prefer_pnpm)", () => {
 });
 
 describe("decide precedence and limits", () => {
-  test("strongest: unhatched deny > hatchable deny > ask > pass", () => {
-    const ask: Decision = { kind: "ask", policy: "supply_chain_bypass", reason: "a" };
-    const soft: Decision = { kind: "deny", policy: "secret_path", reason: "s", bypass: "SECRETS_OK" };
+  test("strongest: unhatched deny > hatchable deny > tier 3 ask > tier 2 ask > pass", () => {
+    const ask: Decision = { kind: "ask", policy: "supply_chain_bypass", reason: "a", tier: 3 };
+    const wipe: Decision = { kind: "ask", policy: "worktree_wipe", reason: "w", tier: 2 };
+    const soft: Decision = { kind: "deny", policy: "github_mutation", reason: "s", bypass: "MUTATE_OK" };
     const hard: Decision = { kind: "deny", policy: "destructive", reason: "d" };
     assert.equal(strongest([ask, soft, hard]), hard);
     assert.equal(strongest([ask, soft]), soft);
-    assert.equal(strongest([undefined, ask]), ask);
+    assert.equal(strongest([undefined, wipe, ask]), ask);
+    assert.equal(strongest([wipe, { ...wipe, reason: "later" }]), wipe);
     assert.equal(strongest([]).kind, "pass");
   });
 
@@ -290,5 +317,138 @@ describe("decide precedence and limits", () => {
     const start = performance.now();
     assert.equal(decide({ kind: "shell", command }, fixtureOptions()).kind, "pass");
     assert.ok(performance.now() - start < 2000);
+  });
+});
+
+describe("resolveAsk", () => {
+  const tier3: Ask = { kind: "ask", policy: "github_merge", reason: "merge.", tier: 3 };
+  const tier2: Ask = { kind: "ask", policy: "worktree_wipe", reason: "wipe.", tier: 2 };
+  const signals = ["human", "reviewer", "none"] as const;
+
+  test("pass and deny are unchanged", () => {
+    const deny: Decision = { kind: "deny", policy: "destructive", reason: "d" };
+    for (const signal of signals) {
+      assert.equal(resolveAsk(deny, signal, false), deny);
+      assert.equal(resolveAsk({ kind: "pass" }, signal, false).kind, "pass");
+    }
+  });
+
+  test("a command that does not run alone denies whoever would answer", () => {
+    for (const signal of signals) {
+      const d = resolveAsk(tier2, signal, false);
+      assert.ok(d.kind === "deny" && d.policy === "worktree_wipe");
+      assert.match(d.reason, /run alone/);
+    }
+  });
+
+  test("tier 3 asks only a human", () => {
+    assert.equal(resolveAsk(tier3, "human", true), tier3);
+    for (const signal of ["reviewer", "none"] as const) {
+      const d = resolveAsk(tier3, signal, true);
+      assert.ok(d.kind === "deny" && d.policy === "github_merge");
+      assert.match(d.reason, /explicit approval/);
+    }
+  });
+
+  test("tier 2 asks a human or a reviewer", () => {
+    assert.equal(resolveAsk(tier2, "human", true), tier2);
+    assert.equal(resolveAsk(tier2, "reviewer", true), tier2);
+    assert.deepEqual(resolveAsk(tier2, "none", true), askAsDeny(tier2));
+  });
+});
+
+describe("github tier 1 routes", () => {
+  test("GraphQL merge and protection mutations ignore method and hatch, including aliases and fragments", () => {
+    assert.equal(gh("MUTATE_OK=1 gh api graphql -X POST -f query='mutation{mergePullRequest(input:{}){clientMutationId}}'"), MERGE);
+    assert.equal(gh("MUTATE_OK=1 gh api graphql -X POST -f query='mutation{m:mergePullRequest(input:{}){clientMutationId}}'"), MERGE);
+    assert.equal(
+      gh("MUTATE_OK=1 gh api graphql -X POST -f query='fragment F on Mutation{mergePullRequest(input:{}){id}} mutation{...F}'"),
+      MERGE,
+    );
+    assert.equal(
+      gh("MUTATE_OK=1 gh api graphql -X POST -f query='mutation{... on Mutation{createBranchProtectionRule(input:{}){id}}}'"),
+      PROTECTION,
+    );
+    assert.equal(gh("MUTATE_OK=1 gh api graphql -X POST -f query='mutation{createBranchProtectionRule(input:{}){clientMutationId}}'"), PROTECTION);
+    assert.equal(gh("gh api graphql -X GET -f query='mutation{enablePullRequestAutoMerge(input:{}){clientMutationId}}'"), MERGE);
+    assert.equal(
+      gh("MUTATE_OK=1 gh api https://ghe.example.com/api/graphql -X POST -f query='mutation{mergePullRequest(input:{}){id}}'"),
+      MERGE,
+    );
+  });
+
+  test("GraphQL reads and non-protected mutations ignore operation names and field aliases", () => {
+    assert.equal(gh("gh api graphql -f query='query mergePullRequest { viewer { login } }'"), undefined);
+    assert.equal(gh("gh api graphql -f query='{ mergePullRequest: viewer { login } }'"), undefined);
+    assert.equal(gh("MUTATE_OK=1 gh api graphql -X POST -f query='mutation mergePullRequest { addStar(input:{}){ id } }'"), undefined);
+    assert.equal(gh("MUTATE_OK=1 gh api graphql -X POST -f query='mutation { mergePullRequest: addStar(input:{}){ id } }'"), undefined);
+    assert.deepEqual(graphqlMutationFields("query mergePullRequest { viewer { login } }"), []);
+    assert.deepEqual(graphqlMutationFields("mutation { alias: mergePullRequest(input:{}) { id } }"), ["mergePullRequest"]);
+  });
+
+  test("uninspectable GraphQL bodies stay outside the general mutation hatch", () => {
+    for (const command of [
+      "MUTATE_OK=1 gh api graphql -X POST --input body.json",
+      "MUTATE_OK=1 gh api graphql -X POST --input -",
+      "MUTATE_OK=1 gh api graphql -X POST --input=body.json",
+      "MUTATE_OK=1 gh api graphql -X POST -F query=@body.graphql",
+      "MUTATE_OK=1 gh api graphql -X POST -F query=@-",
+      "MUTATE_OK=1 gh api graphql -X POST --field=query=@body.graphql",
+      "MUTATE_OK=1 gh api graphql -X POST -f query=@body.graphql",
+      "MUTATE_OK=1 gh api graphql -X POST -f variables='{}'",
+    ]) {
+      const d = gh(command);
+      assert.equal(d, UNINSPECTED_GRAPHQL, command);
+      assert.equal(d?.bypass, undefined, command);
+    }
+    assert.equal(gh("MUTATE_OK=1 gh api graphql -X POST -f query='mutation{addStar(input:{}){id}}'"), undefined);
+  });
+
+  test("gh api normalises query suffixes and Enterprise /api/v3 URLs", () => {
+    assert.equal(gh("MUTATE_OK=1 gh api -X PUT 'repos/o/r/pulls/7/merge?foo=bar'"), MERGE);
+    assert.equal(gh("MUTATE_OK=1 gh api -X PUT https://ghe.example.com/api/v3/repos/o/r/branches/main/protection"), PROTECTION);
+    assert.equal(gh("MUTATE_OK=1 gh api -X PUT https://ghe.example.com/api/v3/repos/o/r/rulesets/1?x=1"), PROTECTION);
+  });
+
+  test("raw HTTP clients deny writes to merge, protection and GraphQL routes, pass reads and unrelated endpoints", () => {
+    assert.equal(gh("curl -X PUT https://api.github.com/repos/o/r/pulls/1/merge"), MERGE);
+    assert.equal(gh("curl -sd @body.json https://api.github.com/repos/o/r/rulesets"), PROTECTION);
+    assert.equal(gh("curl --json '{}' https://api.github.com/repos/o/r/pulls/1/merge"), MERGE);
+    assert.equal(gh("wget --post-data=x https://api.github.com/repos/o/r/pulls/1/merge"), MERGE);
+    assert.equal(
+      gh("curl -X POST https://api.github.com/graphql -d '{\"query\":\"mutation{mergePullRequest(input:{}){id}}\"}'"),
+      MERGE,
+    );
+    assert.equal(
+      gh("curl -X POST https://ghe.example.com/api/graphql -d '{\"query\":\"mutation{createRepositoryRuleset(input:{}){id}}\"}'"),
+      PROTECTION,
+    );
+    assert.equal(gh("curl -X POST https://api.github.com/graphql -d @body.json"), UNINSPECTED_GRAPHQL);
+    assert.equal(
+      gh("xh POST api.github.com/graphql query='mutation{mergePullRequest(input:{}){clientMutationId}}'"),
+      MERGE,
+    );
+    assert.equal(
+      gh("wget --post-data='{\"query\":\"mutation{mergePullRequest(input:{}){id}}\"}' https://api.github.com/graphql"),
+      MERGE,
+    );
+    assert.equal(gh("curl -o out.json https://api.github.com/repos/o/r/rulesets"), undefined);
+    assert.equal(gh("curl -H 'X-Data: d' https://api.github.com/repos/o/r/rulesets?per_page=1"), undefined);
+    assert.equal(gh("curl -G -d per_page=1 https://api.github.com/repos/o/r/rulesets"), undefined);
+    assert.equal(gh("curl -sG --data-urlencode 'per_page=1' https://api.github.com/repos/o/r/rulesets"), undefined);
+    assert.equal(gh("curl -X POST https://example.com/webhook -d 'repos/o/r/pulls/1/merge'"), undefined);
+    assert.equal(gh("curl -X POST https://example.com/log -d 'https://api.github.com/repos/o/r/rulesets'"), undefined);
+    assert.equal(gh("curl -X POST https://api.github.com/graphql -d '{\"query\":\"query mergePullRequest { viewer { login } }\"}'"), undefined);
+    assert.equal(gh("xh api.github.com/repos/o/r/rulesets per_page==1"), undefined);
+    assert.equal(gh("xh POST example.com/webhook target=https://api.github.com/repos/o/r/pulls/1/merge"), undefined);
+  });
+
+  test("alias and token routes deny with no bypass, and alias names alone do not trip the check", () => {
+    for (const command of ["gh alias set mm 'pr merge'", "gh alias set -s m -", "gh alias import -", "gh auth token", "gh auth status -t"]) {
+      const d = gh(command);
+      assert.ok(d?.kind === "deny" && d.bypass === undefined, command);
+    }
+    assert.equal(gh("gh alias set co 'pr checkout'"), undefined);
+    assert.equal(gh("gh alias set capital 'issue list'"), undefined);
   });
 });

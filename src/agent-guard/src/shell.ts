@@ -40,7 +40,7 @@ export interface Segment {
   readonly argv: readonly string[];
   /** Env assignments from the prefix and from wrappers such as `env` and `sudo`. */
   readonly env: ReadonlyMap<string, string>;
-  /** Commands this one runs in turn: `bash -c`, `eval`, `find -exec`, a heredoc fed to a shell. */
+  /** Commands this one runs in turn: `bash -c`, `eval`, `find -exec`, `xargs`, a heredoc fed to a shell. */
   readonly nested: readonly NestedCommand[];
 }
 
@@ -445,13 +445,14 @@ const WRAPPERS: ReadonlyMap<string, WrapperSpec> = new Map([
   ["nice", { short: new Set(["-n"]), long: new Set(["--adjustment"]), operands: 0 }],
   ["timeout", { short: new Set(["-s", "-k"]), long: new Set(["--signal", "--kill-after"]), operands: 1 }],
   ["stdbuf", { short: new Set(["-i", "-o", "-e"]), long: new Set(["--input", "--output", "--error"]), operands: 0 }],
-  ["xargs", {
-    short: new Set(["-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"]),
-    long: new Set(["--arg-file", "--delimiter", "--max-lines", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"]),
-    operands: 0,
-  }],
   ["exec", { short: new Set(["-a"]), long: new Set(), operands: 0 }],
 ]);
+
+const XARGS_SPEC: WrapperSpec = {
+  short: new Set(["-a", "-d", "-E", "-I", "-J", "-L", "-n", "-P", "-R", "-S", "-s"]),
+  long: new Set(["--arg-file", "--delimiter", "--max-lines", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"]),
+  operands: 0,
+};
 
 /** Index of the first word after a wrapper's options. */
 function skipOptions(words: readonly string[], start: number, spec: WrapperSpec): number {
@@ -526,6 +527,10 @@ export function resolveCommand(words: readonly string[]): Resolved {
         }
         i += ["-u", "-C", "--unset", "--chdir"].includes(word) ? 2 : 1;
       }
+    } else if (name === "xargs") {
+      const target = words.slice(skipOptions(words, i + 1, XARGS_SPEC));
+      if (target.length > 0) nested.push({ kind: "argv", argv: target });
+      break;
     } else if (name === "eval") {
       nested.push({ kind: "source", text: words.slice(i + 1).join(" ") });
       break;
@@ -638,4 +643,18 @@ export function parseCommand(source: string): ParsedCommand {
     substitutions: lexed.substitutions,
     complete: lexed.complete,
   };
+}
+
+/**
+ * One plain command: no separators, substitutions, redirects, heredocs or
+ * nested commands (`bash -c`, `eval`, `find -exec`, `xargs`). Approval prompts
+ * show the command as typed, so only a lone command can be approved for what
+ * it is.
+ */
+export function isLoneCommand(source: string): boolean {
+  const lexed = lex(source.trim());
+  if (!lexed || lexed.substitutions.length > 0) return false;
+  if (lexed.tokens.some((token) => token.kind !== "word")) return false;
+  const segment = buildSegment(lexed.tokens);
+  return segment.argv.length > 0 && segment.nested.length === 0;
 }

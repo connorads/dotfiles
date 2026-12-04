@@ -4,10 +4,12 @@
 // `rm -r -f x`. These checks skip git's global options to reach the
 // subcommand and read flags in any order or grouping.
 //
-// - git/dotfiles push with --force, -f (alone or grouped, -uf) or a +refspec.
-//   --force-with-lease and --force-if-includes pass.
+// - git/dotfiles push with --force, --force-with-lease, -f (alone or grouped,
+//   -uf) or a +refspec.
 // - rm with recursive (-r, -R, --recursive) and force (-f, --force).
 // - git/dotfiles add sweeps (-A, --all, `.`), which stage unintended changes.
+// - `bb thread interactions approve|grant|respond`, which would let an agent
+//   resolve its own approval prompt.
 
 import { commandName } from "./shell.ts";
 import { isBypassed } from "./secret-paths.ts";
@@ -64,7 +66,7 @@ const CONFIG_MUTATE_FLAGS: ReadonlySet<string> = new Set([
 const CONFIG_VALUE_FLAGS: ReadonlySet<string> = new Set(["-f", "--file", "--blob", "--type"]);
 
 export const FORCE_PUSH_REASON =
-  "force-pushes, which rewrites remote history. Use --force-with-lease only when the user asks, or ask the user to run the push.";
+  "force-pushes, which rewrites remote history. Ask the user to run the push.";
 export const RM_REASON =
   "is a recursive force delete. Outside temporary directories, move the target with `trash`; inside them, leave it for system cleanup.";
 export const ADD_SWEEP_REASON =
@@ -73,6 +75,8 @@ export const HOOK_BYPASS_REASON =
   "bypasses git/hk pre-commit or push hooks (--no-verify, HK/HUSKY skip env, core.hooksPath override, or commit-tree). Fix the underlying check instead of skipping gates.";
 export const DOTFILES_CLEAN_REASON =
   "runs `dotfiles clean` with -f/-x against the home-directory work-tree (~), which deletes untracked or ignored files across $HOME. Use `dotfiles clean -n` to inspect, or `trash` explicit paths.";
+export const APPROVAL_BYPASS_REASON =
+  "resolves a pending BB approval (bb thread interactions approve/grant/respond). Approvals are the user's; ask them to resolve it in BB.";
 export const WORKTREE_WIPE_REASON =
   `discards uncommitted or stashed work (reset --hard/--merge, clean -f/-x, tree-wide checkout/restore, or stash drop/clear). Confirm before discarding, or prefix with \`${WIPE_BYPASS_VAR}=1\` if the user explicitly asked to wipe it.`;
 
@@ -94,13 +98,25 @@ export function isCommit(argv: readonly string[]): boolean {
   return gitSubcommand(argv.slice(1))?.[0] === "commit";
 }
 
+const FORCE_PUSH_FLAGS: ReadonlySet<string> = new Set(["--force", "--force-with-lease"]);
+
 function isForcePush(args: readonly string[]): boolean {
   for (const arg of args) {
     if (arg === "--") break;
-    if (arg === "--force") return true;
+    if (FORCE_PUSH_FLAGS.has(arg.split("=", 1)[0]!)) return true;
     if (arg.startsWith("-") && !arg.startsWith("--") && arg.slice(1).includes("f")) return true;
   }
   return args.some((arg) => arg !== "--" && arg.startsWith("+"));
+}
+
+const BB_COMMANDS: ReadonlySet<string> = new Set(["bb", "$BB_CLI", "${BB_CLI}"]);
+const APPROVAL_VERBS: ReadonlySet<string> = new Set(["approve", "grant", "respond"]);
+
+/** `bb [global flags] thread interactions approve|grant|respond ...` */
+function isApprovalBypass(argv: readonly string[]): boolean {
+  const positionals = argv.slice(1).filter((arg) => !arg.startsWith("-"));
+  const thread = positionals.indexOf("thread");
+  return thread !== -1 && positionals[thread + 1] === "interactions" && APPROVAL_VERBS.has(positionals[thread + 2] ?? "");
 }
 
 function isRecursiveForceRm(args: readonly string[]): boolean {
@@ -212,7 +228,7 @@ function hasHookBypassEnv(env: ReadonlyMap<string, string>): boolean {
   return false;
 }
 
-function deny(policy: "destructive" | "git_add_sweep" | "git_hook_bypass", detail: string): Deny {
+function deny(policy: "destructive" | "git_add_sweep" | "git_hook_bypass" | "approval_bypass", detail: string): Deny {
   return { kind: "deny", policy, reason: `This command ${detail}` };
 }
 
@@ -285,7 +301,7 @@ function isStashDrop(args: readonly string[]): boolean {
 }
 
 function wipeAsk(): Ask {
-  return { kind: "ask", policy: "worktree_wipe", reason: `This command ${WORKTREE_WIPE_REASON}` };
+  return { kind: "ask", policy: "worktree_wipe", tier: 2, reason: `This command ${WORKTREE_WIPE_REASON}` };
 }
 
 export function checkWorktreeWipe(
@@ -326,6 +342,8 @@ export function checkDestructive(argv: readonly string[], env: ReadonlyMap<strin
     if (sub?.[0] === "add" && isAddSweep(sub[1])) return deny("git_add_sweep", ADD_SWEEP_REASON);
   } else if (name === "rm" && isRecursiveForceRm(argv.slice(1))) {
     return deny("destructive", RM_REASON);
+  } else if (BB_COMMANDS.has(name) && isApprovalBypass(argv)) {
+    return deny("approval_bypass", APPROVAL_BYPASS_REASON);
   }
   return undefined;
 }

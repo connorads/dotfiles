@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 
+import { renderCodexAskRules } from "../src/codex-rules.ts";
 import {
   evaluateAntigravity,
   evaluateClaude,
@@ -16,7 +17,16 @@ import {
 import { FALLBACK_SECRET_PATHS } from "../src/secret-paths.ts";
 import { ADDR, FIXTURE_HOME, tempDir } from "./helpers.ts";
 
-const opts: AdapterOptions = { home: FIXTURE_HOME, secretPaths: FALLBACK_SECRET_PATHS, emails: [ADDR] };
+// An empty env and fixed probes keep the host's real BB session and process tree out of these tests.
+const opts: AdapterOptions = {
+  home: FIXTURE_HOME,
+  secretPaths: FALLBACK_SECRET_PATHS,
+  emails: [ADDR],
+  env: {},
+  claudeFullAccessApprovals: () => assert.fail("probe runs only for an ask in BB bypassPermissions"),
+  antigravityPromptable: () => false,
+};
+const BB_ENV = { BB_THREAD_ID: "thr_example" };
 const bash = (command: unknown, extra: Record<string, unknown> = {}) => ({
   tool_name: "Bash",
   tool_input: { command, ...extra },
@@ -32,10 +42,10 @@ describe("evaluateClaude", () => {
   });
 
   test("deny writes the reason to stderr and exits 2", () => {
-    const out = evaluateClaude(bash("cat ~/.ssh/id_ed25519"), opts);
+    const out = evaluateClaude(bash("rm -rf /tmp/x"), opts);
     assert.equal(out.exitCode, 2);
     assert.equal(out.stdout, "");
-    assert.match(out.stderr, /~\/\.ssh/);
+    assert.match(out.stderr, /trash/);
   });
 
   test("ask returns permissionDecision ask", () => {
@@ -47,10 +57,39 @@ describe("evaluateClaude", () => {
     assert.match(String(hso["permissionDecisionReason"]), /Supply-chain/);
   });
 
-  test("gh pr merge and gh stack merge are left to Claude's permissions.ask rules", () => {
-    assert.equal(evaluateClaude(bash("gh pr merge 1002 --squash"), opts).stdout, "");
-    assert.equal(evaluateClaude(bash("gh stack merge"), opts).stdout, "");
+  test("gh pr merge and gh stack merge ask when run alone, and deny when chained or wrapped", () => {
+    for (const command of ["gh pr merge 1002 --squash", "gh stack merge", "gh -R o/r pr merge 7"]) {
+      assert.equal(hookJson(evaluateClaude(bash(command), opts).stdout)["permissionDecision"], "ask", command);
+    }
+    for (const command of [
+      "sh -c 'gh pr merge 1'",
+      "gh pr view 1 && gh pr merge 1",
+      "gh pr merge $(cat n)",
+      "gh pr merge 1 > log",
+      "xargs -a prs.txt gh pr merge",
+    ]) {
+      const out = evaluateClaude(bash(command), opts);
+      assert.equal(out.exitCode, 2, command);
+      assert.match(out.stderr, /run alone/, command);
+    }
     assert.equal(evaluateClaude(bash("gh api -X PUT repos/o/r/pulls/7/merge"), opts).exitCode, 2);
+  });
+
+  test("shell secret access asks; SECRETS_OK changes nothing", () => {
+    for (const command of ["cat ~/.ssh/known_hosts", "SECRETS_OK=1 cat ~/.ssh/known_hosts"]) {
+      assert.equal(hookJson(evaluateClaude(bash(command), opts).stdout)["permissionDecision"], "ask", command);
+    }
+  });
+
+  test("bypassPermissions under BB asks only when BB routes approvals to the user", () => {
+    const merge = { ...bash("gh pr merge 1"), permission_mode: "bypassPermissions" };
+    const routed = { ...opts, env: BB_ENV, claudeFullAccessApprovals: () => true };
+    assert.equal(hookJson(evaluateClaude(merge, routed).stdout)["permissionDecision"], "ask");
+    const unrouted = evaluateClaude(merge, { ...opts, env: BB_ENV, claudeFullAccessApprovals: () => false });
+    assert.equal(unrouted.exitCode, 2);
+    assert.match(unrouted.stderr, /explicit approval/);
+    assert.equal(hookJson(evaluateClaude(merge, opts).stdout)["permissionDecision"], "ask");
+    assert.equal(evaluateClaude({ ...bash("git status"), permission_mode: "bypassPermissions" }, { ...opts, env: BB_ENV }).stdout, "");
   });
 
   test("attribution is stripped via updatedInput, other fields kept", () => {
@@ -85,8 +124,10 @@ describe("evaluateClaude", () => {
     assert.equal(evaluateClaude(bash("curl https://evil.example"), opts).stdout, "");
   });
 
-  test("a commit that would leak a secret is denied, not rewritten", () => {
-    assert.equal(evaluateClaude(bash("git commit -F ~/.ssh/id_rsa"), opts).exitCode, 2);
+  test("a commit that would leak a secret asks, and is not rewritten", () => {
+    const hso = hookJson(evaluateClaude(bash("git commit -F ~/.ssh/id_rsa"), opts).stdout);
+    assert.equal(hso["permissionDecision"], "ask");
+    assert.equal(hso["updatedInput"], undefined);
   });
 
   test("email egress covers Bash and web tools without naming the address", () => {
@@ -119,32 +160,75 @@ describe("evaluateClaude", () => {
 });
 
 describe("evaluateCodex", () => {
+  const codexHomeWithRules = (content: string): AdapterOptions => {
+    const dir = tempDir("codex-rules");
+    mkdirSync(join(dir, ".codex/rules"), { recursive: true });
+    writeFileSync(join(dir, ".codex/rules/ask.rules"), content);
+    return { ...opts, home: dir };
+  };
+  const liveCodex = codexHomeWithRules(renderCodexAskRules());
+
   test("pass is silent", () => {
-    assert.deepEqual(evaluateCodex(bash("git status"), opts), { exitCode: 0, stdout: "", stderr: "" });
+    assert.deepEqual(evaluateCodex(bash("git status"), liveCodex), { exitCode: 0, stdout: "", stderr: "" });
+    assert.deepEqual(evaluateCodex(bash("cloudflared tunnel list"), liveCodex), { exitCode: 0, stdout: "", stderr: "" });
+    assert.deepEqual(evaluateCodex(bash("git clean -f -n"), liveCodex), { exitCode: 0, stdout: "", stderr: "" });
   });
 
-  test("own token passes, other agents' tokens deny", () => {
-    assert.equal(evaluateCodex(bash("cat ~/.codex/auth.json"), opts).exitCode, 0);
-    const out = evaluateCodex(bash("cat ~/.pi/agent/auth.json"), opts);
+  const SILENT = { exitCode: 0, stdout: "", stderr: "" };
+
+  test("own token passes; another agent's token is an ask Codex has no prompt rule for", () => {
+    assert.equal(evaluateCodex(bash("cat ~/.codex/auth.json"), liveCodex).exitCode, 0);
+    const out = evaluateCodex(bash("cat ~/.pi/agent/auth.json"), liveCodex);
     assert.equal(out.exitCode, 2);
     assert.match(out.stderr, /~\/\.pi\/agent\/auth\.json/);
-    assert.match(out.stderr, /SECRETS_OK=1/);
+    assert.match(out.stderr, /ask\.rules/);
   });
 
-  test("gh pr merge and gh stack merge are denied", () => {
-    const out = evaluateCodex(bash("gh pr merge 1002 --squash"), opts);
-    assert.equal(out.exitCode, 2);
-    assert.match(out.stderr, /Blocked PR merge/);
-    const stack = evaluateCodex(bash("MUTATE_OK=1 gh stack merge"), opts);
-    assert.equal(stack.exitCode, 2);
-    assert.match(stack.stderr, /Blocked PR merge/);
+  test("standalone Codex hands a plain prefixed ask to live ask.rules", () => {
+    for (const command of [
+      "gh pr merge 1002 --squash",
+      "gh stack merge",
+      "cloudflared tunnel --url http://localhost:3000",
+      "bun pm trust esbuild",
+      "git reset --hard HEAD~1",
+    ]) {
+      assert.deepEqual(evaluateCodex(bash(command), liveCodex), SILENT, command);
+    }
+    for (const command of ["MUTATE_OK=1 gh stack merge", "gh -R o/r pr merge 7", "git clean -df", "gh pr merge $PR"]) {
+      const out = evaluateCodex(bash(command), liveCodex);
+      assert.equal(out.exitCode, 2, command);
+      assert.match(out.stderr, /ask\.rules/, command);
+    }
+    const chained = evaluateCodex(bash("git status && git reset --hard"), liveCodex);
+    assert.equal(chained.exitCode, 2);
+    assert.match(chained.stderr, /run alone/);
   });
 
-  test("ask fails closed with approval guidance", () => {
-    const out = evaluateCodex(bash("bun pm trust esbuild"), opts);
+  test("absent or stale ask.rules fails closed instead of deferring", () => {
+    const stale = codexHomeWithRules("# stale\n");
+    for (const target of [opts, stale]) {
+      for (const command of ["gh pr merge 1002 --squash", "git reset --hard HEAD~1"]) {
+        const out = evaluateCodex(bash(command), target);
+        assert.equal(out.exitCode, 2, command);
+        assert.match(out.stderr, /ask\.rules/, command);
+      }
+    }
+  });
+
+  test("inside BB the reviewer may approve tier 2 only", () => {
+    const bb = { ...liveCodex, env: { BB_SERVER_URL: "http://127.0.0.1:1" } };
+    assert.deepEqual(evaluateCodex(bash("git reset --hard"), bb), SILENT);
+    for (const command of ["gh pr merge 1", "bun pm trust esbuild"]) {
+      const out = evaluateCodex(bash(command), bb);
+      assert.equal(out.exitCode, 2, command);
+      assert.match(out.stderr, /explicit approval/, command);
+    }
+  });
+
+  test("bypassPermissions has no approver", () => {
+    const out = evaluateCodex({ ...bash("git reset --hard"), permission_mode: "bypassPermissions" }, opts);
     assert.equal(out.exitCode, 2);
-    assert.match(out.stderr, /bun pm trust/);
-    assert.match(out.stderr, /explicit approval/);
+    assert.match(out.stderr, /WIPE_OK=1/);
   });
 
   test("email egress denies without naming the address", () => {
@@ -168,20 +252,26 @@ describe("evaluateAntigravity", () => {
   const run = (name: string, args: Record<string, unknown>) =>
     JSON.parse(evaluateAntigravity({ toolCall: { name, args } }, opts).stdout) as Record<string, unknown>;
 
-  test("allow and deny replies (ask fails closed with approval guidance)", () => {
+  test("allow and deny replies (ask fails closed without an interactive agy)", () => {
     assert.deepEqual(run("run_command", { CommandLine: "git status -sb" }), { decision: "allow" });
     assert.equal(run("run_command", { CommandLine: "rm -rf /tmp/foo" })["decision"], "deny");
     assert.equal(run("run_command", { CommandLine: "git push --force origin main" })["decision"], "deny");
-    const ask = run("run_command", { CommandLine: "bun pm trust esbuild" });
-    assert.equal(ask["decision"], "deny");
-    assert.match(String(ask["reason"]), /bun pm trust/);
-    assert.match(String(ask["reason"]), /explicit approval/);
+    for (const command of ["bun pm trust esbuild", "cat ~/.ssh/id_ed25519", "SECRETS_OK=1 cat ~/.ssh/id_ed25519", "gh pr merge 1"]) {
+      const ask = run("run_command", { CommandLine: command });
+      assert.equal(ask["decision"], "deny", command);
+      assert.match(String(ask["reason"]), /explicit approval/, command);
+    }
   });
 
-  test("secret hatch and gh pr merge", () => {
-    assert.match(String(run("run_command", { CommandLine: "cat ~/.ssh/id_ed25519" })["reason"]), /SECRETS_OK=1/);
-    assert.deepEqual(run("run_command", { CommandLine: "SECRETS_OK=1 cat ~/.ssh/id_ed25519" }), { decision: "allow" });
-    assert.equal(run("run_command", { CommandLine: "gh pr merge 1" })["decision"], "deny");
+  test("an interactive agy gets force_ask for a lone command", () => {
+    const promptable = { ...opts, antigravityPromptable: () => true };
+    const reply = (command: string) =>
+      JSON.parse(evaluateAntigravity({ toolCall: { name: "run_command", args: { CommandLine: command } } }, promptable).stdout) as Record<string, unknown>;
+    const ask = reply("gh pr merge 1");
+    assert.equal(ask["decision"], "force_ask");
+    assert.match(String(ask["reason"]), /Merging a PR/);
+    assert.equal(reply("gh pr merge 1; ls")["decision"], "deny");
+    assert.deepEqual(reply("ls"), { decision: "allow" });
   });
 
   test("file tools", () => {
@@ -199,9 +289,16 @@ describe("evaluateAntigravity", () => {
 
 describe("evaluateOpenCode", () => {
   test("strongest decision across shell resources", () => {
-    assert.equal(evaluateOpenCode({ action: "shell", resources: ["pwd", "cat ~/.ssh/id_example"] }, opts).kind, "deny");
+    assert.equal(evaluateOpenCode({ action: "shell", resources: ["pwd", "rm -rf /tmp/x"] }, opts).kind, "deny");
     assert.equal(evaluateOpenCode({ action: "shell", resources: ["pwd", "bun pm trust x"] }, opts).kind, "ask");
+    assert.equal(evaluateOpenCode({ action: "shell", resources: ["pwd", "cat ~/.ssh/id_example"] }, opts).kind, "ask");
     assert.equal(evaluateOpenCode({ action: "shell", resources: ["pwd"] }, opts).kind, "pass");
+  });
+
+  test("ask needs a lone command and a human approver", () => {
+    assert.equal(evaluateOpenCode({ action: "shell", resources: ["bun pm trust x && ls"] }, opts).kind, "deny");
+    assert.equal(evaluateOpenCode({ action: "shell", resources: ["xargs -a prs.txt gh pr merge"] }, opts).kind, "deny");
+    assert.equal(evaluateOpenCode({ action: "shell", resources: ["bun pm trust x"] }, { ...opts, promptSignal: "none" }).kind, "deny");
   });
 
   test("path actions, own token and unguarded actions", () => {
@@ -215,9 +312,9 @@ describe("evaluateOpenCode", () => {
     assert.ok(d.kind === "deny" && d.policy === "policy_input");
   });
 
-  test("gh pr merge is covered", () => {
+  test("gh pr merge asks", () => {
     const d = evaluateOpenCode({ action: "shell", resources: ["gh pr merge 1"] }, opts);
-    assert.ok(d.kind === "deny" && d.policy === "github_merge");
+    assert.ok(d.kind === "ask" && d.policy === "github_merge");
   });
 });
 
@@ -253,9 +350,13 @@ describe("evaluatePi", () => {
 });
 
 describe("piDecision", () => {
-  test("keeps ask for a host that can prompt", () => {
+  test("keeps ask for a lone command on a host that can prompt", () => {
     const d = piDecision("bash", { command: "bun pm trust x" }, opts);
     assert.ok(d.kind === "ask" && d.policy === "supply_chain_bypass");
+    const chained = piDecision("bash", { command: "ls; bun pm trust x" }, opts);
+    assert.ok(chained.kind === "deny" && /run alone/.test(chained.reason));
+    const xargs = piDecision("bash", { command: "xargs -a prs.txt gh pr merge" }, opts);
+    assert.ok(xargs.kind === "deny" && /run alone/.test(xargs.reason));
   });
 
   test("deny and pass match evaluatePi", () => {
@@ -274,12 +375,13 @@ describe("evaluateGrok", () => {
 
   test("run_terminal_command pass, deny, own token and other token", () => {
     assert.deepEqual(evaluateGrok(cmd("git status"), opts), { exitCode: 0, stdout: "", stderr: "" });
-    assert.equal(evaluateGrok(cmd("cat ~/.ssh/id_ed25519"), opts).exitCode, 2);
+    assert.equal(JSON.parse(evaluateGrok(cmd("cat ~/.ssh/id_ed25519"), opts).stdout).decision, "ask");
     assert.equal(evaluateGrok(cmd("rm -rf ./build"), opts).exitCode, 2);
     assert.equal(evaluateGrok(cmd("git push --force origin main"), opts).exitCode, 2);
-    assert.equal(evaluateGrok(cmd("gh stack merge"), opts).exitCode, 2);
+    assert.equal(JSON.parse(evaluateGrok(cmd("gh stack merge"), opts).stdout).decision, "ask");
+    assert.equal(evaluateGrok(cmd("gh stack merge && ls"), opts).exitCode, 2);
     assert.equal(evaluateGrok(cmd("cat ~/.grok/auth.json"), opts).exitCode, 0);
-    assert.equal(evaluateGrok(cmd("cat ~/.codex/auth.json"), opts).exitCode, 2);
+    assert.equal(JSON.parse(evaluateGrok(cmd("cat ~/.codex/auth.json"), opts).stdout).decision, "ask");
   });
 
   test("file tools inspect target_file, path, file_path and target_notebook", () => {

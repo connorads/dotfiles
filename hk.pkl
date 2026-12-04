@@ -1005,16 +1005,19 @@ local fast_steps = new Mapping<String, Step> {
 
     // Keep every secret-path surface in lock-step with the srt denyRead list:
     // Claude Read/Edit deny rules and agent-guard's fallback snapshot, plus
-    // the agent-guard wiring for Claude, Codex, pi and OpenCode. Fires whenever the canonical list, an embedding surface, or the
+    // the agent-guard wiring for Claude, Codex, Grok, pi and OpenCode. Fires whenever the canonical list, an embedding surface, or the
     // checker is staged.
     ["secret-path-parity"] {
         glob = List(
             ".config/srt/base.json",
             ".claude/settings.json",
             ".codex/hooks.json",
+            ".codex/rules/ask.rules",
+            ".grok/config.toml",
             ".grok/hooks/agent-guard.json",
             ".local/bin/agent-guard",
             "src/agent-guard/src/secret-paths.ts",
+            "src/agent-guard/src/codex-rules.ts",
             "src/agent-guard/src/cli.ts",
             ".pi/agent/extensions/agent-guard/guard.ts",
             ".pi/agent/extensions/agent-guard/index.ts",

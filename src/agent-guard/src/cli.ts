@@ -80,11 +80,10 @@ function evalReply(decision: Decision): HookOutput {
 function evaluateEval(payload: unknown): HookOutput {
   const input = typeof payload === "object" && payload !== null ? (payload as Record<string, unknown>) : {};
   const agent = typeof input["agent"] === "string" && input["agent"] in AGENT_PROFILES ? (input["agent"] as AgentName) : "eval";
-  const profile = AGENT_PROFILES[agent];
   const own = Array.isArray(input["own"])
     ? input["own"].filter((item): item is string => typeof item === "string")
-    : profile.own;
-  const options = { own, coverPrMerge: profile.coverPrMerge };
+    : AGENT_PROFILES[agent].own;
+  const options = { own };
   if (input["kind"] === "shell" && typeof input["command"] === "string") {
     return evalReply(decide({ kind: "shell", command: input["command"] }, options));
   }

@@ -23,10 +23,8 @@ export function loadCases(): FixtureCase[] {
 
 /** Deterministic options: synthetic home and the embedded secret list. */
 export function fixtureOptions(agent: AgentName = "eval", extra: Partial<PolicyOptions> = {}): PolicyOptions {
-  const profile = AGENT_PROFILES[agent];
   return {
-    own: profile.own,
-    coverPrMerge: profile.coverPrMerge,
+    own: AGENT_PROFILES[agent].own,
     home: FIXTURE_HOME,
     secretPaths: FALLBACK_SECRET_PATHS,
     ...extra,

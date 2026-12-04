@@ -7,24 +7,40 @@
 // An explicit `-X GET` keeps body params as a query string and passes.
 //
 // Two write classes have no hatch, because self-approval defeats the point:
-// PR merges (`repos/*/pulls/*/merge`, and `gh pr merge` / `gh stack merge`
-// when `coverPrMerge`) and branch protection (`repos/*/rulesets*`,
-// `repos/*/branches/*/protection*`). Claude leaves `coverPrMerge` off: its
-// `permissions.ask` rules for `gh pr merge` and `gh stack merge` are the
-// authorisation path and a hook deny would pre-empt them.
+// PR merges and branch protection. The REST paths (`repos/*/pulls/*/merge`,
+// `repos/*/rulesets*`, `repos/*/branches/*/protection*`) deny through `gh api`
+// and through raw HTTP clients (curl, wget, xh, HTTPie) unless the call is a
+// plain GET. GraphQL documents that invoke a merge or protection mutation deny
+// whatever their method, and uninspectable GraphQL bodies (--input, @file,
+// stdin, or missing inline query) stay outside the general mutation hatch.
+// `gh pr merge` and `gh stack merge` ask at tier 3, so a human approves each
+// merge. `gh alias import` and `gh alias set` expansions that hide `merge` or
+// `api` deny, and so does printing the token (`gh auth token`,
+// `gh auth status --show-token`).
 //
 // `gh api graphql` always POSTs. The read/write signal is the operation type
-// in the `query` document: query/subscription/fragment pass, a mutation or an
-// uninspectable document (@file, @-, absent) must state its method.
+// in the `query` document: query/subscription/fragment pass, a mutation must
+// state its method, and an uninspectable document denies without a hatch.
 
 import { commandName } from "./shell.ts";
 import { BYPASS_FALSEY, isBypassed } from "./secret-paths.ts";
-import type { Deny } from "./policy.ts";
+import type { Ask, Deny } from "./policy.ts";
 
 export const MUTATE_BYPASS_VAR = "MUTATE_OK";
 const MUTATING_METHODS: ReadonlySet<string> = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const IMPLICIT_FLAGS: ReadonlySet<string> = new Set(["-f", "-F", "--field", "--raw-field", "--input"]);
 const FIELD_FLAGS: ReadonlySet<string> = new Set(["-f", "-F", "--field", "--raw-field"]);
+const GH_API_OTHER_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  "-H",
+  "--header",
+  "-q",
+  "--jq",
+  "-t",
+  "--template",
+  "--cache",
+  "--hostname",
+  "-p",
+  "--preview",
+]);
 
 export const IMPLICIT_WRITE: Deny = {
   kind: "deny",
@@ -33,6 +49,15 @@ export const IMPLICIT_WRITE: Deny = {
     "Blocked implicit POST: `gh api` defaults to POST when -f/-F/--field/--raw-field/--input is used without "
     + "`--method`. For a read, retry with `--method GET`; for an intended write, retry with an explicit mutating "
     + "method such as `--method POST`.",
+};
+
+export const UNINSPECTED_GRAPHQL: Deny = {
+  kind: "deny",
+  policy: "github_mutation",
+  reason:
+    "Blocked uninspectable GraphQL request (body from `--input`, `@file`, stdin, or no inline `query`). This route "
+    + `has no \`${MUTATE_BYPASS_VAR}\` bypass because the guard cannot confirm it is not a merge or branch-protection `
+    + "mutation. Pass the GraphQL document inline with `-f query='...'`.",
 };
 
 export const MERGE: Deny = {
@@ -53,6 +78,31 @@ export const PROTECTION: Deny = {
     + "exact change you want and let the user apply it, or have them lift this rule for the single command.",
 };
 
+export const PR_MERGE: Ask = {
+  kind: "ask",
+  policy: "github_merge",
+  tier: 3,
+  reason:
+    "Merging a PR is the user's call, so only the user can approve it and no env prefix bypasses it. If no prompt "
+    + "reaches the user, hand back with the PR open and checks green, and let the user merge.",
+};
+
+export const ALIAS: Deny = {
+  kind: "deny",
+  policy: "github_merge",
+  reason:
+    "Blocked `gh alias` whose expansion mentions `merge` or `api`, or reads from a file or stdin. An alias would "
+    + "hide a merge or API write behind a name the guard cannot read. Run the command itself, or ask the user to add the alias.",
+};
+
+export const AUTH_TOKEN: Deny = {
+  kind: "deny",
+  policy: "secret_path",
+  reason:
+    "Blocked printing the GitHub token (`gh auth token`, `gh auth status --show-token`). It can merge PRs and edit "
+    + "branch protection outside every guard. Run `gh` commands directly; they authenticate on their own.",
+};
+
 function explicitWrite(methods: ReadonlySet<string>): Deny {
   const verbs = [...methods].filter((m) => MUTATING_METHODS.has(m)).sort().join("/");
   return {
@@ -64,26 +114,85 @@ function explicitWrite(methods: ReadonlySet<string>): Deny {
 }
 
 const GLUED_METHOD_RE = /^(?:-X|--method=)([A-Za-z]+)$/i;
-const GLUED_IMPLICIT_RE = /^(?:-[fF].|--(?:raw-field|field|input)=)/;
-const PATH_PREFIX_RE = /^(?:https?:\/\/[^/]+\/)?\/?/i;
+const GLUED_FIELD_RE = /^(?:-[fF].|--(?:raw-field|field)=)/;
+const GH_API_PREFIX_RE = /^(?:https?:\/\/[^/]+\/?|\/+)?(?:api\/v3\/)?/i;
+const GRAPHQL_PATH_RE = /^(?:api\/)?graphql\/?$/i;
 const MERGE_PATH_RE = /^repos\/[^/]+\/[^/]+\/pulls\/[^/]+\/merge\/?$/i;
 const PROTECTION_PATH_RE = /^repos\/[^/]+\/[^/]+\/(?:rulesets|branches\/[^/]+\/protection)(?:\/.*)?$/i;
 
-function methodsAndImplicit(args: readonly string[]): { methods: Set<string>; implicit: boolean } {
-  const methods = new Set<string>();
-  let implicit = false;
+function normaliseGhApiPath(raw: string): string {
+  return raw.replace(/[?#].*$/, "").replace(GH_API_PREFIX_RE, "");
+}
+
+interface ParsedGhApi {
+  readonly endpoints: string[];
+  readonly methods: Set<string>;
+  implicit: boolean;
+  hasInput: boolean;
+  readonly queryDocs: string[];
+}
+
+function recordQueryPair(pair: string | undefined, docs: string[]): void {
+  if (pair === undefined) return;
+  const eq = pair.indexOf("=");
+  if (eq !== -1 && pair.slice(0, eq) === "query") docs.push(pair.slice(eq + 1));
+}
+
+function parseGhApi(args: readonly string[]): ParsedGhApi {
+  const parsed: ParsedGhApi = {
+    endpoints: [],
+    methods: new Set(),
+    implicit: false,
+    hasInput: false,
+    queryDocs: [],
+  };
+  let options = true;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
+    if (options && arg === "--") {
+      options = false;
+      continue;
+    }
+    if (!options || !arg.startsWith("-")) {
+      parsed.endpoints.push(normaliseGhApiPath(arg));
+      continue;
+    }
     if (arg === "-X" || arg === "--method") {
-      if (i + 1 < args.length) methods.add(args[i + 1]!.toUpperCase());
+      if (i + 1 < args.length) parsed.methods.add(args[i + 1]!.toUpperCase());
       i += 1;
       continue;
     }
-    const glued = GLUED_METHOD_RE.exec(arg);
-    if (glued) methods.add(glued[1]!.toUpperCase());
-    else if (IMPLICIT_FLAGS.has(arg) || GLUED_IMPLICIT_RE.test(arg)) implicit = true;
+    const gluedMethod = GLUED_METHOD_RE.exec(arg);
+    if (gluedMethod) {
+      parsed.methods.add(gluedMethod[1]!.toUpperCase());
+      continue;
+    }
+    if (arg === "--input") {
+      parsed.implicit = true;
+      parsed.hasInput = true;
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("--input=")) {
+      parsed.implicit = true;
+      parsed.hasInput = true;
+      continue;
+    }
+    if (FIELD_FLAGS.has(arg)) {
+      parsed.implicit = true;
+      recordQueryPair(args[i + 1], parsed.queryDocs);
+      i += 1;
+      continue;
+    }
+    if (GLUED_FIELD_RE.test(arg)) {
+      parsed.implicit = true;
+      const pair = arg.startsWith("--") ? arg.slice(arg.indexOf("=") + 1) : arg.slice(2);
+      recordQueryPair(pair, parsed.queryDocs);
+      continue;
+    }
+    if (GH_API_OTHER_VALUE_FLAGS.has(arg)) i += 1;
   }
-  return { methods, implicit };
+  return parsed;
 }
 
 /** argv slices after each `gh api` pair, wherever it sits in the command. */
@@ -97,26 +206,59 @@ function apiInvocations(argv: readonly string[]): string[][] {
 
 const GH_VALUE_FLAGS: ReadonlySet<string> = new Set(["-R", "--repo"]);
 
-/** `gh [--repo x] (pr|stack) merge ...` */
-export function isPrMerge(argv: readonly string[]): boolean {
-  if (commandName(argv[0]) !== "gh") return false;
+/** The first two positionals of a `gh` command (skipping `--repo x`), or [] for other commands. */
+export function ghVerbs(argv: readonly string[]): string[] {
+  if (commandName(argv[0]) !== "gh") return [];
   const positionals: string[] = [];
   for (let i = 1; i < argv.length && positionals.length < 2; i += 1) {
     const arg = argv[i]!;
     if (GH_VALUE_FLAGS.has(arg)) i += 1;
     else if (!arg.startsWith("-")) positionals.push(arg);
   }
-  return (positionals[0] === "pr" || positionals[0] === "stack") && positionals[1] === "merge";
+  return positionals;
 }
 
-function unhatchedPath(args: readonly string[]): Deny | undefined {
-  for (const arg of args) {
-    if (arg.startsWith("-")) continue;
-    const path = arg.replace(PATH_PREFIX_RE, "");
-    if (MERGE_PATH_RE.test(path)) return MERGE;
-    if (PROTECTION_PATH_RE.test(path)) return PROTECTION;
+/** `gh [--repo x] (pr|stack) merge ...` */
+export function isPrMerge(argv: readonly string[]): boolean {
+  const [noun, verb] = ghVerbs(argv);
+  return (noun === "pr" || noun === "stack") && verb === "merge";
+}
+
+function isTokenPrint(argv: readonly string[]): boolean {
+  const [noun, verb] = ghVerbs(argv);
+  if (noun !== "auth") return false;
+  return verb === "token" || (verb === "status" && argv.some((arg) => arg === "-t" || arg === "--show-token"));
+}
+
+/** `gh alias import`, or `gh alias set` whose expansion mentions merge/api or reads stdin. */
+function isRiskyAlias(argv: readonly string[]): boolean {
+  const [noun, verb] = ghVerbs(argv);
+  if (noun !== "alias") return false;
+  if (verb === "import") return true;
+  if (verb !== "set") return false;
+  const positionals: string[] = [];
+  let options = true;
+  for (let i = argv.indexOf("set") + 1; i < argv.length; i += 1) {
+    const arg = argv[i]!;
+    if (options && arg === "--") {
+      options = false;
+      continue;
+    }
+    if (options && arg.startsWith("-") && arg !== "-") continue;
+    positionals.push(arg);
   }
-  return undefined;
+  const expansion = positionals.slice(1);
+  if (expansion.length === 0 || expansion.includes("-")) return true;
+  return /\b(?:merge|api)\b/i.test(expansion.join(" ").replace(/["'\\]/g, ""));
+}
+
+function unhatchedPath(endpoints: readonly string[]): Deny | undefined {
+  let protection = false;
+  for (const path of endpoints) {
+    if (MERGE_PATH_RE.test(path)) return MERGE;
+    if (PROTECTION_PATH_RE.test(path)) protection = true;
+  }
+  return protection ? PROTECTION : undefined;
 }
 
 // --- GraphQL awareness ---
@@ -157,72 +299,576 @@ export function stripGraphqlLiterals(doc: string): string {
 }
 
 const GQL_WORD_RE = /[A-Za-z_][A-Za-z0-9_]*/y;
+const GQL_MERGE_FIELDS: ReadonlySet<string> = new Set([
+  "mergePullRequest",
+  "enablePullRequestAutoMerge",
+  "enqueuePullRequest",
+]);
+const GQL_PROTECTION_FIELDS: ReadonlySet<string> = new Set([
+  "createBranchProtectionRule",
+  "updateBranchProtectionRule",
+  "deleteBranchProtectionRule",
+  "createRepositoryRuleset",
+  "updateRepositoryRuleset",
+  "deleteRepositoryRuleset",
+]);
+
+function graphqlTokens(clean: string): string[] {
+  const tokens: string[] = [];
+  let i = 0;
+  while (i < clean.length) {
+    const ch = clean[i]!;
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n" || ch === ",") {
+      i += 1;
+    } else if (clean.startsWith("...", i)) {
+      tokens.push("...");
+      i += 3;
+    } else if ("{}():@".includes(ch)) {
+      tokens.push(ch);
+      i += 1;
+    } else {
+      GQL_WORD_RE.lastIndex = i;
+      const match = GQL_WORD_RE.exec(clean);
+      if (match) {
+        tokens.push(match[0]);
+        i = GQL_WORD_RE.lastIndex;
+      } else i += 1;
+    }
+  }
+  return tokens;
+}
+
+function skipDelimited(tokens: readonly string[], start: number, open: string, close: string): number {
+  let depth = 0;
+  let i = start;
+  while (i < tokens.length) {
+    if (tokens[i] === open) depth += 1;
+    else if (tokens[i] === close) {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+    i += 1;
+  }
+  return i;
+}
+
+function skipDirectives(tokens: readonly string[], start: number): number {
+  let i = start;
+  while (i < tokens.length && tokens[i] === "@") {
+    i += 2;
+    if (tokens[i] === "(") i = skipDelimited(tokens, i, "(", ")");
+  }
+  return i;
+}
+
+function advanceToBody(tokens: readonly string[], start: number): number {
+  let i = start;
+  while (i < tokens.length && tokens[i] !== "{") {
+    i = tokens[i] === "(" ? skipDelimited(tokens, i, "(", ")") : i + 1;
+  }
+  return i;
+}
+
+function collectSpread(tokens: readonly string[], start: number, fields: string[]): number {
+  if (tokens[start] === "on") {
+    const typeName = tokens[start + 1];
+    const body = skipDirectives(tokens, start + 2);
+    if (tokens[body] !== "{") return body;
+    return typeName === "Mutation" ? collectMutationFields(tokens, body, fields) : skipDelimited(tokens, body, "{", "}");
+  }
+  if (tokens[start] === "@" || tokens[start] === "{") {
+    const body = skipDirectives(tokens, start);
+    return tokens[body] === "{" ? collectMutationFields(tokens, body, fields) : body;
+  }
+  return start + 1;
+}
+
+/** Root field names selected by a mutation or `on Mutation` selection set. */
+function collectMutationFields(tokens: readonly string[], start: number, fields: string[]): number {
+  let i = start + 1;
+  while (i < tokens.length) {
+    const tok = tokens[i]!;
+    if (tok === "}") return i + 1;
+    if (tok === "(") i = skipDelimited(tokens, i, "(", ")");
+    else if (tok === "{") i = skipDelimited(tokens, i, "{", "}");
+    else if (tok === "@") i += 2;
+    else if (tok === "...") i = collectSpread(tokens, i + 1, fields);
+    else if (/^[A-Za-z_]/.test(tok)) {
+      if (tokens[i + 1] === ":") i += 2;
+      else {
+        fields.push(tok);
+        i += 1;
+      }
+    } else i += 1;
+  }
+  return i;
+}
+
+/** Root field names invoked by `mutation` operations and `fragment ... on Mutation` definitions. */
+export function graphqlMutationFields(doc: string): string[] {
+  const tokens = graphqlTokens(stripGraphqlLiterals(doc));
+  const fields: string[] = [];
+  let i = 0;
+  while (i < tokens.length) {
+    const tok = tokens[i]!;
+    if (tok === "{") i = skipDelimited(tokens, i, "{", "}");
+    else if (tok === "mutation") {
+      const body = advanceToBody(tokens, i + 1);
+      i = tokens[body] === "{" ? collectMutationFields(tokens, body, fields) : body;
+    } else if (tok === "fragment") {
+      const isMutationFrag = tokens[i + 2] === "on" && tokens[i + 3] === "Mutation";
+      const body = advanceToBody(tokens, i + 1);
+      if (tokens[body] !== "{") i = body;
+      else i = isMutationFrag ? collectMutationFields(tokens, body, fields) : skipDelimited(tokens, body, "{", "}");
+    } else if (tok === "query" || tok === "subscription") {
+      const body = advanceToBody(tokens, i + 1);
+      i = tokens[body] === "{" ? skipDelimited(tokens, body, "{", "}") : body;
+    } else i += 1;
+  }
+  return fields;
+}
 
 /** True: mutates. False: read-only. Undefined: uninspectable (absent, @file, @-). */
 export function graphqlDocMutates(doc: string | undefined): boolean | undefined {
   if (doc === undefined || doc.trimStart().startsWith("@")) return undefined;
-  const clean = stripGraphqlLiterals(doc);
+  const tokens = graphqlTokens(stripGraphqlLiterals(doc));
   let depth = 0;
-  let i = 0;
-  while (i < clean.length) {
-    const ch = clean[i]!;
-    if (ch === "{") depth += 1;
-    else if (ch === "}") depth -= 1;
-    else {
-      GQL_WORD_RE.lastIndex = i;
-      const match = GQL_WORD_RE.exec(clean);
-      if (match) {
-        if (depth === 0 && match[0] === "mutation") return true;
-        i = GQL_WORD_RE.lastIndex;
-        continue;
-      }
-    }
-    i += 1;
+  for (const tok of tokens) {
+    if (tok === "{") depth += 1;
+    else if (tok === "}") depth -= 1;
+    else if (depth === 0 && tok === "mutation") return true;
   }
   return false;
 }
 
-/** Value of the `query` body param, in separate, glued or long form. */
+/** Value of the first `query` body param. */
 export function graphqlQueryDoc(args: readonly string[]): string | undefined {
+  return parseGhApi(args).queryDocs[0];
+}
+
+/** A GraphQL document that invokes a merge or protection mutation field. */
+function graphqlDocUnhatched(doc: string): Deny | undefined {
+  let protection = false;
+  for (const field of graphqlMutationFields(doc)) {
+    if (GQL_MERGE_FIELDS.has(field)) return MERGE;
+    if (GQL_PROTECTION_FIELDS.has(field)) protection = true;
+  }
+  return protection ? PROTECTION : undefined;
+}
+
+// --- Raw HTTP clients ---
+
+const HTTP_CLIENTS: ReadonlySet<string> = new Set(["curl", "wget", "xh", "xhs", "http", "https"]);
+const READ_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
+const HTTP_METHODS: ReadonlySet<string> = new Set([...READ_METHODS, ...MUTATING_METHODS, "OPTIONS"]);
+const URL_PREFIX_RE = /^(?:[a-z][a-z0-9+.-]*:\/\/[^/]*|[^/]*[.:][^/]*)?\/+(?:api\/v3\/)?/i;
+const URL_HOST_RE = /^(?:[a-z][a-z0-9+.-]*:\/\/)?([^/]+)\//i;
+
+// curl short options that take a value: the rest of a group is that value.
+const CURL_VALUE_SHORTS = "AbcCdDeEFHKmoPQrtTuUwxXyYz";
+const CURL_DATA_LONGS: ReadonlySet<string> = new Set([
+  "--data",
+  "--data-raw",
+  "--data-ascii",
+  "--data-binary",
+  "--data-urlencode",
+]);
+const CURL_OTHER_BODY_LONGS: ReadonlySet<string> = new Set([
+  "--json",
+  "--form",
+  "--form-string",
+  "--upload-file",
+]);
+const CURL_VALUE_LONGS: ReadonlySet<string> = new Set([
+  "--header",
+  "--proxy-header",
+  "--user-agent",
+  "--referer",
+  "--cookie",
+  "--cookie-jar",
+  "--user",
+  "--proxy",
+  "--proxy-user",
+  "--output",
+  "--write-out",
+  "--config",
+  "--resolve",
+  "--connect-to",
+  "--cacert",
+  "--capath",
+  "--cert",
+  "--key",
+  "--max-time",
+  "--connect-timeout",
+  "--retry",
+  "--retry-delay",
+  "--retry-max-time",
+  "--interface",
+  "--dump-header",
+  "--trace",
+  "--trace-ascii",
+  "--netrc-file",
+  "--oauth2-bearer",
+  "--aws-sigv4",
+  "--variable",
+  "--expand-data",
+  "--expand-url",
+]);
+const WGET_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  "--header",
+  "-O",
+  "--output-document",
+  "-P",
+  "--directory-prefix",
+  "-U",
+  "--user-agent",
+  "-T",
+  "--timeout",
+  "-t",
+  "--tries",
+  "--user",
+  "--password",
+  "--http-user",
+  "--http-password",
+  "-o",
+  "--output-file",
+  "-a",
+  "--append-output",
+  "-i",
+  "--input-file",
+]);
+const HTTPIE_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  "-a",
+  "--auth",
+  "-A",
+  "--auth-type",
+  "-o",
+  "--output",
+  "--session",
+  "--session-read-only",
+  "--timeout",
+  "--proxy",
+  "--verify",
+  "--cert",
+  "--cert-key",
+  "-p",
+  "--print",
+  "-F",
+  "--format-options",
+  "--style",
+  "--pretty",
+  "--max-redirects",
+  "--bearer",
+  "--response-charset",
+  "--response-mime",
+]);
+const HTTPIE_BODY_FLAGS: ReadonlySet<string> = new Set(["-f", "--form", "--multipart"]);
+// HTTPie/xh request items: `a=b`, `a:=1` and `a@file` send a body; `a==b` (query) and `a:b` (header) do not.
+// A `/` before the separator marks a URL, never an item.
+const HTTPIE_DATA_ITEM_RE = /^[^:=@/]*(?::=|=(?!=)|@)/;
+const HTTPIE_FILE_ITEM_RE = /^[^:=@/]*@/;
+
+interface HttpRequest {
+  readonly urls: string[];
+  readonly methods: string[];
+  readonly body: boolean;
+  readonly payloads: string[];
+  readonly uninspectableBody: boolean;
+}
+
+interface CurlState {
+  readonly urls: string[];
+  readonly methods: string[];
+  readonly payloads: string[];
+  dataBody: boolean;
+  dataUninspectable: boolean;
+  otherBody: boolean;
+  otherUninspectable: boolean;
+  getFlag: boolean;
+}
+
+function recordCurlData(value: string, flag: string, state: CurlState): void {
+  state.dataBody = true;
+  const fromFile = flag !== "--data-raw" && (value.startsWith("@") || (flag === "--data-urlencode" && /^[^=]*@/.test(value)));
+  if (fromFile) state.dataUninspectable = true;
+  else state.payloads.push(value);
+}
+
+/** One curl short-option group such as `-sSX PUT` or `-sG`. Returns how many following args it consumed. */
+function readCurlShorts(arg: string, next: string | undefined, state: CurlState): number {
+  for (let k = 1; k < arg.length; k += 1) {
+    const flag = arg[k]!;
+    if (flag === "G") {
+      state.getFlag = true;
+      continue;
+    }
+    if (flag === "I") {
+      state.methods.push("HEAD");
+      continue;
+    }
+    if (!CURL_VALUE_SHORTS.includes(flag)) continue;
+    const glued = arg.slice(k + 1);
+    const val = glued || next || "";
+    if (flag === "X") state.methods.push(val.toUpperCase());
+    else if (flag === "d") recordCurlData(val, "-d", state);
+    else if (flag === "F" || flag === "T") {
+      state.otherBody = true;
+      state.otherUninspectable = true;
+    }
+    return glued === "" ? 1 : 0;
+  }
+  return 0;
+}
+
+function parseCurl(args: readonly string[]): HttpRequest {
+  const state: CurlState = {
+    urls: [],
+    methods: [],
+    payloads: [],
+    dataBody: false,
+    dataUninspectable: false,
+    otherBody: false,
+    otherUninspectable: false,
+    getFlag: false,
+  };
+  let options = true;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
-    let pair: string | undefined;
-    if (FIELD_FLAGS.has(arg)) {
-      pair = args[i + 1];
-      i += 1;
-    } else if (GLUED_IMPLICIT_RE.test(arg)) {
-      pair = arg.startsWith("--") ? arg.slice(arg.indexOf("=") + 1) : arg.slice(2);
-    } else continue;
-    if (pair === undefined) continue;
-    const eq = pair.indexOf("=");
-    if (eq !== -1 && pair.slice(0, eq) === "query") return pair.slice(eq + 1);
+    if (options && arg === "--") {
+      options = false;
+      continue;
+    }
+    if (!options || !arg.startsWith("-") || arg === "-") {
+      state.urls.push(arg);
+      continue;
+    }
+    if (!arg.startsWith("--")) {
+      i += readCurlShorts(arg, args[i + 1], state);
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    const value = (): string => (eq === -1 ? args[++i] ?? "" : arg.slice(eq + 1));
+    if (name === "--request") state.methods.push(value().toUpperCase());
+    else if (name === "--url") state.urls.push(value());
+    else if (name === "--get") state.getFlag = true;
+    else if (name === "--head") state.methods.push("HEAD");
+    else if (CURL_DATA_LONGS.has(name)) recordCurlData(value(), name, state);
+    else if (CURL_OTHER_BODY_LONGS.has(name)) {
+      const val = value();
+      state.otherBody = true;
+      if (name === "--json" && !val.startsWith("@")) state.payloads.push(val);
+      else if (name === "--form-string") state.payloads.push(val);
+      else state.otherUninspectable = true;
+    } else if (eq === -1 && CURL_VALUE_LONGS.has(name)) i += 1;
   }
-  return undefined;
+  const dataAsBody = state.dataBody && !state.getFlag;
+  return {
+    urls: state.urls,
+    methods: state.methods,
+    body: state.otherBody || dataAsBody,
+    payloads: state.payloads,
+    uninspectableBody: state.otherUninspectable || (dataAsBody && state.dataUninspectable),
+  };
+}
+
+function parseWget(args: readonly string[]): HttpRequest {
+  const urls: string[] = [];
+  const methods: string[] = [];
+  const payloads: string[] = [];
+  let body = false;
+  let uninspectableBody = false;
+  let options = true;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (options && arg === "--") {
+      options = false;
+      continue;
+    }
+    if (!options || !arg.startsWith("-") || arg === "-") {
+      urls.push(arg);
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const name = arg.startsWith("--") && eq !== -1 ? arg.slice(0, eq) : arg;
+    const value = (): string => (name === arg ? args[++i] ?? "" : arg.slice(eq + 1));
+    if (name === "--method") methods.push(value().toUpperCase());
+    else if (name === "--post-data" || name === "--body-data") {
+      body = true;
+      payloads.push(value());
+    } else if (name === "--post-file" || name === "--body-file") {
+      value();
+      body = true;
+      uninspectableBody = true;
+    } else if (name === arg && WGET_VALUE_FLAGS.has(name)) i += 1;
+  }
+  return { urls, methods, body, payloads, uninspectableBody };
+}
+
+function parseHttpie(args: readonly string[]): HttpRequest {
+  const urls: string[] = [];
+  const methods: string[] = [];
+  const payloads: string[] = [];
+  let body = false;
+  let uninspectableBody = false;
+  let options = true;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (options && arg === "--") {
+      options = false;
+      continue;
+    }
+    if (options && arg.startsWith("-") && arg !== "-") {
+      const eq = arg.indexOf("=");
+      const name = arg.startsWith("--") && eq !== -1 ? arg.slice(0, eq) : arg;
+      if (name === "--raw") {
+        body = true;
+        payloads.push(name === arg ? args[++i] ?? "" : arg.slice(eq + 1));
+      } else if (HTTPIE_BODY_FLAGS.has(name)) body = true;
+      else if (name === arg && HTTPIE_VALUE_FLAGS.has(name)) i += 1;
+      continue;
+    }
+    if (urls.length === 0) {
+      if (HTTP_METHODS.has(arg.toUpperCase())) methods.push(arg.toUpperCase());
+      else urls.push(arg);
+      continue;
+    }
+    if (HTTPIE_DATA_ITEM_RE.test(arg)) {
+      body = true;
+      if (HTTPIE_FILE_ITEM_RE.test(arg)) uninspectableBody = true;
+      else payloads.push(arg);
+    }
+  }
+  return { urls, methods, body, payloads, uninspectableBody };
+}
+
+function parseHttpRequest(client: string, args: readonly string[]): HttpRequest {
+  if (client === "curl") return parseCurl(args);
+  if (client === "wget") return parseWget(args);
+  return parseHttpie(args);
+}
+
+function isGithubHost(host: string): boolean {
+  return host === "api.github.com" || host === "github.com" || host.endsWith(".github.com") || host.endsWith(".ghe.com");
+}
+
+function extractRawGraphqlDocs(payloads: readonly string[]): string[] {
+  const docs: string[] = [];
+  for (const payload of payloads) {
+    const trimmed = payload.trim();
+    if (trimmed === "") continue;
+    if (trimmed.startsWith("{")) {
+      try {
+        const data: unknown = JSON.parse(trimmed);
+        if (typeof data === "object" && data !== null && typeof (data as { query?: unknown }).query === "string") {
+          docs.push((data as { query: string }).query);
+          continue;
+        }
+      } catch {
+        // Fall through to check raw GraphQL document text.
+      }
+    }
+    if (payload.startsWith("query:=")) {
+      try {
+        const parsed: unknown = JSON.parse(payload.slice("query:=".length));
+        if (typeof parsed === "string") {
+          docs.push(parsed);
+          continue;
+        }
+      } catch {
+        // Ignore invalid raw JSON value.
+      }
+    } else if (payload.startsWith("query=")) {
+      const value = payload.slice("query=".length);
+      try {
+        docs.push(value.includes("%") ? decodeURIComponent(value.replace(/\+/g, " ")) : value);
+      } catch {
+        docs.push(value);
+      }
+      continue;
+    }
+    docs.push(payload);
+  }
+  return docs;
+}
+
+/** curl/wget/xh/HTTPie against a merge, protection or GraphQL path, unless a plain GET. */
+function checkRawHttp(argv: readonly string[]): Deny | undefined {
+  const client = commandName(argv[0]);
+  if (!HTTP_CLIENTS.has(client)) return undefined;
+  const req = parseHttpRequest(client, argv.slice(1));
+  const isWrite = req.body || req.methods.some((method) => !READ_METHODS.has(method));
+  if (!isWrite) return undefined;
+
+  let pending: Deny | undefined;
+  for (const rawUrl of req.urls) {
+    const clean = rawUrl.replace(/[?#].*$/, "");
+    const path = clean.replace(URL_PREFIX_RE, "");
+    if (MERGE_PATH_RE.test(path)) return MERGE;
+    if (PROTECTION_PATH_RE.test(path)) {
+      pending ??= PROTECTION;
+      continue;
+    }
+    if (!GRAPHQL_PATH_RE.test(path)) continue;
+    const docs = extractRawGraphqlDocs(req.payloads);
+    for (const doc of docs) {
+      const decision = graphqlDocUnhatched(doc);
+      if (decision === MERGE) return MERGE;
+      if (decision) pending ??= decision;
+    }
+    const host = (URL_HOST_RE.exec(clean)?.[1] ?? "").replace(/:\d+$/, "").toLowerCase();
+    if (isGithubHost(host) && (req.uninspectableBody || docs.length === 0)) {
+      pending ??= UNINSPECTED_GRAPHQL;
+    }
+  }
+  return pending;
+}
+
+function checkGhApiInvocation(parsed: ParsedGhApi, env: ReadonlyMap<string, string>): Deny | undefined {
+  const isGraphql = parsed.endpoints.some((path) => GRAPHQL_PATH_RE.test(path));
+  const explicit = [...parsed.methods].some((m) => MUTATING_METHODS.has(m));
+  if (isGraphql) {
+    for (const doc of parsed.queryDocs) {
+      if (doc.trimStart().startsWith("@")) continue;
+      const unhatched = graphqlDocUnhatched(doc);
+      if (unhatched) return unhatched;
+    }
+    const uninspectable =
+      parsed.hasInput || parsed.queryDocs.length === 0 || parsed.queryDocs.some((doc) => doc.trimStart().startsWith("@"));
+    const implicitWrite =
+      parsed.implicit
+      && !parsed.methods.has("GET")
+      && (uninspectable || parsed.queryDocs.some((doc) => graphqlDocMutates(doc) !== false));
+    if (!explicit && !implicitWrite && !parsed.hasInput) return undefined;
+    if (uninspectable) return UNINSPECTED_GRAPHQL;
+    if (!explicit) return IMPLICIT_WRITE;
+    return isBypassed(env, MUTATE_BYPASS_VAR) ? undefined : explicitWrite(parsed.methods);
+  }
+
+  const implicitWrite = parsed.implicit && !parsed.methods.has("GET");
+  if (!explicit && !implicitWrite) return undefined;
+  const unhatched = unhatchedPath(parsed.endpoints);
+  if (unhatched) return unhatched;
+  if (!explicit) return IMPLICIT_WRITE;
+  return isBypassed(env, MUTATE_BYPASS_VAR) ? undefined : explicitWrite(parsed.methods);
 }
 
 /**
  * The strongest `gh` decision for one resolved command, or undefined.
  * Unhatched and implicit-write decisions win over a hatchable explicit write.
  */
-export function checkGithub(
-  argv: readonly string[],
-  env: ReadonlyMap<string, string>,
-  coverPrMerge: boolean,
-): Deny | undefined {
-  if (coverPrMerge && isPrMerge(argv)) return MERGE;
+export function checkGithub(argv: readonly string[], env: ReadonlyMap<string, string>): Deny | Ask | undefined {
+  if (isPrMerge(argv)) return PR_MERGE;
+  if (isTokenPrint(argv)) return AUTH_TOKEN;
+  if (isRiskyAlias(argv)) return ALIAS;
+  const raw = checkRawHttp(argv);
+  if (raw) return raw;
   let pending: Deny | undefined;
   for (const args of apiInvocations(argv)) {
-    const { methods, implicit } = methodsAndImplicit(args);
-    const explicit = [...methods].some((m) => MUTATING_METHODS.has(m));
-    const implicitWrite = implicit
-      && !methods.has("GET")
-      && (!args.includes("graphql") || graphqlDocMutates(graphqlQueryDoc(args)) !== false);
-    if (!explicit && !implicitWrite) continue;
-    const unhatched = unhatchedPath(args);
-    if (unhatched) return unhatched;
-    if (!explicit) return IMPLICIT_WRITE;
-    if (isBypassed(env, MUTATE_BYPASS_VAR)) continue;
-    pending ??= explicitWrite(methods);
+    const decision = checkGhApiInvocation(parseGhApi(args), env);
+    if (!decision) continue;
+    if (decision.bypass === undefined) return decision;
+    pending ??= decision;
   }
   return pending;
 }
@@ -237,9 +883,15 @@ const IMPLICIT_POST_RE = /(?:^|\s)(?:-[fF](?:\s+|\S)|--raw-field[\s=]|--field[\s
 const SHELL_SEPARATOR_RE = /\s(?:&&|\|\||[;|])\s/;
 const MERGE_PATH_LOOSE_RE = /repos\/[^/\s]+\/[^/\s]+\/pulls\/[^/\s]+\/merge\b/i;
 const PROTECTION_PATH_LOOSE_RE = /repos\/[^/\s]+\/[^/\s]+\/(?:rulesets|branches\/[^/\s]+\/protection)\b/i;
+const GQL_MERGE_RE = /\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b/;
+const GQL_PROTECTION_RE = /\b(?:create|update|delete)(?:BranchProtectionRule|RepositoryRuleset)\b/;
+const GQL_UNINSPECTED_RE = /--input(?:[\s=]|$)|query=@/;
 const RAW_BYPASS_RE = new RegExp(`\\b${MUTATE_BYPASS_VAR}=(\\S*)`);
 
 function rawDecision(args: string): Deny | undefined {
+  if (GQL_MERGE_RE.test(args)) return MERGE;
+  if (GQL_PROTECTION_RE.test(args)) return PROTECTION;
+  if (/\bgraphql\b/i.test(args) && GQL_UNINSPECTED_RE.test(args)) return UNINSPECTED_GRAPHQL;
   const method = METHOD_FLAG_RE.exec(args);
   const implicit = IMPLICIT_POST_RE.test(args) && !GET_METHOD_FLAG_RE.test(args);
   if (!method && !implicit) return undefined;
@@ -249,8 +901,7 @@ function rawDecision(args: string): Deny | undefined {
   return IMPLICIT_WRITE;
 }
 
-export function scanRawGithub(command: string, coverPrMerge: boolean): Deny | undefined {
-  if (coverPrMerge && GH_PR_MERGE_RE.test(command)) return MERGE;
+export function scanRawGithub(command: string): Deny | Ask | undefined {
   const hatch = RAW_BYPASS_RE.exec(command);
   const hatched = hatch !== null && !BYPASS_FALSEY.has(hatch[1]!);
   let pending: Deny | undefined;
@@ -262,5 +913,5 @@ export function scanRawGithub(command: string, coverPrMerge: boolean): Deny | un
     if (decision.bypass === undefined) return decision;
     if (!hatched) pending ??= decision;
   }
-  return pending;
+  return pending ?? (GH_PR_MERGE_RE.test(command) ? PR_MERGE : undefined);
 }

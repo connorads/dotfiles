@@ -156,14 +156,35 @@ export function unquote(text: string): string {
   });
 }
 
+// Escapes a shell, printf, JSON or HTML reader turns into a character.
+const HEX_ESCAPE_RE = /\\x([0-9a-f]{2})|\\u([0-9a-f]{4})|&#x([0-9a-f]+);/gi;
+const OCTAL_ESCAPE_RE = /\\([0-7]{3})/g;
+const DECIMAL_REF_RE = /&#([0-9]+);/g;
+// Every spelling of `@` that a reading below decodes.
+const ADDRESS_SIGNAL_RE = /@|%40|\\x40|\\u0040|\\100|&#x0*40;|&#0*64;|&commat;/i;
+
+function char(match: string, code: number): string {
+  return code <= 0x10ffff ? String.fromCodePoint(code) : match;
+}
+
+/** Decode `\x40`, `\u0040`, `\100`, `&#64;`, `&#x40;` and `&commat;` style escapes. */
+export function unescapeText(text: string): string {
+  return text
+    .replace(HEX_ESCAPE_RE, (match, x?: string, u?: string, ref?: string) => char(match, parseInt((x ?? u ?? ref)!, 16)))
+    .replace(OCTAL_ESCAPE_RE, (match, digits: string) => char(match, parseInt(digits, 8)))
+    .replace(DECIMAL_REF_RE, (match, digits: string) => char(match, parseInt(digits, 10)))
+    .replace(/&commat;/gi, "@");
+}
+
 function readings(text: string): string[] {
-  const plain = [text, text.replace(QUOTING_RE, "")];
+  const decoded = [text, unescapeText(text)];
+  const plain = decoded.flatMap((t) => [t, t.replace(QUOTING_RE, "")]);
   return plain.flatMap((t) => [t, unquote(t)]).map((t) => t.toLowerCase());
 }
 
-/** Cheap pre-check: can this input hold an address at all? */
+/** Cheap pre-check with no I/O: does this input spell `@` in any form a reading decodes? */
 export function mayHoldAddress(text: string): boolean {
-  return text.includes("@") || /%40/i.test(text);
+  return ADDRESS_SIGNAL_RE.test(text);
 }
 
 export function checkEmailEgress(toolName: string, toolInput: unknown, emails: readonly string[]): Deny | undefined {

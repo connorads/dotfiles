@@ -86,6 +86,8 @@
         "hooks": [
           {
             "command": "~/.local/bin/agent-guard claude",
+            "onFailure": "block",
+            "timeout": 30,
             "type": "command"
           }
         ],

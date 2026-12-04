@@ -8,14 +8,16 @@
 // closed to FALLBACK_SECRET_PATHS.
 //
 // Matching is component-wise: `~/.ssh/id` and `$HOME/.ssh` match `.ssh`,
-// `~/.ssherfoo` does not. Obfuscated access (constructed paths, interpreters
+// `~/.ssherfoo` does not. A shell command that touches a secret path asks at
+// tier 3: only a human can approve it, so no env prefix routes around it. A
+// file tool denies outright. Obfuscated access (constructed paths, interpreters
 // opening files) evades a textual guard; srt is the OS-level backstop.
 
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import type { Deny } from "./policy.ts";
+import type { Ask, Deny } from "./policy.ts";
 
 // Fail-closed snapshot of ~/.config/srt/base.json filesystem.denyRead,
 // home-relative. A test asserts it stays a subset of the live list.
@@ -53,7 +55,6 @@ export const FALLBACK_SECRET_PATHS: readonly string[] = [
   "Library/Preferences/cloudflare/config",
 ];
 
-export const SECRETS_BYPASS_VAR = "SECRETS_OK";
 export const BYPASS_FALSEY: ReadonlySet<string> = new Set(["", "0", "false", "False", "no"]);
 
 /** True when `name` carries a deliberate (non-falsey) opt-out value. */
@@ -224,29 +225,24 @@ export function wordPieces(word: string): string[] {
 }
 
 const SHELL_REASON_TAIL =
-  " (srt denyRead twin; see ~/.config/srt/AGENTS.md two-layer model). If access is genuinely intended, "
-  + `re-run with a \`${SECRETS_BYPASS_VAR}=1\` prefix to bypass.`;
+  " (srt denyRead twin; see ~/.config/srt/AGENTS.md two-layer model). Only the user can approve this, and no "
+  + "env prefix bypasses it. Where the host cannot prompt the user, ask them in chat to run the command.";
 
-export function shellSecretDeny(display: string): Deny {
+export function shellSecretAsk(display: string): Ask {
   return {
-    kind: "deny",
+    kind: "ask",
     policy: "secret_path",
+    tier: 3,
     reason: `This command touches the protected secret path ${display}${SHELL_REASON_TAIL}`,
-    bypass: SECRETS_BYPASS_VAR,
   };
 }
 
-/** Words of one shell command that touch a secret path. Honours SECRETS_OK on the segment. */
-export function checkShellWords(
-  words: readonly string[],
-  env: ReadonlyMap<string, string>,
-  ctx: SecretContext,
-): Deny | undefined {
-  if (isBypassed(env, SECRETS_BYPASS_VAR)) return undefined;
+/** Words of one shell command that touch a secret path. */
+export function checkShellWords(words: readonly string[], ctx: SecretContext): Ask | undefined {
   for (const word of words) {
     for (const piece of wordPieces(word)) {
       const found = matchSecret(piece, ctx);
-      if (found) return shellSecretDeny(found);
+      if (found) return shellSecretAsk(found);
     }
   }
   return undefined;
@@ -270,9 +266,7 @@ const fallbackRes = new WeakMap<SecretIndex, Map<string, RegExp>>();
  * Raw-text scan for commands the lexer could not close: home-anchored or
  * absolute-home spellings of a secret path, wherever they appear.
  */
-export function scanRawSecrets(command: string, ctx: SecretContext): Deny | undefined {
-  const bypass = new RegExp(`\\b${SECRETS_BYPASS_VAR}=(\\S*)`).exec(command);
-  if (bypass && !BYPASS_FALSEY.has(bypass[1]!.replace(/^["']|["']$/g, ""))) return undefined;
+export function scanRawSecrets(command: string, ctx: SecretContext): Ask | undefined {
   let perHome = fallbackRes.get(ctx.index);
   if (!perHome) {
     perHome = new Map();
@@ -289,7 +283,7 @@ export function scanRawSecrets(command: string, ctx: SecretContext): Deny | unde
   re.lastIndex = 0;
   for (const match of command.matchAll(re)) {
     const found = matchSecret(`~/${match[1]!}`, ctx);
-    if (found) return shellSecretDeny(found);
+    if (found) return shellSecretAsk(found);
   }
   return undefined;
 }

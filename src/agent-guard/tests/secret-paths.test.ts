@@ -53,19 +53,19 @@ describe("matchSecret", () => {
     assert.equal(matchSecret("/etc/synthetic-secret/key", abs), "/etc/synthetic-secret");
   });
 
-  test("raw scan finds spellings inside an open quote, honours the hatch", () => {
+  test("raw scan finds spellings inside an open quote, with or without an env prefix", () => {
     assert.equal(scanRawSecrets("echo 'x ~/.aws/credentials", ctx)?.policy, "secret_path");
     assert.equal(scanRawSecrets(`echo '${FIXTURE_HOME}/.netrc`, ctx)?.policy, "secret_path");
-    assert.equal(scanRawSecrets("SECRETS_OK=1 echo '~/.aws/credentials", ctx), undefined);
+    assert.equal(scanRawSecrets("SECRETS_OK=1 echo '~/.aws/credentials", ctx)?.kind, "ask");
     assert.equal(scanRawSecrets("echo 'nothing here", ctx), undefined);
   });
 
-  test("shell reason names the path and the hatch; tool reason has no hatch", () => {
+  test("shell access asks a human at tier 3; a file tool denies", () => {
     const shell = decide({ kind: "shell", command: "cat ~/.ssh/id_rsa" }, { home: FIXTURE_HOME, secretPaths: FALLBACK_SECRET_PATHS });
-    assert.equal(shell.kind, "deny");
-    assert.ok(shell.kind === "deny" && shell.reason.includes("~/.ssh") && shell.reason.includes("SECRETS_OK=1"));
+    assert.ok(shell.kind === "ask" && shell.tier === 3 && shell.reason.includes("~/.ssh"));
+    assert.match(shell.reason, /no env prefix bypasses it/);
     const tool = decide({ kind: "path", path: "~/.ssh/id_rsa" }, { home: FIXTURE_HOME, secretPaths: FALLBACK_SECRET_PATHS });
-    assert.ok(tool.kind === "deny" && !tool.reason.includes("SECRETS_OK"));
+    assert.ok(tool.kind === "deny" && tool.bypass === undefined);
   });
 });
 

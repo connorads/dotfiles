@@ -1,0 +1,73 @@
+# Generated from ~/src/agent-guard/src/codex-rules.ts by renderCodexAskRules(); edit the table there.
+
+prefix_rule(
+    pattern = ["gh", "pr", "merge"],
+    decision = "prompt",
+    justification = "agent-guard: only the user can approve this. Approve only if they asked for it in this conversation.",
+)
+
+prefix_rule(
+    pattern = ["gh", "stack", "merge"],
+    decision = "prompt",
+    justification = "agent-guard: only the user can approve this. Approve only if they asked for it in this conversation.",
+)
+
+prefix_rule(
+    pattern = ["gh", "repo", "edit"],
+    decision = "prompt",
+    justification = "agent-guard: only the user can approve this. Approve only if they asked for it in this conversation.",
+)
+
+prefix_rule(
+    pattern = ["cloudflared", "tunnel", "--url"],
+    decision = "prompt",
+    justification = "agent-guard: only the user can approve this. Approve only if they asked for it in this conversation.",
+)
+
+prefix_rule(
+    pattern = ["bun", "pm", "trust"],
+    decision = "prompt",
+    justification = "agent-guard: only the user can approve this. Approve only if they asked for it in this conversation.",
+)
+
+prefix_rule(
+    pattern = ["git", "reset", "--hard"],
+    decision = "prompt",
+    justification = "agent-guard: this discards uncommitted or stashed work. Approve only if losing it is intended.",
+)
+
+prefix_rule(
+    pattern = ["git", "reset", "--merge"],
+    decision = "prompt",
+    justification = "agent-guard: this discards uncommitted or stashed work. Approve only if losing it is intended.",
+)
+
+prefix_rule(
+    pattern = ["git", "stash", "drop"],
+    decision = "prompt",
+    justification = "agent-guard: this discards uncommitted or stashed work. Approve only if losing it is intended.",
+)
+
+prefix_rule(
+    pattern = ["git", "stash", "clear"],
+    decision = "prompt",
+    justification = "agent-guard: this discards uncommitted or stashed work. Approve only if losing it is intended.",
+)
+
+prefix_rule(
+    pattern = ["git", "checkout", "--", "."],
+    decision = "prompt",
+    justification = "agent-guard: this discards uncommitted or stashed work. Approve only if losing it is intended.",
+)
+
+prefix_rule(
+    pattern = ["git", "checkout", "-f"],
+    decision = "prompt",
+    justification = "agent-guard: this discards uncommitted or stashed work. Approve only if losing it is intended.",
+)
+
+prefix_rule(
+    pattern = ["git", "restore", "."],
+    decision = "prompt",
+    justification = "agent-guard: this discards uncommitted or stashed work. Approve only if losing it is intended.",
+)

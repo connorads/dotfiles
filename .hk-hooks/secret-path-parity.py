@@ -12,10 +12,12 @@ exists to block it. It asserts:
      (Read(~/.ssh/**)); files (FILE_PATHS) only the bare form.
   2. agent-guard's FALLBACK_SECRET_PATHS (src/agent-guard/src/secret-paths.ts),
      extracted from the static array literal, covers srt denyRead.
-  3. The wiring is intact: `agent-guard claude` under hooks.PreToolUse on a
-     matcher covering Bash in settings.json, `agent-guard codex` in
-     .codex/hooks.json PreToolUse, the ~/.local/bin/agent-guard launcher, and
-     the pi extension and opencode adapter both importing the agent-guard core.
+  3. The wiring is intact: `agent-guard claude` with `onFailure: "block"`
+     under hooks.PreToolUse on a matcher covering Bash in settings.json,
+     `agent-guard codex` in .codex/hooks.json PreToolUse, `agent-guard grok`
+     fail-closed with Grok's Claude hook compatibility off, the
+     ~/.local/bin/agent-guard launcher, Codex's ask.rules, and the pi
+     extension and opencode adapter both importing the agent-guard core.
 
 Exit codes: 0 = parity holds, 1 = a breach (printed to stderr).
 
@@ -27,6 +29,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +59,12 @@ _TS_SECRET_ARRAY_RE = re.compile(
     re.DOTALL | re.M,
 )
 _TS_STRING_RE = re.compile(r'"([^"]+)"')
+_TS_CONST_STR_RE = re.compile(r'^const\s+(TIER_[0-9]+)\s*=\s*"([^"]+)";?$', re.M)
+_TS_CODEX_PREFIXES_RE = re.compile(
+    r"export const CODEX_PROMPT_PREFIXES(?:: [^=]+)? = \[(.*?)\];?$",
+    re.DOTALL | re.M,
+)
+_TS_PREFIX_ENTRY_RE = re.compile(r"\[\s*\[(.*?)\]\s*,\s*(TIER_[0-9]+)\s*\]", re.DOTALL)
 
 
 def required_rules(srt_path: str, kind: str) -> list[str]:
@@ -89,19 +98,71 @@ def ts_secret_paths(guard_source: str) -> set[str]:
     return set(_TS_STRING_RE.findall(m.group(1)))
 
 
+def render_codex_ask_rules(codex_rules_source: str) -> str | None:
+    """Render the expected .codex/rules/ask.rules from codex-rules.ts, or None if unparseable."""
+    tiers = dict(_TS_CONST_STR_RE.findall(codex_rules_source))
+    m = _TS_CODEX_PREFIXES_RE.search(codex_rules_source)
+    if not m:
+        return None
+    rules: list[str] = []
+    for raw_pattern, tier_name in _TS_PREFIX_ENTRY_RE.findall(m.group(1)):
+        words = _TS_STRING_RE.findall(raw_pattern)
+        justification = tiers.get(tier_name)
+        if not words or justification is None:
+            return None
+        rendered_words = ", ".join(json.dumps(w) for w in words)
+        rules.append(
+            "\n".join(
+                [
+                    "prefix_rule(",
+                    f"    pattern = [{rendered_words}],",
+                    '    decision = "prompt",',
+                    f"    justification = {json.dumps(justification)},",
+                    ")",
+                ]
+            )
+        )
+    if not rules:
+        return None
+    return "\n".join(
+        [
+            "# Generated from ~/src/agent-guard/src/codex-rules.ts by renderCodexAskRules(); edit the table there.",
+            "",
+            "\n\n".join(rules),
+            "",
+        ]
+    )
+
+
+def check_codex_ask_rules(codex_rules_source: str, ask_rules_text: str) -> list[str]:
+    expected = render_codex_ask_rules(codex_rules_source)
+    if expected is None:
+        return ["cannot parse CODEX_PROMPT_PREFIXES from src/agent-guard/src/codex-rules.ts"]
+    if ask_rules_text != expected:
+        return [
+            ".codex/rules/ask.rules does not match CODEX_PROMPT_PREFIXES in src/agent-guard/src/codex-rules.ts"
+        ]
+    return []
+
+
 def check_covers(surface: str, covered: set[str], srt_relative: set[str]) -> list[str]:
     missing = srt_relative - covered
     return [f"{surface} is missing srt denyRead path {p!r}" for p in sorted(missing)]
 
 
-def _pre_tool_commands(hooks: dict[str, Any], matcher_needs: str | None) -> list[str]:
-    """PreToolUse commands whose matcher names `matcher_needs` (None: any matcher)."""
+def _pre_tool_hooks(hooks: dict[str, Any], matcher_needs: str | None) -> list[dict[str, Any]]:
+    """PreToolUse hooks whose matcher names `matcher_needs` (None: any matcher)."""
     return [
-        hook.get("command", "")
+        hook
         for entry in hooks.get("hooks", {}).get("PreToolUse", [])
         if matcher_needs is None or matcher_needs in str(entry.get("matcher", "")).split("|")
         for hook in entry.get("hooks", [])
     ]
+
+
+def _runs_guard(hook: dict[str, Any], agent: str) -> bool:
+    command = hook.get("command", "")
+    return "agent-guard" in command and command.rstrip().endswith(f" {agent}")
 
 
 def check_wiring(
@@ -110,30 +171,35 @@ def check_wiring(
     paths: dict[str, Path],
     imports: dict[str, tuple[Path, str]],
     grok_hooks: dict[str, Any] | None = None,
+    grok_config: dict[str, Any] | None = None,
 ) -> list[str]:
     errors = []
     if not any(
-        "agent-guard" in c and c.rstrip().endswith(" claude")
-        for c in _pre_tool_commands(settings, "Bash")
+        _runs_guard(hook, "claude") and hook.get("onFailure") == "block"
+        for hook in _pre_tool_hooks(settings, "Bash")
     ):
-        errors.append("`agent-guard claude` is not wired under hooks.PreToolUse (matcher Bash)")
+        errors.append(
+            '`agent-guard claude` (with onFailure: "block") is not wired under hooks.PreToolUse (matcher Bash)'
+        )
 
-    if not any(
-        "agent-guard" in c and c.rstrip().endswith(" codex")
-        for c in _pre_tool_commands(codex_hooks, None)
-    ):
+    if not any(_runs_guard(hook, "codex") for hook in _pre_tool_hooks(codex_hooks, None)):
         errors.append("`agent-guard codex` is not wired in .codex/hooks.json PreToolUse")
 
     if grok_hooks is not None and not any(
-        "agent-guard" in hook.get("command", "")
-        and hook.get("command", "").rstrip().endswith(" grok")
-        and hook.get("failClosed") is True
-        for entry in grok_hooks.get("hooks", {}).get("PreToolUse", [])
-        for hook in entry.get("hooks", [])
+        _runs_guard(hook, "grok") and hook.get("failClosed") is True
+        for hook in _pre_tool_hooks(grok_hooks, None)
     ):
         errors.append(
             "`agent-guard grok` (with failClosed: true) is not wired in .grok/hooks/agent-guard.json PreToolUse"
         )
+
+    # Grok's Claude compatibility would also run Claude's hooks, `agent-guard
+    # claude` included, on Grok tool calls.
+    if (
+        grok_config is not None
+        and grok_config.get("compat", {}).get("claude", {}).get("hooks") is not False
+    ):
+        errors.append(".grok/config.toml must set [compat.claude] hooks = false")
 
     for name, p in paths.items():
         if not p.exists():
@@ -158,14 +224,18 @@ def main() -> int:
     settings_path = _resolve(".claude/settings.json")
     codex_hooks_path = _resolve(".codex/hooks.json")
     grok_hooks_path = _resolve(".grok/hooks/agent-guard.json")
+    grok_config_path = _resolve(".grok/config.toml")
     fallback_path = _resolve("src/agent-guard/src/secret-paths.ts")
+    codex_rules_ts_path = _resolve("src/agent-guard/src/codex-rules.ts")
+    codex_ask_rules_path = _resolve(".codex/rules/ask.rules")
 
     try:
         srt = json.loads(srt_path.read_text())
         settings = json.loads(settings_path.read_text())
         codex_hooks = json.loads(codex_hooks_path.read_text())
         grok_hooks = json.loads(grok_hooks_path.read_text())
-    except (OSError, json.JSONDecodeError) as e:
+        grok_config = tomllib.loads(grok_config_path.read_text())
+    except (OSError, json.JSONDecodeError, tomllib.TOMLDecodeError) as e:
         print(f"secret-path-parity: cannot read config: {e}", file=sys.stderr)
         return 1
 
@@ -185,6 +255,14 @@ def main() -> int:
     else:
         errors.append(f"agent-guard secret-paths.ts is missing ({fallback_path})")
 
+    if not codex_rules_ts_path.exists():
+        errors.append(f"agent-guard codex-rules.ts is missing ({codex_rules_ts_path})")
+    elif codex_ask_rules_path.exists():
+        errors += check_codex_ask_rules(
+            codex_rules_ts_path.read_text(),
+            codex_ask_rules_path.read_text(),
+        )
+
     core = "src/agent-guard/src/policy.ts"
     errors += check_wiring(
         settings,
@@ -192,6 +270,7 @@ def main() -> int:
         {
             "agent-guard launcher": _resolve(".local/bin/agent-guard"),
             "agent-guard CLI": _resolve("src/agent-guard/src/cli.ts"),
+            "Codex ask.rules": _resolve(".codex/rules/ask.rules"),
             "pi agent-guard extension index.ts": _resolve(
                 ".pi/agent/extensions/agent-guard/index.ts"
             ),
@@ -207,6 +286,7 @@ def main() -> int:
             ),
         },
         grok_hooks,
+        grok_config,
     )
 
     if errors:

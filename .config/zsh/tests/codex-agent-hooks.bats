@@ -143,7 +143,7 @@ guard() {
   [[ "$output" == *"secret path"* ]]
 }
 
-@test "the wired guard blocks a PR merge (Codex has no permissions.ask)" {
-  run guard 'gh pr merge 1 --squash'
+@test "the wired guard blocks a PR merge in BB reviewer mode" {
+  BB_THREAD_ID=thr_fixture run guard 'gh pr merge 1 --squash'
   [ "$status" -eq 2 ]
 }

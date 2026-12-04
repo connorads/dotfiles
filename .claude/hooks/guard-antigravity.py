@@ -3,7 +3,7 @@
 Antigravity's hook config points at this path, so it stays as a stdlib-only
 shim. agent-guard owns the policy and Antigravity's camelCase contract:
   stdin:  {"toolCall": {"name": "...", "args": {...}}, ...}
-  stdout: {"decision": "allow"} or {"decision": "ask"|"deny", "reason": "..."}
+  stdout: {"decision": "allow"} or {"decision": "force_ask"|"deny", "reason": "..."}
 Without the launcher the call is denied, so a broken install cannot fail open.
 
 Tests: uv run --with pytest pytest ~/.claude/hooks/test_guard_antigravity.py -v

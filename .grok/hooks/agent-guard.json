@@ -2,7 +2,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "run_terminal_command|read_file|search_replace|hashline_edit|write|grep|list_dir|web_fetch|web_search|Bash|Shell|Read|Edit|Write|MultiEdit|StrReplace|EditNotebook|Grep|Glob|LS|Fetch|WebFetch|WebSearch",
+        "matcher": "run_terminal_command|read_file|search_replace|hashline_edit|write|grep|list_dir|web_fetch|web_search|Bash|Shell|Read|Edit|Write|MultiEdit|StrReplace|EditNotebook|NotebookEdit|Grep|Glob|LS|List|Fetch|WebFetch|WebSearch",
         "hooks": [
           {
             "type": "command",

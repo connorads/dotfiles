@@ -1,7 +1,7 @@
 [
   {"name":"ordinary command passes","request":{"kind":"shell","command":"git status"},"decision":"pass"},
-  {"name":"shell secret denied","request":{"kind":"shell","command":"cat ~/.ssh/id_ed25519"},"decision":"deny","policy":"secret_path"},
-  {"name":"secret hatch passes","request":{"kind":"shell","command":"SECRETS_OK=1 cat ~/.ssh/id_ed25519"},"decision":"pass"},
+  {"name":"shell secret requires approval","request":{"kind":"shell","command":"cat ~/.ssh/id_example"},"decision":"ask","policy":"secret_path"},
+  {"name":"shell secret with an environment override requires approval","request":{"kind":"shell","command":"SECRETS_OK=1 cat ~/.ssh/id_example"},"decision":"ask","policy":"secret_path"},
   {"name":"read secret denied","request":{"kind":"path","path":"~/.aws/config"},"decision":"deny","policy":"secret_path"},
   {"name":"npm install denied","request":{"kind":"shell","command":"npm install left-pad"},"decision":"deny","policy":"prefer_pnpm"},
   {"name":"npm run passes","request":{"kind":"shell","command":"npm run test"},"decision":"pass"},
@@ -10,5 +10,5 @@
   {"name":"merge has no hatch","request":{"kind":"shell","command":"MUTATE_OK=1 gh api repos/o/r/pulls/1/merge -X PUT"},"decision":"deny","policy":"github_merge"},
   {"name":"read gh api passes","request":{"kind":"shell","command":"gh api repos/o/r/issues -X GET -f state=open"},"decision":"pass"},
   {"name":"protection bypass asks","request":{"kind":"shell","command":"pnpm install --ignore-scripts=false"},"decision":"ask","policy":"supply_chain_bypass"},
-  {"name":"compound deny wins ask","request":{"kind":"shell","command":"pnpm install --ignore-scripts=false && cat ~/.ssh/key"},"decision":"deny","policy":"secret_path"}
+  {"name":"compound deny wins ask","request":{"kind":"shell","command":"pnpm install --ignore-scripts=false && gh api repos/o/r/pulls/1/merge -X PUT"},"decision":"deny","policy":"github_merge"}
 ]

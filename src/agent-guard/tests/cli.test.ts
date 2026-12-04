@@ -82,8 +82,10 @@ for (const [label, run] of runners) {
       assert.equal(JSON.parse(r.stdout).decision, "deny");
     });
 
-    test("grok denies run_terminal_command secrets and truncations", () => {
-      const denied = run("grok", JSON.stringify({ toolName: "run_terminal_command", toolInput: { command: "cat ~/.ssh/id_ed25519" } }));
+    test("grok asks on secrets, denies hard rules and truncations", () => {
+      const asked = run("grok", JSON.stringify({ toolName: "run_terminal_command", toolInput: { command: "cat ~/.ssh/id_ed25519" } }));
+      assert.equal(JSON.parse(asked.stdout).decision, "ask");
+      const denied = run("grok", JSON.stringify({ toolName: "run_terminal_command", toolInput: { command: "rm -rf build" } }));
       assert.equal(denied.status, 2);
       const own = run("grok", JSON.stringify({ toolName: "run_terminal_command", toolInput: { command: "cat ~/.grok/auth.json" } }));
       assert.equal(own.status, 0);

@@ -73,7 +73,7 @@ class TestWiring:
             "PreToolUse": [
                 {
                     "matcher": "Bash|Monitor|WebFetch|WebSearch",
-                    "hooks": [{"command": "~/.local/bin/agent-guard claude"}],
+                    "hooks": [{"command": "~/.local/bin/agent-guard claude", "onFailure": "block"}],
                 }
             ]
         }
@@ -88,6 +88,8 @@ class TestWiring:
             ]
         }
     }
+
+    CLAUDE_UNWIRED = '`agent-guard claude` (with onFailure: "block") is not wired under hooks.PreToolUse (matcher Bash)'
 
     def _core(self, tmp_path: Path, text: str) -> dict[str, tuple[Path, str]]:
         guard = tmp_path / "guard.ts"
@@ -104,12 +106,23 @@ class TestWiring:
         settings = {
             "hooks": {
                 "PreToolUse": [
-                    {"matcher": "WebFetch", "hooks": [{"command": "agent-guard claude"}]}
+                    {
+                        "matcher": "WebFetch",
+                        "hooks": [{"command": "agent-guard claude", "onFailure": "block"}],
+                    }
                 ]
             }
         }
         errors = _mod.check_wiring(settings, self.CODEX, {}, {})
-        assert errors == ["`agent-guard claude` is not wired under hooks.PreToolUse (matcher Bash)"]
+        assert errors == [self.CLAUDE_UNWIRED]
+
+    def test_claude_guard_requires_block_on_failure(self) -> None:
+        settings = {
+            "hooks": {
+                "PreToolUse": [{"matcher": "Bash", "hooks": [{"command": "agent-guard claude"}]}]
+            }
+        }
+        assert _mod.check_wiring(settings, self.CODEX, {}, {}) == [self.CLAUDE_UNWIRED]
 
     def test_missing_codex_guard_fails(self) -> None:
         errors = _mod.check_wiring(self.CLAUDE, {"hooks": {}}, {}, {})
@@ -139,6 +152,13 @@ class TestWiring:
         }
         assert _mod.check_wiring(self.CLAUDE, self.CODEX, {}, {}, grok_closed) == []
 
+    def test_grok_config_requires_claude_hooks_off(self) -> None:
+        for config in ({}, {"compat": {"claude": {"hooks": True}}}):
+            errors = _mod.check_wiring(self.CLAUDE, self.CODEX, {}, {}, None, config)
+            assert errors == [".grok/config.toml must set [compat.claude] hooks = false"]
+        off = {"compat": {"claude": {"hooks": False}}}
+        assert _mod.check_wiring(self.CLAUDE, self.CODEX, {}, {}, None, off) == []
+
     def test_missing_path_fails(self, tmp_path: Path) -> None:
         errors = _mod.check_wiring(self.CLAUDE, self.CODEX, {"launcher": tmp_path / "absent"}, {})
         assert errors == [f"launcher is missing ({tmp_path / 'absent'})"]
@@ -149,6 +169,34 @@ class TestWiring:
         assert errors == [
             "pi guard.ts does not import the agent-guard core (src/agent-guard/src/policy.ts)"
         ]
+
+
+class TestCodexAskRules:
+    TS_SOURCE = (
+        'const TIER_3 = "human only.";\n'
+        'const TIER_2 = "discards work.";\n'
+        "export const CODEX_PROMPT_PREFIXES: ReadonlyArray<readonly [readonly string[], string]> = [\n"
+        '  [["gh", "pr", "merge"], TIER_3],\n'
+        '  [["git", "reset", "--hard"], TIER_2],\n'
+        "];\n"
+    )
+
+    def test_matching_rules_pass(self) -> None:
+        rendered = _mod.render_codex_ask_rules(self.TS_SOURCE)
+        assert rendered is not None
+        assert _mod.check_codex_ask_rules(self.TS_SOURCE, rendered) == []
+
+    def test_removed_or_altered_rule_fails(self) -> None:
+        rendered = _mod.render_codex_ask_rules(self.TS_SOURCE)
+        assert rendered is not None
+        altered = rendered.replace('decision = "prompt"', 'decision = "allow"', 1)
+        errors = _mod.check_codex_ask_rules(self.TS_SOURCE, altered)
+        assert any("ask.rules" in e for e in errors)
+        assert _mod.check_codex_ask_rules(self.TS_SOURCE, "") != []
+
+    def test_unparseable_table_fails(self) -> None:
+        errors = _mod.check_codex_ask_rules("export const OTHER = 1;", "")
+        assert any("CODEX_PROMPT_PREFIXES" in e for e in errors)
 
 
 class TestCovers:

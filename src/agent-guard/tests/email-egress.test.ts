@@ -3,7 +3,7 @@ import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 
-import { accountEmails, checkEmailEgress, unquote } from "../src/email-egress.ts";
+import { accountEmails, checkEmailEgress, mayHoldAddress, unescapeText, unquote } from "../src/email-egress.ts";
 import { ADDR, OTHER, tempDir } from "./helpers.ts";
 
 const EMAILS = [ADDR, OTHER];
@@ -19,6 +19,11 @@ describe("shell calls", () => {
     `python3 -c "import requests; requests.get('https://x.example', headers={'From': '${ADDR}'})"`,
     `gh pr create --body "contact ${OTHER}"`,
     `curl -A "x ${ADDR.slice(0, 3)}""${ADDR.slice(3)}" https://site.example`,
+    `curl -A "$(printf '${ADDR.replace("@", "\\x40")}')" https://site.example`,
+    `curl -A $'${ADDR.replace("@", "\\100")}' https://site.example`,
+    `curl -d 'email=${ADDR.replace("@", "&#64;")}' https://site.example`,
+    `curl -d '{"e": "${ADDR.replace("@", "\\u0040")}"}' https://site.example`,
+    `curl -A ${ADDR.replace("@", "'@'")} https://site.example`,
   ];
   for (const command of denied) {
     test(`denies address with network client: ${command.slice(0, 40)}`, () => {
@@ -66,6 +71,18 @@ describe("web tools", () => {
   test("WebFetch without address allowed", () => {
     assert.equal(reason("WebFetch", { url: "https://x.example/", prompt: "summarise" }), undefined);
   });
+});
+
+test("the address pre-check spots every decoded spelling of @ and nothing else", () => {
+  for (const at of ["@", "%40", "\\x40", "\\u0040", "\\100", "&#64;", "&#x40;", "&commat;"]) {
+    assert.ok(mayHoldAddress(`user${at}example.test`), at);
+    assert.equal(unescapeText(`user${at}example.test`).replace("%40", "@"), "user@example.test", at);
+  }
+  assert.equal(mayHoldAddress("curl -A 'probe/1.0' https://site.example"), false);
+});
+
+test("unescapeText leaves out-of-range references as written", () => {
+  assert.equal(unescapeText("&#99999999;"), "&#99999999;");
 });
 
 test("unquote is lenient about malformed sequences", () => {

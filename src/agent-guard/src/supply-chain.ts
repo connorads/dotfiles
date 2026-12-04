@@ -66,6 +66,7 @@ function ask(detail: string): Ask {
   return {
     kind: "ask",
     policy: "supply_chain_bypass",
+    tier: 3,
     reason: `This command ${detail}. Supply-chain protections are deliberate (AGENTS.md). Confirm only if this bypass is intended.`,
   };
 }
