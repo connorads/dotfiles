@@ -1,0 +1,1 @@
+Treat the key like the backend's key in step 2: in a file only the user can read, never in the conversation, and rotated if pasted. Pass it as `ANTHROPIC_API_KEY="$(cat ~/.anthropic-admin-key)" env -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_BASE_URL ant ...`, in place of that prefix and `--profile admin`.

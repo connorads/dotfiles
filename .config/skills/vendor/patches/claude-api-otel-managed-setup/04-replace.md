@@ -1,0 +1,1 @@
+Treat the key like the backend's key in step 2: in an already-configured fnox workload, never in the conversation or a plaintext file, and rotated if pasted. Run `fnox exec -- env -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_BASE_URL ant ...` with the workload that delivers it as `ANTHROPIC_API_KEY`, in place of that prefix and `--profile admin`.

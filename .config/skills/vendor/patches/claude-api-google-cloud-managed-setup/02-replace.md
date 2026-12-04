@@ -1,0 +1,1 @@
+Use an existing managed `ant` at 1.43.0 or later (`ant --version`); if it is missing or older, report the prerequisite and do not install or upgrade it automatically. Versions before 1.39.0 ignore these settings and may send requests to the Claude API.

@@ -9,7 +9,7 @@ Discuss Claude Managed Agents when the user asks about it or when choosing an ag
 
 ## Tool Use
 
-### Tool Runner (Beta - Recommended)
+### Tool Runner (Beta - Recommended over the manual loop)
 
 **Beta:** The Go SDK provides `BetaToolRunner` for automatic tool use loops via the `toolrunner` package.
 
@@ -19,8 +19,8 @@ import (
     "fmt"
     "log"
 
-    "github.com/anthropics/anthropic-sdk-go"
-    "github.com/anthropics/anthropic-sdk-go/toolrunner"
+    "github.com/anthropics/anthropic-sdk-go/v2"
+    "github.com/anthropics/anthropic-sdk-go/v2/toolrunner"
 )
 
 // Define tool input with jsonschema tags for automatic schema generation
@@ -86,7 +86,7 @@ for _, block := range message.Content {
 
 ### Manual Loop
 
-Prefer the tool runner above. For interception, validation, logging, or human-in-the-loop approval, gate inside the tool's run function or step the runner with `NextMessage()`/`All()` and inspect each message (the runner's public `Params` field lets you adjust the next request) - a manual loop is not required. Drop to a manual loop only when you need control the runner does not expose: define tools with `ToolParam`, check `StopReason`, execute tools yourself, and feed `tool_result` blocks back.
+Prefer the tool runner above to a manual loop. For interception, validation, logging, or human-in-the-loop approval, gate inside the tool's run function or step the runner with `NextMessage()`/`All()` and inspect each message (the runner's public `Params` field lets you adjust the next request) - a manual loop is not required. Drop to a manual loop only when you need control the runner does not expose: define tools with `ToolParam`, check `StopReason`, execute tools yourself, and feed `tool_result` blocks back.
 
 Derived from `anthropic-sdk-go/examples/tools/main.go`.
 
@@ -99,7 +99,7 @@ import (
     "fmt"
     "log"
 
-    "github.com/anthropics/anthropic-sdk-go"
+    "github.com/anthropics/anthropic-sdk-go/v2"
 )
 
 func main() {

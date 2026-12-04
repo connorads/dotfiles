@@ -1,0 +1,6 @@
+{
+  "reason": "Keep Google Cloud setup on pnpm and the managed Anthropic CLI",
+  "files": [
+    ".agents/skills/claude-api/shared/google-cloud-anthropic-managed.md"
+  ]
+}

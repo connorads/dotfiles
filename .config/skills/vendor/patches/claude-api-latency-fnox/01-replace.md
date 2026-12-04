@@ -1,0 +1,1 @@
+or run the probe as `fnox exec -- python3 <base>/shared/latency-optimization/latency_probe.py ...` with an already-configured fnox workload that delivers `ANTHROPIC_API_KEY`. If no such workload exists, report the prerequisite and follow the local command-credential guide; never request a key in chat or add a plaintext export.

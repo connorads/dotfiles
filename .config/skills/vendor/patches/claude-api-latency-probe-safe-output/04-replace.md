@@ -1,0 +1,1 @@
+--json path that is also a capture, a symlink, a hard link or not a regular file is refused, and a new file is created owner-only.

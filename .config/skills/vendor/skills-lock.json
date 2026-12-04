@@ -37,7 +37,7 @@
       "source": "anthropics/skills",
       "sourceType": "github",
       "skillPath": "skills/claude-api/SKILL.md",
-      "computedHash": "c567eeb8da5332098cb747d97f1a1f482c401a80e089ee069e673744575191bf"
+      "computedHash": "33ab4e8a1a2e9721cc55530e4ae66c025bd704b53c9c59999bb679e86d1790e2"
     },
     "cloudflare": {
       "source": "cloudflare/skills",

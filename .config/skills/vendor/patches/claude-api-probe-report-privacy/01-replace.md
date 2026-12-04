@@ -1,1 +1,1 @@
-The probe's `--json` output omits message content but still needs review before sharing: request ids, headers, digests, token counts and file names can disclose metadata;
+The probe's `--json` output omits message content but still needs review before sharing: search it for part of your key or token, and treat its request ids, statuses, entries, headers, digests, token counts and file names as metadata that can disclose details;

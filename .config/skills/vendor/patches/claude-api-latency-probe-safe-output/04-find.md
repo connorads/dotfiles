@@ -1,0 +1,1 @@
+--json path that is also a capture is refused.

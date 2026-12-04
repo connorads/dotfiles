@@ -1,0 +1,1 @@
+Dynamic workflows use tokens for every agent in a run, so propose them and turn them on only if the user agrees: set `multiagent: {"type": "multiagent_20261001", "workflows": {"type": "enabled"}}` **and** add a `system` prompt line

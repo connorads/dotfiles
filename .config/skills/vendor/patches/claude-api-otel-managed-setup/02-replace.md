@@ -1,0 +1,1 @@
+Keep each of them, and any Anthropic API key you use, in an already-configured fnox workload, never in the conversation or a plaintext file. Follow the local command-credential guide before changing credential storage or delivery.

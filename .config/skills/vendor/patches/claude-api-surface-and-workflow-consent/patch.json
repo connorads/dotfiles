@@ -1,0 +1,6 @@
+{
+  "reason": "Let the user choose the agent surface and agree to dynamic-workflow token spend before either is used",
+  "files": [
+    ".agents/skills/claude-api/SKILL.md"
+  ]
+}

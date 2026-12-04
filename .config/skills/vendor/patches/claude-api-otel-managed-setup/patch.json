@@ -1,0 +1,6 @@
+{
+  "reason": "Keep OpenTelemetry setup on pnpm, the managed Anthropic CLI and fnox-delivered credentials",
+  "files": [
+    ".agents/skills/claude-api/shared/opentelemetry.md"
+  ]
+}

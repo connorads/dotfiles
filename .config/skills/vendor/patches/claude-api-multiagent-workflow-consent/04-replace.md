@@ -1,0 +1,1 @@
+- **Dynamic workflows on every team, with the user's agreement.** Workflows are on by default on this type; keep them on once the user agrees to the token spend (§ Dynamic workflows) and say in the `system` prompt

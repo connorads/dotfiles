@@ -1,0 +1,1 @@
+- **Dynamic workflows on every team.** Workflows are on by default on this type; keep them on and say in the `system` prompt
