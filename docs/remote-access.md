@@ -8,9 +8,10 @@
 ts status                    # List devices
 ts ssh connor@rpi5 'cmd'     # SSH via Tailscale
 tsp ls                       # Show active serve/funnel status (+ stale targets)
-tsp up [port]                # Serve port on Tailnet
+tsp up [port]                # Serve port on Tailnet (defaults to svc:mini-preview on Mac mini)
 tsp down [https-port]        # Tear down a served port
 tsp prune --dry-run          # Preview stale served routes
+tsp --node ls                # Show node-level routes when a host defaults to a Tailscale Service
 ```
 
 ### Mac mini Screen Sharing
@@ -85,6 +86,8 @@ BB can use a machine's apex HTTPS endpoint:
 
 Use `ts serve --bg --https=443 http://127.0.0.1:38886` and set BB's `BB_APP_URL` to the machine's HTTPS URL.
 `svc up remobi` replaces the BB route on port 443.
+
+On `Connors-Mac-mini`, the Tailscale policy closes all inbound ports on `tag:mini` except SSH (`22`), apex HTTPS (`443`), mosh (`60000-61000/udp`) and Air Screen Sharing (`5900`). Interactive previews use the `svc:mini-preview` Tailscale Service (`Endpoint: do-not-validate`), which has its own virtual IP so local `0.0.0.0` listeners stay unreachable unless explicitly served. `tsp` defaults to `svc:mini-preview` on `Connors-Mac-mini`; pass `--node` to inspect or manage node-level routes (such as BB on `443`).
 
 For mobile access, connect Tailscale on the phone and open the required BB server's HTTPS URL.
 

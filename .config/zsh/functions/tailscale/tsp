@@ -2,28 +2,30 @@
 # tsp: manage Tailscale serve/funnel routes
 #
 # Subcommands:
-#   tsp ui
-#   tsp ls [--json]
-#   tsp up [--public|-p] [--apex|-a] [--https PORT] [LOCAL_PORT]
-#   tsp down [HTTPS_PORT] [--yes]
-#   tsp prune [--yes] [--dry-run]
+#   tsp [--service NAME|--node] ui
+#   tsp [--service NAME|--node] ls [--json]
+#   tsp [--service NAME|--node] up [--public|-p] [--apex|-a] [--https PORT] [LOCAL_PORT]
+#   tsp [--service NAME|--node] down [HTTPS_PORT] [--yes]
+#   tsp [--service NAME|--node] prune [--yes] [--dry-run]
 emulate -L zsh
 
 _tsp_usage() {
   cat <<'EOF'
 Usage:
-  tsp ui
-  tsp ls [--json]
-  tsp up [--public|-p] [--apex|-a] [--https PORT] [LOCAL_PORT]
-  tsp down [HTTPS_PORT] [--yes]
-  tsp down --all [--except PORTS] [--yes]
-  tsp prune [--yes] [--dry-run]
+  tsp [--service NAME | --node] ui
+  tsp [--service NAME | --node] ls [--json]
+  tsp [--service NAME | --node] up [--public|-p] [--apex|-a] [--https PORT] [LOCAL_PORT]
+  tsp [--service NAME | --node] down [HTTPS_PORT] [--yes]
+  tsp [--service NAME | --node] down --all [--except PORTS] [--yes]
+  tsp [--service NAME | --node] prune [--yes] [--dry-run]
 
 Examples:
   tsp
   tsp up 3000
   tsp up --public 4321
   tsp up --apex 7681
+  tsp up --service mini-preview 8137
+  tsp --node ls
   tsp down 3000
   tsp down --all --except 443
   tsp down --all --except 443,8000
@@ -60,6 +62,39 @@ _tsp_confirm() {
   return 1
 }
 
+_tsp_normalize_service() {
+  local raw=$1
+  if [[ -z "$raw" || "$raw" == "none" ]]; then
+    return 0
+  fi
+  if [[ "$raw" == svc:* ]]; then
+    print -r -- "$raw"
+  else
+    print -r -- "svc:$raw"
+  fi
+}
+
+_tsp_host() {
+  if [[ -n "${TSP_HOST:-}" ]]; then
+    print -r -- "$TSP_HOST"
+    return 0
+  fi
+  if [[ "$OSTYPE" == darwin* ]]; then
+    scutil --get LocalHostName 2>/dev/null && return 0
+  fi
+  hostname -s 2>/dev/null || hostname 2>/dev/null
+}
+
+_tsp_default_service() {
+  if ((${+TSP_SERVICE})); then
+    _tsp_normalize_service "$TSP_SERVICE"
+    return 0
+  fi
+  if [[ "$(_tsp_host)" == "Connors-Mac-mini" ]]; then
+    print -r -- "svc:mini-preview"
+  fi
+}
+
 _tsp_hostname() {
   if command -v ts-hostname >/dev/null 2>&1; then
     ts-hostname
@@ -73,6 +108,18 @@ _tsp_hostname() {
     return 1
   fi
   print -r -- "$hostname"
+}
+
+_tsp_target_hostname() {
+  local node_host
+  node_host=$(_tsp_hostname) || return 1
+  if [[ -n "${TSP_SERVICE_TARGET:-}" ]]; then
+    local short="${TSP_SERVICE_TARGET#svc:}"
+    local suffix="${node_host#*.}"
+    print -r -- "${short}.${suffix}"
+  else
+    print -r -- "$node_host"
+  fi
 }
 
 _tsp_get_serve_json() {
@@ -153,8 +200,8 @@ _tsp_load_listeners() {
 
     exposure="public"
     case "$bind" in
-      127.*|"[::1]"|"::1"|localhost|"[localhost]"|"127.0.0.53%lo"|"127.0.0.54") exposure="local" ;;
-      100.*|"[fd7a:115c:a1e0"*|"fd7a:115c:a1e0"*) exposure="tailnet" ;;
+    127.* | "[::1]" | "::1" | localhost | "[localhost]" | "127.0.0.53%lo" | "127.0.0.54") exposure="local" ;;
+    100.* | "[fd7a:115c:a1e0"* | "fd7a:115c:a1e0"*) exposure="tailnet" ;;
     esac
 
     [[ -z "$pid" ]] && pid="-"
@@ -191,12 +238,12 @@ _tsp_target_for_port() {
 
     bind="${addr%:*}"
     case "$bind" in
-      "[::1]"|"::1") has_v6_loopback=1 ;;
-      *) has_v4=1 ;;
+    "[::1]" | "::1") has_v6_loopback=1 ;;
+    *) has_v4=1 ;;
     esac
   done
 
-  if (( has_v4 == 0 && has_v6_loopback == 1 )); then
+  if ((has_v4 == 0 && has_v6_loopback == 1)); then
     print -r -- "http://[::1]:$port"
   else
     print -r -- "$port"
@@ -209,17 +256,21 @@ _tsp_load_served() {
   TSP_SERVE_EPORTS=()
 
   local hostname serve_json rows
-  hostname=$(_tsp_hostname) || return 1
+  hostname=$(_tsp_target_hostname) || return 1
   serve_json=$(_tsp_get_serve_json)
 
-  rows=$(printf '%s' "$serve_json" | jq -r --arg host "$hostname" '
+  rows=$(printf '%s' "$serve_json" | jq -r --arg host "$hostname" --arg svc "${TSP_SERVICE_TARGET:-}" '
     . as $root
-    | ($root.Web // {})
+    | (if $svc != "" then ($root.Services[$svc].Web // {}) else ($root.Web // {}) end)
     | to_entries[]
     | .key as $k
     | ($k | split(":") | .[-1]) as $ep
     | (((.value.Handlers // {}) | to_entries | .[0].value.Proxy) // "") as $proxy
-    | [$ep, (if $root.AllowFunnel[$host + ":" + $ep] == true then "funnel" else "tailnet" end), $proxy]
+    | [
+        $ep,
+        (if $svc == "" and $root.AllowFunnel[$host + ":" + $ep] == true then "funnel" else "tailnet" end),
+        $proxy
+      ]
     | @tsv
   ' 2>/dev/null)
 
@@ -253,7 +304,7 @@ _tsp_load_served() {
     TSP_SERVE_URL[$ep]="$url"
     TSP_SERVE_HEALTH[$ep]="$health"
     TSP_SERVE_EPORTS+=("$ep")
-  done <<< "$rows"
+  done <<<"$rows"
 
   TSP_SERVE_EPORTS=(${(on)TSP_SERVE_EPORTS})
 }
@@ -271,9 +322,9 @@ _tsp_marker_for_local_port() {
     fi
   done
 
-  if (( has_funnel )); then
+  if ((has_funnel)); then
     print -r -- "F"
-  elif (( has_tailnet )); then
+  elif ((has_tailnet)); then
     print -r -- "*"
   else
     print -r -- "·"
@@ -315,11 +366,18 @@ _tsp_up_internal() {
   target=$(_tsp_target_for_port "$local_port")
 
   local hostname url
-  hostname=$(_tsp_hostname) || return 1
+  hostname=$(_tsp_target_hostname) || return 1
   url="https://$hostname"
   [[ "$https_port" != "443" ]] && url="https://$hostname:$https_port"
 
-  if (( is_public )); then
+  if [[ -n "${TSP_SERVICE_TARGET:-}" ]]; then
+    if ((is_public)); then
+      print -u2 "error: --public (Funnel) is not supported with --service $TSP_SERVICE_TARGET"
+      return 1
+    fi
+    ts serve --service="$TSP_SERVICE_TARGET" --https="$https_port" "$target" || return 1
+    echo "Serve ($TSP_SERVICE_TARGET): $url  ->  $target"
+  elif ((is_public)); then
     ts funnel --bg --yes --https="$https_port" "$target" || return 1
     echo "Funnel (public): $url  ->  $target"
   else
@@ -330,7 +388,11 @@ _tsp_up_internal() {
 
 _tsp_down_internal() {
   local https_port=$1
-  ts serve --https="$https_port" off
+  if [[ -n "${TSP_SERVICE_TARGET:-}" ]]; then
+    ts serve --service="$TSP_SERVICE_TARGET" --https="$https_port" off
+  else
+    ts serve --https="$https_port" off
+  fi
 }
 
 _tsp_up() {
@@ -339,29 +401,35 @@ _tsp_up() {
   local public=0 apex=0 https_port="" local_port=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --public|-p) public=1; shift ;;
-      --apex|-a) apex=1; shift ;;
-      --https|--port)
-        if [[ -z "$2" ]] || ! _tsp_port_valid "$2"; then
-          print -u2 "error: $1 requires a numeric argument"
-          return 1
-        fi
-        https_port="$2"
-        shift 2
-        ;;
-      -h|--help)
-        _tsp_usage
-        return 0
-        ;;
-      *)
-        if _tsp_port_valid "$1"; then
-          local_port="$1"
-          shift
-        else
-          print -u2 "error: invalid local port: $1"
-          return 1
-        fi
-        ;;
+    --public | -p)
+      public=1
+      shift
+      ;;
+    --apex | -a)
+      apex=1
+      shift
+      ;;
+    --https | --port)
+      if [[ -z "$2" ]] || ! _tsp_port_valid "$2"; then
+        print -u2 "error: $1 requires a numeric argument"
+        return 1
+      fi
+      https_port="$2"
+      shift 2
+      ;;
+    -h | --help)
+      _tsp_usage
+      return 0
+      ;;
+    *)
+      if _tsp_port_valid "$1"; then
+        local_port="$1"
+        shift
+      else
+        print -u2 "error: invalid local port: $1"
+        return 1
+      fi
+      ;;
     esac
   done
 
@@ -375,7 +443,7 @@ _tsp_up() {
   fi
 
   if [[ -z "$https_port" ]]; then
-    if (( apex )); then
+    if ((apex)); then
       https_port=443
     else
       https_port="$local_port"
@@ -391,33 +459,39 @@ _tsp_down() {
   local assume_yes=0 all=0 https_port="" except_csv=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --yes|-y) assume_yes=1; shift ;;
-      --all|-a) all=1; shift ;;
-      --except|-e)
-        if [[ -z "$2" ]]; then
-          print -u2 "error: --except requires a comma-separated list of ports"
-          return 1
-        fi
-        except_csv="$2"
-        shift 2
-        ;;
-      -h|--help)
-        _tsp_usage
-        return 0
-        ;;
-      *)
-        if _tsp_port_valid "$1"; then
-          https_port="$1"
-          shift
-        else
-          print -u2 "error: invalid https port: $1"
-          return 1
-        fi
-        ;;
+    --yes | -y)
+      assume_yes=1
+      shift
+      ;;
+    --all | -a)
+      all=1
+      shift
+      ;;
+    --except | -e)
+      if [[ -z "$2" ]]; then
+        print -u2 "error: --except requires a comma-separated list of ports"
+        return 1
+      fi
+      except_csv="$2"
+      shift 2
+      ;;
+    -h | --help)
+      _tsp_usage
+      return 0
+      ;;
+    *)
+      if _tsp_port_valid "$1"; then
+        https_port="$1"
+        shift
+      else
+        print -u2 "error: invalid https port: $1"
+        return 1
+      fi
+      ;;
     esac
   done
 
-  if [[ -n "$except_csv" ]] && (( ! all )); then
+  if [[ -n "$except_csv" ]] && ((! all)); then
     print -u2 "error: --except requires --all"
     return 1
   fi
@@ -430,7 +504,7 @@ _tsp_down() {
     return 0
   fi
 
-  if (( all )); then
+  if ((all)); then
     local -A except_set
     if [[ -n "$except_csv" ]]; then
       local p
@@ -455,7 +529,7 @@ _tsp_down() {
       return 0
     fi
 
-    if (( ! assume_yes )); then
+    if ((! assume_yes)); then
       echo "will remove:"
       for ep in "${targets[@]}"; do
         echo "  :$ep -> ${TSP_SERVE_PROXY[$ep]}"
@@ -467,15 +541,15 @@ _tsp_down() {
     for ep in "${targets[@]}"; do
       if _tsp_down_internal "$ep" >/dev/null 2>&1; then
         echo "removed :$ep -> ${TSP_SERVE_PROXY[$ep]}"
-        (( removed++ ))
+        ((removed++))
       else
         print -u2 "failed to remove :$ep"
-        (( failed++ ))
+        ((failed++))
       fi
     done
 
     echo "done: removed $removed, failed $failed"
-    (( failed == 0 ))
+    ((failed == 0))
     return
   fi
 
@@ -502,7 +576,7 @@ _tsp_down() {
     return 1
   fi
 
-  if (( ! assume_yes )); then
+  if ((! assume_yes)); then
     _tsp_confirm "Remove :$https_port -> ${TSP_SERVE_PROXY[$https_port]}?" || return 1
   fi
 
@@ -516,16 +590,22 @@ _tsp_prune() {
   local assume_yes=0 dry_run=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --yes|-y) assume_yes=1; shift ;;
-      --dry-run|-n) dry_run=1; shift ;;
-      -h|--help)
-        _tsp_usage
-        return 0
-        ;;
-      *)
-        print -u2 "error: unknown option: $1"
-        return 1
-        ;;
+    --yes | -y)
+      assume_yes=1
+      shift
+      ;;
+    --dry-run | -n)
+      dry_run=1
+      shift
+      ;;
+    -h | --help)
+      _tsp_usage
+      return 0
+      ;;
+    *)
+      print -u2 "error: unknown option: $1"
+      return 1
+      ;;
     esac
   done
 
@@ -548,11 +628,11 @@ _tsp_prune() {
     echo "  :$ep -> ${TSP_SERVE_PROXY[$ep]}"
   done
 
-  if (( dry_run )); then
+  if ((dry_run)); then
     return 0
   fi
 
-  if (( ! assume_yes )); then
+  if ((! assume_yes)); then
     _tsp_confirm "Remove ${#stale_ports[@]} stale route(s)?" || return 1
   fi
 
@@ -560,15 +640,15 @@ _tsp_prune() {
   for ep in "${stale_ports[@]}"; do
     if _tsp_down_internal "$ep" >/dev/null 2>&1; then
       echo "removed :$ep"
-      (( removed++ ))
+      ((removed++))
     else
       print -u2 "failed to remove :$ep"
-      (( failed++ ))
+      ((failed++))
     fi
   done
 
   echo "prune complete: removed $removed, failed $failed"
-  (( failed == 0 ))
+  ((failed == 0))
 }
 
 _tsp_ls() {
@@ -577,22 +657,25 @@ _tsp_ls() {
   local as_json=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --json) as_json=1; shift ;;
-      -h|--help)
-        _tsp_usage
-        return 0
-        ;;
-      *)
-        print -u2 "error: unknown option: $1"
-        return 1
-        ;;
+    --json)
+      as_json=1
+      shift
+      ;;
+    -h | --help)
+      _tsp_usage
+      return 0
+      ;;
+    *)
+      print -u2 "error: unknown option: $1"
+      return 1
+      ;;
     esac
   done
 
   _tsp_load_listeners
   _tsp_load_served || return 1
 
-  if (( as_json )); then
+  if ((as_json)); then
     if [[ ${#TSP_SERVE_EPORTS[@]} -eq 0 ]]; then
       echo '[]'
       return 0
@@ -715,24 +798,24 @@ enter: up  ctrl-a: up :443  ctrl-f: funnel  ctrl-d: down route  ctrl-x: prune st
     # exactly scheme://host:port, and tab is IFS whitespace - so the row
     # collapses, `target` shifts into `bind`, and ctrl-d acts on a mis-parsed
     # row. Wants "${(@ps:\t:)chosen}"; see shell-quality.md's `## zsh`.
-    IFS=$'\t' read -r row_type marker eport lport mode health pid proc bind target <<< "$chosen"
+    IFS=$'\t' read -r row_type marker eport lport mode health pid proc bind target <<<"$chosen"
 
     case "$key" in
-      ctrl-r)
+    ctrl-r)
+      continue
+      ;;
+    ctrl-x)
+      _tsp_prune
+      continue
+      ;;
+    ctrl-d)
+      if [[ "$row_type" != "serve" ]] || ! _tsp_port_valid "$eport"; then
+        print -u2 "select a served route to remove"
         continue
-        ;;
-      ctrl-x)
-        _tsp_prune
-        continue
-        ;;
-      ctrl-d)
-        if [[ "$row_type" != "serve" ]] || ! _tsp_port_valid "$eport"; then
-          print -u2 "select a served route to remove"
-          continue
-        fi
-        _tsp_down "$eport"
-        continue
-        ;;
+      fi
+      _tsp_down "$eport"
+      continue
+      ;;
     esac
 
     local selected_port="$lport"
@@ -746,21 +829,56 @@ enter: up  ctrl-a: up :443  ctrl-f: funnel  ctrl-d: down route  ctrl-x: prune st
     fi
 
     case "$key" in
-      ctrl-a)
-        _tsp_up_internal "$selected_port" 0 443
-        ;;
-      ctrl-f)
-        _tsp_up_internal "$selected_port" 1 "$selected_port"
-        ;;
-      *)
-        _tsp_up_internal "$selected_port" 0 "$selected_port"
-        ;;
+    ctrl-a)
+      _tsp_up_internal "$selected_port" 0 443
+      ;;
+    ctrl-f)
+      _tsp_up_internal "$selected_port" 1 "$selected_port"
+      ;;
+    *)
+      _tsp_up_internal "$selected_port" 0 "$selected_port"
+      ;;
     esac
   done
 }
 
 main() {
   _tsp_need_cmds ts jq || return 1
+
+  typeset -g TSP_SERVICE_TARGET
+  TSP_SERVICE_TARGET=$(_tsp_default_service)
+
+  local -a rest
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+    --service | -s)
+      if [[ -z "${2:-}" ]]; then
+        print -u2 "error: $1 requires a service name"
+        return 1
+      fi
+      TSP_SERVICE_TARGET=$(_tsp_normalize_service "$2")
+      shift 2
+      ;;
+    --service=*)
+      local svc_val="${1#--service=}"
+      if [[ -z "$svc_val" ]]; then
+        print -u2 "error: --service requires a service name"
+        return 1
+      fi
+      TSP_SERVICE_TARGET=$(_tsp_normalize_service "$svc_val")
+      shift
+      ;;
+    --node)
+      TSP_SERVICE_TARGET=""
+      shift
+      ;;
+    *)
+      rest+=("$1")
+      shift
+      ;;
+    esac
+  done
+  set -- "${rest[@]}"
 
   local subcommand=""
   if [[ $# -gt 0 ]]; then
@@ -775,29 +893,29 @@ main() {
   fi
 
   case "$subcommand" in
-    ui)
-      _tsp_ui "$@"
-      ;;
-    ls|status)
-      _tsp_ls "$@"
-      ;;
-    up)
-      _tsp_up "$@"
-      ;;
-    down|off)
-      _tsp_down "$@"
-      ;;
-    prune)
-      _tsp_prune "$@"
-      ;;
-    help|-h|--help)
-      _tsp_usage
-      ;;
-    *)
-      print -u2 "unknown subcommand: $subcommand"
-      _tsp_usage
-      return 1
-      ;;
+  ui)
+    _tsp_ui "$@"
+    ;;
+  ls | status)
+    _tsp_ls "$@"
+    ;;
+  up)
+    _tsp_up "$@"
+    ;;
+  down | off)
+    _tsp_down "$@"
+    ;;
+  prune)
+    _tsp_prune "$@"
+    ;;
+  help | -h | --help)
+    _tsp_usage
+    ;;
+  *)
+    print -u2 "unknown subcommand: $subcommand"
+    _tsp_usage
+    return 1
+    ;;
   esac
 }
 
