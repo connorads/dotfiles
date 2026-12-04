@@ -37,11 +37,21 @@ generation requires a separate billable check.
 
 ## Device authentication
 
-mise installs fnox and age. Choose a device-bound identity for interactive use.
-Test identity access from the background job before enrolment.
+mise installs fnox and age. On macOS, the fnox `postinstall` hook
+(`fnox-touch-id-install`) downloads the version-matched `Fnox.app` helper,
+verifies its SHA-256 against `.mise-packslip.json` and its Apple Developer ID
+signature (`dev.jdx.fnox`), and installs it beside the `fnox` binary.
 
-After adding or replacing credentials, run `fnox reencrypt --provider age` to
-consolidate their encryption.
+Interactive Macs hold a device-bound X25519 `age` private key inside the macOS
+Data Protection Keychain through `[providers.keychain]` (`touch_id = true`),
+referenced from `[providers.age]` via
+`identity = { provider = "keychain", value = "age-key" }`. `Fnox.app` displays
+the invoking command, directory and Keychain entry before verifying Touch ID.
+Test identity access from background jobs before enrolment.
+
+After adding or replacing credentials, run `fnox reencrypt --provider age` for
+the `default` profile. Named profiles are not included in a bare `reencrypt`;
+run `fnox -P <profile> --no-defaults reencrypt --provider age` for each profile.
 
 The fnox memory cache is enabled with a 30-minute daemon idle timeout, a
 10-minute sliding entry TTL (`cache_ttl = "10m"`), and a 30-minute absolute cap
