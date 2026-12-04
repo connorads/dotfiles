@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ~/.claude/hooks/guard-antigravity.py",
+            "command": "~/.local/bin/agent-guard antigravity",
             "timeout": 10
           }
         ]
