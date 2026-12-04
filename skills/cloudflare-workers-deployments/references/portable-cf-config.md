@@ -123,14 +123,29 @@ To keep deploys 100% CLI-free on fresh accounts:
   Jurisdiction is creation-time only - Cloudflare refuses to add `jurisdiction: 'eu'`
   to an existing default-jurisdiction database or bucket. Without `jurisdiction`,
   resources land near the Workers Builds runner.
-- **Node version pinning:** Commit `.nvmrc` (for example `24`) alongside
-  `"packageManager": "pnpm@<exact>"`. Workers Builds reads `.nvmrc` and ignores
-  `mise.toml`.
-- **Non-production PR checks when `previewUrls: false`:** Services pinned to one
-  hostname (such as OAuth/EMA MCP servers) should set Workers Builds'
-  non-production branch deploy command to `pnpm exec cf deploy --dry-run`
-  instead of `cf previews deploy`, keeping PR validation active without creating
-  preview deployments.
+- **Single source of truth for Node and pnpm versions:** Workers Builds reads
+  `.node-version` or `.nvmrc` for Node and `package.json#packageManager` for
+  pnpm, and ignores `mise.toml`. Commit `.node-version` (for example `24`) and
+  `"packageManager": "pnpm@<exact>"`, then add
+  `idiomatic_version_file_enable_tools = ["node", "pnpm"]` under `[settings]` in
+  `mise.toml` (omitting `node` and `pnpm` from `[tools]`). Setting it in
+  `mise.toml` rather than user config makes local `mise`, `jdx/mise-action` in
+  CI, and Workers Builds read the same files without duplicating versions.
+- **Worker Previews and PR CI are separate choices:**
+  - **Cloudflare Worker Previews (`previews_enabled`):** Good default for
+    stateless websites and frontends where a per-branch URL works out of the
+    box. Soft default **off** (`previews_enabled: false`) for fixed-host or
+    infrastructure-heavy Workers (such as OAuth/EMA MCP servers with
+    `previewUrls: false`, or services needing external connectors and fixture
+    data). `cloudflare.config.ts` cannot turn `previews_enabled` off. When
+    Previews stay on, `previews_base_config.environment_variables` is separate
+    from `production_settings.environment_variables`, so missing required deploy
+    vars fail every PR build.
+  - **PR checks:** Decide by repo context. For solo/personal repos, local
+    pre-commit and mechanical enforcement hooks often suffice without spending
+    CI minutes. For shared team repos, add a GitHub Actions PR workflow running
+    checks and `cf deploy --dry-run` with placeholder env vars (portable in Git,
+    zero Cloudflare secrets).
 - **Running read-only `cf` commands from a repo with required env vars:** `cf`
   evaluates `cloudflare.config.ts` in `cwd` even for account-level read commands
   (`cf workers get`, `cf builds get`, `cf d1 get`). Run inspection commands from

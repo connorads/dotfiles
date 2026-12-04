@@ -414,11 +414,11 @@ cf builds workers get <worker-tag>
 cf builds triggers list --external-script-id <worker-tag>
 ```
 
-`previews_enabled` is unreliable (2026-10, again 2026-11). It read back `false` after create,
-and again after `cf builds workers update <worker-tag> --body
-'{"previews_enabled":true}'`. Non-production branch builds still ran and
-produced preview URLs. Do not trust the flag; push a test branch and check
-that a build runs.
+`previews_enabled` had read-back inconsistencies when enabling previews in
+2026-10 and 2026-11 (reading `false` whilst branch builds still ran). Turning
+previews off (`previews_enabled: false`) cleanly disables them and clears active
+branch previews (`cf workers-builds workers previews list` returns `[]`,
+verified 2026-12-04). When enabling previews, still verify by pushing a branch.
 
 `cf builds workers update <worker-tag>` patches the repo branch, production
 settings or `previews_base_config`. `--patch-existing-previews true` applies a
@@ -542,9 +542,13 @@ A branch build log prints its preview URLs:
 
 Read the current build-image docs before relying on default runtime versions.
 Prefer repo-pinned tools or Cloudflare-supported version variables/files.
-Builds detect tool versions from the repo: Node.js and pnpm from `mise.toml`
-and `packageManager` were picked up (2026-10). Setting `NODE_VERSION` as well
-is harmless.
+Workers Builds reads `.node-version` / `.nvmrc` for Node.js and
+`package.json#packageManager` for pnpm/npm/yarn/bun; it ignores `mise.toml`
+(default Node.js may mask this until the image default drifts). To avoid
+duplicating versions in `mise.toml`, enable
+`idiomatic_version_file_enable_tools = ["node", "pnpm"]` under `[settings]` in
+`mise.toml` so `mise` and Workers Builds read the same files. Setting
+`NODE_VERSION` as well is harmless.
 
 Useful knobs:
 
