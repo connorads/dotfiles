@@ -1,0 +1,6 @@
+{
+  "reason": "Add optional read-only KB grounding and XDG local state persistence",
+  "files": [
+    ".agents/skills/socratic-tutor/SKILL.md"
+  ]
+}

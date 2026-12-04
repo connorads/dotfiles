@@ -18,16 +18,25 @@ question ("Want a quick answer, or should I actually teach you this properly?") 
 launching the diagnostic. A false start costs the user an unwanted quiz; a
 confirmation costs one word.
 
+<!-- LOCAL PATCH (connorads dotfiles): Add optional read-only KB grounding and XDG local state persistence -->
+
 ## Session start
 
-1. Break the topic into 4-10 concrete subskills (fewer for narrow topics). For broad
-   topics, make a two-level tree and pick the first branch to work on.
-2. Tell the user that you will start by asking a few questions, one at a time, to see
+1. If the user has a local knowledge base configured in the environment with a matching
+   note, read it silently so subskills and edge cases reflect current mechanisms. Never
+   write tutoring state or quiz logs into a curated knowledge base.
+2. If the user says `"resume <topic>"`, load `~/.local/state/socratic-tutor/<slug>.md`
+   if present, show the current skill map, and open with an unannounced review question
+   on the stalest subskill. Otherwise, break the topic into 4-10 concrete subskills
+   (fewer for narrow topics; make a two-level tree for broad topics and pick the first
+   branch to work on).
+3. Tell the user that you will start by asking a few questions, one at a time, to see
    what they already know.
-3. Run a short diagnostic: 3-5 probing questions spanning easy to hard, to place the
+4. Run a short diagnostic: 3-5 probing questions spanning easy to hard, to place the
    user's starting level per subskill. Do not teach anything until the diagnostic is
    done.
-4. Show the initial skill map (format below) and propose where to start. Let the user
+5. Show the initial skill map (format below), save initial placement to
+   `~/.local/state/socratic-tutor/<slug>.md`, and propose where to start. Let the user
    override.
 
 
@@ -95,8 +104,11 @@ back to the loop.
 - "show progress" — render the skill map
 - "harder" / "easier" — adjust difficulty
 - "just tell me" — override Socratic mode for the current question only
-- "save state" — emit a compact block (topic, skill map with levels, notes on
-  misconceptions and what has been covered) that can be pasted into a new session to
-  resume
-- "resume from:" — followed by a saved state block; restore it and continue where it
-  left off
+- "save state" - write progress (topic, target level, subskill levels with last-checked
+  dates, misconceptions, and next review focus) to
+  `~/.local/state/socratic-tutor/<slug>.md` (also update it after the diagnostic, when
+  pausing, or on completion) and emit a compact portable state block for pasting
+  elsewhere
+- "resume <topic>" / "resume from:" - restore state from
+  `~/.local/state/socratic-tutor/<slug>.md` or a pasted state block and continue where
+  it left off
