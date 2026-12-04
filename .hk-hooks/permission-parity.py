@@ -8,11 +8,12 @@ are security-relevant and must not silently drift apart. This checker asserts:
      normalising Claude's `Bash(x:*)` syntax against OpenCode's `x*` globs.
   2. No Claude `allow` entry matches an OpenCode `deny` glob (catches the
      realistic "someone slips a dangerous allow into Claude" drift).
-  3. The mutating-`gh api` gate is intact: guard-mutating-api.py exists AND is
-     wired under hooks.PreToolUse (matcher Bash) in settings.json. OpenCode
-     covers the same risk with static `gh api ... -X POST` globs; Claude's hook
-     is stricter (it also catches implicit POST via -f/-F/--field/--input), so
-     the hook's presence is the parity guarantee here.
+  3. The mutating-`gh api` gate is intact: the agent-guard launcher exists AND
+     `agent-guard claude` is wired under hooks.PreToolUse on a matcher covering
+     Bash in settings.json. OpenCode runs the same agent-guard core in-process
+     and also keeps static `gh api ... -X POST` globs; the hook catches
+     implicit POST via -f/-F/--field/--input too, so its presence is the
+     parity guarantee here.
 
 Add new dangerous commands to CANONICAL_DANGEROUS; both tools must then cover
 them or this check fails.
@@ -110,15 +111,15 @@ def check_allow_not_denied(claude_allow: set[str], opencode_deny_glob_list: list
 def check_gh_api_gate(settings: dict[str, Any], hook_exists: bool) -> list[str]:
     errors = []
     if not hook_exists:
-        errors.append("guard-mutating-api.py hook file is missing")
+        errors.append("agent-guard launcher is missing")
     wired = any(
-        "guard-mutating-api.py" in hook.get("command", "")
+        "agent-guard" in hook.get("command", "") and hook["command"].rstrip().endswith(" claude")
         for entry in settings.get("hooks", {}).get("PreToolUse", [])
-        if entry.get("matcher") == "Bash"
+        if "Bash" in str(entry.get("matcher", "")).split("|")
         for hook in entry.get("hooks", [])
     )
     if not wired:
-        errors.append("guard-mutating-api.py is not wired under hooks.PreToolUse (matcher Bash)")
+        errors.append("`agent-guard claude` is not wired under hooks.PreToolUse (matcher Bash)")
     return errors
 
 
@@ -131,7 +132,7 @@ def _resolve(rel: str) -> Path:
 def main() -> int:
     settings_path = _resolve(".claude/settings.json")
     opencode_path = _resolve(".config/opencode/opencode.json")
-    hook_path = _resolve(".claude/hooks/guard-mutating-api.py")
+    hook_path = _resolve(".local/bin/agent-guard")
 
     try:
         settings = json.loads(settings_path.read_text())

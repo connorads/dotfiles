@@ -212,10 +212,16 @@
 !/src/pin-audit/**
 /src/pin-audit/node_modules/
 
-# opencode-plugins: versioned OpenCode policy adapters and pure TS core
+# opencode-plugins: versioned OpenCode policy adapters over agent-guard
 !/src/opencode-plugins/
 !/src/opencode-plugins/**
 /src/opencode-plugins/node_modules/
+
+# agent-guard: one PreToolUse policy core for every coding agent (bun/TS;
+# launcher at .local/bin/agent-guard)
+!/src/agent-guard/
+!/src/agent-guard/**
+/src/agent-guard/node_modules/
 
 # bb-plugins: BB plugin pnpm workspace, one dir per plugin
 !/src/bb-plugins/

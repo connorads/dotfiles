@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Blocks secret-path access and dangerous commands in pi tool calls (srt denyRead twin)",
+  "description": "pi adapter for the agent-guard policy core: blocks or confirms risky tool calls",
   "pi": {
     "extensions": [
       "./index.ts"

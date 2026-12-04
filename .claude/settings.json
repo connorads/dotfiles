@@ -54,10 +54,6 @@
       {
         "hooks": [
           {
-            "command": "~/.local/bin/atuin-agent hook claude-code",
-            "type": "command"
-          },
-          {
             "command": "python3 ~/.claude/hooks/dotfiles-tracked-hint.py",
             "type": "command"
           }
@@ -78,10 +74,6 @@
       {
         "hooks": [
           {
-            "command": "~/.local/bin/atuin-agent hook claude-code",
-            "type": "command"
-          },
-          {
             "command": "python3 ~/.claude/hooks/dotfiles-tracked-hint.py",
             "type": "command"
           }
@@ -93,7 +85,7 @@
       {
         "hooks": [
           {
-            "command": "python3 ~/.claude/hooks/guard-email-egress.py",
+            "command": "~/.local/bin/agent-guard claude",
             "type": "command"
           }
         ],
@@ -102,53 +94,12 @@
       {
         "hooks": [
           {
-            "command": "python3 ~/.claude/hooks/no-self-attribution.py",
-            "type": "command"
-          },
-          {
-            "command": "python3 ~/.claude/hooks/guard-mutating-api.py",
-            "type": "command"
-          },
-          {
-            "command": "python3 ~/.claude/hooks/allow-local-curl.py",
-            "type": "command"
-          },
-          {
-            "command": "python3 ~/.claude/hooks/guard-protection-bypass.py",
-            "type": "command"
-          },
-          {
-            "command": "python3 ~/.claude/hooks/prefer-pnpm.py",
-            "type": "command"
-          },
-          {
-            "command": "python3 ~/.claude/hooks/guard-secret-paths.py",
-            "type": "command"
-          },
-          {
-            "command": "python3 ~/.claude/hooks/guard-git-destructive.py",
-            "type": "command"
-          }
-        ],
-        "matcher": "Bash"
-      },
-      {
-        "hooks": [
-          {
+            "async": true,
             "command": "sh ~/.config/tmux/scripts/agent-state.sh working claude || true",
             "type": "command"
           }
         ],
         "matcher": "*"
-      },
-      {
-        "hooks": [
-          {
-            "command": "~/.local/bin/atuin-agent hook claude-code",
-            "type": "command"
-          }
-        ],
-        "matcher": "Bash"
       }
     ],
     "SessionEnd": [

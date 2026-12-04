@@ -1,6 +1,6 @@
 # Typecheck gate for the Claude Code hook sources (hk py-typecheck-claude-hooks).
-# Per-dir so this dir is its own project and intra-package imports (_secretpaths,
-# _shellparse) resolve - the Python analogue of a per-project tsconfig.json.
+# Per-dir so this dir is its own project and intra-package imports
+# (_telegram_reply_guard) resolve - the Python analogue of a per-project tsconfig.json.
 project-includes = ["*.py"]
 project-excludes = ["test_*.py"]  # tests run via pytest, not type-gated (mirrors ts-typecheck)
 # `strict` is the gate. A config file present here means the preset in effect

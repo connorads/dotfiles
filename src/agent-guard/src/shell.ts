@@ -1,0 +1,641 @@
+// POSIX-ish shell lexer and command model for the guard policies.
+//
+// Not a shell. It recovers enough structure for textual guards to reason per
+// command: typed tokens keep quoted separators literal, `<`/`>` split from
+// words so `cat<file` cannot hide a path, newlines and `( ) &` split commands,
+// heredoc bodies stay opaque data, and command substitutions (`$(...)`,
+// backticks, `<(...)`) are returned as nested sources to analyse on their own.
+//
+// A command the lexer cannot close (unbalanced quote or substitution) is
+// lexed again leniently - the open construct runs to end of input - and the
+// result is marked incomplete so callers add raw-text fallback scans. A real
+// shell refuses such a command with a syntax error, so lenient structure only
+// has to be conservative, not exact.
+
+export type TokenKind = "word" | "sep" | "redir" | "heredoc";
+
+export interface Token {
+  readonly kind: TokenKind;
+  readonly text: string;
+  /** word: any part was quoted. heredoc: delimiter was quoted (body is literal). */
+  readonly quoted: boolean;
+}
+
+export interface LexResult {
+  readonly tokens: readonly Token[];
+  /** Command substitutions found at this level, as source text. */
+  readonly substitutions: readonly string[];
+  /** False when the lexer had to close an open quote or substitution at end of input. */
+  readonly complete: boolean;
+}
+
+export type NestedCommand =
+  | { readonly kind: "source"; readonly text: string }
+  | { readonly kind: "argv"; readonly argv: readonly string[] };
+
+export interface Segment {
+  /** Every word, including redirect targets and env assignments, for textual scans. */
+  readonly words: readonly string[];
+  /** The command that runs: env prefix, redirects and known wrappers removed. */
+  readonly argv: readonly string[];
+  /** Env assignments from the prefix and from wrappers such as `env` and `sudo`. */
+  readonly env: ReadonlyMap<string, string>;
+  /** Commands this one runs in turn: `bash -c`, `eval`, `find -exec`, a heredoc fed to a shell. */
+  readonly nested: readonly NestedCommand[];
+}
+
+export interface ParsedCommand {
+  readonly segments: readonly Segment[];
+  readonly substitutions: readonly string[];
+  readonly complete: boolean;
+}
+
+class LexError extends Error {}
+
+interface LexState {
+  readonly src: string;
+  i: number;
+  readonly lenient: boolean;
+  incomplete: boolean;
+  /** >0 while scanning inside a substitution: nested ones are found when it is re-lexed. */
+  substDepth: number;
+  readonly substitutions: string[];
+}
+
+interface PendingHeredoc {
+  readonly delimiter: string;
+  readonly quoted: boolean;
+  readonly stripTabs: boolean;
+}
+
+const REDIRECT_OPS = ["<<<", "<<-", "<<", "<&", "<>", "<", ">>", ">&", ">|", ">"] as const;
+const ENV_ASSIGNMENT_RE = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
+const FD_PREFIX_RE = /^[0-9]+$/;
+
+function sep(text: string): Token {
+  return { kind: "sep", text, quoted: false };
+}
+
+function unterminated(st: LexState, what: string): void {
+  if (!st.lenient) throw new LexError(`unterminated ${what}`);
+  st.incomplete = true;
+  st.i = st.src.length;
+}
+
+function readSingle(st: LexState): string {
+  const end = st.src.indexOf("'", st.i);
+  if (end === -1) {
+    const rest = st.src.slice(st.i);
+    unterminated(st, "single quote");
+    return rest;
+  }
+  const text = st.src.slice(st.i, end);
+  st.i = end + 1;
+  return text;
+}
+
+const ANSI_ESCAPES: Readonly<Record<string, string>> = {
+  n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", f: "\f", v: "\v", e: "\x1b", E: "\x1b",
+};
+
+function readAnsiC(st: LexState): string {
+  let out = "";
+  const src = st.src;
+  while (st.i < src.length) {
+    const ch = src[st.i]!;
+    if (ch === "'") {
+      st.i += 1;
+      return out;
+    }
+    if (ch === "\\" && st.i + 1 < src.length) {
+      const next = src[st.i + 1]!;
+      out += ANSI_ESCAPES[next] ?? next;
+      st.i += 2;
+      continue;
+    }
+    out += ch;
+    st.i += 1;
+  }
+  unterminated(st, "$' quote");
+  return out;
+}
+
+function record(st: LexState, text: string): void {
+  if (st.substDepth === 0) st.substitutions.push(text);
+}
+
+/** Scan `$(...)` from just after `$(`; returns the inner source. */
+function readSubstitution(st: LexState): string {
+  const start = st.i;
+  st.substDepth += 1;
+  const closed = lexUntil(st, true).closed;
+  st.substDepth -= 1;
+  const text = st.src.slice(start, closed ? st.i - 1 : st.i);
+  record(st, text);
+  return text;
+}
+
+/** Scan a backtick substitution from just after the opening backtick. */
+function readBacktick(st: LexState): string {
+  const src = st.src;
+  let inner = "";
+  while (st.i < src.length) {
+    const ch = src[st.i]!;
+    if (ch === "`") {
+      st.i += 1;
+      record(st, inner);
+      return inner;
+    }
+    if (ch === "\\" && st.i + 1 < src.length) {
+      const next = src[st.i + 1]!;
+      inner += next === "`" || next === "\\" || next === "$" ? next : ch + next;
+      st.i += 2;
+      continue;
+    }
+    inner += ch;
+    st.i += 1;
+  }
+  unterminated(st, "backtick");
+  record(st, inner);
+  return inner;
+}
+
+function readDouble(st: LexState): string {
+  const src = st.src;
+  let out = "";
+  while (st.i < src.length) {
+    const ch = src[st.i]!;
+    if (ch === '"') {
+      st.i += 1;
+      return out;
+    }
+    if (ch === "\\" && st.i + 1 < src.length) {
+      const next = src[st.i + 1]!;
+      if (next === "\n") {
+        st.i += 2;
+        continue;
+      }
+      out += '$`"\\'.includes(next) ? next : ch + next;
+      st.i += 2;
+      continue;
+    }
+    if (ch === "$" && src[st.i + 1] === "(") {
+      st.i += 2;
+      out += "$(" + readSubstitution(st) + ")";
+      continue;
+    }
+    if (ch === "`") {
+      st.i += 1;
+      out += "`" + readBacktick(st) + "`";
+      continue;
+    }
+    out += ch;
+    st.i += 1;
+  }
+  unterminated(st, "double quote");
+  return out;
+}
+
+/** Record `$(...)` and backtick substitutions inside an expanding heredoc body. */
+function scanExpansions(parent: LexState, body: string): void {
+  if (parent.substDepth > 0) return;
+  const st: LexState = {
+    src: body,
+    i: 0,
+    lenient: parent.lenient,
+    incomplete: false,
+    substDepth: 0,
+    substitutions: parent.substitutions,
+  };
+  while (st.i < body.length) {
+    const ch = body[st.i]!;
+    if (ch === "\\") st.i += 2;
+    else if (ch === "$" && body[st.i + 1] === "(") {
+      st.i += 2;
+      readSubstitution(st);
+    } else if (ch === "`") {
+      st.i += 1;
+      readBacktick(st);
+    } else st.i += 1;
+  }
+  if (st.incomplete) parent.incomplete = true;
+}
+
+function readHeredocs(st: LexState, pending: PendingHeredoc[], tokens: Token[]): void {
+  const src = st.src;
+  for (const doc of pending) {
+    let body = "";
+    while (st.i < src.length) {
+      const nl = src.indexOf("\n", st.i);
+      const lineEnd = nl === -1 ? src.length : nl;
+      const raw = src.slice(st.i, lineEnd);
+      st.i = nl === -1 ? src.length : nl + 1;
+      const line = doc.stripTabs ? raw.replace(/^\t+/, "") : raw;
+      if (line === doc.delimiter) break;
+      body += line + "\n";
+    }
+    if (!doc.quoted) scanExpansions(st, body);
+    tokens.push({ kind: "heredoc", text: body, quoted: doc.quoted });
+  }
+  pending.length = 0;
+}
+
+/**
+ * Lex until end of input, or (inSubst) until the `)` closing a substitution.
+ * `closed` reports whether that `)` was found.
+ */
+function lexUntil(st: LexState, inSubst: boolean): { tokens: Token[]; closed: boolean } {
+  const src = st.src;
+  const tokens: Token[] = [];
+  const pending: PendingHeredoc[] = [];
+  let word = "";
+  let inWord = false;
+  let wordQuoted = false;
+  let expectDelimiter: { stripTabs: boolean } | undefined;
+  let depth = 0;
+
+  const pushWord = (): void => {
+    if (!inWord) return;
+    if (expectDelimiter) {
+      pending.push({ delimiter: word, quoted: wordQuoted, stripTabs: expectDelimiter.stripTabs });
+      expectDelimiter = undefined;
+    }
+    tokens.push({ kind: "word", text: word, quoted: wordQuoted });
+    word = "";
+    inWord = false;
+    wordQuoted = false;
+  };
+
+  while (st.i < src.length) {
+    const ch = src[st.i]!;
+    const next = src[st.i + 1];
+
+    if (ch === " " || ch === "\t" || ch === "\r") {
+      pushWord();
+      st.i += 1;
+    } else if (ch === "\n") {
+      pushWord();
+      st.i += 1;
+      readHeredocs(st, pending, tokens);
+      tokens.push(sep("\n"));
+    } else if (ch === "\\") {
+      if (next === "\n") st.i += 2;
+      else if (next === undefined) st.i += 1;
+      else {
+        word += next;
+        inWord = true;
+        wordQuoted = true;
+        st.i += 2;
+      }
+    } else if (ch === "'") {
+      st.i += 1;
+      word += readSingle(st);
+      inWord = true;
+      wordQuoted = true;
+    } else if (ch === '"') {
+      st.i += 1;
+      word += readDouble(st);
+      inWord = true;
+      wordQuoted = true;
+    } else if (ch === "`") {
+      st.i += 1;
+      word += "`" + readBacktick(st) + "`";
+      inWord = true;
+    } else if (ch === "$" && next === "'") {
+      st.i += 2;
+      word += readAnsiC(st);
+      inWord = true;
+      wordQuoted = true;
+    } else if (ch === "$" && next === '"') {
+      st.i += 2;
+      word += readDouble(st);
+      inWord = true;
+      wordQuoted = true;
+    } else if (ch === "$" && next === "(") {
+      st.i += 2;
+      word += "$(" + readSubstitution(st) + ")";
+      inWord = true;
+    } else if ((ch === "<" || ch === ">") && next === "(") {
+      // Process substitution: a word whose content runs as a command.
+      pushWord();
+      st.i += 2;
+      const inner = readSubstitution(st);
+      tokens.push({ kind: "word", text: `${ch}(${inner})`, quoted: false });
+    } else if (ch === "(" || ch === ")") {
+      pushWord();
+      st.i += 1;
+      if (inSubst && ch === ")" && depth === 0) {
+        if (pending.length > 0) readHeredocs(st, pending, tokens);
+        return { tokens, closed: true };
+      }
+      if (inSubst) depth += ch === "(" ? 1 : -1;
+      tokens.push(sep(ch));
+    } else if (ch === ";") {
+      pushWord();
+      const op = next === ";" ? ";;" : ";";
+      st.i += op.length;
+      tokens.push(sep(op));
+    } else if (ch === "&") {
+      pushWord();
+      if (next === "&") {
+        st.i += 2;
+        tokens.push(sep("&&"));
+      } else if (next === ">") {
+        const op = src[st.i + 2] === ">" ? "&>>" : "&>";
+        st.i += op.length;
+        tokens.push({ kind: "redir", text: op, quoted: false });
+      } else {
+        st.i += 1;
+        tokens.push(sep("&"));
+      }
+    } else if (ch === "|") {
+      pushWord();
+      const op = next === "|" ? "||" : next === "&" ? "|&" : "|";
+      st.i += op.length;
+      tokens.push(sep(op));
+    } else if (ch === "<" || ch === ">") {
+      let prefix = "";
+      if (inWord && !wordQuoted && FD_PREFIX_RE.test(word)) {
+        prefix = word;
+        word = "";
+        inWord = false;
+      } else pushWord();
+      const op = REDIRECT_OPS.find((candidate) => src.startsWith(candidate, st.i))!;
+      st.i += op.length;
+      tokens.push({ kind: "redir", text: prefix + op, quoted: false });
+      if (op === "<<" || op === "<<-") expectDelimiter = { stripTabs: op === "<<-" };
+    } else {
+      word += ch;
+      inWord = true;
+      st.i += 1;
+    }
+  }
+
+  pushWord();
+  if (pending.length > 0) readHeredocs(st, pending, tokens);
+  if (inSubst) unterminated(st, "$(");
+  return { tokens, closed: false };
+}
+
+/** Lex a command. Strict mode returns undefined for unbalanced input. */
+export function lex(source: string, lenient = false): LexResult | undefined {
+  const st: LexState = {
+    src: source,
+    i: 0,
+    lenient,
+    incomplete: false,
+    substDepth: 0,
+    substitutions: [],
+  };
+  try {
+    const { tokens } = lexUntil(st, false);
+    return { tokens, substitutions: st.substitutions, complete: !st.incomplete };
+  } catch (error) {
+    if (error instanceof LexError) return undefined;
+    throw error;
+  }
+}
+
+/** Split tokens at command separators, dropping empty groups. */
+export function splitTokens(tokens: readonly Token[]): Token[][] {
+  const groups: Token[][] = [];
+  let current: Token[] = [];
+  for (const token of tokens) {
+    if (token.kind === "sep") {
+      if (current.length > 0) groups.push(current);
+      current = [];
+    } else current.push(token);
+  }
+  if (current.length > 0) groups.push(current);
+  return groups;
+}
+
+/** Final path component, so `/bin/rm` and `rm` name the same command. */
+export function commandName(word: string | undefined): string {
+  if (word === undefined) return "";
+  const slash = word.lastIndexOf("/");
+  return slash === -1 ? word : word.slice(slash + 1);
+}
+
+export function isEnvAssignment(word: string): boolean {
+  return ENV_ASSIGNMENT_RE.test(word);
+}
+
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish"]);
+const SHELL_VALUE_OPTS = new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file"]);
+const PREFIX_KEYWORDS = new Set([
+  "!", "{", "}", "then", "do", "else", "elif", "if", "while", "until", "nohup", "time",
+  "command", "builtin", "exec",
+]);
+
+interface WrapperSpec {
+  readonly short: ReadonlySet<string>;
+  readonly long: ReadonlySet<string>;
+  /** Positional operands the wrapper consumes before the command (timeout's duration). */
+  readonly operands: number;
+}
+
+const WRAPPERS: ReadonlyMap<string, WrapperSpec> = new Map([
+  ["sudo", {
+    short: new Set(["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U"]),
+    long: new Set(["--user", "--group", "--close-from", "--chdir", "--host", "--prompt", "--role", "--type", "--command-timeout", "--other-user"]),
+    operands: 0,
+  }],
+  ["doas", { short: new Set(["-u", "-C"]), long: new Set(), operands: 0 }],
+  ["nice", { short: new Set(["-n"]), long: new Set(["--adjustment"]), operands: 0 }],
+  ["timeout", { short: new Set(["-s", "-k"]), long: new Set(["--signal", "--kill-after"]), operands: 1 }],
+  ["stdbuf", { short: new Set(["-i", "-o", "-e"]), long: new Set(["--input", "--output", "--error"]), operands: 0 }],
+  ["xargs", {
+    short: new Set(["-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"]),
+    long: new Set(["--arg-file", "--delimiter", "--max-lines", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"]),
+    operands: 0,
+  }],
+  ["exec", { short: new Set(["-a"]), long: new Set(), operands: 0 }],
+]);
+
+/** Index of the first word after a wrapper's options. */
+function skipOptions(words: readonly string[], start: number, spec: WrapperSpec): number {
+  let j = start;
+  while (j < words.length) {
+    const word = words[j]!;
+    if (word === "--") return j + 1;
+    if (!word.startsWith("-") || word === "-") break;
+    if (word.startsWith("--")) j += !word.includes("=") && spec.long.has(word) ? 2 : 1;
+    else j += word.length === 2 && spec.short.has(word) ? 2 : 1;
+  }
+  return Math.min(j + spec.operands, words.length);
+}
+
+interface Resolved {
+  readonly argv: string[];
+  readonly env: Map<string, string>;
+  readonly nested: NestedCommand[];
+  /** A shell with no -c string and no script operand: it runs its stdin. */
+  readonly shellReadsStdin: boolean;
+}
+
+/** Strip env prefixes and known wrappers to reach the command that runs. */
+export function resolveCommand(words: readonly string[]): Resolved {
+  const env = new Map<string, string>();
+  const nested: NestedCommand[] = [];
+  let i = 0;
+  let shellReadsStdin = false;
+
+  for (let guard = 0; guard <= words.length; guard += 1) {
+    while (i < words.length) {
+      const match = ENV_ASSIGNMENT_RE.exec(words[i]!);
+      if (!match) break;
+      env.set(match[1]!, match[2]!);
+      i += 1;
+    }
+    if (i >= words.length) break;
+    const name = commandName(words[i]);
+    const wrapper = WRAPPERS.get(name);
+
+    if (wrapper) {
+      i = skipOptions(words, i + 1, wrapper);
+    } else if (PREFIX_KEYWORDS.has(name)) {
+      i += 1;
+      while (i < words.length && words[i]!.startsWith("-") && words[i] !== "-") {
+        if (words[i] === "--") {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+    } else if (name === "env") {
+      i += 1;
+      while (i < words.length) {
+        const word = words[i]!;
+        if (word === "--") {
+          i += 1;
+          break;
+        }
+        if (!word.startsWith("-") || word === "-") break;
+        const split = word === "-S" || word === "--split-string"
+          ? words[i + 1]
+          : word.startsWith("--split-string=")
+            ? word.slice("--split-string=".length)
+            : word.startsWith("-S") && !word.startsWith("--")
+              ? word.slice(2)
+              : undefined;
+        if (split !== undefined) {
+          const rest = words.slice(word === "-S" || word === "--split-string" ? i + 2 : i + 1);
+          nested.push({ kind: "source", text: [split, ...rest].join(" ") });
+          return { argv: [], env, nested, shellReadsStdin };
+        }
+        i += ["-u", "-C", "--unset", "--chdir"].includes(word) ? 2 : 1;
+      }
+    } else if (name === "eval") {
+      nested.push({ kind: "source", text: words.slice(i + 1).join(" ") });
+      break;
+    } else if (name === "su") {
+      // su [-] [user] -c command: the command flag can follow the user.
+      for (let j = i + 1; j < words.length; j += 1) {
+        const word = words[j]!;
+        if (word.startsWith("--command=")) nested.push({ kind: "source", text: word.slice(10) });
+        else if ((word === "-c" || word === "--command") && j + 1 < words.length) {
+          nested.push({ kind: "source", text: words[j + 1]! });
+        }
+      }
+      break;
+    } else if (SHELLS.has(name)) {
+      let j = i + 1;
+      let command: string | undefined;
+      let hasCommandFlag = false;
+      while (j < words.length) {
+        const word = words[j]!;
+        if (word === "--" || word === "-") {
+          j += 1;
+          break;
+        }
+        if (word.startsWith("--command=")) {
+          command = word.slice("--command=".length);
+          hasCommandFlag = true;
+          j += 1;
+          break;
+        }
+        if (word === "--command") {
+          hasCommandFlag = true;
+          j += 1;
+          break;
+        }
+        if (!word.startsWith("-") && !word.startsWith("+")) break;
+        if (SHELL_VALUE_OPTS.has(word)) {
+          j += 2;
+          continue;
+        }
+        if (!word.startsWith("--") && word.slice(1).includes("c")) hasCommandFlag = true;
+        j += 1;
+      }
+      if (hasCommandFlag) {
+        command ??= words.slice(j).find((word) => !word.startsWith("-"));
+        if (command !== undefined) nested.push({ kind: "source", text: command });
+      } else if (j >= words.length) shellReadsStdin = true;
+      break;
+    } else break;
+  }
+
+  const argv = words.slice(i);
+  if (commandName(argv[0]) === "find") nested.push(...findExecCommands(argv));
+  return { argv, env, nested, shellReadsStdin };
+}
+
+const FIND_EXEC = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
+
+function findExecCommands(argv: readonly string[]): NestedCommand[] {
+  const out: NestedCommand[] = [];
+  for (let i = 1; i < argv.length; i += 1) {
+    if (!FIND_EXEC.has(argv[i]!)) continue;
+    let end = i + 1;
+    while (end < argv.length && argv[end] !== ";" && argv[end] !== "+") end += 1;
+    out.push({ kind: "argv", argv: argv.slice(i + 1, end) });
+    i = end;
+  }
+  return out;
+}
+
+/** Build a segment from one separator-free token group. */
+export function buildSegment(tokens: readonly Token[]): Segment {
+  const words: string[] = [];
+  const plain: string[] = [];
+  const stdinBodies: string[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i]!;
+    if (token.kind === "word") {
+      words.push(token.text);
+      plain.push(token.text);
+    } else if (token.kind === "heredoc") {
+      stdinBodies.push(token.text);
+    } else if (token.kind === "redir") {
+      const target = tokens[i + 1];
+      if (target?.kind === "word") {
+        words.push(target.text);
+        i += 1;
+        // A heredoc delimiter is not data; a here-string is the command's stdin.
+        if (token.text.endsWith("<<<")) stdinBodies.push(target.text);
+      }
+    }
+  }
+  const resolved = resolveCommand(plain);
+  const nested = [...resolved.nested];
+  if (resolved.shellReadsStdin) {
+    for (const body of stdinBodies) nested.push({ kind: "source", text: body });
+  }
+  return { words, argv: resolved.argv, env: resolved.env, nested };
+}
+
+/** Segment for an argv that a wrapper runs directly (find -exec). */
+export function segmentFromArgv(argv: readonly string[]): Segment {
+  return buildSegment(argv.map((text) => ({ kind: "word", text, quoted: true })));
+}
+
+/** Parse a command into segments, falling back to lenient lexing. */
+export function parseCommand(source: string): ParsedCommand {
+  const lexed = lex(source) ?? lex(source, true)!;
+  return {
+    segments: splitTokens(lexed.tokens).map(buildSegment),
+    substitutions: lexed.substitutions,
+    complete: lexed.complete,
+  };
+}

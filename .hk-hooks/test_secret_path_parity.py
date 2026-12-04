@@ -50,17 +50,81 @@ class TestClaudeDeny:
 
 
 class TestTsExtraction:
-    def test_extracts_static_array(self) -> None:
-        src = 'export const SECRET_PATHS = [\n  ".ssh",\n  ".aws",\n] as const;\n'
+    def test_extracts_typed_static_array(self) -> None:
+        src = (
+            'export const FALLBACK_SECRET_PATHS: readonly string[] = [\n  ".ssh",\n  ".aws",\n];\n'
+        )
         assert _mod.ts_secret_paths(src) == {".ssh", ".aws"}
 
-    def test_extracts_array_without_semicolon(self) -> None:
-        # The opencode policy.ts style: no trailing semicolon.
-        src = 'export const SECRET_PATHS = [\n  ".ssh", ".aws",\n] as const\n\nconst y = ["other"] as const;\n'
+    def test_stops_at_the_first_closing_bracket(self) -> None:
+        src = (
+            'export const FALLBACK_SECRET_PATHS: readonly string[] = [\n  ".ssh", ".aws",\n];\n'
+            '\nconst y = ["other"];\n'
+        )
         assert _mod.ts_secret_paths(src) == {".ssh", ".aws"}
 
     def test_missing_array_extracts_nothing(self) -> None:
         assert _mod.ts_secret_paths("export const OTHER = 1;") == set()
+
+
+class TestWiring:
+    CLAUDE = {
+        "hooks": {
+            "PreToolUse": [
+                {
+                    "matcher": "Bash|Monitor|WebFetch|WebSearch",
+                    "hooks": [{"command": "~/.local/bin/agent-guard claude"}],
+                }
+            ]
+        }
+    }
+    CODEX = {
+        "hooks": {
+            "PreToolUse": [
+                {
+                    "matcher": "^Bash$",
+                    "hooks": [{"command": '"$HOME/.local/bin/agent-guard" codex'}],
+                }
+            ]
+        }
+    }
+
+    def _core(self, tmp_path: Path, text: str) -> dict[str, tuple[Path, str]]:
+        guard = tmp_path / "guard.ts"
+        guard.write_text(text)
+        return {"pi guard.ts": (guard, "src/agent-guard/src/policy.ts")}
+
+    def test_intact_wiring_passes(self, tmp_path: Path) -> None:
+        imports = self._core(
+            tmp_path, 'import { piDecision } from "../../../../src/agent-guard/src/policy.ts";'
+        )
+        assert _mod.check_wiring(self.CLAUDE, self.CODEX, {"launcher": tmp_path}, imports) == []
+
+    def test_claude_guard_on_a_non_bash_matcher_fails(self) -> None:
+        settings = {
+            "hooks": {
+                "PreToolUse": [
+                    {"matcher": "WebFetch", "hooks": [{"command": "agent-guard claude"}]}
+                ]
+            }
+        }
+        errors = _mod.check_wiring(settings, self.CODEX, {}, {})
+        assert errors == ["`agent-guard claude` is not wired under hooks.PreToolUse (matcher Bash)"]
+
+    def test_missing_codex_guard_fails(self) -> None:
+        errors = _mod.check_wiring(self.CLAUDE, {"hooks": {}}, {}, {})
+        assert errors == ["`agent-guard codex` is not wired in .codex/hooks.json PreToolUse"]
+
+    def test_missing_path_fails(self, tmp_path: Path) -> None:
+        errors = _mod.check_wiring(self.CLAUDE, self.CODEX, {"launcher": tmp_path / "absent"}, {})
+        assert errors == [f"launcher is missing ({tmp_path / 'absent'})"]
+
+    def test_adapter_without_core_import_fails(self, tmp_path: Path) -> None:
+        imports = self._core(tmp_path, "export const SECRET_PATHS = [];")
+        errors = _mod.check_wiring(self.CLAUDE, self.CODEX, {}, imports)
+        assert errors == [
+            "pi guard.ts does not import the agent-guard core (src/agent-guard/src/policy.ts)"
+        ]
 
 
 class TestCovers:

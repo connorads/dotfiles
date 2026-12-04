@@ -81,47 +81,20 @@ blocking force pushes and branch deletion on every repo.
 
 ### Agent command history (atuin)
 
-Shell commands run by coding agents target a separate atuin DB with
-`--author <agent>`: `~/.local/share/atuin/agents.db` (records in
-`agents-records.db`). [`atuin-agent`](../.config/zsh/functions/agents/atuin-agent)
-is `atuin` with `ATUIN_DB_PATH` and `ATUIN_RECORD_STORE_PATH` pointed there; use
-it to query agent history. Capture is paused by default in `atuin-agent`:
-`hook claude-code`, `hook codex`, `history start`, and `history end` return `0`
-without calling `atuin`. Set `ATUIN_AGENT_CAPTURE=1` to record commands.
-
-Claude Code and Codex call it via hook entries (`atuin-agent hook
-claude-code|codex`) in [.claude/settings.json](../.claude/settings.json) /
-[.codex/hooks.json](../.codex/hooks.json), pi via
-[.pi/agent/extensions/atuin.ts](../.pi/agent/extensions/atuin.ts). All three
-configs stay wired and dotfiles-tracked so machines inherit on pull without
-invalidating per-machine Codex `/hooks` trust; atuin ≥18.17 (nix-owned) is
-required. `history.db` holds only your own commands, so Ctrl+R never scans agent
-rows: its `$all-user` filter is a `CASE` expression no index serves.
+No agent hook records shell commands. Claude Code, Codex and pi have no atuin
+capture entry, so agent commands never reach `history.db` or the agent DB.
+[`atuin-agent`](../.config/zsh/functions/agents/atuin-agent) is `atuin` with
+`ATUIN_DB_PATH` and `ATUIN_RECORD_STORE_PATH` pointed at
+`~/.local/share/atuin/agents.db` (records in `agents-records.db`). Use it to
+query rows that earlier capture wrote:
 
 ```bash
-atuin-agent search --author '$all-agent' -- 'wt-'    # what agents actually run
+atuin-agent search --author '$all-agent' -- 'wt-'    # what agents ran
 atuin-agent search --author claude-code --format '{intent} | {command}' -- ''  # Bash description lands as intent
 ```
 
-Caveats:
-
-- Codex requires per-machine hook trust (`/hooks` in the codex TUI), and again
-  whenever a hook's command text changes; trust state lives in
-  `.codex/config.toml` and is machine-local (clean filter strips it). Untrusted
-  hooks are silently skipped - no capture until trusted.
-- Codex has no `PostToolUseFailure` event; that entry in `hooks.json` is inert
-  there and mirrors the `atuin hook install codex` layout.
-- Codex sends `PostToolUse.tool_response` as the output string, and atuin
-  (18.21) parses only an object, so it drops the event and leaves the row at
-  exit/duration `-1`. The Codex `PostToolUse` entry pipes through `jq` to
-  replace the string with `{}`. Codex sends no exit code, so its rows record
-  exit 0 and a real duration.
-- `atuin hook install <agent>` rewrites the whole config with its own formatting
-  and writes plain `atuin hook ...` commands, which would log to `history.db` -
-  hand-edit tracked files instead.
-- The pi extension is version-coupled to the atuin binary and locally modified to
-  call `atuin-agent`: after major atuin upgrades, re-run `atuin hook install pi`,
-  diff, and keep the `ATUIN_BIN` edit.
+Do not run `atuin hook install <agent>`. It rewrites the whole agent config and
+writes plain `atuin hook ...` commands, which log to `history.db`.
 
 ## Tracked Files
 

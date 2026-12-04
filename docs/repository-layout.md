@@ -11,7 +11,8 @@ Hard-coupled, staying put:
 | `.pi/agent/extensions` | pi composes the dir as `join(<agent dir>, "extensions")`. The `extensions` settings key is an enable/disable pattern list, not a search path; only `PI_CODING_AGENT_DIR` relocates it, and that drags auth + sessions too |
 | `.config/nix/{voxtap,imagepaste}` | `${../voxtap/main.swift}` is a flake-root-relative path literal; nix copies only the flake dir to the store |
 | `.hk-hooks` | `core.hooksPath` is set to `.hk-hooks` |
-| `.claude/hooks` | Six scripts named by absolute path in `.claude/settings.json` |
+| `.claude/hooks` | Six scripts named by absolute path in `.claude/settings.json`, and `guard-antigravity.py`, which Antigravity's hook config names |
+| `.local/bin/agent-guard` | Claude Code and Codex hooks call this launcher by absolute path |
 | `.config/opencode/plugins-v2` | `opencode.json`'s `plugins` array names this directory by `file://` absolute path. Its `index.ts` loads the local policy and notifications. `.config/opencode/tsconfig.json` checks the directory |
 
 Moving code between these trees is only safe once `mise run gate-coverage` passes. hk steps key on hard-coded path prefixes and fail **open**: a glob matching nothing exits 0, so a missed gate stops enforcing silently rather than failing the commit. A new `src/` project needs the `ts-typecheck-*` step, the `ts-tests-scoped` glob *and* `ts-tests.sh`'s `ROOTS` (Python: `py-typecheck-*`, the `py-tests-scoped` glob *and* `py-tests.sh`'s `ROOTS`), the `bats-scoped` glob *and* a `bats-tests.sh` case arm if it has a bats suite, `mise` checks, and a `.gitignore` un-ignore block.
@@ -56,6 +57,7 @@ Detail lives in each file's header comment or the linked subsystem doc.
 | [.config/vox/](../.config/vox/) | `vox` merge filter and vocabulary map; docs: [.config/tmux/docs/vox.md](../.config/tmux/docs/vox.md) |
 | [~/src/codex-recover](../src/codex-recover/README.md) | `agent recover` (Python). Tests: `cd ~/src/codex-recover && uv run --group dev pytest -c pyproject.toml` |
 | [~/src/handoff](../src/handoff/README.md) | `handoff` (Python). Tests: `cd ~/src/handoff && uv run --group dev pytest -c pyproject.toml` |
+| [~/src/agent-guard](../src/agent-guard/README.md) | One PreToolUse policy core for Claude Code, Codex, Antigravity, OpenCode and pi. Tests: `pnpm test` there |
 | [~/src/bb-plugins](../src/bb-plugins/README.md) | BB plugins: one pnpm workspace, one dir per plugin, installed by `path:` source. Tests: `pnpm -r test` there |
 | [~/.bb/AGENTS.md](../.bb/AGENTS.md) | Native global BB instructions; [loading and maintenance](bb.md#global-instructions-and-feedback) |
 | [~/.config/bb/preferences.json](../.config/bb/preferences.json) | File-managed BB thread shortcuts; [installation and ownership](../src/bb-plugins/preferences/README.md) |

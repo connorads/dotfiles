@@ -137,11 +137,8 @@ class TestGhApiGate:
             "PreToolUse": [
                 {"matcher": "Skill", "hooks": [{"command": "x allow-global-skills.py"}]},
                 {
-                    "matcher": "Bash",
-                    "hooks": [
-                        {"command": "python3 ~/.claude/hooks/no-self-attribution.py"},
-                        {"command": "python3 ~/.claude/hooks/guard-mutating-api.py"},
-                    ],
+                    "matcher": "Bash|Monitor|WebFetch|WebSearch",
+                    "hooks": [{"command": "~/.local/bin/agent-guard claude"}],
                 },
             ]
         }
@@ -159,11 +156,22 @@ class TestGhApiGate:
         errors = _mod.check_gh_api_gate(settings, hook_exists=True)
         assert any("not wired" in e for e in errors)
 
+    def test_flags_another_agents_mode(self) -> None:
+        settings = {
+            "hooks": {
+                "PreToolUse": [
+                    {"matcher": "Bash", "hooks": [{"command": "~/.local/bin/agent-guard codex"}]}
+                ]
+            }
+        }
+        errors = _mod.check_gh_api_gate(settings, hook_exists=True)
+        assert any("not wired" in e for e in errors)
+
     def test_flags_wrong_matcher(self) -> None:
         settings = {
             "hooks": {
                 "PreToolUse": [
-                    {"matcher": "Skill", "hooks": [{"command": "guard-mutating-api.py"}]}
+                    {"matcher": "Skill", "hooks": [{"command": "~/.local/bin/agent-guard claude"}]}
                 ]
             }
         }

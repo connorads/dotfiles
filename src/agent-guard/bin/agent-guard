@@ -1,0 +1,76 @@
+#!/bin/sh
+# Run the agent-guard CLI on a direct bun binary. A mise shim would add ~26 ms
+# per hook call, so the shim directory is never used. Without bun the guard
+# cannot run, so it fails closed in the host's deny shape.
+self=$0
+while [ -L "$self" ]; do
+	link=$(readlink "$self")
+	case $link in
+	/*) self=$link ;;
+	*) self=${self%/*}/$link ;;
+	esac
+done
+case $self in
+*/*) dir=${self%/*} ;;
+*) dir=. ;;
+esac
+cli=$dir/../src/cli.ts
+
+# Newer of two dotted versions? Pure sh: no subprocess on the hot path.
+newer() {
+	a=$1 b=$2
+	while [ -n "$a$b" ]; do
+		x=${a%%.*} y=${b%%.*}
+		[ "$x" = "$a" ] && a= || a=${a#*.}
+		[ "$y" = "$b" ] && b= || b=${b#*.}
+		x=${x:-0} y=${y:-0}
+		case $x$y in *[!0-9]*) return 1 ;; esac
+		[ "$x" -gt "$y" ] && return 0
+		[ "$x" -lt "$y" ] && return 1
+	done
+	return 1
+}
+
+bun=
+for candidate in "/etc/profiles/per-user/${USER:-$(id -un)}/bin/bun" "$HOME/.nix-profile/bin/bun"; do
+	if [ -x "$candidate" ]; then
+		bun=$candidate
+		break
+	fi
+done
+if [ -z "$bun" ]; then
+	best=
+	for candidate in "$HOME"/.local/share/mise/installs/bun/*/bin/bun; do
+		[ -x "$candidate" ] || continue
+		version=${candidate%/bin/bun}
+		version=${version##*/}
+		case $version in *[!0-9.]* | "") continue ;; esac
+		if [ -z "$best" ] || newer "$version" "$best"; then
+			best=$version
+			bun=$candidate
+		fi
+	done
+fi
+if [ -z "$bun" ]; then
+	old_ifs=$IFS
+	IFS=:
+	for path_dir in $PATH; do
+		case $path_dir in */mise/shims) continue ;; esac
+		if [ -x "$path_dir/bun" ]; then
+			bun=$path_dir/bun
+			break
+		fi
+	done
+	IFS=$old_ifs
+fi
+
+if [ -z "$bun" ]; then
+	reason="agent-guard could not find bun, so this tool call is blocked."
+	case $1 in
+	antigravity) printf '{"decision":"deny","reason":"%s"}\n' "$reason" ;;
+	eval) printf '{"decision":"deny","policy":"policy_input","reason":"%s"}\n' "$reason" ;;
+	*) printf '%s\n' "$reason" >&2 ;;
+	esac
+	case $1 in antigravity | eval) exit 0 ;; *) exit 2 ;; esac
+fi
+exec "$bun" "$cli" "$@"

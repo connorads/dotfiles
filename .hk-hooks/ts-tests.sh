@@ -25,7 +25,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 # Invariant: these roots are duplicated in hk.pkl's `ts-tests-scoped` glob - a
 # root here that hk doesn't glob is never reached at commit time, and a root hk
 # globs but this misses is a silent skip. gate-coverage.py asserts both.
-ROOTS="src/skl src/pin-audit src/xreview src/opencode-plugins src/bb-plugins .pi/agent/extensions .config/opencode .config/hex"
+ROOTS="src/skl src/pin-audit src/xreview src/agent-guard src/opencode-plugins src/bb-plugins .pi/agent/extensions .config/opencode .config/hex"
 
 # Whether a tool can actually RUN, not merely resolve. `command -v` is not
 # enough: mise plants a shim on PATH for every tool in its registry, so the name
@@ -93,6 +93,12 @@ else
 	projects=$({
 		for f in "$@"; do project_of "$f"; done
 		bash "$here/bb-plugins-scope.sh" "$@"
+		# OpenCode and pi load the agent-guard core in-process.
+		for f in "$@"; do
+			if [[ ${f#"$HOME"/} == src/agent-guard/src/* ]]; then
+				printf '%s\n' src/opencode-plugins .config/opencode .pi/agent/extensions/agent-guard
+			fi
+		done
 	} | sort -u)
 fi
 

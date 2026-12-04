@@ -1,0 +1,19 @@
+{
+  "name": "agent-guard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "agent-guard": "bin/agent-guard"
+  },
+  "scripts": {
+    "test": "pnpm run test:bun && pnpm run test:node",
+    "test:bun": "bun test ./tests",
+    "test:node": "node --test 'tests/*.test.ts'",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0"
+  },
+  "packageManager": "pnpm@12.4.1"
+}

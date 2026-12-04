@@ -26,13 +26,15 @@ setup() {
   cmds '.hooks.UserPromptSubmit[].hooks[].command' | grep -qF 'agent-state.sh working claude'
 }
 
-@test "PreToolUse marks working for all tools and keeps the Bash guards" {
+@test "PreToolUse marks working for all tools and keeps the agent-guard hook" {
   cmds '.hooks.PreToolUse[] | select(.matcher=="*") | .hooks[].command' | grep -qF 'agent-state.sh working claude'
-  guards=$(cmds '.hooks.PreToolUse[] | select(.matcher=="Bash") | .hooks[].command')
-  echo "$guards" | grep -qF 'no-self-attribution.py'
-  echo "$guards" | grep -qF 'guard-mutating-api.py'
-  echo "$guards" | grep -qF 'allow-local-curl.py'
-  echo "$guards" | grep -qF 'guard-secret-paths.py'
+  guards=$(cmds '.hooks.PreToolUse[] | select(.matcher=="Bash|Monitor|WebFetch|WebSearch") | .hooks[].command')
+  [ "$guards" = '~/.local/bin/agent-guard claude' ]
+}
+
+@test "no hook captures commands with atuin-agent" {
+  run cmds '.hooks[][].hooks[].command'
+  [[ "$output" != *atuin-agent* ]]
 }
 
 @test "permissions.deny covers srt secret paths for Read and Edit" {

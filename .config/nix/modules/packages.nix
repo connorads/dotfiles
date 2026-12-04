@@ -19,6 +19,12 @@ let
     '';
   };
 
+  # Runs ~/src/agent-guard from the dotfiles work-tree, not the store: hosts
+  # without that checkout get a launcher that fails.
+  agent-guard = pkgs.writeShellScriptBin "agent-guard" ''
+    exec ${pkgs.bun}/bin/bun "$HOME/src/agent-guard/src/cli.ts" "$@"
+  '';
+
   linuxCorePackages = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.trash-cli ];
 
   # ---------------------------------------------------------------------------
@@ -68,7 +74,7 @@ let
     mise
   ];
 
-  corePackages = baseCorePackages ++ linuxCorePackages;
+  corePackages = baseCorePackages ++ [ agent-guard ] ++ linuxCorePackages;
 
   # ---------------------------------------------------------------------------
   # Tier 2 extras: Server/headless — "feels like home" over SSH

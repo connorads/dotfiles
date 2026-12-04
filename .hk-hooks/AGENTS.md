@@ -149,7 +149,7 @@ runner is absent, and `mise run skill-checks` runs every suite across all
 tiers (private included).
 
 The `ts-typecheck-*` steps gate first-party TS projects (skl, pin-audit,
-xreview, opencode-plugins, bb-plugins, `.config/opencode`, `.config/hex`, pi goal / workflows /
+xreview, agent-guard, opencode-plugins, bb-plugins, `.config/opencode`, `.config/hex`, pi goal / workflows /
 pi-palette / agent-guard, and the small pi extensions) with
 the global `tsc` (typescript 7),
 glob-scoped so only staged-project changes pay the cost. The shared
@@ -165,6 +165,15 @@ transitively. A staged `pnpm-workspace.yaml`, `pnpm-lock.yaml` or
 root `package.json` selects every package. A package is a top-level dir with a
 `package.json`, so `spikes/` stays out. Both `ts-typecheck-bb-plugins` and
 `ts-tests-scoped` use it.
+
+OpenCode and the pi `agent-guard` extension load the `src/agent-guard` policy
+core in-process. A staged core file therefore also typechecks
+`src/opencode-plugins` and the pi extension, and `ts-tests.sh` also runs the
+`src/opencode-plugins`, `.config/opencode` and pi `agent-guard` suites. The
+`secret-path-parity` step checks agent-guard's fallback secret list against
+srt `denyRead` and its wiring into Claude Code, Codex, pi and OpenCode.
+`permission-parity` checks that `agent-guard claude` covers Bash in
+`.claude/settings.json`.
 
 `.config/opencode` is a bun project for the OpenCode 2 local plugins.
 Its `test` script runs the V2 adapter suite in `src/opencode-plugins/tests`.

@@ -113,6 +113,37 @@ make_project() {
   [[ "$(cat "$RUNNER_LOG")" == *"cwd=.pi/agent/extensions"* ]]
 }
 
+@test "an agent-guard core file also runs the adapters that load it in-process" {
+  write_runner_stub bun
+  write_runner_stub pnpm
+  make_project src/agent-guard pnpm-lock.yaml "bun test"
+  make_project src/opencode-plugins pnpm-lock.yaml "node --test"
+  make_project .config/opencode bun.lock "node --test"
+  make_project .pi/agent/extensions/agent-guard pnpm-lock.yaml "node --test guard.test.ts"
+  make_project src/skl bun.lock "bun test"
+
+  run bash "$SCRIPT" src/agent-guard/src/policy.ts
+
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$RUNNER_LOG" | tr -d ' ')" -eq 4 ]
+  [[ "$(cat "$RUNNER_LOG")" == *"cwd=src/agent-guard "* ]]
+  [[ "$(cat "$RUNNER_LOG")" == *"cwd=src/opencode-plugins "* ]]
+  [[ "$(cat "$RUNNER_LOG")" == *"cwd=.config/opencode "* ]]
+  [[ "$(cat "$RUNNER_LOG")" == *"cwd=.pi/agent/extensions/agent-guard "* ]]
+}
+
+@test "an agent-guard test file runs only agent-guard" {
+  write_runner_stub pnpm
+  make_project src/agent-guard pnpm-lock.yaml "bun test"
+  make_project src/opencode-plugins pnpm-lock.yaml "node --test"
+
+  run bash "$SCRIPT" src/agent-guard/tests/cli.test.ts
+
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$RUNNER_LOG" | tr -d ' ')" -eq 1 ]
+  [[ "$(cat "$RUNNER_LOG")" == *"cwd=src/agent-guard "* ]]
+}
+
 @test "the lockfile picks the runner" {
   write_runner_stub bun
   write_runner_stub pnpm

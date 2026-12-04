@@ -11,18 +11,10 @@
     ],
     "PreToolUse": [
       { "hooks": [ { "type": "command", "command": "sh \"$HOME/.config/tmux/scripts/agent-pretooluse.sh\" codex || true", "timeout": 10 } ] },
-      { "matcher": "^Bash$", "hooks": [ { "type": "command", "command": "python3 \"$HOME/.claude/hooks/guard-secret-paths-codex.py\"" } ] },
-      { "matcher": "^Bash$", "hooks": [ { "type": "command", "command": "python3 \"$HOME/.claude/hooks/guard-mutating-api-codex.py\"" } ] },
-      { "matcher": "^Bash$", "hooks": [ { "type": "command", "command": "python3 \"$HOME/.claude/hooks/guard-git-destructive-codex.py\"" } ] },
-      { "matcher": "^Bash$", "hooks": [ { "type": "command", "command": "\"$HOME/.local/bin/atuin-agent\" hook codex" } ] },
-      { "matcher": "^Bash$", "hooks": [ { "type": "command", "command": "python3 \"$HOME/.claude/hooks/guard-email-egress-codex.py\"" } ] }
+      { "matcher": "^Bash$", "hooks": [ { "type": "command", "command": "\"$HOME/.local/bin/agent-guard\" codex" } ] }
     ],
     "PostToolUse": [
-      { "hooks": [ { "type": "command", "command": "sh \"$HOME/.config/tmux/scripts/agent-state.sh\" working codex || true", "timeout": 10 } ] },
-      { "matcher": "^Bash$", "hooks": [ { "type": "command", "command": "jq -c 'if (.tool_response|type) == \"string\" then .tool_response = {} else . end' | \"$HOME/.local/bin/atuin-agent\" hook codex" } ] }
-    ],
-    "PostToolUseFailure": [
-      { "matcher": "^Bash$", "hooks": [ { "type": "command", "command": "\"$HOME/.local/bin/atuin-agent\" hook codex" } ] }
+      { "hooks": [ { "type": "command", "command": "sh \"$HOME/.config/tmux/scripts/agent-state.sh\" working codex || true", "timeout": 10 } ] }
     ],
     "PermissionRequest": [
       { "hooks": [ { "type": "command", "command": "sh \"$HOME/.config/tmux/scripts/agent-state.sh\" blocked codex || true", "timeout": 10 } ] }

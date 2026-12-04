@@ -980,33 +980,33 @@ local fast_steps = new Mapping<String, Step> {
     }
 
     // Keep Claude and OpenCode security denies in lock-step (R6 drift guard).
-    // Fires whenever a relevant config, the gh-api gate hook, or the checker
-    // itself is staged. Runs from $HOME, so the checker's cwd-relative paths
+    // Fires whenever a relevant config, the agent-guard launcher, or the
+    // checker itself is staged. Runs from $HOME, so the checker's cwd-relative paths
     // resolve.
     ["permission-parity"] {
         glob = List(
             ".claude/settings.json",
             ".config/opencode/opencode.json",
-            ".claude/hooks/guard-mutating-api.py",
+            ".local/bin/agent-guard",
             ".hk-hooks/permission-parity.py"
         )
         check = "python3 .hk-hooks/permission-parity.py"
     }
 
     // Keep every secret-path surface in lock-step with the srt denyRead list:
-    // Claude Read/Edit deny rules, the shared _secretpaths.py hook core
-    // (Claude + Codex), and the pi and opencode TS twins, plus the hook wiring
-    // itself. Fires whenever the canonical list, an embedding surface, or the
+    // Claude Read/Edit deny rules and agent-guard's fallback snapshot, plus
+    // the agent-guard wiring for Claude, Codex, pi and OpenCode. Fires whenever the canonical list, an embedding surface, or the
     // checker is staged.
     ["secret-path-parity"] {
         glob = List(
             ".config/srt/base.json",
             ".claude/settings.json",
             ".codex/hooks.json",
-            ".claude/hooks/_secretpaths.py",
-            ".claude/hooks/guard-secret-paths.py",
-            ".claude/hooks/guard-secret-paths-codex.py",
+            ".local/bin/agent-guard",
+            "src/agent-guard/src/secret-paths.ts",
+            "src/agent-guard/src/cli.ts",
             ".pi/agent/extensions/agent-guard/guard.ts",
+            ".pi/agent/extensions/agent-guard/index.ts",
             "src/opencode-plugins/src/policy.ts",
             ".hk-hooks/secret-path-parity.py"
         )
@@ -1190,14 +1190,15 @@ local fast_steps = new Mapping<String, Step> {
     // ungated for its whole life. Viable at commit time because it assumes
     // node_modules is present: the slow half of `mise run ts-checks` is its
     // frozen-lockfile installs, not the tests (0.1-3.1s scoped, ~8s for all).
-    // The eight roots are duplicated in ts-tests.sh's own list; gate-coverage
+    // The nine roots are duplicated in ts-tests.sh's own list; gate-coverage
     // asserts the two agree. A bb-plugins file also tests the packages
     // bb-plugins-scope.sh says it can break. That is its workspace dependants,
-    // or every package for a workspace root file.
+    // or every package for a workspace root file. An agent-guard core file also
+    // tests the OpenCode and pi adapters that load it in-process.
     // Missing jq/runner/node_modules warns and passes, same never-brick posture
     // as ts-typecheck.sh; `mise run ts-checks` runs everything by hand.
     ["ts-tests-scoped"] {
-        glob = List("src/skl/**", "src/pin-audit/**", "src/xreview/**", "src/opencode-plugins/**", "src/bb-plugins/**", ".pi/agent/extensions/**", ".config/opencode/**", ".config/hex/**")
+        glob = List("src/skl/**", "src/pin-audit/**", "src/xreview/**", "src/agent-guard/**", "src/opencode-plugins/**", "src/bb-plugins/**", ".pi/agent/extensions/**", ".config/opencode/**", ".config/hex/**")
         check = "bash .hk-hooks/ts-tests.sh {{files}}"
 
         // HOME is "." because ts-tests.sh runs from $HOME and test env values
@@ -1270,8 +1271,14 @@ local fast_steps = new Mapping<String, Step> {
         glob = List("src/xreview/src/**/*.ts", "src/xreview/tsconfig.json")
         check = "bash .hk-hooks/ts-typecheck.sh src/xreview"
     }
+    ["ts-typecheck-agent-guard-core"] {
+        glob = List("src/agent-guard/src/**/*.ts", "src/agent-guard/tests/**/*.ts", "src/agent-guard/tsconfig.json")
+        check = "bash .hk-hooks/ts-typecheck.sh src/agent-guard"
+    }
+    // OpenCode and pi load the agent-guard core in-process, so a core change
+    // re-checks both adapters too.
     ["ts-typecheck-opencode-plugins"] {
-        glob = List("src/opencode-plugins/src/**/*.ts", "src/opencode-plugins/tests/**/*.ts", "src/opencode-plugins/tsconfig.json")
+        glob = List("src/opencode-plugins/src/**/*.ts", "src/opencode-plugins/tests/**/*.ts", "src/opencode-plugins/tsconfig.json", "src/agent-guard/src/**/*.ts")
         check = "bash .hk-hooks/ts-typecheck.sh src/opencode-plugins"
     }
     // One step for the whole workspace, so a new plugin is gated the day it exists.
@@ -1382,7 +1389,7 @@ local fast_steps = new Mapping<String, Step> {
         check = "bash .hk-hooks/ts-typecheck.sh .pi/agent/extensions/workflows"
     }
     ["ts-typecheck-agent-guard"] {
-        glob = List(".pi/agent/extensions/agent-guard/*.ts", ".pi/agent/extensions/agent-guard/tsconfig.json")
+        glob = List(".pi/agent/extensions/agent-guard/*.ts", ".pi/agent/extensions/agent-guard/tsconfig.json", "src/agent-guard/src/**/*.ts")
         check = "bash .hk-hooks/ts-typecheck.sh .pi/agent/extensions/agent-guard"
     }
     ["ts-typecheck-pi-palette"] {
@@ -1391,7 +1398,6 @@ local fast_steps = new Mapping<String, Step> {
     }
     ["ts-typecheck-extensions"] {
         glob = List(
-            ".pi/agent/extensions/atuin.ts",
             ".pi/agent/extensions/agent-state/**/*.ts",
             ".pi/agent/extensions/web-search/**/*.ts",
             ".pi/agent/extensions/web-search/**/*.mjs",
@@ -1405,7 +1411,9 @@ local fast_steps = new Mapping<String, Step> {
     ["ts-typecheck-opencode"] {
         glob = List(
             ".config/opencode/plugins-v2/**/*.ts",
-            ".config/opencode/tsconfig.json"
+            ".config/opencode/tsconfig.json",
+            "src/agent-guard/src/**/*.ts",
+            "src/opencode-plugins/src/**/*.ts"
         )
         check = "bash .hk-hooks/ts-typecheck.sh .config/opencode"
     }

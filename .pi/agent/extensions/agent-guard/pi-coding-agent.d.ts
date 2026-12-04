@@ -13,8 +13,15 @@ declare module "@earendil-works/pi-coding-agent" {
     readonly reason?: string;
   }
 
+  export interface ExtensionUIContext {
+    confirm(title: string, message: string): Promise<boolean>;
+  }
+
   export interface ExtensionContext {
     readonly cwd: string;
+    /** Whether dialog-capable UI is available (true in TUI and RPC modes). */
+    readonly hasUI: boolean;
+    readonly ui: ExtensionUIContext;
   }
 
   export interface ExtensionAPI {

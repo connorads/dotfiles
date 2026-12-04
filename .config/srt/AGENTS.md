@@ -21,11 +21,14 @@ opencode self-refused to touch `~/.ssh`, but its `curl example.org` and a `~/Doc
 passed the model and were stopped by srt. Treat policy as the thing that holds when the model's
 judgement doesn't.
 
-The upper layer mirrors this file's `denyRead` list per agent: Claude Code carries static
-`Read()`/`Edit()` deny rules in `~/.claude/settings.json` plus the `guard-secret-paths` Bash
-hook, Codex the same core via `guard-secret-paths-codex.py` in `~/.codex/hooks.json`, and pi
-the `agent-guard` extension (`~/.pi/agent/extensions/agent-guard/`). The `secret-path-parity`
-hk step fails a dotfiles commit when any of those surfaces drifts from `denyRead` here - so
+The upper layer enforces this file's `denyRead` list in every agent through one policy core,
+[`~/src/agent-guard`](../../src/agent-guard/README.md). It reads `denyRead` live and falls back
+to its embedded `FALLBACK_SECRET_PATHS` when this file is missing or broken. Claude Code and
+Codex call the `~/.local/bin/agent-guard` launcher from their PreToolUse hooks, Antigravity
+reaches it through the `~/.claude/hooks/guard-antigravity.py` shim, and OpenCode and pi load
+the core in-process. Claude Code also carries static `Read()`/`Edit()` deny rules in
+`~/.claude/settings.json`. The `secret-path-parity` hk step fails a dotfiles commit when the
+deny rules or the fallback list drift from `denyRead` here, or when the wiring breaks - so
 edits to this list propagate (or at least block) rather than rot.
 
 ## Own-token exemption
@@ -33,8 +36,8 @@ edits to this list propagate (or at least block) rather than rot.
 The list holds every agent's own login token, so no agent reads another's. srt `denyRead`
 binds the enrolled process itself, so each tool re-allows its own token through `allowRead`
 in its overlay (`opencode.overlay.json` re-allows `~/.local/share/opencode/auth.json`).
-`allowRead` beats `denyRead` because the most specific rule wins. The guards skip their own
-agent's path: Codex `OWN_PATHS` in `guard-secret-paths-codex.py`, pi `OWN_PATHS` in `guard.ts`.
+`allowRead` beats `denyRead` because the most specific rule wins. agent-guard skips the calling
+agent's own path through `AGENT_PROFILES` in `src/agent-guard/src/policy.ts`.
 
 There is no write twin: `denyWrite` beats any `allowWrite`, so an enrolled tool cannot rewrite
 its own token. Run its login or token refresh outside the sandbox.

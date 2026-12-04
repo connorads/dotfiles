@@ -39,8 +39,11 @@ fire() {
   local cmd
   while IFS= read -r cmd; do
     [ -n "$cmd" ] || continue
-    # </dev/null: stdin-reading hooks (atuin, guard-secret-paths-codex) must
-    # not eat the loop's pipe; both exit 0 on an empty event.
+    # agent-guard fails closed (exit 2) on an empty event by design, so it is
+    # exercised by its own tests below rather than fired here.
+    [[ "$cmd" == *"agent-guard"* ]] && continue
+    # </dev/null: stdin-reading hooks (agent-pretooluse.sh) must not eat the
+    # loop's pipe.
     AGENT_STATE_PANE="$PANE" sh -c "$cmd" </dev/null
   done < <(jq -r ".hooks[\"$1\"][].hooks[].command" "$HOOKS")
 }
@@ -91,12 +94,9 @@ pstate() { tx show-options -pqv -t "$PANE" @agent_state; }
   local cmd script seen=0
   while IFS= read -r cmd; do
     [ -n "$cmd" ] || continue
-    # The atuin command-capture hook (see ~/CLAUDE.md "Agent command history")
-    # and the Bash guards (deliberately blocking, exit 2) coexist with the
-    # agent-state hooks and are exempt from these assertions. Exempted by
-    # naming convention, so a new guard-*-codex.py needs no edit here.
-    [[ "$cmd" == *"atuin-agent\" hook codex"* ]] && continue
-    [[ "$cmd" == *"guard-"*"-codex.py"* ]] && continue
+    # The Bash guard (deliberately blocking, exit 2) coexists with the
+    # agent-state hooks and is exempt from these assertions.
+    [[ "$cmd" == *"agent-guard"* ]] && continue
     seen=1
     # By role, not by binary: a hook either calls agent-state.sh directly, or
     # calls an agent-*.sh adapter that forwards to it (agent-pretooluse.sh
@@ -114,14 +114,36 @@ pstate() { tx show-options -pqv -t "$PANE" @agent_state; }
   [ "$seen" = 1 ]
 }
 
-@test "PreToolUse wires the secret-path guard on Bash" {
-  jq -r '.hooks.PreToolUse[] | select(.matcher=="^Bash$") | .hooks[].command' "$HOOKS" |
-    grep -qF 'guard-secret-paths-codex.py'
+# The guard command exactly as Codex runs it, fed one PreToolUse payload.
+guard() {
+  local cmd
+  cmd=$(jq -r '.hooks.PreToolUse[] | select(.matcher=="^Bash$") | .hooks[].command | select(contains("agent-guard"))' "$HOOKS")
+  [ -n "$cmd" ] || return 99
+  jq -cn --arg c "$1" '{tool_name: "Bash", tool_input: {command: $c}}' | sh -c "$cmd"
 }
 
-@test "PreToolUse wires the mutating gh api guard on Bash" {
-  # Codex has no permissions.ask, so this hook is its only cover for PR merges
-  # and branch-protection writes.
-  jq -r '.hooks.PreToolUse[] | select(.matcher=="^Bash$") | .hooks[].command' "$HOOKS" |
-    grep -qF 'guard-mutating-api-codex.py'
+@test "PreToolUse wires exactly one guard, agent-guard codex, on Bash" {
+  run jq -r '.hooks.PreToolUse[] | select(.matcher=="^Bash$") | .hooks[].command' "$HOOKS"
+  [ "$output" = '"$HOME/.local/bin/agent-guard" codex' ]
+}
+
+@test "no hook captures commands with atuin-agent" {
+  ! grep -qF 'atuin-agent' "$HOOKS"
+}
+
+@test "the wired guard lets an ordinary command run" {
+  run guard 'git status'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "the wired guard blocks a secret-path read" {
+  run guard 'cat ~/.ssh/id_example'
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"secret path"* ]]
+}
+
+@test "the wired guard blocks a PR merge (Codex has no permissions.ask)" {
+  run guard 'gh pr merge 1 --squash'
+  [ "$status" -eq 2 ]
 }
