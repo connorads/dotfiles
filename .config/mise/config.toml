@@ -70,7 +70,7 @@ pandoc = "3"
 # an update never blocks. --channels is not patched: it is held open by
 # CLAUDE_CODE_GB_DISK_CACHE_WHEN_TELEMETRY_OFF in ~/.zshrc.
 claude = { version = "latest", postinstall = "$HOME/.config/zsh/functions/claude/claude-commit-note-check --reapply \"$MISE_TOOL_INSTALL_PATH/claude\"" }
-fnox = "1"
+fnox = { version = "1", postinstall = "$HOME/.config/zsh/functions/fnox-touch-id-install \"$MISE_TOOL_INSTALL_PATH\"" }
 age = "1"
 "github:remko/age-plugin-se" = "0.2.1"
 

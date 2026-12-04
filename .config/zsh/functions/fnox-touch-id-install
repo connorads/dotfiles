@@ -1,0 +1,137 @@
+#!/usr/bin/env zsh
+# fnox-touch-id-install: install and verify Fnox.app alongside mise-managed fnox
+emulate -L zsh
+setopt pipefail
+
+_fnox_touch_id_usage() {
+  cat <<'EOF'
+Usage: fnox-touch-id-install [--force] [mise-fnox-install-dir]
+
+Downloads the version-matched Fnox.app Touch ID helper from jdx/fnox releases,
+verifies its SHA-256 digest against mise's Sigstore-verified .mise-packslip.json
+and its Apple Developer ID signature (dev.jdx.fnox / 4993Y37DX6), and installs
+it beside the fnox binary. No-op on non-macOS hosts.
+EOF
+}
+
+_fnox_touch_id_verify_bundle() {
+  local bundle="$1" info
+  [[ -d "$bundle" ]] || return 1
+  codesign --verify --deep --strict "$bundle" >/dev/null 2>&1 || return 1
+  info="$(codesign -dvv "$bundle" 2>&1)" || return 1
+  [[ "$info" == *"Identifier=dev.jdx.fnox"* && "$info" == *"TeamIdentifier=4993Y37DX6"* ]]
+}
+
+local force=0
+while (($# > 0)); do
+  case "$1" in
+  -h | --help)
+    _fnox_touch_id_usage
+    return 0
+    ;;
+  --force)
+    force=1
+    shift
+    ;;
+  *) break ;;
+  esac
+done
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  return 0
+fi
+
+local install_dir="${1:-}"
+if [[ -z "$install_dir" ]]; then
+  if ! (($+commands[mise])); then
+    print -u2 "fnox-touch-id-install: mise not found and no install directory given"
+    return 1
+  fi
+  install_dir="$(mise where fnox)" || return $?
+fi
+
+if [[ ! -d "$install_dir" ]]; then
+  print -u2 "fnox-touch-id-install: install directory not found: $install_dir"
+  return 1
+fi
+
+local target_bundle="$install_dir/Fnox.app"
+if ((! force)) && _fnox_touch_id_verify_bundle "$target_bundle"; then
+  return 0
+fi
+
+local arch target
+arch="$(uname -m)"
+case "$arch" in
+arm64) target="aarch64-apple-darwin" ;;
+x86_64) target="x86_64-apple-darwin" ;;
+*)
+  print -u2 "fnox-touch-id-install: unsupported macOS architecture: $arch"
+  return 1
+  ;;
+esac
+
+local version="${install_dir:t}"
+local asset="fnox-touch-id-${target}.zip"
+local packslip="$install_dir/.mise-packslip.json"
+
+if [[ ! -f "$packslip" ]]; then
+  print -u2 "fnox-touch-id-install: missing $packslip (cannot verify Touch ID helper digest)"
+  return 1
+fi
+
+local expected_sha
+expected_sha="$(python3 -c '
+import json, sys
+doc = json.load(open(sys.argv[1]))
+want = sys.argv[2]
+for item in doc.get("subject", []):
+    if item.get("name") == want:
+        sha = (item.get("digest") or {}).get("sha256", "")
+        if sha:
+            print(sha)
+            sys.exit(0)
+sys.exit(1)
+' "$packslip" "$asset" 2>/dev/null)"
+
+if [[ -z "$expected_sha" ]]; then
+  print -u2 "fnox-touch-id-install: $asset not found in $packslip"
+  return 1
+fi
+
+local tmp
+tmp="$(mktemp -d)" || return 1
+local zip_path="$tmp/$asset"
+local extract_dir="$tmp/extract"
+mkdir -p "$extract_dir" || return 1
+
+local url="https://github.com/jdx/fnox/releases/download/v${version}/${asset}"
+curl -fsSL -o "$zip_path" "$url" || {
+  print -u2 "fnox-touch-id-install: failed to download $url"
+  return 1
+}
+
+local actual_sha
+actual_sha="$(shasum -a 256 "$zip_path" | awk '{print $1}')"
+if [[ "$actual_sha" != "$expected_sha" ]]; then
+  print -u2 "fnox-touch-id-install: checksum mismatch for $asset (expected $expected_sha, got $actual_sha)"
+  return 1
+fi
+
+ditto -xk "$zip_path" "$extract_dir" || {
+  print -u2 "fnox-touch-id-install: failed to extract $asset"
+  return 1
+}
+
+local staged_bundle="$extract_dir/Fnox.app"
+if ! _fnox_touch_id_verify_bundle "$staged_bundle"; then
+  print -u2 "fnox-touch-id-install: extracted Fnox.app failed Apple Developer ID signature verification"
+  return 1
+fi
+
+if [[ -e "$target_bundle" ]]; then
+  mv "$target_bundle" "$tmp/old-Fnox.app" || return 1
+fi
+
+mv "$staged_bundle" "$target_bundle" || return 1
+print -r -- "fnox-touch-id-install: installed verified Fnox.app ($version) at $target_bundle"
