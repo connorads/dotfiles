@@ -32,12 +32,31 @@ export async function listConnectors(fetchFn: FetchLike, token: string, signal?:
 
 /** Streamable HTTP replies with JSON or an SSE stream; returns the JSON-RPC message for `id`. */
 export function parseRpcBody(body: string, id: number): unknown {
-  const trimmed = body.trim();
+  const text = body.startsWith('\uFEFF') ? body.slice(1) : body;
+  const trimmed = text.trim();
   if (trimmed.startsWith('{')) return JSON.parse(trimmed);
-  for (const line of trimmed.split(/\r?\n/)) {
-    if (!line.startsWith('data:')) continue;
-    const message = JSON.parse(line.slice(5).trim()) as { id?: unknown };
-    if (message.id === id) return message;
+
+  let eventType = '';
+  let dataLines: string[] = [];
+  for (const line of [...text.split(/\r\n|\n|\r/), '']) {
+    if (line === '') {
+      const type = eventType;
+      eventType = '';
+      if (dataLines.length === 0) continue;
+      const payload = dataLines.join('\n').trim();
+      dataLines = [];
+      if (!payload || (type && type !== 'message')) continue;
+      const message: unknown = JSON.parse(payload);
+      if (message && typeof message === 'object' && 'id' in message && message.id === id) return message;
+      continue;
+    }
+    if (line.startsWith(':')) continue;
+    const colon = line.indexOf(':');
+    const field = colon === -1 ? line : line.slice(0, colon);
+    let value = colon === -1 ? '' : line.slice(colon + 1);
+    if (value.startsWith(' ')) value = value.slice(1);
+    if (field === 'data') dataLines.push(value);
+    else if (field === 'event') eventType = value;
   }
   throw new Error('The connector reply had no result.');
 }

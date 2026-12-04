@@ -106,6 +106,44 @@ test('SSE and JSON replies both yield the matching message', () => {
   assert.deepEqual(parseRpcBody('event: message\ndata: {"id":2,"result":{"ok":true}}\n\n', 2), { id: 2, result: { ok: true } });
 });
 
+test('multi-line SSE data events and interleaved SSE frames parse to the matching message', () => {
+  const multiline = [
+    'event: message',
+    'data: {',
+    'data:   "jsonrpc" : "2.0",',
+    'data:   "id" : 1,',
+    'data:   "result" : {',
+    'data:     "protocolVersion" : "2025-06-18"',
+    'data:   }',
+    'data: }',
+    '',
+    '',
+  ].join('\n');
+  assert.deepEqual(parseRpcBody(multiline, 1), {
+    jsonrpc: '2.0',
+    id: 1,
+    result: { protocolVersion: '2025-06-18' },
+  });
+
+  const interleaved = [
+    ': keepalive',
+    'id: 1',
+    'data:',
+    '',
+    'event: ping',
+    'data: not-json',
+    '',
+    'event: message',
+    'data: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progress":1}}',
+    '',
+    'data: {',
+    'data:   "id": 3,',
+    'data:   "result": {"ok": true}',
+    'data: }',
+  ].join('\r\n');
+  assert.deepEqual(parseRpcBody(interleaved, 3), { id: 3, result: { ok: true } });
+});
+
 const item = (expiresAt: number, scopes = ['user:mcp_servers']) =>
   JSON.stringify({ claudeAiOauth: { accessToken: `tok-${expiresAt}`, expiresAt, scopes } });
 
