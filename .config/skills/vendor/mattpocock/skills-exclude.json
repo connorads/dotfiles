@@ -3,7 +3,8 @@
   "chief-of-staff": "In progress upstream.",
   "claude-handoff": "Overlaps the vendored handoff skill.",
   "loop-me": "In progress upstream.",
-  "pr": "PR-body template; overlaps humanlayer show-me, which it credits, and personal pr-before-after.",
+  "perfect-docs": "Upstream keeps it in skills/in-progress/; decide again when it moves to a stable folder.",
+  "pr": "PR-body template; overlaps humanlayer show-me, which it credits, and personal pr-before-after. setup-matt-pocock-skills names it only for GitLab MR descriptions.",
   "setup-ts-deep-modules": "Overlaps the authored architecture and typescript skills.",
   "software-factory": "In progress upstream."
 }
