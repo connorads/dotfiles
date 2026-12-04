@@ -11,12 +11,14 @@ if [[ -z "$CLAUDE_ENV_FILE" ]]; then
 	exit 0
 fi
 
+shopt -s nullglob
+
 # RTK agent shims
 if [[ -d "$HOME/.local/lib/rtk-shims" ]]; then
 	# shellcheck disable=SC2016  # literal $HOME/$PATH: expanded when the env file is sourced
 	echo 'export PATH="$HOME/.local/lib/rtk-shims:$PATH"' >>"$CLAUDE_ENV_FILE"
 	for cmd in "$HOME"/.local/lib/rtk-shims/*; do
-		name=$(basename "$cmd")
+		name=${cmd##*/}
 		[[ "$name" == .* || "$name" == README.md ]] && continue
 		echo "unfunction '$name' 2>/dev/null" >>"$CLAUDE_ENV_FILE"
 	done
@@ -27,7 +29,7 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >>"$CLAUDE_ENV_FILE"
 
 # Undefine autoload stubs that shadow ~/.local/bin commands
 for cmd in "$HOME"/.local/bin/*; do
-	name=$(basename "$cmd")
+	name=${cmd##*/}
 	echo "unfunction '$name' 2>/dev/null" >>"$CLAUDE_ENV_FILE"
 done
 
