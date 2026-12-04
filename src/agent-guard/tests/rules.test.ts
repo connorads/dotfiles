@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
+import { checkAws } from "../src/aws.ts";
 import { checkDestructive } from "../src/destructive.ts";
 import {
   checkGithub,
@@ -450,5 +451,137 @@ describe("github tier 1 routes", () => {
     }
     assert.equal(gh("gh alias set co 'pr checkout'"), undefined);
     assert.equal(gh("gh alias set capital 'issue list'"), undefined);
+  });
+});
+
+describe("aws bypass", () => {
+  const blocked = [
+    "granted",
+    "granted ls",
+    "/opt/homebrew/bin/granted credential-process --profile prod",
+    "env AWS_PROFILE=prod granted sso-tokens list",
+    "bash -c 'granted settings set'",
+    "granted credential-process --profile --help",
+    "assume",
+    "assume prod",
+    "assume --export prod",
+    "assume prod --help",
+    "assume help",
+    "/opt/homebrew/bin/assume prod",
+    "assumego prod",
+    "/opt/homebrew/bin/assumego prod",
+    ". assume",
+    ". assume prod",
+    ". /opt/homebrew/bin/assume prod",
+    ". -- assume prod",
+    "source assume prod",
+    "source /opt/homebrew/bin/assume prod",
+    "source -- assume prod",
+    "builtin . assume prod",
+    "builtin source assume prod",
+    "sh /opt/homebrew/bin/assume prod",
+    "sh -e /opt/homebrew/bin/assume prod",
+    "bash -lc '. assume prod'",
+    "eval 'source assume prod'",
+    "aws sso login",
+    "aws sso logout",
+    "aws --profile prod sso login",
+    "aws --profile=prod --region eu-west-2 --output json --no-paginate --debug sso login",
+    "aws --endpoint-url https://sso.example --cli-connect-timeout 5 --cli-read-timeout 10 sso logout",
+    "aws sso --profile prod login",
+    "aws sso login --profile --help",
+    "aws sso login --sso-session --help",
+    "aws configure",
+    "aws configure sso",
+    "aws configure set region eu-west-2",
+    "aws configure set aws_access_key_id --help",
+    "aws configure set aws_access_key_id help",
+    "aws configure list-profiles",
+    "aws --profile prod configure",
+    "aws --debug --no-verify-ssl configure get aws_secret_access_key",
+    "bb plugin rpc aws setChoice",
+    "bb plugin rpc aws signIn",
+    "bb plugin rpc call aws setChoice",
+    "bb plugin rpc call aws signIn",
+    "bb plugin rpc call --input-file payload.json --json aws setChoice",
+    "bb plugin rpc call --input-file=payload.json aws signIn",
+    "bb --verbose plugin rpc aws setChoice",
+    "bb --server http://127.0.0.1:4321 plugin rpc aws signIn",
+    '"$BB_CLI" plugin rpc aws setChoice',
+    '"${BB_CLI}" plugin rpc call aws signIn',
+    "/opt/bb/bin/bb plugin rpc aws setChoice",
+  ];
+
+  for (const command of blocked) {
+    test(`hard-denies: ${command}`, () => {
+      const d = decide({ kind: "shell", command }, fixtureOptions());
+      assert.equal(d.kind, "deny", command);
+      assert.equal(d.policy, "aws_bypass", command);
+      assert.equal(d.bypass, undefined, command);
+      assert.match(d.reason, /Option\+W/, command);
+      assert.match(d.reason, /their own terminal/, command);
+    });
+  }
+
+  const allowed = [
+    "granted --help",
+    "granted -h",
+    "granted help",
+    "granted help sso",
+    "granted sso --help",
+    "granted sso -h",
+    "granted --version",
+    "granted -v",
+    "assume --help",
+    "assume -h",
+    "assume --version",
+    "assume -v",
+    ". assume --help",
+    "source assume --version",
+    "sh /opt/homebrew/bin/assume --help",
+    "source .venv/bin/activate",
+    ". ~/.zshrc",
+    "aws --help",
+    "aws -h",
+    "aws help",
+    "aws --version",
+    "aws sso --help",
+    "aws sso help",
+    "aws sso login --help",
+    "aws sso login -h",
+    "aws sso login help",
+    "aws sso logout --help",
+    "aws configure --help",
+    "aws configure -h",
+    "aws configure help",
+    "aws configure sso --help",
+    "aws configure sso help",
+    "aws configure set --help",
+    "aws sts get-caller-identity",
+    "aws --profile prod sts get-caller-identity",
+    "aws --profile configure sts get-caller-identity",
+    "aws --profile sso s3 ls",
+    "aws s3 ls s3://bucket/sso/login",
+    "aws ec2 describe-instances --query configure",
+    "bb plugin rpc aws state",
+    "bb plugin rpc aws thread",
+    "bb plugin rpc call aws state",
+    "bb plugin rpc call aws thread",
+    "bb plugin rpc inspect aws setChoice",
+    "bb plugin rpc list aws",
+    "bb thread tell thr_1 'plugin rpc aws setChoice'",
+    'git commit -m "block granted and aws sso login"',
+    'dotfiles commit -m "document assume and ~/.granted"',
+  ];
+
+  for (const command of allowed) {
+    test(`allows: ${command}`, () => {
+      assert.equal(decide({ kind: "shell", command }, fixtureOptions()).kind, "pass", command);
+    });
+  }
+
+  test("direct checkAws returns undefined for ordinary commands", () => {
+    assert.equal(checkAws(["aws", "sts", "get-caller-identity"]), undefined);
+    assert.equal(checkAws(["bb", "plugin", "rpc", "aws", "state"]), undefined);
   });
 });

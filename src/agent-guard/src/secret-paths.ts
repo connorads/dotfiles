@@ -25,6 +25,7 @@ export const FALLBACK_SECRET_PATHS: readonly string[] = [
   ".ssh",
   ".config/gh",
   ".aws",
+  ".granted",
   ".config/gcloud",
   ".netrc",
   ".config/fnox",

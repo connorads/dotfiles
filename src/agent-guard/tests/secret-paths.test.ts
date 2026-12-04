@@ -21,11 +21,13 @@ describe("matchSecret", () => {
   test("names the matching entry", () => {
     assert.equal(matchSecret("~/.ssh/id_rsa", ctx), "~/.ssh");
     assert.equal(matchSecret(`${FIXTURE_HOME}/.config/gh/hosts.yml`, ctx), "~/.config/gh");
+    assert.equal(matchSecret("~/.granted/config", ctx), "~/.granted");
   });
 
   test("component-wise, not prefix-wise", () => {
     assert.equal(matchSecret("~/.ssherfoo", ctx), undefined);
     assert.equal(matchSecret("~/.config/ghost", ctx), undefined);
+    assert.equal(matchSecret("~/.granted-notes/readme", ctx), undefined);
   });
 
   test("gemini guards credentials while keeping hooks, skills and artifacts readable", () => {

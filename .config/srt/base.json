@@ -7,7 +7,7 @@
     "deniedDomains": []
   },
   "filesystem": {
-    "denyRead": ["~/.ssh","~/.config/gh","~/.aws","~/.config/gcloud","~/.netrc",
+    "denyRead": ["~/.ssh","~/.config/gh","~/.aws","~/.granted","~/.config/gcloud","~/.netrc",
       "~/.config/fnox","~/.fnox","~/Library/Keychains","~/.zshrc.local","~/.docker/config.json",
       "~/.gnupg","~/.cloudflared",
       "~/.gemini/.env","~/.gemini/oauth_creds.json","~/.gemini/google_accounts.json",
@@ -23,7 +23,7 @@
     "allowRead": [],
     "allowWrite": [".","./**","$TMPDIR/**","/private/tmp/**","/tmp/**",
       "~/.cache/**","~/Library/Caches/**","~/.local/share/pnpm/**","~/.npm/**"],
-    "denyWrite": ["~/.ssh","~/.config/gh","~/.aws","~/.config/gcloud","~/.netrc",
+    "denyWrite": ["~/.ssh","~/.config/gh","~/.aws","~/.granted","~/.config/gcloud","~/.netrc",
       "~/.config/fnox","~/.fnox","~/Library/Keychains","~/.zshrc.local","~/.docker/config.json",
       "~/.gnupg","~/.cloudflared",
       "~/.gemini/.env","~/.gemini/oauth_creds.json","~/.gemini/google_accounts.json",

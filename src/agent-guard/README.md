@@ -22,6 +22,7 @@ It is erasable TypeScript with only `node:` built-ins, so the same files run in 
 | `secret_path` (file tool, `gh auth token`, `gh auth status --show-token`) | deny | none |
 | `destructive` (force push including `--force-with-lease`, recursive force `rm`) | deny | none |
 | `approval_bypass` (`bb thread interactions approve`/`grant`/`respond`) | deny | none |
+| `aws_bypass` (`granted`, `assume`/`assumego` including `. assume`/`source assume`, `aws sso login`/`logout`, `aws configure`, `bb plugin rpc [call] aws setChoice`/`signIn`; explicit help/version, ordinary AWS API calls and read-only `state`/`thread` RPCs pass) | deny | none |
 | `git_add_sweep` (`add -A`, `--all`, `.`) | deny | none |
 | `git_hook_bypass` (`--no-verify`, `-n` on commit, `HK`/`HUSKY` skip env, `core.hooksPath` write, `commit-tree`) | deny | none |
 | `worktree_wipe` (`reset --hard`/`--merge`, `clean -f`/`-x`, tree-wide `checkout`/`restore`, `stash drop`/`clear`; `dotfiles clean -f`/`-x` hard-denies) | ask, tier 2 | `WIPE_OK=1` (none for `dotfiles clean`) |

@@ -109,7 +109,7 @@ function isForcePush(args: readonly string[]): boolean {
   return args.some((arg) => arg !== "--" && arg.startsWith("+"));
 }
 
-const BB_COMMANDS: ReadonlySet<string> = new Set(["bb", "$BB_CLI", "${BB_CLI}"]);
+export const BB_COMMANDS: ReadonlySet<string> = new Set(["bb", "$BB_CLI", "${BB_CLI}"]);
 const APPROVAL_VERBS: ReadonlySet<string> = new Set(["approve", "grant", "respond"]);
 
 /** `bb [global flags] thread interactions approve|grant|respond ...` */
