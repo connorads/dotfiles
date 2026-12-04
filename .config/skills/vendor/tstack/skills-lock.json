@@ -17,7 +17,7 @@
       "source": "t3dotgg/tstack",
       "sourceType": "github",
       "skillPath": "skills/file-pr/SKILL.md",
-      "computedHash": "9f4f1174623e51b7d4582d53c387459af71032aa0cba70470bd0bb2a85820443"
+      "computedHash": "7de3304e584f6e58fc4c26543fbf006e3e1cfb545c9e6ff10c64803441710bb4"
     },
     "full-send": {
       "source": "t3dotgg/tstack",
@@ -35,7 +35,7 @@
       "source": "t3dotgg/tstack",
       "sourceType": "github",
       "skillPath": "skills/leaving-pr-comments/SKILL.md",
-      "computedHash": "aa96b3df788cf8125aa202ad54bebbd91878a0218eae94c8035536d7bda026a2"
+      "computedHash": "9f449a959f0ec725163fe81aba820eb31ef7fd1959e6bbdfe3a176719367b0f5"
     },
     "modernize": {
       "source": "t3dotgg/tstack",
