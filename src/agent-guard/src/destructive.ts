@@ -10,7 +10,10 @@
 // - git/dotfiles add sweeps (-A, --all, `.`), which stage unintended changes.
 
 import { commandName } from "./shell.ts";
-import type { Deny } from "./policy.ts";
+import { isBypassed } from "./secret-paths.ts";
+import type { Ask, Decision, Deny } from "./policy.ts";
+
+export const WIPE_BYPASS_VAR = "WIPE_OK";
 
 const GIT_COMMANDS: ReadonlySet<string> = new Set(["git", "dotfiles"]);
 const HOOK_ENV_COMMANDS: ReadonlySet<string> = new Set(["git", "dotfiles", "hk", "dhk"]);
@@ -68,6 +71,10 @@ export const ADD_SWEEP_REASON =
   "stages sweepingly (git add -A/--all/.), which picks up unintended changes. Stage explicit paths, or stage hunks with `git hunks add`.";
 export const HOOK_BYPASS_REASON =
   "bypasses git/hk pre-commit or push hooks (--no-verify, HK/HUSKY skip env, core.hooksPath override, or commit-tree). Fix the underlying check instead of skipping gates.";
+export const DOTFILES_CLEAN_REASON =
+  "runs `dotfiles clean` with -f/-x against the home-directory work-tree (~), which deletes untracked or ignored files across $HOME. Use `dotfiles clean -n` to inspect, or `trash` explicit paths.";
+export const WORKTREE_WIPE_REASON =
+  `discards uncommitted or stashed work (reset --hard/--merge, clean -f/-x, tree-wide checkout/restore, or stash drop/clear). Confirm before discarding, or prefix with \`${WIPE_BYPASS_VAR}=1\` if the user explicitly asked to wipe it.`;
 
 /** Subcommand and its args after git's global options, or undefined. */
 export function gitSubcommand(args: readonly string[]): readonly [string, readonly string[]] | undefined {
@@ -207,6 +214,99 @@ function hasHookBypassEnv(env: ReadonlyMap<string, string>): boolean {
 
 function deny(policy: "destructive" | "git_add_sweep" | "git_hook_bypass", detail: string): Deny {
   return { kind: "deny", policy, reason: `This command ${detail}` };
+}
+
+function isHardReset(args: readonly string[]): boolean {
+  for (const arg of args) {
+    if (arg === "--") break;
+    if (arg === "--hard" || arg === "--merge") return true;
+  }
+  return false;
+}
+
+function isForceClean(args: readonly string[]): boolean {
+  let dryRun = false;
+  let forceOrIgnored = false;
+  for (const arg of args) {
+    if (arg === "--") break;
+    if (arg === "--dry-run") dryRun = true;
+    else if (arg === "--force") forceOrIgnored = true;
+    else if (arg.startsWith("-") && !arg.startsWith("--")) {
+      const flags = arg.slice(1);
+      if (flags.includes("n")) dryRun = true;
+      if (flags.includes("f") || flags.includes("x") || flags.includes("X")) forceOrIgnored = true;
+    }
+  }
+  return forceOrIgnored && !dryRun;
+}
+
+const CHECKOUT_VALUE_FLAGS: ReadonlySet<string> = new Set(["-b", "-B", "--orphan", "--conflict", "--pathspec-from-file"]);
+const RESTORE_VALUE_FLAGS: ReadonlySet<string> = new Set(["-s", "--source", "--conflict", "--pathspec-from-file"]);
+
+function isTreeWideCheckout(args: readonly string[]): boolean {
+  let options = true;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (options && arg === "--") {
+      options = false;
+      continue;
+    }
+    if (options && arg.startsWith("-")) {
+      if (arg === "--force") return true;
+      if (!arg.startsWith("--") && arg.slice(1).includes("f")) return true;
+      if (CHECKOUT_VALUE_FLAGS.has(arg)) i += 1;
+      continue;
+    }
+    if (arg === "." || arg === "./") return true;
+  }
+  return false;
+}
+
+function isTreeWideRestore(args: readonly string[]): boolean {
+  let options = true;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (options && arg === "--") {
+      options = false;
+      continue;
+    }
+    if (options && arg.startsWith("-")) {
+      if (RESTORE_VALUE_FLAGS.has(arg)) i += 1;
+      continue;
+    }
+    if (arg === "." || arg === "./") return true;
+  }
+  return false;
+}
+
+function isStashDrop(args: readonly string[]): boolean {
+  const first = args.find((arg) => !arg.startsWith("-"));
+  return first === "drop" || first === "clear";
+}
+
+function wipeAsk(): Ask {
+  return { kind: "ask", policy: "worktree_wipe", reason: `This command ${WORKTREE_WIPE_REASON}` };
+}
+
+export function checkWorktreeWipe(
+  argv: readonly string[],
+  env: ReadonlyMap<string, string> = new Map(),
+): Decision | undefined {
+  const name = commandName(argv[0]);
+  if (!GIT_COMMANDS.has(name)) return undefined;
+  const sub = gitSubcommand(argv.slice(1));
+  if (!sub) return undefined;
+  const [verb, args] = sub;
+  if (verb === "clean" && isForceClean(args)) {
+    if (name === "dotfiles") return deny("destructive", DOTFILES_CLEAN_REASON);
+    return isBypassed(env, WIPE_BYPASS_VAR) ? undefined : wipeAsk();
+  }
+  if (isBypassed(env, WIPE_BYPASS_VAR)) return undefined;
+  if (verb === "reset" && isHardReset(args)) return wipeAsk();
+  if (verb === "checkout" && isTreeWideCheckout(args)) return wipeAsk();
+  if (verb === "restore" && isTreeWideRestore(args)) return wipeAsk();
+  if (verb === "stash" && isStashDrop(args)) return wipeAsk();
+  return undefined;
 }
 
 export function checkDestructive(argv: readonly string[], env: ReadonlyMap<string, string> = new Map()): Deny | undefined {

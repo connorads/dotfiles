@@ -21,6 +21,7 @@ It is erasable TypeScript with only `node:` built-ins, so the same files run in 
 | `destructive` (force push, recursive force `rm`) | deny | none |
 | `git_add_sweep` (`add -A`, `--all`, `.`) | deny | none |
 | `git_hook_bypass` (`--no-verify`, `-n` on commit, `HK`/`HUSKY` skip env, `core.hooksPath` write, `commit-tree`) | deny | none |
+| `worktree_wipe` (`reset --hard`/`--merge`, `clean -f`/`-x`, tree-wide `checkout`/`restore`, `stash drop`/`clear`; `dotfiles clean -f`/`-x` hard-denies) | ask | `WIPE_OK=1` (none for `dotfiles clean`) |
 | `github_mutation` (explicit write) | deny | `MUTATE_OK=1` |
 | `github_mutation` (implicit POST) | deny with retry guidance | none |
 | `github_merge`, `github_protection` | deny | none |

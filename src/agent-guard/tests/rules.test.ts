@@ -92,6 +92,67 @@ describe("destructive", () => {
       assert.equal(decide({ kind: "shell", command }, fixtureOptions()).kind, "pass");
     });
   }
+
+  const wipeAsked = [
+    "git reset --hard",
+    "git reset --hard HEAD~3",
+    "git reset --merge",
+    "dotfiles reset --hard",
+    "git clean -fd",
+    "git clean -fdx",
+    "git clean --force",
+    "git checkout -- .",
+    "git checkout HEAD -- .",
+    "git checkout .",
+    "git checkout -f main",
+    "git restore .",
+    "git restore --staged --worktree .",
+    "git restore -- .",
+    "git stash drop",
+    "git stash clear",
+  ];
+  for (const command of wipeAsked) {
+    test(`asks on worktree wipe: ${command}`, () => {
+      const d = decide({ kind: "shell", command }, fixtureOptions());
+      assert.equal(d.kind, "ask");
+      assert.equal(d.policy, "worktree_wipe");
+      assert.match(d.reason, /WIPE_OK=1/);
+    });
+    test(`WIPE_OK=1 bypasses worktree wipe: ${command}`, () => {
+      assert.equal(decide({ kind: "shell", command: `WIPE_OK=1 ${command}` }, fixtureOptions()).kind, "pass");
+    });
+  }
+
+  test("dotfiles clean -fdx is hard-denied with no WIPE_OK bypass", () => {
+    for (const command of ["dotfiles clean -fdx", "WIPE_OK=1 dotfiles clean -fd"]) {
+      const d = decide({ kind: "shell", command }, fixtureOptions());
+      assert.equal(d.kind, "deny");
+      assert.equal(d.policy, "destructive");
+      assert.equal(d.bypass, undefined);
+    }
+  });
+
+  const wipeAllowed = [
+    "git reset --soft HEAD~1",
+    "git reset HEAD src/foo.ts",
+    "git clean -n",
+    "git clean -fdn",
+    "git clean --dry-run -fdx",
+    "dotfiles clean -n",
+    "git checkout main",
+    "git checkout -b feat/new",
+    "git checkout -- src/foo.ts",
+    "git restore src/foo.ts",
+    "git restore --staged src/foo.ts",
+    "git stash",
+    "git stash pop",
+    "git stash list",
+  ];
+  for (const command of wipeAllowed) {
+    test(`allows non-wipe: ${command}`, () => {
+      assert.equal(decide({ kind: "shell", command }, fixtureOptions()).kind, "pass");
+    });
+  }
 });
 
 describe("github", () => {

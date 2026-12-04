@@ -17,7 +17,7 @@
 
 import { homedir } from "node:os";
 
-import { checkDestructive, gitSubcommand, isCommit } from "./destructive.ts";
+import { checkDestructive, checkWorktreeWipe, gitSubcommand, isCommit } from "./destructive.ts";
 import { accountEmails, checkEmailEgress, inputText, mayHoldAddress } from "./email-egress.ts";
 import { checkGithub, scanRawGithub } from "./github.ts";
 import {
@@ -41,6 +41,7 @@ export type PolicyName =
   | "destructive"
   | "git_add_sweep"
   | "git_hook_bypass"
+  | "worktree_wipe"
   | "github_mutation"
   | "github_merge"
   | "github_protection"
@@ -201,6 +202,7 @@ function* unitDecisions(unit: Unit, ctx: Context): Generator<Decision | undefine
   const { segment, env } = unit;
   const argv = segment.argv;
   yield checkDestructive(argv, env);
+  yield checkWorktreeWipe(argv, env);
   if (isCommit(argv)) {
     yield checkCommitFiles(argv, env, ctx.secrets);
     return;
