@@ -50,6 +50,15 @@ write_applied_target() {
   [ -z "$output" ]
 }
 
+@test "a dot-directory under patches/ is ignored, like dotfiles inside a patch" {
+  make_simple_patch
+  write_applied_target
+  mkdir -p "$VENDOR/patches/.claude/.cc-writes"
+  run_skill_patch check
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
 @test "apply: all applied is a no-op (exit 0, bytes untouched)" {
   make_simple_patch
   write_applied_target

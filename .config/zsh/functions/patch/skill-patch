@@ -30,7 +30,7 @@ setopt no_unset pipe_fail
 local usage="usage: skill-patch [--root <dir>] apply|check|status|list [patch-name...]"
 local root=$HOME/.config/skills/vendor
 if [[ ${1:-} == --root ]]; then
-  if (( $# < 2 )) || [[ -z $2 ]]; then
+  if (($# < 2)) || [[ -z $2 ]]; then
     print -u2 -r -- "$usage"
     return 2
   fi
@@ -39,10 +39,20 @@ if [[ ${1:-} == --root ]]; then
 fi
 local mode=${1:-}
 case $mode in
-  apply|check|status|list) shift ;;
-  -h|--help) print -r -- "$usage"; return 0 ;;
-  '') print -u2 -r -- "$usage"; return 2 ;;
-  *) print -u2 -r -- "skill-patch: unknown mode: $mode"; print -u2 -r -- "$usage"; return 2 ;;
+apply | check | status | list) shift ;;
+-h | --help)
+  print -r -- "$usage"
+  return 0
+  ;;
+'')
+  print -u2 -r -- "$usage"
+  return 2
+  ;;
+*)
+  print -u2 -r -- "skill-patch: unknown mode: $mode"
+  print -u2 -r -- "$usage"
+  return 2
+  ;;
 esac
 
 /usr/bin/python3 - "$mode" "$root" "$@" <<'PY'
@@ -266,7 +276,10 @@ def main():
     if not patches_root.is_dir():
         fail_config("no patches dir at {}".format(patches_root))
 
-    available = sorted(d for d in patches_root.iterdir() if d.is_dir())
+    # Dot-directories (an agent harness's .claude/.cc-writes, editor state)
+    # are not patches, as dotfiles inside a patch are not hunks.
+    available = sorted(d for d in patches_root.iterdir()
+                       if d.is_dir() and not d.name.startswith("."))
     if requested:
         by_name = {d.name: d for d in available}
         unknown = [n for n in requested if n not in by_name]
