@@ -24,7 +24,7 @@ judgement doesn't.
 The upper layer enforces this file's `denyRead` list in every agent through one policy core,
 [`~/src/agent-guard`](../../src/agent-guard/README.md). It reads `denyRead` live and falls back
 to its embedded `FALLBACK_SECRET_PATHS` when this file is missing or broken. Claude Code,
-Codex and Antigravity call the `~/.local/bin/agent-guard` launcher from their PreToolUse hooks,
+Codex, Antigravity and Grok call the `~/.local/bin/agent-guard` launcher from their PreToolUse hooks,
 and OpenCode and pi load the core in-process. Claude Code also carries static `Read()`/`Edit()` deny rules in
 `~/.claude/settings.json`. The `secret-path-parity` hk step fails a dotfiles commit when the
 deny rules or the fallback list drift from `denyRead` here, or when the wiring breaks - so

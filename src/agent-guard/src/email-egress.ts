@@ -21,7 +21,7 @@ import type { Deny } from "./policy.ts";
 
 export const EMAIL_BYPASS_VAR = "EMAIL_OK";
 const BYPASS_RE = new RegExp(`(?:^|[\\s;&|(])${EMAIL_BYPASS_VAR}=1(?=\\s)`);
-export const WEB_TOOLS: ReadonlySet<string> = new Set(["WebFetch", "WebSearch"]);
+export const WEB_TOOLS: ReadonlySet<string> = new Set(["WebFetch", "WebSearch", "web_fetch", "web_search", "Fetch"]);
 
 const NETWORK_RE = new RegExp(
   "\\b(?:curl|curlie|wget2?|https?|httpie|xh|nc|ncat|socat|telnet|ssh|scp"

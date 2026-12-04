@@ -6,6 +6,8 @@
 
 !/.grok/
 !/.grok/config.toml
+!/.grok/hooks/
+!/.grok/hooks/**
 
 !/.factory/
 !/.factory/settings.json

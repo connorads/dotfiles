@@ -1,6 +1,9 @@
 [cli]
 auto_update = false
 
+[compat.claude]
+hooks = false
+
 [features]
 telemetry = false
 feedback = false

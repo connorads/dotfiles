@@ -1002,6 +1002,7 @@ local fast_steps = new Mapping<String, Step> {
             ".config/srt/base.json",
             ".claude/settings.json",
             ".codex/hooks.json",
+            ".grok/hooks/agent-guard.json",
             ".local/bin/agent-guard",
             "src/agent-guard/src/secret-paths.ts",
             "src/agent-guard/src/cli.ts",

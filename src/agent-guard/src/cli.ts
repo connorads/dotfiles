@@ -3,6 +3,7 @@
 //   agent-guard claude       Claude Code PreToolUse
 //   agent-guard codex        Codex PreToolUse
 //   agent-guard antigravity  Antigravity PreToolUse
+//   agent-guard grok         Grok Build CLI PreToolUse
 //   agent-guard eval         {"kind":"shell","command":...} | {"kind":"path","path":...}
 //
 // Output goes through writeFileSync on fds 1 and 2: touching process.stdout
@@ -18,6 +19,7 @@ import {
   evaluateAntigravity,
   evaluateClaude,
   evaluateCodex,
+  evaluateGrok,
   type AgentName,
   type Decision,
   type HookOutput,
@@ -25,8 +27,8 @@ import {
 
 export const MAX_STDIN_BYTES = 4 * 1024 * 1024;
 
-type Mode = "claude" | "codex" | "antigravity" | "eval";
-const MODES: ReadonlySet<string> = new Set(["claude", "codex", "antigravity", "eval"]);
+type Mode = "claude" | "codex" | "antigravity" | "grok" | "eval";
+const MODES: ReadonlySet<string> = new Set(["claude", "codex", "antigravity", "grok", "eval"]);
 
 const PAUSE = new Int32Array(new SharedArrayBuffer(4));
 
@@ -107,6 +109,8 @@ export function run(mode: Mode, raw: ReadResult): HookOutput {
       return evaluateCodex(payload);
     case "antigravity":
       return evaluateAntigravity(payload);
+    case "grok":
+      return evaluateGrok(payload);
     case "eval":
       return evaluateEval(payload);
   }
@@ -115,7 +119,7 @@ export function run(mode: Mode, raw: ReadResult): HookOutput {
 function main(): number {
   const mode = process.argv[2];
   if (mode === undefined || !MODES.has(mode)) {
-    writeFileSync(2, "usage: agent-guard <claude|codex|antigravity|eval> < payload.json\n");
+    writeFileSync(2, "usage: agent-guard <claude|codex|antigravity|grok|eval> < payload.json\n");
     return 2;
   }
   let output: HookOutput;

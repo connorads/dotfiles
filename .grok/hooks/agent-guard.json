@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "run_terminal_command|read_file|search_replace|hashline_edit|write|grep|list_dir|web_fetch|web_search|Bash|Shell|Read|Edit|Write|MultiEdit|StrReplace|EditNotebook|Grep|Glob|LS|Fetch|WebFetch|WebSearch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/agent-guard grok",
+            "failClosed": true,
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

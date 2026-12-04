@@ -1,6 +1,6 @@
 # agent-guard
 
-One policy core for the PreToolUse guards of Claude Code, Codex, Antigravity, OpenCode and Pi.
+One policy core for the PreToolUse guards of Claude Code, Codex, Antigravity, OpenCode, Pi and Grok CLI.
 It is erasable TypeScript with only `node:` built-ins, so the same files run in Bun and in Node 24 without a build step.
 
 | Host | Entry | Ask support |
@@ -8,6 +8,7 @@ It is erasable TypeScript with only `node:` built-ins, so the same files run in 
 | Claude Code | `agent-guard claude` | Native ask JSON |
 | Codex | `agent-guard codex` | None: ask becomes exit 2 with approval guidance |
 | Antigravity | `agent-guard antigravity` | None under ACP full mode: ask becomes `{"decision":"deny"}` with approval guidance |
+| Grok CLI | `agent-guard grok` | Native `{"decision":"ask"}` (fails closed to exit 2 in `bypassPermissions`) |
 | OpenCode | `evaluateOpenCode()` in-process | Native effect |
 | Pi | `piDecision()` / `evaluatePi()` in-process | Interactive confirmation (`ctx.ui.confirm`); blocks headless |
 

@@ -88,7 +88,7 @@ export interface PolicyOptions {
 
 export const PASS: Pass = { kind: "pass" };
 
-export type AgentName = "claude" | "codex" | "antigravity" | "opencode" | "pi" | "eval";
+export type AgentName = "claude" | "codex" | "antigravity" | "opencode" | "pi" | "grok" | "eval";
 
 export interface AgentProfile {
   readonly own: readonly string[];
@@ -103,6 +103,7 @@ export const AGENT_PROFILES: Readonly<Record<AgentName, AgentProfile>> = {
   antigravity: { own: [], coverPrMerge: true },
   opencode: { own: [".local/share/opencode/auth.json"], coverPrMerge: true },
   pi: { own: [".pi/agent/auth.json"], coverPrMerge: true },
+  grok: { own: [".grok/auth.json"], coverPrMerge: true },
   eval: { own: [], coverPrMerge: true },
 };
 
@@ -509,4 +510,89 @@ export function evaluatePi(
 ): PiBlock | undefined {
   const final = askAsDeny(piDecision(toolName, input, opts));
   return final.kind === "pass" ? undefined : { block: true, reason: final.reason };
+}
+
+// --- Grok CLI ---
+
+const GROK_SHELL_TOOLS: ReadonlySet<string> = new Set(["run_terminal_command", "Bash", "Shell"]);
+const GROK_EMAIL_TOOLS: ReadonlySet<string> = new Set([
+  "run_terminal_command",
+  "Bash",
+  "Shell",
+  "web_fetch",
+  "WebFetch",
+  "Fetch",
+  "web_search",
+  "WebSearch",
+]);
+const GROK_PATH_FIELDS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["read_file", ["target_file", "file_path", "path"]],
+  ["Read", ["target_file", "file_path", "path"]],
+  ["search_replace", ["file_path", "path", "target_file"]],
+  ["hashline_edit", ["file_path", "path", "target_file"]],
+  ["Edit", ["file_path", "path", "target_file"]],
+  ["MultiEdit", ["file_path", "path", "target_file"]],
+  ["Write", ["file_path", "path", "target_file"]],
+  ["write", ["file_path", "path", "target_file"]],
+  ["StrReplace", ["path", "file_path", "target_file"]],
+  ["EditNotebook", ["target_notebook", "notebook_path", "path"]],
+  ["NotebookEdit", ["target_notebook", "notebook_path", "path"]],
+  ["grep", ["path", "directory", "target_directory"]],
+  ["Grep", ["path", "directory", "target_directory"]],
+  ["list_dir", ["path", "directory", "target_directory"]],
+  ["Glob", ["path", "directory", "target_directory"]],
+  ["LS", ["path", "directory", "target_directory"]],
+  ["List", ["path", "directory", "target_directory"]],
+]);
+
+/**
+ * Grok Build CLI PreToolUse. Accepts Grok's camelCase and snake_case keys,
+ * denies truncated inputs (`toolInputTruncated: true`), and fails closed on
+ * ask when permissionMode is `bypassPermissions`.
+ */
+export function evaluateGrok(payload: unknown, opts: AdapterOptions = {}): HookOutput {
+  const input = record(payload);
+  if (!input) return claudeDeny(inputDeny("payload is not an object").reason);
+  if (input["toolInputTruncated"] === true || input["tool_input_truncated"] === true) {
+    return claudeDeny(inputDeny("Grok truncated toolInput before inspection").reason);
+  }
+  const tool = str(input["toolName"]) ?? str(input["tool_name"]);
+  const toolInput = record(input["toolInput"]) ?? record(input["tool_input"]);
+  if (!tool || !toolInput) return claudeDeny(inputDeny("hook payload is missing toolName or toolInput").reason);
+  const cwd = str(toolInput["cwd"]) ?? str(input["cwd"]);
+  const options = policyOptions("grok", opts, cwd);
+
+  const decisions: Decision[] = [];
+  if (GROK_SHELL_TOOLS.has(tool)) {
+    const parsed = shellCommand(toolInput["command"]);
+    if (typeof parsed === "object") decisions.push(parsed);
+    else if (parsed !== undefined) decisions.push(decide({ kind: "shell", command: parsed }, options));
+  }
+  const pathFields = GROK_PATH_FIELDS.get(tool);
+  if (pathFields) {
+    for (const key of pathFields) {
+      const path = str(toolInput[key]);
+      if (path) decisions.push(decide({ kind: "path", path }, options));
+    }
+  }
+  if (GROK_EMAIL_TOOLS.has(tool)) {
+    const egress = emailDecision(tool, toolInput, opts);
+    if (egress) decisions.push(egress);
+  }
+
+  const decision = strongest(decisions);
+  if (decision.kind === "deny") return claudeDeny(decision.reason);
+  if (decision.kind === "ask") {
+    const mode = str(input["permissionMode"]) ?? str(input["permission_mode"]);
+    if (mode === "bypassPermissions") {
+      const denied = askAsDeny(decision);
+      return denied.kind === "pass" ? SILENT : claudeDeny(denied.reason);
+    }
+    return {
+      exitCode: 0,
+      stdout: JSON.stringify({ decision: "ask", reason: decision.reason }) + "\n",
+      stderr: "",
+    };
+  }
+  return SILENT;
 }

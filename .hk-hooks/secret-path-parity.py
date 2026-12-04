@@ -109,6 +109,7 @@ def check_wiring(
     codex_hooks: dict[str, Any],
     paths: dict[str, Path],
     imports: dict[str, tuple[Path, str]],
+    grok_hooks: dict[str, Any] | None = None,
 ) -> list[str]:
     errors = []
     if not any(
@@ -122,6 +123,17 @@ def check_wiring(
         for c in _pre_tool_commands(codex_hooks, None)
     ):
         errors.append("`agent-guard codex` is not wired in .codex/hooks.json PreToolUse")
+
+    if grok_hooks is not None and not any(
+        "agent-guard" in hook.get("command", "")
+        and hook.get("command", "").rstrip().endswith(" grok")
+        and hook.get("failClosed") is True
+        for entry in grok_hooks.get("hooks", {}).get("PreToolUse", [])
+        for hook in entry.get("hooks", [])
+    ):
+        errors.append(
+            "`agent-guard grok` (with failClosed: true) is not wired in .grok/hooks/agent-guard.json PreToolUse"
+        )
 
     for name, p in paths.items():
         if not p.exists():
@@ -145,12 +157,14 @@ def main() -> int:
     srt_path = _resolve(".config/srt/base.json")
     settings_path = _resolve(".claude/settings.json")
     codex_hooks_path = _resolve(".codex/hooks.json")
+    grok_hooks_path = _resolve(".grok/hooks/agent-guard.json")
     fallback_path = _resolve("src/agent-guard/src/secret-paths.ts")
 
     try:
         srt = json.loads(srt_path.read_text())
         settings = json.loads(settings_path.read_text())
         codex_hooks = json.loads(codex_hooks_path.read_text())
+        grok_hooks = json.loads(grok_hooks_path.read_text())
     except (OSError, json.JSONDecodeError) as e:
         print(f"secret-path-parity: cannot read config: {e}", file=sys.stderr)
         return 1
@@ -192,6 +206,7 @@ def main() -> int:
                 "agent-guard/src/policy.ts",
             ),
         },
+        grok_hooks,
     )
 
     if errors:

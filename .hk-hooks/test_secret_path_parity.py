@@ -115,6 +115,30 @@ class TestWiring:
         errors = _mod.check_wiring(self.CLAUDE, {"hooks": {}}, {}, {})
         assert errors == ["`agent-guard codex` is not wired in .codex/hooks.json PreToolUse"]
 
+    def test_grok_guard_requires_fail_closed(self) -> None:
+        grok_open = {
+            "hooks": {
+                "PreToolUse": [
+                    {"matcher": "run_terminal_command", "hooks": [{"command": "agent-guard grok"}]}
+                ]
+            }
+        }
+        errors = _mod.check_wiring(self.CLAUDE, self.CODEX, {}, {}, grok_open)
+        assert errors == [
+            "`agent-guard grok` (with failClosed: true) is not wired in .grok/hooks/agent-guard.json PreToolUse"
+        ]
+        grok_closed = {
+            "hooks": {
+                "PreToolUse": [
+                    {
+                        "matcher": "run_terminal_command",
+                        "hooks": [{"command": "agent-guard grok", "failClosed": True}],
+                    }
+                ]
+            }
+        }
+        assert _mod.check_wiring(self.CLAUDE, self.CODEX, {}, {}, grok_closed) == []
+
     def test_missing_path_fails(self, tmp_path: Path) -> None:
         errors = _mod.check_wiring(self.CLAUDE, self.CODEX, {"launcher": tmp_path / "absent"}, {})
         assert errors == [f"launcher is missing ({tmp_path / 'absent'})"]
