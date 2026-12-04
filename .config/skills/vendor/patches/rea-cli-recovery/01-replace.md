@@ -37,7 +37,7 @@ prerequisites. Use available static evidence and report missing evidence explici
 Save complete JavaScript Evidence before reading a small view:
 
 ```bash
-rea analyze-javascript-application /absolute/path/to/app --json > app-evidence.json
+rea analyze-javascript-application /absolute/path/to/app --detail complete --json > app-evidence.json
 jq -c '{source: {kind: "inline", evidence: .}, view: {kind: "summary"}}' app-evidence.json > app-view.json
 rea inspect-analysis-view app-view.json
 ```

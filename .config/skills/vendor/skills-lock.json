@@ -270,10 +270,10 @@
     },
     "reverse-engineer-anything": {
       "source": "morluto/rea",
-      "ref": "rea-agents-6.8.0",
+      "ref": "rea-agents-7.0.0",
       "sourceType": "github",
       "skillPath": ".agents/skills/reverse-engineer-anything/SKILL.md",
-      "computedHash": "fc1ec0c20afcbdba902a384304c1f7e1f151ff536e3f73da624de4675a451acc"
+      "computedHash": "b7c58514795656d256f4c40c28c2aed2787c1499c6cc8c29f126f4acbc530127"
     },
     "security-audit": {
       "source": "cloudflare/security-audit-skill",

@@ -707,7 +707,7 @@ version = "0.18.1"
 backend = "npm:portless"
 
 [[tools."npm:rea-agents"]]
-version = "6.9.0"
+version = "7.0.0"
 backend = "npm:rea-agents"
 
 [[tools."npm:remobi"]]

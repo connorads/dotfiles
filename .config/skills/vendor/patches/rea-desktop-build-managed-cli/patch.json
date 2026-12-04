@@ -1,0 +1,6 @@
+{
+  "reason": "REA desktop builds are MCP-only; the mise-managed CLI setup leaves MCP registration and build-host setup disabled.",
+  "files": [
+    ".agents/skills/reverse-engineer-anything/references/desktop-build.md"
+  ]
+}
