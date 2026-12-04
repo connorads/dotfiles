@@ -27,6 +27,17 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 
 ## Open: SDK gaps
 
+### Workflows have no default worker model or partial overrides
+
+- Found: 2026-12-04, built-in Workflows plugin, BB 0.50.1
+- Wanted: launch a workflow whose workers use a configured or per-run default model rather than silently inheriting a lightweight coordinator thread's model, or override `model` without restating all three selection fields.
+- Gap: `workflows` plugin settings expose no default worker selection; `bb_workflow_run` and `bb workflows run` accept no default-selection override; `agent()` requires all three of `provider`, `model`, and `reasoningLevel` or inherits the launch-time origin snapshot; `bb_workflow_run` omits the snapshotted origin model from its return payload; `message.dispatch` hooks can only `proceed`, `wait`, or `reject` and cannot rewrite `requestedExecution`.
+- Workaround: [Global BB instructions](../../../.bb/AGENTS.md) instruct agents to pass explicit `{ provider, model, reasoningLevel }` tuples in `agent()` calls unless the thread's active model is confirmed.
+- Ask: add optional `defaultSelection` (`{ provider, model, reasoningLevel }`) to `workflows` settings and `bb_workflow_run` / `bb workflows run`, allow partial overrides in `agent()`, and echo `originSelection` in the `bb_workflow_run` response.
+- Status: open
+- Category: sdk-gap
+- Evidence: BB 0.50.1 `builtin-plugins/workflows/dist/server.js` (`resolveOrigin`, `validateSelection`, `bb_workflow_run`), @thread:thr_k5wx62xiup
+
 ### No title provenance or rename lifecycle event
 
 - Found: 2026-12-02, auto-retitle, BB 0.50.1, SDK 0.6.132
