@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test } from 'vitest';
-import { hideNativePicker, NATIVE_PICKER } from './hide-native.ts';
+import { hideNativePicker, NATIVE_PICKER, REDUNDANT_ANTIGRAVITY_MODE } from './hide-native.ts';
 
 // Markup captured from BB 0.49's bundled composer: native trigger, then plugin actions in the next row.
 const composer = `
@@ -18,13 +18,19 @@ test('the rule matches only BB\'s native model trigger, with or without its shor
   expect(matched).toEqual(['Provider, model and reasoning (⇧ ⌘ M)', 'Provider, model and reasoning']);
 });
 
-test('mounting adds one owned style rule and disposal removes it', () => {
+test('mounting adds one owned style element with both composer rules and disposal removes it', () => {
   dispose = hideNativePicker(document);
   hideNativePicker(document)();
   const styles = document.head.querySelectorAll('style[data-agent-switcher="hide-native-picker"]');
   expect(styles).toHaveLength(1);
-  expect(styles[0]?.textContent).toContain(NATIVE_PICKER);
+  expect(styles[0]?.textContent).toContain(`${NATIVE_PICKER} { display: none !important; }`);
+  expect(styles[0]?.textContent).toContain(`${REDUNDANT_ANTIGRAVITY_MODE} { display: none !important; }`);
   dispose();
   dispose = undefined;
   expect(document.head.querySelectorAll('style[data-agent-switcher]')).toHaveLength(0);
+});
+
+test('the redundant Antigravity mode rule targets only Antigravity Full Access composers outside Plan mode', () => {
+  expect(REDUNDANT_ANTIGRAVITY_MODE).toContain('[data-promptbox-shell]:has(button[data-antigravity-mode-redundant])');
+  expect(REDUNDANT_ANTIGRAVITY_MODE).toContain('button[aria-label="Agent options"]:not(:has([title="Mode: Plan"]))');
 });

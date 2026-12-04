@@ -58,7 +58,10 @@ export function Chip() {
   const missingId = accounts && shownId && shownId !== 'default' && !accounts.profiles.some(profile => profile.id === shownId) ? shownId : null;
   const pending = Boolean(accounts?.pendingId);
   const stillOn = connectors && !connectors.enabled && connectors.launch === 'on';
+  const redundantAntigravityMode =
+    antigravityAccountId(providerId) !== null && composer.selection?.permissionMode === 'full';
   return <button type="button" className="sw-chip" ref={element => registerAnchor(composer.key, element)} onClick={() => open(composer)}
+    data-antigravity-mode-redundant={redundantAntigravityMode ? '' : undefined}
     aria-label={`Switch model: ${name}${effort ? `, ${effort}` : ''}${speed ? `, ${speed}` : ''}${account ? `, ${account.label} account${pending ? ' from the next turn' : ''}` : missingId ? `, ${missingId} account (missing)` : ''}${stillOn ? ', connectors still on' : ''}`}
     title="Switch model (⌘⇧M)">
     <Glyph providerId={providerId} />

@@ -152,3 +152,32 @@ test('the chip flags a bound account that was removed from the machine', async (
   const chip = await slot.findByRole('button', { name: /^Switch model: opus, high, retired account \(missing\)/ });
   expect(chip.textContent).toContain('retired (missing)');
 });
+
+test('the chip marks Antigravity composers in Full Access so the redundant ACP Mode menu hides', async () => {
+  const agyAccounts = () => [{ id: 'acp-antigravity', label: 'Default', configDir: null, key: 'D' }];
+  const full = await render(
+    { ...thread, selection: { providerId: 'acp-antigravity', model: 'gemini-4-neon', reasoningLevel: 'high', permissionMode: 'full' } },
+    { antigravityAccounts: agyAccounts },
+  );
+  expect((await full.slot.findByRole('button', { name: /^Switch model:/ })).hasAttribute('data-antigravity-mode-redundant')).toBe(true);
+  full.slot.lifecycle.unmount();
+
+  const secondary = await render(
+    { ...thread, selection: { providerId: 'acp-antigravity-profile-secondary', model: 'gemini-4-neon', reasoningLevel: 'high', permissionMode: 'full' } },
+    { antigravityAccounts: agyAccounts },
+  );
+  expect((await secondary.slot.findByRole('button', { name: /^Switch model:/ })).hasAttribute('data-antigravity-mode-redundant')).toBe(true);
+  secondary.slot.lifecycle.unmount();
+
+  const edits = await render(
+    { ...thread, selection: { providerId: 'acp-antigravity', model: 'gemini-4-neon', reasoningLevel: 'high', permissionMode: 'accept-edits' } },
+    { antigravityAccounts: agyAccounts },
+  );
+  expect((await edits.slot.findByRole('button', { name: /^Switch model:/ })).hasAttribute('data-antigravity-mode-redundant')).toBe(false);
+  edits.slot.lifecycle.unmount();
+
+  const opencode = await render(
+    { ...thread, selection: { providerId: 'acp-opencode', model: 'openai/gpt-6', reasoningLevel: 'high', permissionMode: 'full' } },
+  );
+  expect((await opencode.slot.findByRole('button', { name: /^Switch model:/ })).hasAttribute('data-antigravity-mode-redundant')).toBe(false);
+});

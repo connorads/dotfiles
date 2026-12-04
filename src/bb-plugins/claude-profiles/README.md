@@ -18,10 +18,12 @@ thread or a new-thread composer. It changes the next turn and keeps the draft.
 It never sends a prompt. Queued-message editors cannot open it.
 
 The plugin hides BB's own model, effort and mode trigger in the composer, so
-the chip is the only model control. No SDK slot hides just that trigger, so a
-content script adds one CSS rule matched to BB 0.49's composer markup. A BB
-markup change brings the native trigger back beside the chip; it hides nothing
-else. Disabling the plugin removes the rule.
+the chip is the only model control. On Antigravity threads in **Full Access**,
+it also hides `agy`'s redundant ACP **Mode** dropdown unless **Mode** is set to
+**Plan**; switching BB back to **Accept Edits** shows it again. No SDK slot
+hides just these triggers, so a content script adds scoped CSS rules matched to
+BB's composer markup. A BB markup change brings the native controls back beside
+the chip; they hide nothing else. Disabling the plugin removes the rules.
 
 ```text
  [low|medium|high]  Fast
