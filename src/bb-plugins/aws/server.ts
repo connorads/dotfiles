@@ -6,11 +6,10 @@ import type { BbPluginApi } from '@get-bb/plugin-sdk';
 import { CHANGED, rpcContract } from './contracts.ts';
 import { Broker, type RunGranted } from './src/broker.ts';
 import { parseProfiles, regionConfig } from './src/profiles.ts';
+import { registerProviderEnv } from './src/providers.ts';
 import { AwsService } from './src/service.ts';
 
 const CREDS_PATH = '/creds';
-/** Providers whose agent processes get the AWS environment. */
-const PROVIDERS = ['claude-code', 'codex', 'pi'];
 
 export default async function load(bb: BbPluginApi) {
   const settings = bb.settings.define({
@@ -94,23 +93,21 @@ export default async function load(bb: BbPluginApi) {
   const warmer = setInterval(() => service.keepWarm(), 60_000);
   bb.onDispose(() => clearInterval(warmer));
 
-  for (const providerId of PROVIDERS) {
-    bb.providers.experimental_contributeEnv(providerId, async ({ threadId }) => {
-      if (!threadId) return [];
-      const token = await service.token(threadId);
-      // Write the region file before launch so the agent never reads a missing file.
-      await writeRegion(threadId, await service.region(await service.choice(threadId)).catch(() => null));
-      const url = `${bb.server.loopbackBaseUrl}/api/v1/plugins/${bb.pluginId}/http${CREDS_PATH}?thread=${encodeURIComponent(threadId)}`;
-      const reason = 'AWS plugin: credentials for the profile chosen in BB';
-      return [
-        { name: 'AWS_CONTAINER_CREDENTIALS_FULL_URI', value: url, reason },
-        { name: 'AWS_CONTAINER_AUTHORIZATION_TOKEN', value: token, reason },
-        { name: 'AWS_CONFIG_FILE', value: regionFile(threadId), reason: 'AWS plugin: region only; no profiles' },
-        { name: 'AWS_SHARED_CREDENTIALS_FILE', value: '/dev/null', reason: 'AWS plugin: no static credentials' },
-        { name: 'AWS_EC2_METADATA_DISABLED', value: 'true', reason: 'AWS plugin: fail fast instead of probing EC2 metadata' },
-      ];
-    });
-  }
+  await registerProviderEnv(bb, async ({ threadId }) => {
+    if (!threadId) return [];
+    const token = await service.token(threadId);
+    // Write the region file before launch so the agent never reads a missing file.
+    await writeRegion(threadId, await service.region(await service.choice(threadId)).catch(() => null));
+    const url = `${bb.server.loopbackBaseUrl}/api/v1/plugins/${bb.pluginId}/http${CREDS_PATH}?thread=${encodeURIComponent(threadId)}`;
+    const reason = 'AWS plugin: credentials for the profile chosen in BB';
+    return [
+      { name: 'AWS_CONTAINER_CREDENTIALS_FULL_URI', value: url, reason },
+      { name: 'AWS_CONTAINER_AUTHORIZATION_TOKEN', value: token, reason },
+      { name: 'AWS_CONFIG_FILE', value: regionFile(threadId), reason: 'AWS plugin: region only; no profiles' },
+      { name: 'AWS_SHARED_CREDENTIALS_FILE', value: '/dev/null', reason: 'AWS plugin: no static credentials' },
+      { name: 'AWS_EC2_METADATA_DISABLED', value: 'true', reason: 'AWS plugin: fail fast instead of probing EC2 metadata' },
+    ];
+  });
 }
 
 async function runGranted(executable: string, args: string[], timeoutMs: number) {

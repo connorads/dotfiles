@@ -25,11 +25,14 @@ flowchart LR
   Plugin -->|granted credential-process --profile X| Granted[Granted cache / SSO]
 ```
 
-- Every Claude Code, Codex and Pi process gets these variables at launch:
+- Every BB provider process, including Claude Code, Codex, Pi and ACP providers
+  such as Antigravity and its isolated profiles, gets these variables at launch:
   `AWS_CONTAINER_CREDENTIALS_FULL_URI`, `AWS_CONTAINER_AUTHORIZATION_TOKEN`,
   `AWS_CONFIG_FILE` (a per-thread file holding only `region`),
   `AWS_SHARED_CREDENTIALS_FILE=/dev/null` and `AWS_EC2_METADATA_DISABLED=true`.
-  AWS SDKs and the CLI read the container credentials URL natively.
+  The plugin discovers registered providers from BB at load time and keeps a
+  fallback set for built-in and ACP providers. AWS SDKs and the CLI read the
+  container credentials URL natively.
 - The route accepts only the thread's own random token. It is registered with
   `auth: "none"` because an SDK cannot send BB's plugin token or Origin.
 - A mint never passes `--auto-login`. Only the person's **Sign in** does.
