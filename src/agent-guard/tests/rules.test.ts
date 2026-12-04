@@ -77,11 +77,15 @@ describe("github", () => {
     }
   });
 
-  test("gh pr merge only when covered", () => {
+  test("gh pr merge and gh stack merge only when covered", () => {
     assert.equal(gh("gh pr merge 1 --squash", true), MERGE);
     assert.equal(gh("gh pr merge 1 --squash", false), undefined);
+    assert.equal(gh("gh stack merge", true), MERGE);
+    assert.equal(gh("gh stack merge", false), undefined);
     assert.ok(isPrMerge(["gh", "-R", "o/r", "pr", "merge"]));
+    assert.ok(isPrMerge(["gh", "-R", "o/r", "stack", "merge"]));
     assert.ok(!isPrMerge(["gh", "pr", "view"]));
+    assert.ok(!isPrMerge(["gh", "stack", "view"]));
   });
 
   test("graphql classification", () => {
@@ -101,6 +105,7 @@ describe("github", () => {
     assert.equal(scanRawGithub("MUTATE_OK=1 gh api repos/foo/bar -X POST 'x", false), undefined);
     assert.equal(scanRawGithub("MUTATE_OK=1 gh api -X PUT repos/a/b/pulls/1/merge 'x", false), MERGE);
     assert.equal(scanRawGithub("gh pr merge 1 'x", true), MERGE);
+    assert.equal(scanRawGithub("gh stack merge 'x", true), MERGE);
     assert.equal(scanRawGithub("gh api repos/foo/bar --jq 'x", false), undefined);
   });
 });

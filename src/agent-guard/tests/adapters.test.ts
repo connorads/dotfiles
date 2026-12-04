@@ -46,8 +46,9 @@ describe("evaluateClaude", () => {
     assert.match(String(hso["permissionDecisionReason"]), /Supply-chain/);
   });
 
-  test("gh pr merge is left to Claude's permissions.ask rule", () => {
+  test("gh pr merge and gh stack merge are left to Claude's permissions.ask rules", () => {
     assert.equal(evaluateClaude(bash("gh pr merge 1002 --squash"), opts).stdout, "");
+    assert.equal(evaluateClaude(bash("gh stack merge"), opts).stdout, "");
     assert.equal(evaluateClaude(bash("gh api -X PUT repos/o/r/pulls/7/merge"), opts).exitCode, 2);
   });
 
@@ -129,10 +130,13 @@ describe("evaluateCodex", () => {
     assert.match(out.stderr, /SECRETS_OK=1/);
   });
 
-  test("gh pr merge is denied", () => {
+  test("gh pr merge and gh stack merge are denied", () => {
     const out = evaluateCodex(bash("gh pr merge 1002 --squash"), opts);
     assert.equal(out.exitCode, 2);
     assert.match(out.stderr, /Blocked PR merge/);
+    const stack = evaluateCodex(bash("MUTATE_OK=1 gh stack merge"), opts);
+    assert.equal(stack.exitCode, 2);
+    assert.match(stack.stderr, /Blocked PR merge/);
   });
 
   test("ask fails closed with approval guidance", () => {

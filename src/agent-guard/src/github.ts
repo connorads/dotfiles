@@ -7,10 +7,11 @@
 // An explicit `-X GET` keeps body params as a query string and passes.
 //
 // Two write classes have no hatch, because self-approval defeats the point:
-// PR merges (`repos/*/pulls/*/merge`, and `gh pr merge` when `coverPrMerge`)
-// and branch protection (`repos/*/rulesets*`, `repos/*/branches/*/protection*`).
-// Claude leaves `coverPrMerge` off: its `permissions.ask` rule for
-// `gh pr merge` is the authorisation path and a hook deny would pre-empt it.
+// PR merges (`repos/*/pulls/*/merge`, and `gh pr merge` / `gh stack merge`
+// when `coverPrMerge`) and branch protection (`repos/*/rulesets*`,
+// `repos/*/branches/*/protection*`). Claude leaves `coverPrMerge` off: its
+// `permissions.ask` rules for `gh pr merge` and `gh stack merge` are the
+// authorisation path and a hook deny would pre-empt them.
 //
 // `gh api graphql` always POSTs. The read/write signal is the operation type
 // in the `query` document: query/subscription/fragment pass, a mutation or an
@@ -96,7 +97,7 @@ function apiInvocations(argv: readonly string[]): string[][] {
 
 const GH_VALUE_FLAGS: ReadonlySet<string> = new Set(["-R", "--repo"]);
 
-/** `gh [--repo x] pr merge ...` */
+/** `gh [--repo x] (pr|stack) merge ...` */
 export function isPrMerge(argv: readonly string[]): boolean {
   if (commandName(argv[0]) !== "gh") return false;
   const positionals: string[] = [];
@@ -105,7 +106,7 @@ export function isPrMerge(argv: readonly string[]): boolean {
     if (GH_VALUE_FLAGS.has(arg)) i += 1;
     else if (!arg.startsWith("-")) positionals.push(arg);
   }
-  return positionals[0] === "pr" && positionals[1] === "merge";
+  return (positionals[0] === "pr" || positionals[0] === "stack") && positionals[1] === "merge";
 }
 
 function unhatchedPath(args: readonly string[]): Deny | undefined {
@@ -229,7 +230,7 @@ export function checkGithub(
 // --- Raw-text fallback for commands the lexer could not close ---
 
 const GH_API_RE = /\bgh\s+api\b/g;
-const GH_PR_MERGE_RE = /\bgh\s+pr\s+merge\b/;
+const GH_PR_MERGE_RE = /\bgh\s+(?:pr|stack)\s+merge\b/;
 const METHOD_FLAG_RE = /(?:-X\s*|--method[\s=])(POST|PUT|PATCH|DELETE)\b/i;
 const GET_METHOD_FLAG_RE = /(?:-X\s*|--method[\s=])GET\b/i;
 const IMPLICIT_POST_RE = /(?:^|\s)(?:-[fF](?:\s+|\S)|--raw-field[\s=]|--field[\s=]|--input[\s=])/;

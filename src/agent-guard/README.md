@@ -31,7 +31,7 @@ It is erasable TypeScript with only `node:` built-ins, so the same files run in 
 Precedence is deny > ask > pass across every segment and rule.
 Among denials, one with no bypass wins, so the agent first sees the reason it cannot route around.
 
-Claude runs `gh pr merge` through its own `permissions.ask` rule, so the Claude profile does not deny it.
+Claude runs `gh pr merge` and `gh stack merge` through its own `permissions.ask` rules, so the Claude profile does not deny them.
 After every guard passes on a Claude Bash call, the adapter strips self-attribution (`updatedInput`) and auto-allows local-only `curl`.
 
 ## Shell model
