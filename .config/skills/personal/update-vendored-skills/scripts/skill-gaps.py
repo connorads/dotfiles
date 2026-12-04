@@ -19,7 +19,8 @@ the set has never vendored from are out of scope, so per-tool mirrors,
 tests and internal skills stay quiet. The unsorted bucket is never scanned:
 it is cherry-picked by definition.
 
-A stale exclusion names a skill no longer found in that scope; delete it.
+A stale exclusion names a skill no longer found anywhere in the checkout;
+delete it.
 A referenced exclusion is named by a vendored skill in the set, so skipping
 it leaves a dead end; decide it again.
 
@@ -147,21 +148,25 @@ def scan(set_dir: Path, checkouts: dict[str, Path]) -> list[tuple[str, ...]]:
 
     findings: list[tuple[str, ...]] = []
     seen: set[str] = set()
+    # An excluded skill that moved to a folder outside the scan scope still
+    # exists upstream, so only a name absent from the whole checkout is stale.
+    present: set[str] = set()
     for source in sorted(scope):
         for rel in upstream_skills(checkouts[source]):
-            if rel.parent.parent not in scope[source]:
-                continue
             names = {rel.parent.name}
             fm = frontmatter_name(checkouts[source] / rel)
             if fm:
                 names.add(fm)
+            present |= names
+            if rel.parent.parent not in scope[source]:
+                continue
             seen |= names
             if str(rel) in vendored[source] or names & set(excluded):
                 continue
             findings.append(("candidate", source, fm or rel.parent.name, str(rel)))
 
     for name in sorted(excluded):
-        if name not in seen:
+        if name not in present:
             findings.append(("stale-exclusion", name))
 
     skills_root = set_dir / ".agents/skills"

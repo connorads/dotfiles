@@ -89,6 +89,14 @@ def test_scan_reports_only_siblings_of_vendored_skills(tmp_path):
     ]
 
 
+def test_scan_keeps_an_exclusion_whose_skill_moved_out_of_scope(tmp_path):
+    set_dir = make_set(
+        tmp_path, {"alpha": "skills/alpha/SKILL.md"}, {"moved": "skip", "gone": "old"}
+    )
+    checkout = make_checkout(tmp_path, ["skills/alpha/SKILL.md", "other/moved/SKILL.md"])
+    assert sg.scan(set_dir, {"acme/skills": checkout}) == [("stale-exclusion", "gone")]
+
+
 def test_scan_matches_vendored_skills_by_path_not_folder_name(tmp_path):
     set_dir = make_set(tmp_path, {"acme-alpha": "skills/alpha/SKILL.md"})
     checkout = tmp_path / "checkout"
