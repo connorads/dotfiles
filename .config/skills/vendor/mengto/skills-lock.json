@@ -7,11 +7,23 @@
       "skillPath": "agent-skills/ui/audit-ai-design-slop/SKILL.md",
       "computedHash": "3397b8c0b2f8510f5eae67351501079e9e7a65189268ff62d7f4ce2b7da99d32"
     },
+    "iterate-until-verified": {
+      "source": "mengto/skills",
+      "sourceType": "github",
+      "skillPath": "agent-skills/codex/iterate-until-verified/SKILL.md",
+      "computedHash": "70c9ef962608be4116cb1a9189a54a1966a373a81652a836fd38c64f73357bd9"
+    },
     "no-ai-design-slop": {
       "source": "mengto/skills",
       "sourceType": "github",
       "skillPath": "agent-skills/ui/no-ai-design-slop/SKILL.md",
       "computedHash": "9c83a9f3855b69dab04224cec2bfc821107d3f0d1da2f5584bdfc550807446b3"
+    },
+    "performance-profiling": {
+      "source": "mengto/skills",
+      "sourceType": "github",
+      "skillPath": "agent-skills/codex/performance-profiling/SKILL.md",
+      "computedHash": "bca6be4257e179d20b673bf11d96d4401d0465cba72d84e9838d544dec68b7ad"
     },
     "video-to-superprompt": {
       "source": "mengto/skills",

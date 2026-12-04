@@ -1,3 +1,25 @@
 {
-  "beautiful-shadows": "Three light-mode Tailwind shadow strings; better-ui and ui-design-playbook own elevation."
+  "article-prompts-to-skills": "Packages articles into the author's gallery format with demos and previews; skill authoring here goes through writing-skills.",
+  "audit-reference-originality": "Plagiarism audit against supplied capture packs from the authoring workflow; no matching use.",
+  "audit-verify-explain-grade-5": "Overlaps the authored verification skill; grade-5 explanations conflict with the house ASD-STE100 writing rules.",
+  "beautiful-shadows": "Three light-mode Tailwind shadow strings; better-ui and ui-design-playbook own elevation.",
+  "browser-video-recording": "Depends on the Codex in-app browser and 4K capture choreography; no harness here provides it.",
+  "build-daily-inspiration-sites": "Builds five sites per day from the author's daily capture through Codex Sites; author-specific pipeline.",
+  "codex-gpt-image-2-5-flare": "Codex built-in image generation only; codex-imagegen covers image generation across agents.",
+  "daily-ui-inspiration-capture": "The author's recurring dated inspiration capture into their own articles folder.",
+  "design-first-ui-prompting": "Prompting guide for UI generators; ui-skills routes UI work to ui-design and ui-design-playbook.",
+  "elevenlabs-tts": "Reads the author's local voice profiles; the vendored ElevenLabs set owns text to speech.",
+  "generate-reference-inspired-brand-worlds": "Brand campaign image generation from references; out of scope for the UI catalogue.",
+  "html-to-interaction-prompts": "Turns HTML into screenshot articles for the author's prompt gallery.",
+  "implement-fog-of-war": "Three.js game visibility recipe; no game work in scope.",
+  "moss-glass-controls": "One decorative component recipe in a fixed look.",
+  "optimize-web-animations": "Overlaps emilkowalski animation-performance, which ui-skills routes motion performance to.",
+  "publish-project-to-github": "Creates and pushes public repositories and Pages sites; publishing stays a manual, explicitly authorised step.",
+  "refract-liquid-glass": "One decorative component recipe in a fixed look.",
+  "segmented-field-menu": "One decorative component recipe in a fixed look.",
+  "shade-glass-button-press": "One decorative component recipe in a fixed look.",
+  "stitched-full-page-capture": "Screenshot repair for Framer/WebGL pages; playwright-cli covers capture, decide again if blank captures recur.",
+  "web-technique-to-skill": "Packages techniques into the author's skill gallery; skill authoring here goes through writing-skills.",
+  "write-like-meng-on-x": "Writes in the author's own X voice from his post corpus.",
+  "x-bookmark-quote-posts": "Drafts posts from the author's X bookmarks against his voice."
 }
