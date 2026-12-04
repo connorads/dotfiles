@@ -21,7 +21,7 @@
     },
     "caveman": {
       "source": "JuliusBrussee/caveman",
-      "ref": "v4.1.0",
+      "ref": "v5.1.0",
       "sourceType": "github",
       "skillPath": "skills/caveman/SKILL.md",
       "computedHash": "b51af74aacdadbc3c2d6bb79f05db58dc521854b87f7ffabd48faf286a81ed31"
@@ -195,7 +195,7 @@
     },
     "megacave": {
       "source": "JuliusBrussee/caveman",
-      "ref": "v4.1.0",
+      "ref": "v5.1.0",
       "sourceType": "github",
       "skillPath": "skills/megacave/SKILL.md",
       "computedHash": "d38301dd11ffdbf9c876cb5a15ff245a31fe7806a29f7800e7fbe44fc306fd62"
@@ -327,7 +327,7 @@
     },
     "ultracave": {
       "source": "JuliusBrussee/caveman",
-      "ref": "v4.1.0",
+      "ref": "v5.1.0",
       "sourceType": "github",
       "skillPath": "skills/ultracave/SKILL.md",
       "computedHash": "b9814ef35fbc9f4359f682c7f2e4944b30428f8c8d79463efa070f99fffaa453"
@@ -340,7 +340,7 @@
     },
     "varlock": {
       "source": "dmno-dev/varlock",
-      "ref": "varlock@1.24.0",
+      "ref": "varlock@1.25.0",
       "sourceType": "github",
       "skillPath": "skills/varlock/SKILL.md",
       "computedHash": "4f3e6c5a0d14b423e905561020a9dcfa77cfe8b645fe448b6edcdb1681b42949"
