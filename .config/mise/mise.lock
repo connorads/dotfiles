@@ -683,7 +683,7 @@ version = "0.1.98"
 backend = "npm:lavish-axi"
 
 [[tools."npm:modern-web-guidance"]]
-version = "1.0.1"
+version = "1.0.3"
 backend = "npm:modern-web-guidance"
 
 [[tools."npm:node-gyp"]]

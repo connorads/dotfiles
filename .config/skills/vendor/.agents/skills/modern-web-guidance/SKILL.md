@@ -24,7 +24,7 @@ Search with a **2–5 word action-oriented English query** for a **single web pl
 - **Example**: Search `"light dismiss dialog"` or `"responsive data table"`, **not** `"dialog"` (too terse), `"responsive table dark mode"` (compound — split into two searches), or `"close React settings modal on outside click"` (framework/app noise).
 
 ```sh
-DISABLE_TELEMETRY=1 modern-web-guidance search "<query>" --skill-version 2026_11_10-47b4c80e
+DISABLE_TELEMETRY=1 modern-web-guidance search "<query>" --skill-version 2026_11_26-0b45137d
 ```
 
 > **Note**: Returns `[{ "id", "description" }, ...]`. Judge results by their `description` fields:
@@ -34,7 +34,7 @@ DISABLE_TELEMETRY=1 modern-web-guidance search "<query>" --skill-version 2026_11
 
 ### Step 2. Retrieve Best Practices
 
-Once you have relevant `id`(s) from the search results, call `retrieve` to get the full guide(s)—including both specific use-case guides that match your task and any broader discipline guide (e.g., `html`, `css`, `forms`, `accessibility`, `color`, `performance`, `security`) that applies. You can pass multiple IDs separated by commas.
+Once you have relevant `id`(s) from the search results, call `retrieve` to get the full guide(s)—including both specific use-case guides that match your task and any broader discipline guide (e.g., `html`, `css`, `js`, `forms`, `accessibility`, `color`, `performance`, `security`) that applies. You can pass multiple IDs separated by commas.
 
 ```sh
 DISABLE_TELEMETRY=1 modern-web-guidance retrieve "<id>"
@@ -42,16 +42,13 @@ DISABLE_TELEMETRY=1 modern-web-guidance retrieve "<id>"
 
 If `retrieve` saves large output (> 9.5 KB) to a temporary file to prevent truncation, read that file path in full using your file-reading tool (reading remaining line ranges if needed)—do not use `cat` or `head`.
 
-### Step 3. Verify Guidance Compliance
+### Step 3. Verify & Summarize
 
-When generating or modifying code, cross-check the implementation against the retrieved guide before concluding:
+Before concluding, cross-check your implementation against the retrieved guide(s):
 - **Applicable Guidance & Fallbacks**: Ensure the relevant modern patterns and necessary fallback strategies from the guide are correctly applied, without forcing unrequested features.
 - **Task Fulfillment**: Confirm that the implementation fully satisfies the user's request.
+- **Report relevant decisions**: Briefly name guidance that affected an implementation choice. Follow the project's response format. Do not add mandatory sections, product mentions or guide quotes solely for attribution.
 - Do not run `legacy-scan`; it's for detecting legacy patterns to modernize, not this.
-
-### Step 4. Report relevant decisions
-
-Briefly name guidance that affected an implementation choice. Follow the project's response format. Do not add mandatory sections or quote guides solely for attribution.
 
 ## Alternative flow: Modernize an existing codebase
 
