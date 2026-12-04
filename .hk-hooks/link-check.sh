@@ -42,10 +42,15 @@ else
 	cd "$HOME"
 fi
 
+# Symlinked aliases (CLAUDE.md -> AGENTS.md and per-agent copies) are skipped:
+# their target is already in the list, and lychee would resolve a symlink's
+# relative links from the alias's own directory. Mode 120000 is a symlink in
+# the index, so the alias is never opened.
 files=()
 while IFS= read -r f; do
 	files+=("$f")
-done < <("${git_cmd[@]}" ls-files -- '*.md' '*.markdown' '*.mdx' | grep -vE "$EXCLUDE_RE" || true)
+done < <("${git_cmd[@]}" ls-files -s -- '*.md' '*.markdown' '*.mdx' |
+	awk -F '\t' '$1 !~ /^120000 / {print $2}' | grep -vE "$EXCLUDE_RE" || true)
 
 if [ ${#files[@]} -eq 0 ]; then
 	exit 0

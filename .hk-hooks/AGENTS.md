@@ -126,10 +126,11 @@ commit-time complement to the edit-time `tmux-freekeys` advisor).
 
 `link-check` validates local file destinations, including hidden first-party
 Markdown. It does not check external URLs, heading anchors or factual claims.
-It excludes vendored skills and `.codex/skills/`. Locally, unavailable lychee warns and skips.
+It excludes vendored skills and `.codex/skills/`. It skips symlinked Markdown aliases, whose
+targets it already checks. Locally, unavailable lychee warns and skips.
 CI installs the pinned lychee and requires `lychee --version` to pass before
 `hk check --all`. Run `dhk test --step link-check` with lychee installed to test
-valid and broken links, hidden files, exclusions and the unavailable-tool path.
+valid and broken links, hidden files, symlinked aliases, exclusions and the unavailable-tool path.
 
 The `bash5-preamble` step (`~/.hk-hooks/bash5-preamble.py`) keeps the tmux
 shell glue from depending on which bash the caller's PATH supplies - macOS

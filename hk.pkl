@@ -419,6 +419,16 @@ local fast_steps = new Mapping<String, Step> {
                 }
             }
 
+            ["a symlinked alias is checked once, at its target"] {
+                tmpdir = true
+                write {
+                    ["README.md"] = "[Target](target.txt)\n"
+                    ["target.txt"] = "present\n"
+                }
+                before = setup + " && mkdir sub && ln -s ../README.md sub/CLAUDE.md && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git add -f README.md target.txt sub/CLAUDE.md"
+                expect { code = 0 }
+            }
+
             ["vendor and Codex skills are excluded"] {
                 tmpdir = true
                 write {
