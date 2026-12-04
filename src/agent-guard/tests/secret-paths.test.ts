@@ -28,6 +28,19 @@ describe("matchSecret", () => {
     assert.equal(matchSecret("~/.config/ghost", ctx), undefined);
   });
 
+  test("gemini guards credentials while keeping hooks, skills and artifacts readable", () => {
+    assert.equal(matchSecret("~/.gemini/config/hooks.json", ctx), undefined);
+    assert.equal(matchSecret("~/.gemini/antigravity-cli/builtin/skills/example/SKILL.md", ctx), undefined);
+    assert.equal(matchSecret("~/.gemini/antigravity-cli/brain/conv/plan.md", ctx), undefined);
+    assert.equal(matchSecret("~/.gemini/.env", ctx), "~/.gemini/.env");
+    assert.equal(matchSecret("~/.gemini/oauth_creds.json", ctx), "~/.gemini/oauth_creds.json");
+    assert.equal(matchSecret("~/.gemini/antigravity-cli/.env", ctx), "~/.gemini/antigravity-cli/.env");
+    assert.equal(matchSecret("~/.gemini/antigravity-cli/mcp/mcp_oauth_tokens.json", ctx), "~/.gemini/antigravity-cli/mcp");
+    assert.equal(matchSecret("~/.gemini/antigravity-cli/daemon/ipc.sock", ctx), "~/.gemini/antigravity-cli/daemon");
+    assert.equal(matchSecret("~/.gemini/antigravity/state", ctx), "~/.gemini/antigravity");
+    assert.equal(matchSecret("~/.local/share/agy-profiles/secondary/home/.gemini/antigravity-cli/.env", ctx), "~/.local/share/agy-profiles");
+  });
+
   test("home and its ancestors are not secrets", () => {
     assert.equal(matchSecret("~", ctx), undefined);
     assert.equal(matchSecret("/home", ctx), undefined);

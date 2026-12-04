@@ -51,6 +51,13 @@ FILE_PATHS = frozenset(
         "~/.bb/auth.json",
         "~/.bb/auth-secret",
         "~/.bb/machine-environment-key",
+        "~/.gemini/.env",
+        "~/.gemini/oauth_creds.json",
+        "~/.gemini/google_accounts.json",
+        "~/.gemini/mcp-oauth-tokens.json",
+        "~/.gemini/mcp-oauth-tokens-v2.json",
+        "~/.gemini/antigravity-cli/.env",
+        "~/.gemini/antigravity-cli/auth.json",
     }
 )
 
