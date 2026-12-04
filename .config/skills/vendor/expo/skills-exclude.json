@@ -1,3 +1,4 @@
 {
-  "expo-overview": "Routes every Expo command through an unpinned npx @expo/agent-cli@latest; vendored expo skills already link its launch guide at a pinned revision."
+  "expo-mascot": "Experimental plugin skill for generated mascot art and Rive rigs; no mascot work in scope.",
+  "expo-overview": "Routes every Expo command through an unpinned npx @expo/agent-cli@latest; vendored expo skills already link its launch guide at a pinned revision. eas-simulator names its launch-without-dev-menu guide in a code span but inlines the same launch flags."
 }

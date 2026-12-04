@@ -1,0 +1,3 @@
+{
+  "catch-up": "Built for T3 Code (t3_thread_organize, unwatch_pull_request) and treats \"catch me up\" as authority to force-push rebases and close PRs, which conflicts with push-only-when-asked."
+}
