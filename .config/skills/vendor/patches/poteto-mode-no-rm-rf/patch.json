@@ -1,0 +1,6 @@
+{
+  "reason": "house deletion safety forbids rm -rf outside /tmp; move surviving dirs to Trash",
+  "files": [
+    "poteto-plugins/.agents/skills/poteto-mode/playbooks/worktree-cleanup.md"
+  ]
+}

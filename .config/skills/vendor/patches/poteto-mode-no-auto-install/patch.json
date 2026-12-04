@@ -1,0 +1,6 @@
+{
+  "reason": "block task-time bun install into the tracked vendor tree; fail closed when commander is absent",
+  "files": [
+    "poteto-plugins/.agents/skills/poteto-mode/scripts/bootstrap.ts"
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "reason": "house git rule forbids agent PR merges; stop at verified and green and hand back to the user",
+  "files": [
+    "poteto-plugins/.agents/skills/poteto-mode/playbooks/shipping.md"
+  ]
+}
