@@ -3,11 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "bb": ">=0.46", "bbPluginSdk": ">=0.6.37" },
+  "engines": { "bb": ">=0.50", "bbPluginSdk": ">=0.6.132" },
   "bb": {
     "name": "Run in Terminal",
     "description": "Paste shell commands from a chat message into the thread's terminal without running them.",
-    "branding": { "icon": "SquareTerminal" },
+    "branding": { "icon": "Terminal" },
     "server": "./server.ts",
     "app": "./app.tsx",
     "skills": []
@@ -20,12 +20,14 @@
   },
   "dependencies": { "zod": "catalog:" },
   "devDependencies": {
-    "@get-bb/plugin-sdk": "catalog:",
+    "@get-bb/plugin-sdk": "0.6.132",
     "@types/better-sqlite3": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
     "hono": "catalog:",
     "react": "catalog:",
+    "react-dom": "catalog:",
     "typescript": "catalog:"
   }
 }

@@ -1,56 +1,72 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { definePluginApp, useBbNavigate, useRpc, type PluginThreadHeaderActionProps } from '@get-bb/plugin-sdk/app';
-import { commandsFrom } from './commands.ts';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  definePluginApp,
+  experimental_Icon as BbIcon,
+  useBbNavigate,
+  useRpc,
+  type ExperimentalCodeFenceRendererProps,
+  type ExperimentalMessageMetadataProps,
+} from '@get-bb/plugin-sdk/app';
+import { cleanCommands, commandsFrom, SHELL_LANGUAGES } from './commands.ts';
 import type { rpcContract } from './contracts.ts';
 import './app.css';
 
 type Notice = { kind: 'pending' } | { kind: 'error'; message: string };
-interface Paster {
-  paste: (text: string) => Promise<void>;
+type OpenTerminal = (options: { terminalId: string }) => Promise<boolean>;
+
+interface Runner {
+  paste: (threadId: string, text: string, openTerminal: OpenTerminal) => Promise<boolean>;
   report: (message: string) => void;
 }
 
 export default definePluginApp(app => {
-  const pasters = new Map<string, Paster>();
-  /**
-   * BB only opens a terminal for components inside the thread view; app overlays
-   * sit outside it. The header slot is inside, so this renders there per thread
-   * and shows nothing but a pending or error notice.
-   */
-  function Paster({ threadId }: PluginThreadHeaderActionProps) {
+  const openers = new Map<string, Set<OpenTerminal>>();
+  let runner: Runner | null = null;
+
+  function NoticeOverlay() {
     const rpc = useRpc<typeof rpcContract>();
-    const navigate = useBbNavigate();
     const [notice, setNotice] = useState<Notice | null>(null);
-    const busy = useRef(false);
+    const busyThreads = useRef(new Set<string>());
+
     const report = useCallback((message: string) => setNotice({ kind: 'error', message }), []);
-    const paste = useCallback(async (text: string) => {
+
+    const paste = useCallback(async (threadId: string, text: string, openTerminal: OpenTerminal): Promise<boolean> => {
       // A second paste while one is in flight lands the same commands twice in the terminal buffer.
-      if (busy.current) return;
-      if (!text) return report('Select commands, or use a message with a bash fence.');
-      busy.current = true;
+      if (busyThreads.current.has(threadId)) return false;
+      if (!text) {
+        report('Select commands, or use a message with a shell fence.');
+        return false;
+      }
+      busyThreads.current.add(threadId);
       setNotice({ kind: 'pending' });
       try {
         const { terminalId } = await rpc.call('paste', { threadId, text });
-        if (!await navigate.experimental_openTerminal({ terminalId })) {
+        if (!await openTerminal({ terminalId })) {
           throw new Error('BB could not show the Commands terminal.');
         }
         setNotice(null);
+        return true;
       } catch (cause) {
         report(cause instanceof Error ? cause.message : String(cause));
+        return false;
       } finally {
-        busy.current = false;
+        busyThreads.current.delete(threadId);
       }
-    }, [rpc, navigate, threadId, report]);
+    }, [rpc, report]);
+
     useEffect(() => {
-      const paster = { paste, report };
-      pasters.set(threadId, paster);
-      return () => { if (pasters.get(threadId) === paster) pasters.delete(threadId); };
-    }, [paste, report, threadId]);
+      const current = { paste, report };
+      runner = current;
+      return () => { if (runner === current) runner = null; };
+    }, [paste, report]);
+
     useEffect(() => {
       if (notice?.kind !== 'error') return;
       const timer = setTimeout(() => setNotice(null), 6000);
       return () => clearTimeout(timer);
     }, [notice]);
+
     if (!notice) return null;
     if (notice.kind === 'pending') {
       return <p role="status" className="run-in-terminal-notice run-in-terminal-pending">Pasting into the Commands terminal…</p>;
@@ -66,14 +82,138 @@ export default definePluginApp(app => {
       </div>
     );
   }
-  app.slots.experimental_threadHeaderAction({ id: 'paster', title: 'Run in terminal', component: Paster });
+
+  /**
+   * BB only opens a terminal for components inside the thread view; app overlays
+   * sit outside it. This invisible message metadata lends the thread view's
+   * opener to messageAction callbacks.
+   */
+  function TerminalOpener({ message }: ExperimentalMessageMetadataProps) {
+    const navigate = useBbNavigate();
+    useEffect(() => {
+      const openTerminal: OpenTerminal = options => navigate.experimental_openTerminal(options);
+      let threadOpeners = openers.get(message.threadId);
+      if (!threadOpeners) {
+        threadOpeners = new Set();
+        openers.set(message.threadId, threadOpeners);
+      }
+      threadOpeners.add(openTerminal);
+      return () => {
+        threadOpeners.delete(openTerminal);
+        if (threadOpeners.size === 0) openers.delete(message.threadId);
+      };
+    }, [navigate, message.threadId]);
+    return null;
+  }
+
+  function ShellCodeFence({ code, status, message, Original }: ExperimentalCodeFenceRendererProps) {
+    const rpc = useRpc<typeof rpcContract>();
+    const navigate = useBbNavigate();
+    const rootRef = useRef<HTMLDivElement | null>(null);
+    const [slot, setSlot] = useState<HTMLElement | null>(null);
+    const [state, setState] = useState<'idle' | 'pasting' | 'pasted'>('idle');
+    const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    useLayoutEffect(() => {
+      const root = rootRef.current;
+      if (!root) return;
+      const actionsBar = root.querySelector<HTMLElement>('[data-clipboard-ignore] > div');
+      if (!actionsBar) {
+        setSlot(null);
+        return;
+      }
+      const host = document.createElement('span');
+      host.className = 'run-in-terminal-fence-slot';
+      actionsBar.prepend(host);
+      setSlot(host);
+      return () => {
+        host.remove();
+        setSlot(null);
+      };
+    }, []);
+
+    useEffect(() => () => {
+      if (resetTimer.current !== null) clearTimeout(resetTimer.current);
+    }, []);
+
+    const cleaned = cleanCommands(code);
+    const disabled = status === 'streaming' || !cleaned || state === 'pasting';
+
+    const handleClick = useCallback(async () => {
+      if (disabled) return;
+      setState('pasting');
+      const openTerminal: OpenTerminal = options => navigate.experimental_openTerminal(options);
+      let ok = false;
+      if (runner) {
+        ok = await runner.paste(message.threadId, cleaned, openTerminal);
+      } else {
+        try {
+          const { terminalId } = await rpc.call('paste', { threadId: message.threadId, text: cleaned });
+          ok = await openTerminal({ terminalId });
+        } catch {
+          ok = false;
+        }
+      }
+      if (ok) {
+        setState('pasted');
+        if (resetTimer.current !== null) clearTimeout(resetTimer.current);
+        resetTimer.current = setTimeout(() => setState('idle'), 1500);
+      } else {
+        setState('idle');
+      }
+    }, [disabled, message.threadId, cleaned, rpc, navigate]);
+
+    const label = status === 'streaming'
+      ? 'Waiting for code block to finish'
+      : state === 'pasted'
+        ? 'Pasted into Commands terminal'
+        : 'Run in terminal';
+
+    const button = (
+      <button
+        type="button"
+        className="run-in-terminal-fence-btn"
+        data-state={state}
+        aria-label={label}
+        title={label}
+        disabled={disabled}
+        onClick={() => void handleClick()}
+      >
+        <BbIcon
+          name={state === 'pasted' ? 'Check' : 'Terminal'}
+          className="run-in-terminal-fence-icon"
+          aria-hidden="true"
+        />
+      </button>
+    );
+
+    return (
+      <div ref={rootRef} className="run-in-terminal-fence">
+        <Original />
+        {slot ? createPortal(button, slot) : <div className="run-in-terminal-fence-fallback">{button}</div>}
+      </div>
+    );
+  }
+
+  app.slots.experimental_appOverlay({ id: 'notice', component: NoticeOverlay });
+  app.slots.experimental_messageMetadata({ id: 'opener', placement: 'actionRow', component: TerminalOpener });
+  app.slots.experimental_codeFenceRenderer({
+    id: 'shell-fence',
+    languages: [...SHELL_LANGUAGES],
+    component: ShellCodeFence,
+  });
   app.slots.messageAction({
-    id: 'run-in-terminal', title: 'Run in terminal', icon: 'SquareTerminal',
+    id: 'run-in-terminal',
+    title: 'Run in terminal',
+    icon: 'Terminal',
     run: async ({ threadId, message, selectedText }) => {
-      const paster = pasters.get(threadId);
-      if (paster) return paster.paste(commandsFrom(selectedText, message.text));
+      const openTerminal = openers.get(threadId)?.values().next().value;
+      if (runner && openTerminal) {
+        await runner.paste(threadId, commandsFrom(selectedText, message.text), openTerminal);
+        return;
+      }
       // The terminal opens only from the thread's own view, e.g. not from a thread embedded in a panel.
-      pasters.values().next().value?.report('Open this thread to paste its commands into its terminal.');
+      runner?.report('Open this thread to paste its commands into its terminal.');
     },
   });
 });
