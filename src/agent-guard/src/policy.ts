@@ -40,6 +40,7 @@ export type PolicyName =
   | "secret_path"
   | "destructive"
   | "git_add_sweep"
+  | "git_hook_bypass"
   | "github_mutation"
   | "github_merge"
   | "github_protection"
@@ -199,7 +200,7 @@ function context(options: PolicyOptions): Context {
 function* unitDecisions(unit: Unit, ctx: Context): Generator<Decision | undefined> {
   const { segment, env } = unit;
   const argv = segment.argv;
-  yield checkDestructive(argv);
+  yield checkDestructive(argv, env);
   if (isCommit(argv)) {
     yield checkCommitFiles(argv, env, ctx.secrets);
     return;

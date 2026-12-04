@@ -45,6 +45,53 @@ describe("destructive", () => {
   test("destructive denials carry no bypass", () => {
     assert.equal(checkDestructive(argv("git push -f"))!.bypass, undefined);
   });
+
+  const bypassBlocked = [
+    "git commit --no-verify -m x",
+    "git commit -n -m x",
+    "git commit -anm x",
+    "dotfiles commit --no-verify -m x",
+    "git -C . push --no-verify",
+    "git merge --no-verify feature",
+    "git commit-tree HEAD^{tree} -m x",
+    "git -c core.hooksPath=/dev/null commit -m x",
+    "git -ccore.hooksPath=/dev/null commit -m x",
+    "git --config-env=core.hooksPath=X commit -m x",
+    "git config core.hooksPath /dev/null",
+    "git config --local --unset core.hooksPath",
+    "HK=0 git commit -m x",
+    "HUSKY=0 git commit -m x",
+    "HK_SKIP_STEPS=gitleaks git commit -m x",
+    "HK_SKIP_HOOK=pre-commit dotfiles commit -m x",
+    "env HK=0 git commit -m x",
+    "HK_SKIP_STEPS=nix-eval dhk check",
+  ];
+  for (const command of bypassBlocked) {
+    test(`blocks hook bypass: ${command}`, () => {
+      const d = decide({ kind: "shell", command }, fixtureOptions());
+      assert.equal(d.kind, "deny");
+      assert.equal(d.policy, "git_hook_bypass");
+      assert.equal(d.bypass, undefined);
+    });
+  }
+
+  const bypassAllowed = [
+    "grep -n pattern file.ts",
+    "git log -n 5",
+    "git diff -n",
+    'git commit -m "never use --no-verify"',
+    'git commit -m "-n"',
+    'git commit -m"fix -n handling"',
+    "git config core.hooksPath",
+    "git config --get core.hooksPath",
+    "git config --local core.hooksPath",
+    "git config user.name Alice",
+  ];
+  for (const command of bypassAllowed) {
+    test(`allows non-bypass: ${command}`, () => {
+      assert.equal(decide({ kind: "shell", command }, fixtureOptions()).kind, "pass");
+    });
+  }
 });
 
 describe("github", () => {

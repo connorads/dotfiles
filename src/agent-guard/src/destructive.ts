@@ -13,6 +13,7 @@ import { commandName } from "./shell.ts";
 import type { Deny } from "./policy.ts";
 
 const GIT_COMMANDS: ReadonlySet<string> = new Set(["git", "dotfiles"]);
+const HOOK_ENV_COMMANDS: ReadonlySet<string> = new Set(["git", "dotfiles", "hk", "dhk"]);
 
 // git global options that take the next word as their value.
 const GIT_VALUE_OPTS: ReadonlySet<string> = new Set([
@@ -25,12 +26,48 @@ const GIT_VALUE_OPTS: ReadonlySet<string> = new Set([
   "--exec-path",
 ]);
 
+const COMMIT_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  "-m",
+  "--message",
+  "-F",
+  "--file",
+  "-C",
+  "--reuse-message",
+  "-c",
+  "--reedit-message",
+  "--fixup",
+  "--squash",
+  "-t",
+  "--template",
+  "--author",
+  "--date",
+  "--cleanup",
+  "-u",
+  "--untracked-files",
+  "--trailer",
+  "-S",
+  "--gpg-sign",
+  "--pathspec-from-file",
+]);
+const COMMIT_VALUE_SHORTS: ReadonlySet<string> = new Set(["m", "F", "C", "c", "t", "u", "S"]);
+const NO_VERIFY_SUBCOMMANDS: ReadonlySet<string> = new Set(["push", "merge", "cherry-pick", "am", "rebase"]);
+const CONFIG_MUTATE_FLAGS: ReadonlySet<string> = new Set([
+  "--unset",
+  "--unset-all",
+  "--replace-all",
+  "--add",
+  "--remove-section",
+]);
+const CONFIG_VALUE_FLAGS: ReadonlySet<string> = new Set(["-f", "--file", "--blob", "--type"]);
+
 export const FORCE_PUSH_REASON =
   "force-pushes, which rewrites remote history. Use --force-with-lease only when the user asks, or ask the user to run the push.";
 export const RM_REASON =
   "is a recursive force delete. Outside temporary directories, move the target with `trash`; inside them, leave it for system cleanup.";
 export const ADD_SWEEP_REASON =
   "stages sweepingly (git add -A/--all/.), which picks up unintended changes. Stage explicit paths, or stage hunks with `git hunks add`.";
+export const HOOK_BYPASS_REASON =
+  "bypasses git/hk pre-commit or push hooks (--no-verify, HK/HUSKY skip env, core.hooksPath override, or commit-tree). Fix the underlying check instead of skipping gates.";
 
 /** Subcommand and its args after git's global options, or undefined. */
 export function gitSubcommand(args: readonly string[]): readonly [string, readonly string[]] | undefined {
@@ -85,14 +122,106 @@ function isAddSweep(args: readonly string[]): boolean {
   return false;
 }
 
-function deny(policy: "destructive" | "git_add_sweep", detail: string): Deny {
+function hasHooksPathOverride(args: readonly string[]): boolean {
+  let i = 0;
+  while (i < args.length && args[i]!.startsWith("-")) {
+    const arg = args[i]!;
+    const lower = arg.toLowerCase();
+    if (arg === "-c" || arg === "--config-env") {
+      const next = (args[i + 1] ?? "").toLowerCase();
+      if (next === "core.hookspath" || next.startsWith("core.hookspath=")) return true;
+      i += 2;
+      continue;
+    }
+    if (lower.startsWith("-ccore.hookspath") || lower.startsWith("--config-env=core.hookspath=")) return true;
+    i += GIT_VALUE_OPTS.has(arg) ? 2 : 1;
+  }
+  return false;
+}
+
+function isCommitHookBypass(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (arg === "--") break;
+    if (arg === "--no-verify") return true;
+    if (COMMIT_VALUE_FLAGS.has(arg)) {
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("-") && !arg.startsWith("--")) {
+      for (const ch of arg.slice(1)) {
+        if (ch === "n") return true;
+        if (COMMIT_VALUE_SHORTS.has(ch)) break;
+      }
+    }
+  }
+  return false;
+}
+
+function hasNoVerifyFlag(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (arg === "--") break;
+    if (arg === "--no-verify") return true;
+    if (arg === "-m" || arg === "--message" || arg === "-o" || arg === "--push-option") i += 1;
+  }
+  return false;
+}
+
+function isHooksPathConfigWrite(args: readonly string[]): boolean {
+  let mutatingFlag = false;
+  const positionals: string[] = [];
+  let options = true;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (options && arg === "--") {
+      options = false;
+      continue;
+    }
+    if (options && arg.startsWith("-")) {
+      if (CONFIG_MUTATE_FLAGS.has(arg)) mutatingFlag = true;
+      if (CONFIG_VALUE_FLAGS.has(arg)) i += 1;
+      continue;
+    }
+    positionals.push(arg);
+  }
+  const key = (positionals[0] ?? "").toLowerCase();
+  if (key !== "core.hookspath") return false;
+  return mutatingFlag || positionals.length >= 2;
+}
+
+function isDisableValue(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  const norm = value.trim().toLowerCase();
+  return norm === "0" || norm === "false";
+}
+
+function hasHookBypassEnv(env: ReadonlyMap<string, string>): boolean {
+  if (isDisableValue(env.get("HUSKY")) || isDisableValue(env.get("HK"))) return true;
+  const skipHook = env.get("HK_SKIP_HOOK");
+  if (skipHook !== undefined && skipHook.trim() !== "") return true;
+  const skipSteps = env.get("HK_SKIP_STEPS");
+  if (skipSteps !== undefined && skipSteps.trim() !== "") return true;
+  return false;
+}
+
+function deny(policy: "destructive" | "git_add_sweep" | "git_hook_bypass", detail: string): Deny {
   return { kind: "deny", policy, reason: `This command ${detail}` };
 }
 
-export function checkDestructive(argv: readonly string[]): Deny | undefined {
+export function checkDestructive(argv: readonly string[], env: ReadonlyMap<string, string> = new Map()): Deny | undefined {
   const name = commandName(argv[0]);
+  if (HOOK_ENV_COMMANDS.has(name) && hasHookBypassEnv(env)) return deny("git_hook_bypass", HOOK_BYPASS_REASON);
   if (GIT_COMMANDS.has(name)) {
-    const sub = gitSubcommand(argv.slice(1));
+    const rest = argv.slice(1);
+    if (hasHooksPathOverride(rest)) return deny("git_hook_bypass", HOOK_BYPASS_REASON);
+    const sub = gitSubcommand(rest);
+    if (sub?.[0] === "commit" && isCommitHookBypass(sub[1])) return deny("git_hook_bypass", HOOK_BYPASS_REASON);
+    if (sub?.[0] === "commit-tree") return deny("git_hook_bypass", HOOK_BYPASS_REASON);
+    if (sub?.[0] === "config" && isHooksPathConfigWrite(sub[1])) return deny("git_hook_bypass", HOOK_BYPASS_REASON);
+    if (sub && NO_VERIFY_SUBCOMMANDS.has(sub[0]) && hasNoVerifyFlag(sub[1])) {
+      return deny("git_hook_bypass", HOOK_BYPASS_REASON);
+    }
     if (sub?.[0] === "push" && isForcePush(sub[1])) return deny("destructive", FORCE_PUSH_REASON);
     if (sub?.[0] === "add" && isAddSweep(sub[1])) return deny("git_add_sweep", ADD_SWEEP_REASON);
   } else if (name === "rm" && isRecursiveForceRm(argv.slice(1))) {

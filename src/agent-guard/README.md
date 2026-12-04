@@ -20,6 +20,7 @@ It is erasable TypeScript with only `node:` built-ins, so the same files run in 
 | `secret_path` | deny | `SECRETS_OK=1` on the shell segment; none for file tools |
 | `destructive` (force push, recursive force `rm`) | deny | none |
 | `git_add_sweep` (`add -A`, `--all`, `.`) | deny | none |
+| `git_hook_bypass` (`--no-verify`, `-n` on commit, `HK`/`HUSKY` skip env, `core.hooksPath` write, `commit-tree`) | deny | none |
 | `github_mutation` (explicit write) | deny | `MUTATE_OK=1` |
 | `github_mutation` (implicit POST) | deny with retry guidance | none |
 | `github_merge`, `github_protection` | deny | none |
