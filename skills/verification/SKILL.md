@@ -45,11 +45,16 @@ menu - invent whatever probe, oracle, or sensor best settles the claim:
   oracle or invariant. Confirm network authority first, cap
   disk/download/runtime in scratch storage, and graduate each failure class as
   a minimal synthetic fixture. Read `references/agent-scale-oracles.md`.
-- **Make the proof effortless for a human to judge.** When the change is
-  visual, temporal, or complex, produce an artefact a reviewer can inspect in
-  seconds - an annotated before/after video, a contact sheet of states, a
-  measured invariant, or a replayable `showboat` transcript - rather than only
-  terminal prose.
+- **Make the proof effortless for a human to judge.** When the user could see
+  the change, show it: capture the real surface, look at the capture
+  yourself, then show it inline in the reply. Pick the cheapest artefact
+  that proves the point:
+  - Static change: screenshots at phone and desktop width.
+  - Something moves: a short video (`browser-video`).
+  - A fix or redesign: before/after from base or live vs head (`ui-before-after`).
+  - A PR: the same captures in the PR body (`pr-before-after`).
+  Non-visual work gets a measured invariant or a replayable `showboat`
+  transcript instead.
 - **Separate building from checking on high-stakes work.** For risky fixes,
   autonomous loops, or contested claims, hand verification to a fresh
   read-only verifier given only requirements, run steps, and test diffs - never
@@ -172,8 +177,14 @@ Before trusting a green CI job, local harness, or audit conclusion, verify:
 
 ## 5. What to report
 
-Close every verification with a compact inline block:
+Close every change with a hand-off the user can judge in a minute without
+reading code:
 
+- **Verdict:** one line - what changed, and whether it is done.
+- **See it:** the inspected capture from §1, inline, with a one-line
+  caption per image or clip. Omit only when nothing visible changed.
+- **Diff:** a link that opens the change in the right checkout, or the
+  verbatim text when the change is copy or config.
 - **Claim & surface:** what behaviour was checked, which build/revision, and
   where it ran (local-only vs authorised remote).
 - **Checks run:** each check with its scope/count and status - `passed`,
@@ -184,6 +195,7 @@ Close every verification with a compact inline block:
   request/email, or inspected capture + measured value.
 - **Not covered:** what this surface cannot prove (e.g. real IAM, live email
   delivery, target hardware, unchecked browsers/viewports, prompt quality).
+  Say "emulated" for phone-sized captures that never ran on a real device.
 
 ## 6. Graduate what should stay permanent
 
