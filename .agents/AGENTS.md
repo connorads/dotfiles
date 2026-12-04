@@ -72,6 +72,7 @@ Restate what each step needs; don't assume the reader is holding earlier context
 Bold only key numbers or verdict phrases; never bold a multi-line paragraph.
 Put a short heading before distinct lists or sections; never stack two numbered lists back to back.
 Keep decision bullets to one line, and use light semantic emojis (`✅`, `⚠️`, `🔴`) as scan landmarks when triaging status or risk.
+Output env vars as `.env` blocks, not bullets.
 
 ## Git
 
