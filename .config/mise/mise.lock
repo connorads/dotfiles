@@ -407,25 +407,6 @@ checksum = "sha256:0a75a214477cd6e294fa67c93d9cde7aa05031bf94720c25fb425ead6391c
 url = "https://github.com/redhat-et/ripwire/releases/download/v0.6.10/ripwire-0.6.10-macos-arm64.tar.gz"
 url_api = "https://api.github.com/repos/redhat-et/ripwire/releases/assets/723361911"
 
-[[tools."github:remko/age-plugin-se"]]
-version = "0.2.1"
-backend = "github:remko/age-plugin-se"
-
-[tools."github:remko/age-plugin-se"."platforms.linux-arm64"]
-checksum = "sha256:a074feef0aa9615eaf18172def462fe58efdd9982e8913c2c929e1385fd7267d"
-url = "https://github.com/remko/age-plugin-se/releases/download/v0.2.1/age-plugin-se-v0.2.1-aarch64-linux.tgz"
-url_api = "https://api.github.com/repos/remko/age-plugin-se/releases/assets/333525905"
-
-[tools."github:remko/age-plugin-se"."platforms.linux-x64"]
-checksum = "sha256:feb31e615f46f9b852b289d40827c5b96e2151d72b47687b3722d3edae260838"
-url = "https://github.com/remko/age-plugin-se/releases/download/v0.2.1/age-plugin-se-v0.2.1-x86_64-linux.tgz"
-url_api = "https://api.github.com/repos/remko/age-plugin-se/releases/assets/333525944"
-
-[tools."github:remko/age-plugin-se"."platforms.macos-arm64"]
-checksum = "sha256:d88104198f99441ce4b699227eacdb6e72ab67c65b2a31273aa3ccc96ef81f47"
-url = "https://github.com/remko/age-plugin-se/releases/download/v0.2.1/age-plugin-se-v0.2.1-macos.zip"
-url_api = "https://api.github.com/repos/remko/age-plugin-se/releases/assets/333525919"
-
 [[tools."github:tamnd/kage"]]
 version = "0.3.12"
 backend = "github:tamnd/kage"
