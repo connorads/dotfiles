@@ -38,9 +38,11 @@ Memory details and machine vitals expand separately.
 
 Three views keep each task in its own list:
 
-- **Services** groups recognised Vite, Next.js, Python and Worker servers, and
+- **Services** groups recognised Vite, Astro, Next.js, Python and Worker servers, and
   Playwright browser processes, by ancestry. Independent instances stay separate.
   Expand a row for its directory, listeners, ownership evidence and individual processes.
+  Archived-thread services appear first, with their thread title and archive status.
+  Active-thread services also show their thread title. Failed thread lookups leave status unknown.
   Age does not establish abandonment. Unknown ownership stays explicit.
 - **Threads** ranks provider process trees and offers Hibernate for eligible threads.
 - **Apps** ranks summed footprints. Expand an app for its individual processes.
@@ -53,8 +55,8 @@ Provider-tree processes, BB infrastructure, PID 1 and the host worker refuse Sto
 A process stop affects one PID; surviving workers remain visible after refresh.
 
 Service recognition is heuristic, not a complete process inventory.
-The view includes at most 50 groups, ranked by footprint, even without a footprint reading.
-Missing ages, directories and listeners remain unknown. No services expire automatically.
+The view includes at most 50 groups, selected by footprint, even without a footprint reading.
+Missing ages, directories and listeners remain unknown. Age alone never triggers cleanup.
 
 Memory, threads, services and apps need macOS. Linux shows vitals only.
 Press `r` to refresh and `Esc` to close. `Esc` first backs out of an open Stop
@@ -66,6 +68,32 @@ below the views, which becomes its outcome. That line takes focus when the
 control that started it has gone. Closing the dialog does not cancel it.
 Reopened in the same thread, the dialog shows it still running, or its outcome
 until the next close.
+
+## Archive cleanup
+
+Archiving or deleting a thread starts a 60-second grace window on its environment's machine.
+Unarchiving cancels the pending cleanup. Re-archiving resets the grace window.
+The server checks that the thread remains archived or deleted before calling the host.
+A failed state lookup or unavailable host aborts cleanup safely.
+
+On macOS, cleanup targets every non-infrastructure process carrying that thread's `BB_THREAD_ID`, including thread-terminal shells and detached daemons rather than only recognised development services.
+It refuses BB infrastructure, provider trees, PID 1, the host worker and processes without readable start times.
+Before each SIGTERM, it checks the command, start time, thread attribution and ownership again.
+Parents receive SIGTERM first, with up to three seconds to exit, followed by surviving children.
+Cleanup never escalates to SIGKILL. Results log stopped, still-running and skipped processes.
+Plugin disposal cancels pending timers. Other platforms skip archive cleanup.
+
+The Services view labels survivors and services from older archived threads with `From archived thread: <title>`.
+Active threads show `From active thread: <title>`. Older archives remain visible without a startup cleanup sweep.
+
+```mermaid
+flowchart LR
+  Archive[Archive or delete] --> Grace[60-second grace]
+  Unarchive[Unarchive] --> Cancel[Cancel pending cleanup]
+  Grace --> Check[Recheck archive state]
+  Check --> Parents[SIGTERM safe parents]
+  Parents --> Children[SIGTERM surviving children]
+```
 
 ## Hibernate
 
@@ -106,6 +134,7 @@ has yet seen it end an idle thread's `claude` process. Run this test once:
 
 1. Pick an idle Claude thread with a finished turn and no running tools. Copy
    its thread id from `bb thread list`.
+
 2. Find its provider process. The `awk` prints only the pid, never the
    environment:
 
@@ -115,10 +144,13 @@ has yet seen it end an idle thread's `claude` process. Run this test once:
    ```
 
    The process whose parent is `bb-provider-bridge-worker.mjs` is the provider.
+
 3. Open the dialog in that thread with `Alt+H`. Tick the thread and press
    **Hibernate selected**.
+
 4. Expect `1 hibernated`, and `ps -p <pid>` prints no process. `stopped but still
    running` that persists after a minute means a stop does not free it.
+
 5. Send the thread a message. The session resumes with its transcript.
 
 Codex threads without a `BB_THREAD_ID` mapping are not listed. A process command

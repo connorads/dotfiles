@@ -147,6 +147,8 @@
 .mh-service-name { display: grid; gap: 4px; flex: 1; min-width: 0; }
 .mh-service-name strong { font-weight: 600; overflow-wrap: anywhere; }
 .mh-service-name > span { color: var(--muted-foreground); font-size: 12px; }
+.mh-service-name > .mh-service-thread { overflow-wrap: anywhere; }
+.mh-service[data-thread-status="archived"] .mh-service-thread { color: var(--mh-warn); font-weight: 600; }
 .mh-service > summary > .mh-mb { font-size: 14px; }
 .mh-service-detail { padding: 0 4px 12px 28px; }
 .mh-service-detail > p:first-child { margin: 0 0 12px; font-size: 12px; color: var(--muted-foreground); }

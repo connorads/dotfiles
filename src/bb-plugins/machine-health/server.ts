@@ -1,6 +1,8 @@
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
 import { hostContract, rpcContract } from './contracts.ts';
 import { createTtlCache } from './src/cache.ts';
+import { createArchiveCleanupScheduler } from './src/archive-cleanup.ts';
+import { enrichServiceThreads } from './src/services.ts';
 import { actionText, rankThreads } from './src/format.ts';
 import { readable, readGauge } from './src/gauge.ts';
 import { hibernateAll, refusal, summarise, workRefusal, type ThreadFacts } from './src/hibernate.ts';
@@ -15,6 +17,34 @@ export default function plugin(bb: BbPluginApi) {
   const host = bb.hosts.experimental_client({ contract: hostContract });
   const samples = createTtlCache<string, Sample>(sampleTtlMs, Date.now);
   const config = createTtlCache<'config', string | null>(60_000, Date.now);
+  const resolvingHosts = new Map<string, object>();
+  const cleanup = createArchiveCleanupScheduler({
+    isStillArchived: async threadId => {
+      const thread = await bb.sdk.threads.get({ threadId });
+      return thread.archivedAt !== null || thread.deletedAt !== null;
+    },
+    cleanupHost: async (hostId, threadId) => {
+      try { return await host.call('cleanupThread', { threadId }, { hostId, timeoutMs: 120_000 }); }
+      finally { samples.delete(hostId); }
+    },
+    onLog: line => bb.log.info(line),
+  });
+  bb.onDispose(() => { resolvingHosts.clear(); cleanup.dispose(); });
+  const archive = async ({ thread }: { thread: { id: string; environmentId: string | null } }) => {
+    // Cancel before the environment lookup, so an older timer cannot run during a re-archive.
+    cleanup.cancel(thread.id);
+    const request = {};
+    resolvingHosts.set(thread.id, request);
+    try {
+      if (!thread.environmentId) return;
+      const { hostId } = await bb.sdk.environments.get({ environmentId: thread.environmentId });
+      if (hostId && resolvingHosts.get(thread.id) === request) cleanup.schedule(thread.id, hostId);
+    } catch (cause) { bb.log.warn(`archive cleanup ${thread.id}: ${cause instanceof Error ? cause.message : String(cause)}`); }
+    finally { if (resolvingHosts.get(thread.id) === request) resolvingHosts.delete(thread.id); }
+  };
+  bb.events.on('thread.archived', archive);
+  bb.events.on('thread.deleted', archive);
+  bb.events.on('thread.unarchived', ({ thread }) => { resolvingHosts.delete(thread.id); cleanup.cancel(thread.id); });
 
   const ports: MachinePorts = {
     primaryHostId: () => config.get('config', async () => (await bb.sdk.system.config()).primaryHostId),
@@ -65,7 +95,8 @@ export default function plugin(bb: BbPluginApi) {
           return { threadId: usage.threadId, title: usage.threadId, mb: usage.mb, refusal: 'unknown thread' };
         }
       })));
-      return { hostId, gauge: readGauge(sample.raw), apps: sample.apps, threads, services: sample.services, serviceError: sample.serviceError, action: actionText(threads) };
+      const services = await enrichServiceThreads(sample.services, threadId => bb.sdk.threads.get({ threadId }));
+      return { hostId, gauge: readGauge(sample.raw), apps: sample.apps, threads, services, serviceError: sample.serviceError, action: actionText(threads) };
     },
     hibernate: async ({ hostId, threadIds }) => {
       const onHost = new Set<string>();

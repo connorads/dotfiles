@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { experimental_defineHostEntry } from '@get-bb/plugin-sdk';
 import { hostContract } from './contracts.ts';
+import { cleanupArchivedThread } from './src/archive-cleanup.ts';
 import { createCpuSampler, snapshot } from './src/cpu.ts';
 import type { Sample } from './src/machine.ts';
 import { parsePs, parseThreadIds, parseTopMem, rawGauge, sysctlKeys } from './src/parse.ts';
@@ -138,7 +139,8 @@ async function readProcesses(signal: AbortSignal) {
   const procs = parsePs(ps);
   // An empty table means ps failed, not that nothing runs: the hibernate gate must not read it as idle.
   if (procs.length === 0) throw new Error('ps returned no processes');
-  return { procs, trees: providerTrees(procs, parseThreadIds(env)) };
+  const threadIds = parseThreadIds(env);
+  return { procs, threadIds, trees: providerTrees(procs, threadIds) };
 }
 
 export default experimental_defineHostEntry({
@@ -167,7 +169,7 @@ export default experimental_defineHostEntry({
       // ps -E and top -stats are macOS spellings; elsewhere they fail and would read as a missing process table.
       if (platform !== 'darwin') throw new Error('Memory triage reads macOS compressor counters; this machine has none.');
       // top reads phys_footprint for every process in one call (about 0.8 s), so RSS never picks the sample.
-      const [{ raw }, { procs, trees }, top] = await Promise.all([
+      const [{ raw }, { procs, trees, threadIds }, top] = await Promise.all([
         darwinMemory(signal), readProcesses(signal), capture('/usr/bin/top', ['-l', '1', '-stats', 'pid,mem'], signal),
       ]);
       const footprints = parseTopMem(top);
@@ -178,11 +180,11 @@ export default experimental_defineHostEntry({
       ]);
       const times = parseProcessTimes(timing.stdout);
       const listeners = parseLsofFields(ports.stdout);
-      const preliminary = developmentServices(procs, trees,  { footprints, times, directories: new Map(), listeners }).slice(0, 50);
+      const preliminary = developmentServices(procs, trees, { footprints, times, directories: new Map(), listeners, threadIds }).slice(0, 50);
       const cwd = preliminary.length ? await run('/usr/sbin/lsof',
         ['-a', '-p', preliminary.map(s => s.rootPid).join(','), '-d', 'cwd', '-Fn'], signal) : null;
       for (const app of result.apps) for (const proc of app.processes) proc.started = times.get(proc.pid)?.started ?? null;
-      const services = developmentServices(procs, trees, { footprints, times, directories: parseLsofFields(cwd?.stdout ?? ''), listeners }).slice(0, 50);
+      const services = developmentServices(procs, trees, { footprints, times, directories: parseLsofFields(cwd?.stdout ?? ''), listeners, threadIds }).slice(0, 50);
       const serviceError = timing.code !== 0 || times.size === 0 || ports.code === null || (ports.code !== 0 && ports.code !== 1) || (cwd && cwd.code !== 0)
         ? 'Some process ages, directories or listeners could not be read. Missing values are unknown.' : null;
       return { raw, ...result, services, serviceError };
@@ -190,6 +192,23 @@ export default experimental_defineHostEntry({
     processes: async ({ threadIds }, { signal }) => {
       const { procs, trees } = await readProcesses(signal);
       return { threads: threadWork(trees, procs, threadIds) };
+    },
+    cleanupThread: async ({ threadId }, { signal }) => {
+      if (platform !== 'darwin') return { stopped: [], stillRunning: [], skipped: [], error: 'Archive cleanup requires macOS.' };
+      return cleanupArchivedThread(threadId, {
+        ownPids: [process.pid, process.ppid],
+        read: async () => {
+          signal.throwIfAborted();
+          const [table, timing] = await Promise.all([
+            readProcesses(signal), run('/bin/ps', ['-axo', 'pid=,lstart=,etime='], signal),
+          ]);
+          signal.throwIfAborted();
+          if (timing.code !== 0) throw new Error('Cannot read process start times.');
+          return { ...table, times: parseProcessTimes(timing.stdout) };
+        },
+        signalTerm: pid => { signal.throwIfAborted(); process.kill(pid, 'SIGTERM'); },
+        sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+      });
     },
     terminate: async ({ pid, command, started }, { signal }) => {
       const times = parseProcessTimes(await capture('/bin/ps', ['-p', String(pid), '-o', 'pid=,lstart=,etime='], signal));

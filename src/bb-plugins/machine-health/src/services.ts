@@ -5,6 +5,27 @@ export interface ProcessTime { started: string; ageSec: number }
 export interface Service {
   rootPid: number; name: string; cwd: string | null; listeners: string[];
   ageSec: number | null; mb: number; evidence: string; processes: AppProcess[];
+  threadId?: string; threadStatus: 'active' | 'archived' | null; threadTitle?: string | null;
+}
+
+interface ServiceThread { archivedAt: number | null; deletedAt: number | null; title: string | null; titleFallback?: string | null }
+
+/** Each attributed thread is read once; failed lookups leave its state unknown. */
+export async function enrichServiceThreads(services: Service[], get: (threadId: string) => Promise<ServiceThread>): Promise<Service[]> {
+  const ids = [...new Set(services.flatMap(service => service.threadId ? [service.threadId] : []))];
+  const threads = new Map(await Promise.all(ids.map(async id => {
+    try { return [id, await get(id)] as const; }
+    catch { return [id, null] as const; }
+  })));
+  return services.map((service): Service => {
+    const thread = service.threadId ? threads.get(service.threadId) : null;
+    return { ...service, threadStatus: thread ? thread.archivedAt !== null || thread.deletedAt !== null ? 'archived' : 'active' : null,
+      threadTitle: thread?.title ?? thread?.titleFallback ?? null };
+  }).sort((a, b) => Number(b.threadStatus === 'archived') - Number(a.threadStatus === 'archived') || b.mb - a.mb);
+}
+
+export function serviceThreadEvidence(service: Service): string | null {
+  return service.threadStatus ? `From ${service.threadStatus} thread: ${service.threadTitle ?? service.threadId ?? 'Unknown title'}` : null;
 }
 
 export function parseProcessTimes(text: string): Map<number, ProcessTime> {
@@ -37,6 +58,7 @@ export function identityRefusal(expected: string | null, current: string | null)
 function serviceName(command: string): string | null {
   if (/^(?:\S*\/)?(?:zsh|bash|sh)\s+-c\s/.test(command)) return null;
   if (/ms-playwright|playwright.*(?:webkit|chromium|firefox)|headless_shell/.test(command)) return 'Browser automation';
+  if (/^(?:(?:\S*\/)?node\s+)?(?:\S*\/)?astro(?:\.js)?\s+(?:dev|preview)(?:\s|$)/.test(command)) return 'Astro';
   if (/(?:^|[\s/])vite(?:[\s/]|$)/.test(command)) return 'Vite';
   if (/(?:^|[\s/])next(?:[\s/]).*\b(?:dev|start)\b/.test(command)) return 'Next.js';
   if (/\bhttp\.server\b/.test(command)) return 'Python server';
@@ -45,9 +67,10 @@ function serviceName(command: string): string | null {
 }
 
 /** Independent roots stay separate even when their working directories match. */
-export function developmentServices(procs: Proc[], trees: ProviderTree[], { footprints, times, directories, listeners }: {
+export function developmentServices(procs: Proc[], trees: ProviderTree[], { footprints, times, directories, listeners, threadIds = new Map() }: {
     footprints: Map<number, number>; times: Map<number, ProcessTime>;
     directories: Map<number, string[]>; listeners: Map<number, string[]>;
+    threadIds?: Map<number, string>;
   }): Service[] {
   const byPid = new Map(procs.map(p => [p.pid, p]));
   const names = new Map(procs.flatMap(p => { const name = serviceName(p.command); return name ? [[p.pid, name] as const] : []; }));
@@ -69,10 +92,13 @@ export function developmentServices(procs: Proc[], trees: ProviderTree[], { foot
     const processes = members.map((p): AppProcess => ({ pid: p.pid, command: p.command.slice(0, 240),
       started: times.get(p.pid)?.started ?? null, mb: footprints.get(p.pid) ?? 0, owner: owners.get(p.pid) ?? null }));
     const protectedWork = processes.some(p => p.owner !== null);
+    const memberIds = [...new Set(members.flatMap(p => threadIds.get(p.pid) ?? []))];
+    const threadId = threadIds.get(rootPid) ?? (memberIds.length === 1 ? memberIds[0] : undefined);
     return { rootPid, name: names.get(rootPid)!, cwd: directories.get(rootPid)?.[0] ?? null,
       listeners: [...new Set(members.flatMap(p => listeners.get(p.pid) ?? []))],
       ageSec: times.get(rootPid)?.ageSec ?? null, mb: processes.reduce((sum, p) => sum + p.mb, 0),
-      evidence: protectedWork ? 'Owned by a BB provider' : root.ppid === 1 ? 'Parent exited; owner unknown' : 'Owner unknown; check running work',
-      processes };
+      evidence: protectedWork ? 'Owned by a BB provider' : threadId ? 'Thread identified by BB_THREAD_ID'
+        : root.ppid === 1 ? 'Parent exited; owner unknown' : 'Owner unknown; check running work',
+      processes, threadId, threadStatus: null };
   }).sort((a, b) => b.mb - a.mb || (b.ageSec ?? 0) - (a.ageSec ?? 0));
 }

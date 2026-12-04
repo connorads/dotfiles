@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { AppProcess } from './src/triage.ts';
 import type { Service } from './src/services.ts';
+import { serviceThreadEvidence } from './src/services.ts';
 import { humanMb } from './src/format.ts';
 
 export type EndProcess = (pid: number, command: string, started: string) => Promise<void>;
@@ -49,10 +50,11 @@ export function Services({ services, error, busy, onEnd }: { services: Service[]
     {services.length === 0 && <p className="mh-empty">No recognised development services found. Check Apps for other processes.</p>}
     <ul className="mh-list mh-services">
       {(all ? services : services.slice(0, 5)).map(service => <li key={service.rootPid}>
-        <details className="mh-service">
+        <details className="mh-service" data-thread-status={service.threadStatus}>
           <summary>
             <span className="mh-service-name"><strong>{service.cwd?.split('/').filter(Boolean).slice(-2).join(' / ') ?? service.name}</strong>
-              <span>{service.name} · {age(service.ageSec)} · {service.processes.length} {service.processes.length === 1 ? 'process' : 'processes'}</span></span>
+              <span>{service.name} · {age(service.ageSec)} · {service.processes.length} {service.processes.length === 1 ? 'process' : 'processes'}</span>
+              {service.threadStatus && <span className="mh-service-thread">{serviceThreadEvidence(service)}</span>}</span>
             <span className="mh-mb">≈{humanMb(service.mb)}</span>
           </summary>
           <div className="mh-service-detail">

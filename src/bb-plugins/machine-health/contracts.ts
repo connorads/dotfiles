@@ -3,6 +3,8 @@ import { z } from 'zod';
 import type { Gauge, RawGauge } from './src/gauge.ts';
 import type { Machine, Vitals } from './src/present.ts';
 import type { AppGroup, ThreadUsage } from './src/triage.ts';
+import type { Service } from './src/services.ts';
+import type { CleanupResult } from './src/archive-cleanup.ts';
 
 const pct = z.number().min(0).max(100);
 const state = z.enum(['OK', 'BUSY', 'CRITICAL']);
@@ -62,7 +64,10 @@ const threadUsage = z.object({ threadId: z.string(), rootPid: z.number(), mb: z.
 const service = z.object({
   rootPid: z.number(), name: z.string(), cwd: z.string().nullable(), listeners: z.array(z.string()),
   ageSec: z.number().nullable(), mb: z.number(), evidence: z.string(), processes: appGroup.shape.processes,
+  threadId: z.string().optional(), threadStatus: z.enum(['active', 'archived']).nullable(), threadTitle: z.string().nullable().optional(),
 });
+const cleanupResult = z.object({ stopped: z.array(z.number()), stillRunning: z.array(z.number()),
+  skipped: z.array(z.object({ pid: z.number(), reason: z.string() })), error: z.string().nullable() });
 export const triageSampleSchema = z.object({ raw: rawGaugeSchema, apps: z.array(appGroup), threads: z.array(threadUsage), services: z.array(service), serviceError: z.string().nullable() });
 
 // The pure core owns the types; these fail to compile if a schema drifts from them.
@@ -71,7 +76,8 @@ const matches: [
   Same<z.infer<typeof rawGaugeSchema>, RawGauge>, Same<z.infer<typeof gaugeSchema>, Gauge>,
   Same<z.infer<typeof vitalsSchema>, Vitals>, Same<z.infer<typeof machineSchema>, Machine>,
   Same<z.infer<typeof appGroup>, AppGroup>, Same<z.infer<typeof threadUsage>, ThreadUsage>,
-] = [true, true, true, true, true, true];
+  Same<z.infer<typeof service>, Service>, Same<z.infer<typeof cleanupResult>, CleanupResult>,
+] = [true, true, true, true, true, true, true, true];
 void matches;
 
 const terminateResult = z.discriminatedUnion('ok', [
@@ -95,6 +101,8 @@ export const hostContract = defineRpcContract({
   },
   /** SIGTERM one process, only if command and start time still match; verify exit afterwards. */
   terminate: { input: z.object({ pid, command, started }), output: terminateResult },
+  /** SIGTERM detached processes attributed to an archived thread, with fresh identity and ownership checks. */
+  cleanupThread: { input: z.object({ threadId: z.string().min(1) }), output: cleanupResult },
 });
 
 const threadRow = z.object({ threadId: z.string(), title: z.string(), mb: z.number(), refusal: z.string().nullable() });

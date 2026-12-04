@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { developmentServices, parseProcessTimes, parseLsofFields, identityRefusal } from './services.ts';
+import { developmentServices, enrichServiceThreads, serviceThreadEvidence, parseProcessTimes, parseLsofFields, identityRefusal } from './services.ts';
 
 const times = parseProcessTimes(' 100 Sun Nov  8 12:00:00 2026 03:20:01\n 101 Sun Nov  8 12:00:01 2026 03:20:00');
 const procs = [
@@ -44,4 +44,52 @@ test('headless automation appears without a listening port; desktop browsers do 
     { pid: 401, ppid: 1, command: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' },
   ], [], { footprints: new Map(), times: new Map(), directories: new Map(), listeners: new Map() });
   assert.deepEqual(groups.map(g => g.rootPid), [400]);
+});
+
+test('thread attribution uses the root first, then a member, and remains unknown without either', () => {
+  const options = { footprints: new Map(), times, directories: new Map(), listeners: new Map() };
+  const ids = new Map([[100, 'thr_6d9wg6i4hu'], [101, 'thr_7f0xh7j5iv']]);
+  const groups = developmentServices(procs, [], { ...options, threadIds: ids });
+  assert.equal(groups[0]!.threadId, 'thr_6d9wg6i4hu');
+  assert.equal(groups[0]!.evidence, 'Thread identified by BB_THREAD_ID');
+  assert.equal(groups[0]!.threadStatus, null);
+  assert.equal(groups[1]!.threadId, undefined);
+  ids.delete(100);
+  assert.equal(developmentServices(procs, [], { ...options, threadIds: ids })[0]!.threadId, 'thr_7f0xh7j5iv');
+});
+
+test('thread lookups are unique, fail soft and rank archived services above larger unknown services', async () => {
+  const groups = developmentServices(procs, [], { footprints: new Map([[200, 500]]), times, directories: new Map(), listeners: new Map() });
+  const archived = { ...groups.find(g => g.rootPid === 100)!, threadId: 'thr_6d9wg6i4hu' };
+  const active = { ...archived, rootPid: 400, threadId: 'thr_7f0xh7j5iv' };
+  const missing = { ...archived, rootPid: 500, threadId: 'thr_8g1yi8k6jw' };
+  const calls: string[] = [];
+  const result = await enrichServiceThreads([groups[0]!, archived, { ...archived, rootPid: 300 }, active, missing], async id => {
+    calls.push(id);
+    if (id === missing.threadId) throw new Error('missing');
+    return { archivedAt: id === archived.threadId ? 123 : null, deletedAt: null, title: id === archived.threadId ? 'Demo server' : 'Working server' };
+  });
+  assert.equal(calls.length, 3);
+  assert.deepEqual(result.slice(0, 2).map(g => g.rootPid), [100, 300]);
+  assert.equal(serviceThreadEvidence(result[0]!), 'From archived thread: Demo server');
+  assert.equal(serviceThreadEvidence(result.find(g => g.rootPid === 400)!), 'From active thread: Working server');
+  assert.equal(result.find(g => g.rootPid === 500)!.threadStatus, null);
+  assert.equal(serviceThreadEvidence(result.find(g => g.rootPid === 500)!), null);
+  assert.equal(serviceThreadEvidence(groups[0]!), null);
+});
+
+test('soft deletion counts as archived and a missing title uses the thread ID', async () => {
+  const [service] = developmentServices(procs, [], { footprints: new Map(), times, directories: new Map(), listeners: new Map(),
+    threadIds: new Map([[100, 'thr_6d9wg6i4hu']]) });
+  const [result] = await enrichServiceThreads([service!], async () => ({ archivedAt: null, deletedAt: 123, title: null }));
+  assert.equal(result!.threadStatus, 'archived');
+  assert.equal(serviceThreadEvidence(result!), 'From archived thread: thr_6d9wg6i4hu');
+});
+
+test('Astro dev and preview are services, while unrelated commands stay out', () => {
+  const commands = ['node /work/demo/node_modules/.bin/astro dev', 'node /work/demo/node_modules/astro/astro.js preview',
+    'astro build', 'echo astro dev', '/bin/zsh -c astro dev'];
+  const groups = developmentServices(commands.map((command, i) => ({ pid: 600 + i, ppid: 1, command })), [],
+    { footprints: new Map(), times, directories: new Map(), listeners: new Map() });
+  assert.deepEqual(groups.map(g => [g.rootPid, g.name]), [[600, 'Astro'], [601, 'Astro']]);
 });
