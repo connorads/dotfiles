@@ -16,17 +16,21 @@ NODE_BIN="$(command -v node)"
 MARKER_REL=".cache/pi-image-paste-fileurl-patch.stale"
 LAYOUT_MARKER_REL=".cache/pi-image-paste-patch.stale"
 
-NEEDLE='if(bytes2!==void 0)return bytes2?.length?{bytes:bytes2,mimeType:detectSupportedImageMimeType(bytes2)??"application/octet-stream"}:null'
-PATCHED='if(bytes2?.length)return{bytes:bytes2,mimeType:detectSupportedImageMimeType(bytes2)??"application/octet-stream"}'
+NEEDLE='async function readClipboardImageViaNativeClipboard(){'
+PATCHED='async function readClipboardImageViaNativeClipboard() {let nativeImage=await __origReadClipboardImageViaNativeClipboard();'
+BODY_BYTES='let bytes=await getNativeClipboard()?.getImage();if(bytes!==void 0)return bytes?.length?{bytes,mimeType:detectSupportedImageMimeType(bytes)??"application/octet-stream"}:null'
+BODY_BYTES2='let bytes2=await getNativeClipboard()?.getImage();if(bytes2!==void 0)return bytes2?.length?{bytes:bytes2,mimeType:detectSupportedImageMimeType(bytes2)??"application/octet-stream"}:null'
 
-# Write a bundle chunk defining the reader around whichever body is passed,
-# plus an unrelated sibling chunk the resolver must skip.
+# Write a bundle chunk defining the reader around whichever header and body are
+# passed, plus an unrelated sibling chunk the resolver must skip.
 write_chunk() {
+  local body="$1"
+  local header="${2:-$NEEDLE}"
   local chunks
   chunks="$(dirname "$CLIPBOARD")"
   mkdir -p "$chunks"
   printf 'function other(){return 1}\n' >"$chunks/chunk-OTHER.js"
-  printf 'async function readClipboardImageViaNativeClipboard(){let bytes2=await getNativeClipboard()?.getImage();%s}\n' "$1" >"$CLIPBOARD"
+  printf '%s%s}\n' "$header" "$body" >"$CLIPBOARD"
 }
 
 PI_PKG='@earendil-works/pi-coding-agent'
@@ -103,7 +107,7 @@ setup() {
   local pkgdir
   pkgdir=$(make_layout_a "$INSTALL_DIR")
   CLIPBOARD="$pkgdir/dist/bundle/chunks/chunk-ABC123.js"
-  write_chunk "$NEEDLE"
+  write_chunk "$BODY_BYTES"
 }
 
 @test "--reapply patches the reader and clears the stale marker" {
@@ -206,8 +210,40 @@ JS
   grep -qF "$PATCHED" "$CLIPBOARD"
 }
 
+@test "patches identically when esbuild renames the native bytes local" {
+  write_chunk "$BODY_BYTES2"
+
+  run_zsh_function "$PI_PATCH" --reapply "$INSTALL_DIR"
+  [ "$status" -eq 0 ]
+  grep -qF "$PATCHED" "$CLIPBOARD"
+
+  run "$NODE_BIN" --input-type=module - "$CLIPBOARD" <<'JS'
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const source = readFileSync(process.argv[2], 'utf8');
+const screenshot = Buffer.from([137, 80, 78, 71]);
+const reader = vm.runInNewContext(`${source}\nreadClipboardImageViaNativeClipboard`, {
+  process: { platform: 'darwin' },
+  Uint8Array,
+  getNativeClipboard: () => ({ getImage: async () => screenshot }),
+  detectSupportedImageMimeType: () => 'image/png',
+  runClipboardCommand: async () => {
+    throw new Error('should not fall back when native bytes exist');
+  },
+});
+
+const image = await reader();
+assert.equal(image.mimeType, 'image/png');
+assert.deepEqual(Array.from(image.bytes), Array.from(screenshot));
+JS
+
+  [ "$status" -eq 0 ]
+}
+
 @test "a renamed needle marks and exits 0 under --reapply" {
-  write_chunk 'if(bytes2!==void 0)return bytes2?.length?{bytes:bytes2,mimeType:detectSupportedImageMimeType(bytes2)??"image/png"}:null'
+  write_chunk "$BODY_BYTES" 'async function readClipboardImageViaNativeClipboard(options){'
 
   run_zsh_function "$PI_PATCH" --reapply "$INSTALL_DIR"
 
@@ -249,7 +285,7 @@ JS
   local root="$HOME/pi-c" pkgdir
   pkgdir=$(make_layout_c "$root")
   CLIPBOARD="$pkgdir/dist/bundle/chunks/chunk-ABC123.js"
-  write_chunk "$NEEDLE"
+  write_chunk "$BODY_BYTES"
   [ ! -d "$root/bin" ]
 
   run_zsh_function "$PI_PATCH" --reapply "$root"
@@ -263,7 +299,7 @@ JS
   local root="$HOME/pi-b" pkgdir
   pkgdir=$(make_layout_b "$root")
   CLIPBOARD="$pkgdir/dist/bundle/chunks/chunk-ABC123.js"
-  write_chunk "$NEEDLE"
+  write_chunk "$BODY_BYTES"
 
   run_zsh_function "$PI_PATCH" --reapply "$root"
 

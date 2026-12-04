@@ -94,8 +94,10 @@ fi
 
 local patch_name=pi-image-paste-fileurl-patch
 local patch_label='native clipboard file URL fallback'
-local needle='if(bytes2!==void 0)return bytes2?.length?{bytes:bytes2,mimeType:detectSupportedImageMimeType(bytes2)??"application/octet-stream"}:null'
-local replace='if(bytes2?.length)return{bytes:bytes2,mimeType:detectSupportedImageMimeType(bytes2)??"application/octet-stream"};if(process.platform==="darwin"){let fileUrlPath=(await runClipboardCommand("osascript",["-e","POSIX path of (the clipboard as «class furl»)"],{timeoutMs:1e3}))?.toString("utf-8").trim(),ext=fileUrlPath?.match(/\.(png|jpe?g|gif|webp)$/i)?.[1].toLowerCase();if(ext){let fileBytes=await runClipboardCommand("cat",[fileUrlPath]);if(fileBytes?.length)return{bytes:new Uint8Array(fileBytes),mimeType:ext==="png"?"image/png":ext==="gif"?"image/gif":ext==="webp"?"image/webp":"image/jpeg"}}}return bytes2===void 0?void 0:null'
+# Keep the space before `{` in `replace`: removing it makes `needle` match
+# inside `replace`, so _needle-patch-lib reports a patched chunk as `mixed`.
+local needle='async function readClipboardImageViaNativeClipboard(){'
+local replace='async function readClipboardImageViaNativeClipboard() {let nativeImage=await __origReadClipboardImageViaNativeClipboard();if(nativeImage)return nativeImage;if(process.platform==="darwin"){let fileUrlPath=(await runClipboardCommand("osascript",["-e","POSIX path of (the clipboard as «class furl»)"],{timeoutMs:1e3}))?.toString("utf-8").trim(),ext=fileUrlPath?.match(/\.(png|jpe?g|gif|webp)$/i)?.[1].toLowerCase();if(ext){let fileBytes=await runClipboardCommand("cat",[fileUrlPath]);if(fileBytes?.length)return{bytes:new Uint8Array(fileBytes),mimeType:ext==="png"?"image/png":ext==="gif"?"image/gif":ext==="webp"?"image/webp":"image/jpeg"}}}return nativeImage}async function __origReadClipboardImageViaNativeClipboard(){'
 local marker="$HOME/.cache/$patch_name.stale"
 local missing_body=$'Pi likely changed its bundled clipboard reader. Ctrl+V paste of\nfile-URL screenshots (Zappy) will revert until this needle is updated.'
 local missing_banner='Ctrl+V file-URL image paste will revert'
