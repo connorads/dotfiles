@@ -122,15 +122,15 @@ EOF
   grep -qFx 'ARGS: [-P] [cf-acme-ro] [--no-defaults] [exec] [--only] [CLOUDFLARE_*] [--] [wrangler] [whoami]' "$TEST_LOG"
 }
 
-@test "cf-as write and non-read profiles force --no-daemon for Touch ID" {
+@test "cf-as write and non-read profiles use the fnox daemon cache" {
   run "$CF_AS" main-write wrangler deploy
   [ "$status" -eq 0 ]
-  grep -qFx 'ARGS: [-P] [cf-main-write] [--no-defaults] [--no-daemon] [exec] [--only] [CLOUDFLARE_*] [--] [wrangler] [deploy]' "$TEST_LOG"
+  grep -qFx 'ARGS: [-P] [cf-main-write] [--no-defaults] [exec] [--only] [CLOUDFLARE_*] [--] [wrangler] [deploy]' "$TEST_LOG"
 
   : >"$TEST_LOG"
   run "$CF_AS" staging wrangler deploy
   [ "$status" -eq 0 ]
-  grep -qFx 'ARGS: [-P] [cf-staging] [--no-defaults] [--no-daemon] [exec] [--only] [CLOUDFLARE_*] [--] [wrangler] [deploy]' "$TEST_LOG"
+  grep -qFx 'ARGS: [-P] [cf-staging] [--no-defaults] [exec] [--only] [CLOUDFLARE_*] [--] [wrangler] [deploy]' "$TEST_LOG"
 }
 
 @test "cf-as rejects default profile and missing command" {
@@ -147,6 +147,7 @@ EOF
   run "$CF_AS" setup acme-write --account 0123456789abcdef0123456789abcdef
   [ "$status" -eq 0 ]
   [[ "$output" == *"Step 1/2:"*"CLOUDFLARE_API_TOKEN"* ]]
+  [[ "$output" == *'cache_ttl = "1m"'*'max_cache_ttl = "2m"'* ]]
   grep -qE '^ARGS: \[-P\] \[cf-acme-write\] \[set\] \[-g\] \[CLOUDFLARE_API_TOKEN\] \[--provider\] \[age\] \[--url\] \[https://dash\.cloudflare\.com/\?to=/0123456789abcdef0123456789abcdef/api-tokens&.*edit.*\] \[--open\]$' "$TEST_LOG"
   grep -qFx 'ARGS: [-P] [cf-acme-write] [set] [-g] [CLOUDFLARE_ACCOUNT_ID] [--provider] [age]' "$TEST_LOG"
   grep -qFx 'STDIN: 0123456789abcdef0123456789abcdef' "$TEST_LOG"

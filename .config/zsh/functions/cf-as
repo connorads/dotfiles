@@ -16,8 +16,7 @@ Usage:
 
 Notes:
   - Profile names map to global fnox profiles named `cf-<profile>` (a leading `cf-` is accepted).
-  - Read-only profiles (`*-read`, `*-ro`) use the fnox daemon cache.
-  - All other profiles (including `*-write`, `*-deploy`) pass `--no-daemon` so Touch ID prompts each time.
+  - Caching and TTLs are controlled per secret in `~/.config/fnox/config.toml` (set `cache_ttl = "1m"` and `max_cache_ttl = "2m"` on write profiles).
 EOF
 }
 
@@ -231,6 +230,9 @@ _cf_as_setup() {
     fnox -P "$fnox_profile" set -g CLOUDFLARE_ACCOUNT_ID --provider age || return $?
   fi
   fnox -P "$fnox_profile" --no-defaults reencrypt --provider age || return $?
+  if [[ "$preset" == "write" || "$preset" == "deploy" ]]; then
+    print -r -- "Set cache_ttl = \"1m\" and max_cache_ttl = \"2m\" under [profiles.${fnox_profile}.secrets] in ~/.config/fnox/config.toml."
+  fi
   print -r -- "Configured ${fnox_profile}. Verify with: cf-as ${short} cf auth whoami"
 }
 
@@ -297,13 +299,4 @@ if (($# == 0)); then
 fi
 
 fnox_profile="cf-${short}"
-local -a fnox_flags=(-P "$fnox_profile" --no-defaults)
-
-# Only explicitly read-only profiles use the fnox daemon cache; write/deploy
-# and unlabelled profiles fail closed with --no-daemon so Touch ID prompts.
-case "$short" in
-*-read | *-ro) ;;
-*) fnox_flags+=(--no-daemon) ;;
-esac
-
-fnox "${fnox_flags[@]}" exec --only 'CLOUDFLARE_*' -- "$@"
+fnox -P "$fnox_profile" --no-defaults exec --only 'CLOUDFLARE_*' -- "$@"

@@ -53,10 +53,13 @@ After adding or replacing credentials, run `fnox reencrypt --provider age` for
 the `default` profile. Named profiles are not included in a bare `reencrypt`;
 run `fnox -P <profile> --no-defaults reencrypt --provider age` for each profile.
 
-The fnox memory cache is enabled with a 30-minute daemon idle timeout, a
-10-minute sliding entry TTL (`cache_ttl = "10m"`), and a 30-minute absolute cap
-(`max_cache_ttl = "30m"`). Repeated reads extend the sliding TTL up to the
-30-minute cap, after which the entry expires and requires a fresh decrypt.
+The fnox memory cache is enabled with `socket_scope = "user"`, a 30-minute
+daemon idle timeout, a 10-minute sliding entry TTL (`cache_ttl = "10m"`), and a
+30-minute absolute cap (`max_cache_ttl = "30m"`). One user-scoped daemon serves
+all cached profiles while keeping entries isolated by profile and
+`--no-defaults`, so `fnox daemon status` and `fnox daemon stop` cover every
+profile at once. Repeated reads extend the sliding TTL up to the 30-minute cap,
+after which the entry expires and requires a fresh decrypt.
 
 High-blast-radius credentials live under `[profiles.sensitive.secrets]` with a
 5-minute sliding TTL (`cache_ttl = "5m"`) and a 15-minute absolute cap
@@ -92,8 +95,8 @@ Cloudflare commands and manage tokens:
 
 ```sh
 cf-as list                                    # list configured cf-* profiles
-cf-as main-read cf workers list               # cached read-only execution
-cf-as main-write wrangler deploy              # forces --no-daemon (Touch ID each run)
+cf-as main-read cf workers list               # cached read-only execution (10m/30m TTL)
+cf-as main-write wrangler deploy              # short-cached write execution (1m/2m TTL)
 cf-as setup main-read                         # opens pre-filled token URL, stores token + account ID
 cf-as setup acme-read --account <account-id>  # skips the dashboard account picker
 cf-as rotate main-write                       # re-opens the saved token URL and updates the token
@@ -101,9 +104,11 @@ cf-as token-url write --name "CI Deploy"      # prints a pre-filled Account API 
 ```
 
 `cf-as` passes `--no-defaults` and `--only 'CLOUDFLARE_*'` so unrelated global
-secrets never enter Cloudflare commands. Read-only profiles (`*-read`, `*-ro`)
-use the fnox memory cache; all other profiles pass `--no-daemon` so Touch ID
-prompts on every invocation. Keep production accounts read-only locally and
+secrets never enter Cloudflare commands. Caching and TTLs live in
+`~/.config/fnox/config.toml`: read-only profiles (`*-read`, `*-ro`) inherit the
+default 10m/30m cache TTL, while write profiles (`*-write`) set per-secret
+`cache_ttl = "1m"` and `max_cache_ttl = "2m"` so deploy bursts need one Touch ID
+prompt and expire quickly. Keep production accounts read-only locally and
 deploy them from GitHub Actions using an account-owned API token in GitHub
 Secrets. Pin `account_id` in each repo's `wrangler.jsonc` or
 `cloudflare.config.ts` as a failsafe.
