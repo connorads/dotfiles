@@ -3,14 +3,17 @@ name: cloudflare-workers-deployments
 description: >
   Set up, deploy, and troubleshoot Cloudflare Workers projects with the cf CLI
   (cloudflare.config.ts, cf deploy) or Wrangler, Workers Builds Git
-  integrations, custom domains/routes, static assets, and Cloudflare Access.
-  Use this skill whenever the user mentions Cloudflare Workers deployment, cf
-  deploy, cf builds, cloudflare.config.ts, Workers Builds, GitHub-connected or
-  GitLab-connected Workers, Wrangler deploys or static assets, Worker custom
-  domains, build branches, preview builds, build watch paths, monorepo Workers
-  Builds, build triggers, build logs, pnpm/npm/yarn/bun deploy commands in
-  Workers Builds, creating a Worker project without deploying locally, or
-  protecting a Worker hostname with Cloudflare Access.
+  integrations, portable multi-account zero-ID auto-provisioning (D1, R2, KV,
+  Workflows), cf vs Alchemy choices, custom domains/routes, static assets, and
+  Cloudflare Access. Use this skill whenever the user mentions Cloudflare
+  Workers deployment, cf deploy, cf builds, cloudflare.config.ts, Workers
+  Builds, auto-provisioning D1/R2/KV/Workflows, deploying the same Worker repo
+  to multiple accounts, GitHub-connected or GitLab-connected Workers, Wrangler
+  deploys or static assets, Worker custom domains, build branches, preview
+  builds, build watch paths, monorepo Workers Builds, build triggers, build
+  logs, pnpm/npm/yarn/bun deploy commands in Workers Builds, creating a Worker
+  project without deploying locally, or protecting a Worker hostname with
+  Cloudflare Access.
 ---
 
 # Cloudflare Workers Deployments
@@ -37,7 +40,7 @@ never add a Wrangler config to a `cf` project. Wrangler stays the tool for
 ## Operating Rules
 
 - Check current Cloudflare docs or API schema before control-plane changes.
-  `cf` is in open beta and Workers Builds moves quickly.
+  `cf` and Workers Builds move quickly.
 - Discover the CLI surface live; command snapshots here go stale. Use
   `cf cli search "<task>"`, `cf <command> --help`, `cf schema <command>` and
   `cf schema --list` (method, API path and command for every endpoint). Keep
@@ -75,6 +78,10 @@ never add a Wrangler config to a `cf` project. Wrangler stays the tool for
 
 Read only the reference needed for the task:
 
+- `references/portable-cf-config.md` - design a portable multi-account
+  `cloudflare.config.ts`, auto-provision D1/R2/KV/Workflows with zero IDs in
+  Git, bootstrap D1 schema without CLI migrations, choose `cf` vs Alchemy, or
+  avoid auto-provisioning traps in Workers Builds.
 - `references/workers-builds.md` - create a Worker, connect GitHub, set up
   production and preview builds, trigger builds, inspect logs, verify
   deployments.
