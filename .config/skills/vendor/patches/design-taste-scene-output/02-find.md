@@ -1,1 +1,0 @@
-${a.labels[i]}</figcaption>

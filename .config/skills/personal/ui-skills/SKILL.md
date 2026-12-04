@@ -31,7 +31,7 @@ small set instead of whichever names happen to come to mind.
 | Task | Load in this order | Conditional |
 | --- | --- | --- |
 | Build or redesign an app screen, dashboard, settings, tool UI | `ui-design` → `ui-design-playbook` → `interface-taste` → `accessibility` | `shadcn` if `components.json` exists; `modern-web-guidance` for native dialogs, popovers, forms, anchor positioning |
-| Build or redesign a public page: landing, marketing, portfolio, product page | `design-taste-frontend` → `accessibility` | `brand-positioning` + `voice` first when copy is open; `inspo` when references or direction are open |
+| Build or redesign a public page: landing, marketing, portfolio, product page | `ui-design-playbook` → `no-ai-design-slop` → `accessibility` | `brand-positioning` + `voice` first when copy is open; `inspo` when references or direction are open |
 | Conceptual or animated diagrams | `diagram-design` | `explainer-motion` or `canvas-film` when animated |
 | Add or fix motion | `animate` → `animation-performance` | `choreograph` for several elements moving together; `gestures` for drag, swipe or sheets; `apple-design` for momentum and spring physics |
 | Review a screen or page that exists | `better-interface` (it loads its `better-*` owners) | `break-ui` for worst-case data; `review-animations` for motion; `audit-ai-design-slop` when it looks generic or AI-made |
@@ -52,14 +52,13 @@ small set instead of whichever names happen to come to mind.
 | ui-hill-climb | `~/skills/ui-hill-climb/SKILL.md` |
 | canvas-film | `~/skills/canvas-film/SKILL.md` |
 | brand-positioning | `~/.config/skills/personal/brand-positioning/SKILL.md` |
-| design-taste-frontend | `~/.config/skills/vendor/.agents/skills/design-taste-frontend/SKILL.md` |
 | diagram-design | `~/.config/skills/vendor/.agents/skills/diagram-design/SKILL.md` |
 | explainer-motion | `~/.config/skills/vendor/.agents/skills/explainer-motion/SKILL.md` |
 | shadcn | `~/.config/skills/vendor/.agents/skills/shadcn/SKILL.md` |
 | modern-web-guidance | `~/.config/skills/vendor/.agents/skills/modern-web-guidance/SKILL.md` |
 | animate, animation-performance, choreograph, gestures, review-animations, break-ui, apple-design | `~/.config/skills/vendor/emilkowalski/.agents/skills/<name>/SKILL.md` |
 | better-interface, interface-review, variant, better-writing | `~/.config/skills/vendor/jakubkrehel/.agents/skills/<name>/SKILL.md` |
-| audit-ai-design-slop | `~/.config/skills/vendor/mengto/.agents/skills/audit-ai-design-slop/SKILL.md` |
+| audit-ai-design-slop, no-ai-design-slop | `~/.config/skills/vendor/mengto/.agents/skills/<name>/SKILL.md` |
 
 If a path is missing, run `skl path <name>` and use its result. If that also
 fails, tell the user the skill is unavailable and continue with the rest.
@@ -72,7 +71,5 @@ fails, tell the user the skill is unavailable and continue with the rest.
 - **Motion values:** Emil Kowalski's skills (`animate` and its siblings) are
   the default. Use `better-motion` values only inside a `better-interface`
   review, where that suite owns motion.
-- **Public pages:** `design-taste-frontend` house rules win over
-  `ui-design-playbook` when both apply.
 - **Project rules win:** an existing design system, `DESIGN.md` or brand guide
   outranks every catalogue skill.

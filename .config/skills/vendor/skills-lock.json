@@ -58,12 +58,6 @@
       "skillPath": "pstack/skills/correct/SKILL.md",
       "computedHash": "63f55b279f1298d3cabe91999063920cdc2a2f16a671cb8fbd87ddecc7fde216"
     },
-    "design-taste-frontend": {
-      "source": "leonxlnx/taste-skill",
-      "sourceType": "github",
-      "skillPath": "skills/taste-skill/SKILL.md",
-      "computedHash": "0094b3a70572d65b2c534ff811a780ae044621aac7a791ec6f70874c0a02f3d8"
-    },
     "diagram-design": {
       "source": "cathrynlavery/diagram-design",
       "sourceType": "github",
@@ -267,12 +261,6 @@
       "sourceType": "github",
       "skillPath": ".agents/skills/psychopomp/SKILL.md",
       "computedHash": "fa987a659f69977e46755f26af445546a853323ea02cbabe0f2bc74421c7b620"
-    },
-    "raea": {
-      "source": "shinyobjectz/raea-skills",
-      "sourceType": "github",
-      "skillPath": "skills/raea/SKILL.md",
-      "computedHash": "44f7f42e357f3b5772bcf97bf1e010f7c9e5931ac11367eec4e68853f7895a4d"
     },
     "remotion-best-practices": {
       "source": "remotion-dev/skills",
