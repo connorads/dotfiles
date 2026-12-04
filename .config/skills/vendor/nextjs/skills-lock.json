@@ -11,13 +11,13 @@
       "source": "vercel/next.js",
       "sourceType": "github",
       "skillPath": "skills/next-cache-components-adoption/SKILL.md",
-      "computedHash": "dd5fedb5e9c248b4c22b826fa3b0c00eea09a6123dbb13ee82cc9fcc7c8b59e7"
+      "computedHash": "337c8f8a3e1f10341978cab858008f707e3a77e313de7e85d4e94e915c354a6b"
     },
     "next-cache-components-optimizer": {
       "source": "vercel/next.js",
       "sourceType": "github",
       "skillPath": "skills/next-cache-components-optimizer/SKILL.md",
-      "computedHash": "cec0a6435790db4e91fcab76e1d78f3804124c9198af80a5075acd74bbc10563"
+      "computedHash": "fb37bb1709345039ee9e172ad97df5e80d49c6066f57ba00fb80e660fac3a85f"
     },
     "next-dev-loop": {
       "source": "vercel/next.js",
@@ -29,13 +29,13 @@
       "source": "vercel/next.js",
       "sourceType": "github",
       "skillPath": "skills/next-partial-prefetching-adoption/SKILL.md",
-      "computedHash": "846465406dbe131257bfeba359e9966973a63c19b732cc5551f630851a9435cc"
+      "computedHash": "83e1947ddb52fc9470e8e99b2907d9024c5c376090d524a1d30e29b08ff90c7c"
     },
     "next-partial-prefetching-optimizer": {
       "source": "vercel/next.js",
       "sourceType": "github",
       "skillPath": "skills/next-partial-prefetching-optimizer/SKILL.md",
-      "computedHash": "5c8e996eaab254eeff704c09c7e4f8fe7a30b3e09c5df65cc47fd29aae6a1cd0"
+      "computedHash": "c4d4d98b669a36694762293387d9a14a4242daa025453a21d766311e5eda759e"
     }
   }
 }
