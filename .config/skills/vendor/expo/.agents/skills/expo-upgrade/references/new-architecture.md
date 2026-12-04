@@ -66,10 +66,10 @@ Check if New Architecture is active:
 import { Platform } from "react-native";
 
 // Returns true if Fabric is enabled
-const isNewArch = global._IS_FABRIC !== undefined;
+const isNewArch = global.nativeFabricUIManager != null;
 ```
 
-Verify from the command line if the currently running app uses the New Architecture: `bunx xcobra expo eval "_IS_FABRIC"` -> `true`
+Verify that the currently running app uses the New Architecture by logging `globalThis.nativeFabricUIManager != null` from app code -> `true`
 
 ## Troubleshooting
 

@@ -1,1 +1,0 @@
-- Honor an explicit local choice; hand off to the agent CLI's `dev` / Xcode / Android Studio as appropriate. Clarify only when the requested environment remains ambiguous and affects the task.

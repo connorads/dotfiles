@@ -1,4 +1,1 @@
-eas simulator:devices                         # both platforms
-eas simulator:devices --platform ios          # iPhones and iPads
-eas simulator:devices --platform android      # phones and tablets
-eas simulator:devices --json                  # identifiers and display names by platform
+List devices with `eas simulator:devices` and pass the exact `identifier` to `simulator:start --device`, or omit `--device` for the server default. See [references/devices.md](./references/devices.md).

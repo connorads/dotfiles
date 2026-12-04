@@ -1,4 +1,1 @@
-npx --yes eas-cli@latest simulator:devices                         # both platforms
-npx --yes eas-cli@latest simulator:devices --platform ios          # iPhones and iPads
-npx --yes eas-cli@latest simulator:devices --platform android      # phones and tablets
-npx --yes eas-cli@latest simulator:devices --json                  # identifiers and display names by platform
+List devices with `npx --yes eas-cli@latest simulator:devices` and pass the exact `identifier` to `simulator:start --device`, or omit `--device` for the server default. See [references/devices.md](./references/devices.md).
