@@ -6,6 +6,10 @@ For interactive explanations, calculators, simulations and UI previews in BB, re
 Emit its BB message directive. Save generated visuals in BB_THREAD_STORAGE.
 Verify calculations and primary interactions before showing them. Keep simple answers as text.
 
+For dense multi-point reports or verification ledgers (~250+ words), lead with a bold one-sentence verdict and, when checks were skipped or decisions stay open, a visible `**Not verified.**` line.
+Put lengthy supporting evidence inside native `<details><summary>...</summary>` toggles (leave a blank line after `</summary>` for Markdown lists or code, use `<details open>` for unresolved blockers, and put the concrete finding in `<summary>`).
+Keep short or conversational replies as plain Markdown without toggles.
+
 When referencing a local file in a reply, use an explicit Markdown link with an absolute destination.
 Verify the destination exists on the host that owns the file.
 Resolve the destination from the checkout containing the file, including a separate worktree.
