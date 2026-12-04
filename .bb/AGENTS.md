@@ -6,11 +6,11 @@ For interactive explanations, calculators, simulations and UI previews in BB, re
 Emit its BB message directive. Save generated visuals in BB_THREAD_STORAGE.
 Verify calculations and primary interactions before showing them. Keep simple answers as text.
 
-For long reports, audits, investigations or multi-phase plans (~250+ words), keep the unfolded view scannable on one screen (~15-25 lines):
+For long reports, audits, investigations or multi-phase plans (~250+ words), keep the unfolded view scannable on one screen (~15-20 lines):
 
-- Keep unfolded: a bold one-sentence verdict, a visible `**Not verified.**` line when checks were skipped or limits apply, an optional compact diagram, and any open decisions for the user.
-- Fold the detail: put each detailed section, table, bullet breakdown, phase or evidence list in its own native `<details><summary>...</summary>` block (leave a blank line after `</summary>` for Markdown lists, tables or code; use `<details open>` for unresolved blockers).
-- Write each `<summary>` as the concrete finding with key numbers so the reader can scan the whole reply without opening a single fold.
+- Keep unfolded: a concise verdict (selective bold, not an all-bold paragraph), a short `Not verified` note when checks were skipped or limits apply, and one-line decisions under a heading.
+- Fold the detail under a heading: put each detailed section, table, bullet breakdown, phase or evidence list in its own native `<details><summary>...</summary>` block (leave a blank line after `</summary>` for Markdown lists, tables or code; use `<details open>` for unresolved blockers).
+- Format `<summary>` as a scannable two-tone line using `<strong>Topic</strong>` plus a concise muted finding with key numbers and optional status emoji (for example `🔴 <strong>API breaks</strong> · 61 errors in 16 packages`). Do not number toggle lines.
 - Keep short or conversational replies as plain Markdown with no toggles.
 
 When referencing a local file in a reply, use an explicit Markdown link with an absolute destination.

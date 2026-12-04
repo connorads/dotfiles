@@ -69,6 +69,9 @@ Write explanations to ASD-STE100 sentence rules: one idea per sentence, max 20 w
 When the answer is a structure, flow, sequence or state machine with 3+ parts, add a diagram: ASCII in the terminal, mermaid in docs and PRs.
 Break procedures into separate ordered steps and keep the critical path short.
 Restate what each step needs; don't assume the reader is holding earlier context.
+Bold only key numbers or verdict phrases; never bold a multi-line paragraph.
+Put a short heading before distinct lists or sections; never stack two numbered lists back to back.
+Keep decision bullets to one line, and use light semantic emojis (`✅`, `⚠️`, `🔴`) as scan landmarks when triaging status or risk.
 
 ## Git
 
