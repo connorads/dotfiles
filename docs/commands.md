@@ -80,23 +80,6 @@ Administration, Workflows or Secrets, so agents cannot delete repos or change
 rulesets. [repo-guard](https://github.com/connorads/repo-guard) keeps a ruleset
 blocking force pushes and branch deletion on every repo.
 
-### Agent command history (atuin)
-
-No agent hook records shell commands. Claude Code, Codex and pi have no atuin
-capture entry, so agent commands never reach `history.db` or the agent DB.
-[`atuin-agent`](../.config/zsh/functions/agents/atuin-agent) is `atuin` with
-`ATUIN_DB_PATH` and `ATUIN_RECORD_STORE_PATH` pointed at
-`~/.local/share/atuin/agents.db` (records in `agents-records.db`). Use it to
-query rows that earlier capture wrote:
-
-```bash
-atuin-agent search --author '$all-agent' -- 'wt-'    # what agents ran
-atuin-agent search --author claude-code --format '{intent} | {command}' -- ''  # Bash description lands as intent
-```
-
-Do not run `atuin hook install <agent>`. It rewrites the whole agent config and
-writes plain `atuin hook ...` commands, which log to `history.db`.
-
 ## Tracked Files
 
 To list all tracked dotfiles:

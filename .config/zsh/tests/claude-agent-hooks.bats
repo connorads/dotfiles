@@ -32,11 +32,6 @@ setup() {
   [ "$guards" = '~/.local/bin/agent-guard claude' ]
 }
 
-@test "no hook captures commands with atuin-agent" {
-  run cmds '.hooks[][].hooks[].command'
-  [[ "$output" != *atuin-agent* ]]
-}
-
 @test "permissions.deny covers srt secret paths for Read and Edit" {
   # Static twin of the srt denyRead list (~/.config/srt/base.json); the
   # secret-path-parity hk step checks full coverage - this asserts a

@@ -127,10 +127,6 @@ guard() {
   [ "$output" = '"$HOME/.local/bin/agent-guard" codex' ]
 }
 
-@test "no hook captures commands with atuin-agent" {
-  ! grep -qF 'atuin-agent' "$HOOKS"
-}
-
 @test "the wired guard lets an ordinary command run" {
   run guard 'git status'
   [ "$status" -eq 0 ]
