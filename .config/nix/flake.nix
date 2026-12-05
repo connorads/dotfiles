@@ -167,6 +167,9 @@
       homeConfigurations."connor@dev-aarch64-linux" = mkHome "aarch64-linux" devModules;
       homeConfigurations."connor@dev-x86_64-linux" = mkHome "x86_64-linux" devModules;
 
+      # Alienware 13 R3 user env: home-manager switch --flake ~/.config/nix (alias: hms)
+      homeConfigurations."connor@alien" = mkHome "x86_64-linux" devModules;
+
       # RPi5 user env: home-manager switch --flake ~/.config/nix (alias: hms)
       homeConfigurations."connor@rpi5" = mkHome "aarch64-linux" [
         ./modules/linux-base.nix

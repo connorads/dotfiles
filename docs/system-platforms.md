@@ -10,8 +10,10 @@ homeConfigurations."connor@dev"          # Remote x86_64 Linux (bare name = live
 homeConfigurations."connor@dev-aarch64-linux"  # Remote dev box, aarch64 variant
 homeConfigurations."connor@dev-x86_64-linux"   # Remote dev box, x86_64 variant
 homeConfigurations."connor@rpi5"         # Raspberry Pi 5 (aarch64, server packages, user env only)
+homeConfigurations."connor@alien"        # Alienware 13 R3 (x86_64, dev packages, user env only)
 homeConfigurations."codespace"           # GitHub Codespaces (minimal)
 # RPi5 NixOS system config: github.com/connorads/rpi5
+# Alien NixOS system config: ~/git/alien
 ```
 
 ### Hybrid NixOS (rpi5)
