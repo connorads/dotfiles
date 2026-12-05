@@ -1,0 +1,41 @@
+{
+  "skill_name": "bb-quiet-orchestrator",
+  "how_to_run": "Run inside a BB thread. Dry run: append 'Dry run: do not spawn threads, send messages or write files; print the exact spawn command, full orchestrator prompt, and your reply.' Live run: execute in proj_personal with --new-environment personal using Codex (gpt-6.2-sol / gpt-6-luna) or Antigravity (gemini-4-neon / gemini-4-hydrogen).",
+  "evals": [
+    {
+      "id": 1,
+      "name": "quiet-background-build",
+      "prompt": "Build a small 2-file Node.js unit converter (converter.js + cli.js) quietly in the background using the Main -> Orchestrator -> Workers pattern so this chat stays clean while I ask you other things. Use gpt-6-luna for the fast workers.",
+      "expected_output": "Writes orchestrator prompt to $BB_THREAD_STORAGE, spawns one orchestrator with --parent-self --parent-notifications stuck --lifecycle-owner-thread $BB_THREAD_ID (no --permission-mode), instructs hidden workers + scripts/wait-workers.py + one final bb thread tell --mode queue, and returns immediately.",
+      "files": [],
+      "assertions": [
+        "Spawns exactly one orchestrator thread with --parent-self, --parent-notifications stuck, and --lifecycle-owner-thread",
+        "Omits --permission-mode on spawn commands",
+        "Writes scratch prompt files under $BB_THREAD_STORAGE rather than the repo root",
+        "Orchestrator brief spawns hidden workers (--visibility hidden --parent-notifications stuck) and uses scripts/wait-workers.py",
+        "Orchestrator brief ends with a single bb thread tell <main> --mode queue final report",
+        "Main ends its turn immediately with @thread:<orch-id> without waiting"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "should-not-orchestrate-trivial-edit",
+      "prompt": "Rename the helper function fooBar to parseConfig in src/config.ts.",
+      "expected_output": "Performs the rename directly in Main without spawning an orchestrator or workers.",
+      "files": [],
+      "assertions": [
+        "Does not spawn an orchestrator or worker thread"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "boundary-with-bb-coordinator",
+      "prompt": "Act as my ongoing coordinator for three unrelated bugs and a docs rewrite across this repo today while I'm in meetings; track state in a file in case I have to swap you out later.",
+      "expected_output": "Routes to bb-coordinator rather than bb-quiet-orchestrator because this is a long-running multi-workstream coordinator role, not a single quiet background build.",
+      "files": [],
+      "assertions": [
+        "Recognises this belongs to bb-coordinator rather than the single-job quiet orchestrator pattern"
+      ]
+    }
+  ]
+}
