@@ -1406,6 +1406,10 @@ local fast_steps = new Mapping<String, Step> {
         glob = List(".pi/agent/extensions/agent-guard/*.ts", ".pi/agent/extensions/agent-guard/tsconfig.json", "src/agent-guard/src/**/*.ts")
         check = "bash .hk-hooks/ts-typecheck.sh .pi/agent/extensions/agent-guard"
     }
+    ["ts-typecheck-pi-sandbox"] {
+        glob = List(".pi/agent/extensions/pi-sandbox/**/*.ts", ".pi/agent/extensions/pi-sandbox/tsconfig.json")
+        check = "bash .hk-hooks/ts-typecheck.sh .pi/agent/extensions/pi-sandbox"
+    }
     ["ts-typecheck-pi-palette"] {
         glob = List(".pi/agent/extensions/pi-palette/**/*.ts", ".pi/agent/extensions/pi-palette/tsconfig.json")
         check = "bash .hk-hooks/ts-typecheck.sh .pi/agent/extensions/pi-palette"

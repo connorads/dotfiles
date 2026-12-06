@@ -1,0 +1,23 @@
+{
+  "name": "pi-sandbox",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Three-mode (auto/ask/full) OS sandbox and reasoning-blind escalation reviewer for Pi on BB",
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "scripts": {
+    "test": "node --test tests/unit.test.ts tests/seatbelt-integration.test.ts",
+    "test:unit": "node --test tests/unit.test.ts",
+    "test:integration": "node --test tests/seatbelt-integration.test.ts",
+    "test:live": "node --test tests/live-e2e.test.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "typescript": "^7.0.2"
+  }
+}

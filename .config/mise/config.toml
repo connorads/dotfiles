@@ -270,7 +270,7 @@ fi
 (cd src/agent-guard && pnpm install --frozen-lockfile && pnpm run typecheck)
 (cd src/opencode-plugins && pnpm install --frozen-lockfile && pnpm run typecheck)
 (cd src/bb-plugins && pnpm install --frozen-lockfile && pnpm -r run typecheck)
-for d in .pi/agent/extensions/goal .pi/agent/extensions/workflows .pi/agent/extensions/agent-guard; do
+for d in .pi/agent/extensions/goal .pi/agent/extensions/workflows .pi/agent/extensions/agent-guard .pi/agent/extensions/pi-sandbox; do
   (cd "$d" && pnpm install --frozen-lockfile && pnpm run typecheck)
 done
 (cd .pi/agent/extensions/pi-palette && pnpm install --frozen-lockfile && pnpm run typecheck)

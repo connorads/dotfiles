@@ -261,6 +261,7 @@
 !/.pi/agent/extensions/pi-palette/pnpm-lock.yaml
 !/.pi/agent/extensions/goal/pnpm-lock.yaml
 !/.pi/agent/extensions/workflows/pnpm-lock.yaml
+!/.pi/agent/extensions/pi-sandbox/pnpm-lock.yaml
 
 !/.config/nix/
 !/.config/nix/**
