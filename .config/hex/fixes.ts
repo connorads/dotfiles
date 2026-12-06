@@ -3,18 +3,23 @@
 // never changes case, so "Fnox" and "FNOX" need a rule here. Only public tool
 // names belong in this file; private names live in the private lexicon repo.
 
-// Official spellings, matched ignoring case. "superbase" is a mishearing.
+// Official spellings, matched ignoring case. "superbase", "anti-gravity" and "soc to" are mishearings.
 const NAMES: Record<string, string> = {
   supabase: "Supabase", superbase: "Supabase", pypi: "PyPI", elevenlabs: "ElevenLabs",
   hyperframes: "HyperFrames", tanstack: "TanStack", macwhisper: "MacWhisper", posthog: "PostHog",
   coderabbit: "CodeRabbit", openapi: "OpenAPI", nixos: "NixOS", sqlite: "SQLite", foldkit: "Foldkit",
-  dependabot: "Dependabot", agy: "agy", drs: "drs",
+  dependabot: "Dependabot", tailscale: "Tailscale", snowflake: "Snowflake", dora: "DORA",
+  agy: "agy", drs: "drs", hk: "hk", ty: "ty",
+  "anti-gravity": "Antigravity", soc2: "SOC 2", "soc to": "SOC 2",
   "claude connectors": "Claude Connectors", "claude code": "Claude Code", "t3 code": "T3 Code",
-  "agents md": "AGENTS.md", "agent's md": "AGENTS.md", "workers dev": "workers.dev",
+  "cloudflare access": "Cloudflare Access", "hugging face": "Hugging Face",
+  "durable object": "Durable Object", "durable objects": "Durable Objects",
+  "playwright cli": "playwright-cli", "fnox app": "Fnox.app", "fnox.app": "Fnox.app",
+  "agents md": "AGENTS.md", "agent's md": "AGENTS.md", "agents.md": "AGENTS.md", "workers dev": "workers.dev",
 }
 // A name next to . / - _ @ is part of a file, package or path: leave it.
 const NAME = new RegExp(
-  `(?<![./\\-_@\\w])(${Object.keys(NAMES).sort((a, b) => b.length - a.length).join("|")})(?![./\\-_]?\\w)`,
+  `(?<![./\\-_@\\w])(${Object.keys(NAMES).sort((a, b) => b.length - a.length).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![./\\-_]?\\w)`,
   "gi",
 )
 

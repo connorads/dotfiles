@@ -22,9 +22,17 @@ test("public tool names get their official spelling", () => {
     .toBe("check Dependabot, upgrade agy, run drs, open Claude Code, Claude Connectors and T3 Code")
   expect(fixMishearings("read agents MD and the agent's MD on workers dev"))
     .toBe("read AGENTS.md and the AGENTS.md on workers.dev")
+  expect(fixMishearings("open anti-gravity, check SOC2 and SOC to, query snowflake, use tailscale and Dora"))
+    .toBe("open Antigravity, check SOC 2 and SOC 2, query Snowflake, use Tailscale and DORA")
+  expect(fixMishearings("put Cloudflare access over durable objects, check hugging face, run playwright CLI, HK and TY"))
+    .toBe("put Cloudflare Access over Durable Objects, check Hugging Face, run playwright-cli, hk and ty")
+  expect(fixMishearings("install Fnox app, use FNOX app, read global agents.md"))
+    .toBe("install Fnox.app, use Fnox.app, read global AGENTS.md")
 })
 
 test("file names, packages and paths keep their spelling", () => {
   expect(fixMishearings("edit openapi.yaml, add @tanstack/query, run sqlite3, supabase-js, agy-swarm and dependabot.yml"))
     .toBe("edit openapi.yaml, add @tanstack/query, run sqlite3, supabase-js, agy-swarm and dependabot.yml")
+  expect(fixMishearings("open foo/agents.md, run hk-test, check ty.toml and agentsXmd"))
+    .toBe("open foo/agents.md, run hk-test, check ty.toml and agentsXmd")
 })
