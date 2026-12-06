@@ -1,5 +1,5 @@
 #!/usr/bin/env zsh
-# transcript-backup: seal idle agent transcripts into age-encrypted archives on B2, then prune verified originals
+# transcript-backup: seal idle agent transcripts into age-encrypted archives, then prune verified originals
 emulate -L zsh
 setopt err_return pipe_fail extended_glob
 
@@ -135,12 +135,8 @@ if [[ -n ${TRANSCRIPT_BACKUP_REMOTE:-} ]]; then
 elif [[ -s $cfg/remote ]]; then
   remote=${"$(<$cfg/remote)"//$'\n'/}
 else
-  local B2_KEY_ID B2_APPLICATION_KEY B2_BUCKET
-  source ${TRANSCRIPT_BACKUP_ENV:-$cfg/b2.env}
-  local -x RCLONE_CONFIG_TBB2_TYPE=b2
-  local -x RCLONE_CONFIG_TBB2_ACCOUNT=$B2_KEY_ID
-  local -x RCLONE_CONFIG_TBB2_KEY=$B2_APPLICATION_KEY
-  remote="tbb2:$B2_BUCKET/transcripts"
+  print -u2 "transcript-backup: no remote configured (set TRANSCRIPT_BACKUP_REMOTE or $cfg/remote)"
+  return 1
 fi
 
 local stage
@@ -175,12 +171,10 @@ while ((idx <= nfiles)); do
   sha=$(shasum -a 256 $stage/archive | cut -d' ' -f1)
   name="$(date -u +%Y/%m)/$(date -u +%Y%m%dT%H%M%SZ)-${HOST%%.*}-${sha[1,12]}.tar.zst.age"
 
-  # On B2 a HEAD counts as a download, which the free daily cap refuses. Names are
-  # unique, so skip the existence check; one stream skips the multi-thread
-  # uploader's post-copy HEAD.
+  # Archive names are unique, so skip destination existence checks and upload in
+  # a single stream to avoid extra post-copy requests.
   rclone copyto --no-check-dest --multi-thread-streams 0 --drive-chunk-size 128M -v --stats 30s $stage/archive "$remote/$name"
-  # Check stored SHA-1 from a listing, not a read-back: free-tier download
-  # caps refuse a download, and `rclone cat` then exits 0 with no output.
+  # Verify stored SHA-1 from the remote listing without downloading the archive.
   sha1=$(shasum -a 1 $stage/archive | cut -d' ' -f1)
   got=$(rclone lsjson --hash --hash-type sha1 --files-only "$remote/${name:h}" --include "/${name:t}" |
     jq -r '.[0].Hashes.sha1 // empty')

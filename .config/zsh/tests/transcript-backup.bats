@@ -291,6 +291,15 @@ PY
   [ -n "$(find "$file_remote" -name '*.tar.zst.age' -type f | head -1)" ]
 }
 
+@test "a missing remote stops the run before anything moves" {
+  unset TRANSCRIPT_BACKUP_REMOTE
+
+  run "$TB"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no remote configured"* ]]
+  [ -e "$P/$UUID_A.jsonl" ]
+}
+
 @test "splits large backlogs into multiple verified batches when TRANSCRIPT_BACKUP_BATCH_MB is exceeded" {
   dd if=/dev/zero of="$P/$UUID_A.jsonl" bs=1048576 count=2 2>/dev/null
   dd if=/dev/zero of="$HOME/.codex/archived_sessions/rollout-2026-01-01T00-00-00-x.jsonl" bs=1048576 count=2 2>/dev/null

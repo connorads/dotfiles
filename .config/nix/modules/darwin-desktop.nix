@@ -277,7 +277,8 @@
 
   # -- daily disk janitor --
   # Runs safe cleanup (including archived BB thread-storage >7d) and seals
-  # idle Claude/Codex transcripts (14+ days, live BB threads protected) to B2.
+  # idle Claude/Codex transcripts (14+ days, live BB threads protected) to the
+  # configured rclone remote.
   launchd.user.agents.disk-janitor = {
     serviceConfig = {
       Label = "dev.connorads.disk-janitor";
