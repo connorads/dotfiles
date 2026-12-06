@@ -28,5 +28,11 @@ typeset -U path
 [[ -d "$HOME/.local/bin" ]] && path=("$HOME/.local/bin" $path)
 export PATH
 
-# 5. Granted (granted.dev): source `assume` so it can export AWS creds into this shell (a subprocess can't)
+# 5. Disable interactive pagers under TERM=dumb (non-interactive agent PTYs)
+if [[ ${TERM:-} == dumb ]]; then
+	export PAGER=cat
+	export GH_PAGER=cat
+fi
+
+# 6. Granted (granted.dev): source `assume` so it can export AWS creds into this shell (a subprocess can't)
 alias assume=". assume"
