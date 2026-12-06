@@ -26,7 +26,8 @@ Use BB's supplied skills and `bb guide` for platform commands.
 
 For a requested workflow or multi-agent run in BB, use a BB workflow, not the provider's built-in workflow tool.
 BB workflow workers are separate threads that can use plugin tools and appear in the run card.
-In BB workflow `agent()` calls, pass explicit `{ provider, model, reasoningLevel }` verified from `bb provider models` instead of relying on origin-thread inheritance, unless you checked that this thread's active model is the intended worker model.
+In BB workflow `agent()` calls, pass inline plain object literals with string-literal `{ provider, model, reasoningLevel }` verified from `bb provider models` (static validation rejects spreads, variables and dynamic expressions) unless you checked that this thread's active model is the intended worker model.
+Pass scripts stored outside the origin workspace (such as `$BB_THREAD_STORAGE` or `/tmp`) inline via `--script` or `script`, never `--file` or `scriptPath`.
 
 When spawning subthreads with `bb thread spawn`, omit `--permission-mode` by default so BB inherits `auto` for Codex and Claude Code and automatically adapts `auto` to `full` for ACP providers (such as `acp-antigravity`). Never pass `--permission-mode accept-edits` to an ACP provider (including for read-only reviews), because ACP providers lack a BB-managed sandboxed auto mode and `accept-edits` stalls on manual approvals.
 
