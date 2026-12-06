@@ -448,12 +448,12 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 
 - Found: 2026-12-04, agent-guard, BB 0.50.1
 - Wanted: a PreToolUse hook or in-process plugin knows whether the thread runs in `full`, `auto` or `accept-edits`, so it asks only when someone can answer.
-- Gap: BB sets no permission-mode variable in the provider env. Claude hooks see `bypassPermissions` but not whether BB routes full-access approvals to the user. OpenCode plugins see only the ACP dialect's `OPENCODE_PERMISSION` JSON.
-- Workaround: [policy.ts](../../agent-guard/src/policy.ts) runs `bb plugin config provider-claude-code --json` on each Claude ask in `bypassPermissions`. [security-policy.ts](../../../.config/opencode/plugins-v2/security-policy.ts) treats an ACP session as promptable only when `OPENCODE_PERMISSION` sets `bash` to `ask`.
-- Ask: set `BB_PERMISSION_MODE` in every provider env, plus a flag for whether approvals reach the user in that mode.
+- Gap: BB sets no permission-mode variable in the provider env. Claude hooks see `bypassPermissions` but not whether BB routes full-access approvals to the user. OpenCode plugins see only the ACP dialect's `OPENCODE_PERMISSION` JSON. `provider-pi` also hardcodes `permissionModes: ["full"]` and drops `options.permissionMode`, so Pi extensions cannot use BB's native `Accept Edits` / `Approve for me` / `Full Access` picker.
+- Workaround: [policy.ts](../../agent-guard/src/policy.ts) runs `bb plugin config provider-claude-code --json` on each Claude ask in `bypassPermissions`. [security-policy.ts](../../../.config/opencode/plugins-v2/security-policy.ts) treats an ACP session as promptable only when `OPENCODE_PERMISSION` sets `bash` to `ask`. Pi's local sandbox extension switches modes via `/sandbox auto|ask|full` and reads `BB_PERMISSION_MODE` when present.
+- Ask: set `BB_PERMISSION_MODE` in every provider env, expose `["accept-edits", "auto", "full"]` (or an opt-in setting) on `provider-pi` so extensions can enforce modes natively, plus a flag for whether approvals reach the user in that mode.
 - Status: open
 - Category: sdk-gap
-- Evidence: provider-acp `dialectLaunchEnv`; provider-claude-code `fullAccessApprovalsEnabled`
+- Evidence: provider-acp `dialectLaunchEnv`; provider-claude-code `fullAccessApprovalsEnabled`; provider-pi `server.js` `permissionModes:["full"]` & `host.js` `buildPiSessionParams`
 
 ### ACP full mode auto-approves hook-originated asks
 
