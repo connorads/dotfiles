@@ -1,15 +1,8 @@
 ---
 name: testing
 description: >
-  Design and write effective tests for behavioural changes, bug fixes, and
-  refactors. Use when choosing a test layer, practising TDD, picking
-  doubles/fakes, designing scenario or e2e suites for critical journeys,
-  reducing brittle or flaky tests, designing the characterisation tests that
-  make refactoring safe, or applying property-based, snapshot/approval,
-  differential/metamorphic, or contract testing. For coverage, thresholds,
-  mutation testing, fuzzing, and CI/hook enforcement, use the test-coverage
-  skill; for legacy migration and refactoring strategy, use the refactoring
-  skill.
+  Use before writing or fixing tests for features, bug fixes, or refactors.
+  Covers test layers, TDD, fakes vs mocks, and flaky-test fixes.
 ---
 
 # Testing

@@ -1,18 +1,9 @@
 ---
 name: typescript
 description: >
-  Write idiomatic, type-safe TypeScript: errors as values and composing them,
-  parse-don't-validate, branded and domain types, the record-type choice
-  (interface, type, class, brand, readonly, as const satisfies), deep domain
-  modules and import cycles, cancellation with AbortSignal and structured
-  concurrency, resource and transaction scopes with using and
-  AsyncDisposableStack, the composition root, retries and the injected clock,
-  exhaustiveness and the cast/`any`/`!` discipline, the Effect adoption
-  boundary, and which compiler and runtime to target (TS 7, Node, Bun, Deno,
-  erasable syntax). Use when designing or reviewing TypeScript specifically.
-  Routing: architecture for agnostic design, mechanical-enforcement for lint
-  and tsconfig config, testing for test strategy, the vendored effect skill
-  for programs written in Effect.
+  Use when writing or reviewing TypeScript. Covers typed errors,
+  parse-don't-validate, branded types, structured concurrency, resource scopes,
+  and strict type safety.
 ---
 
 # TypeScript
