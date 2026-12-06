@@ -32,6 +32,9 @@ inspect available global `fnox` Cloudflare profiles, and invoke commands with
 `cf-as <profile> <command>` (prefer `*-read` profiles for inspection; write
 profiles use a 1-minute sliding / 2-minute hard cache TTL).
 
+Keep `cf-as` and global `fnox` profiles out of repository scripts and docs;
+use whatever secrets setup the repository configures.
+
 Do not echo secrets. If checking format or prefix, use `printenv VAR_NAME | head -c 5`.
 
 Do not read or write secret paths (`~/.ssh`, `~/.aws`, `~/.config/gh`, ... - the srt
