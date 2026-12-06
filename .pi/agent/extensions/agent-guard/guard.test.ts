@@ -80,3 +80,12 @@ test("ask fails closed without a UI and names the approval route", async () => {
   assert.match(result.reason, /explicit approval/);
   assert.deepEqual(ctx.prompts, []);
 });
+
+test("ask fails closed on hidden BB workflow threads even when hasUI is true", async () => {
+  const base = context(true, async () => true);
+  const ctx: GuardContext = { ...base, hidden: true };
+  const result = await bash("bun pm trust left-pad", ctx);
+  assert.equal(result?.block, true);
+  assert.match(result.reason, /explicit approval/);
+  assert.deepEqual(base.prompts, []);
+});

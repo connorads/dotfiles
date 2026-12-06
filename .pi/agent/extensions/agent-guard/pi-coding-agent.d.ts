@@ -26,6 +26,10 @@ declare module "@earendil-works/pi-coding-agent" {
 
   export interface ExtensionAPI {
     on(
+      event: "session_start",
+      handler: (event: unknown, ctx: ExtensionContext) => void | Promise<void>,
+    ): void;
+    on(
       event: "tool_call",
       handler: (
         event: ToolCallEvent,
