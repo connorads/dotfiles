@@ -28,10 +28,16 @@ pkgs.writeShellScript "bb-service" ''
       deployment_service=$("$mise" config get --file "$tools/mise.toml" env.BB_DEPLOY_SERVICE 2>/dev/null) || deployment_service=system
       if test "$deployment_service" = user; then
         package=$("$mise" config get --file "$tools/mise.toml" env.BB_DEPLOY_PACKAGE)
+        test -n "$package"
         test -f "$package/dist/bb-app.js"
         exec "$node_dir/bin/node" "$package/dist/bb-app.js" --server-bind-host 127.0.0.1 --no-in-app-updates
       fi
       test "$deployment_service" = system
+      package=$("$mise" config get --file "$tools/mise.toml" env.BB_DEPLOY_PACKAGE 2>/dev/null) || package=""
+      if test -n "$package"; then
+        test -f "$package/dist/bb-app.js"
+        exec "$node_dir/bin/node" "$package/dist/bb-app.js" --server-bind-host 127.0.0.1 --no-in-app-updates
+      fi
     ''}
     exec "$bb_dir/node_modules/.bin/bb-app" --server-bind-host 127.0.0.1 --no-in-app-updates
   fi

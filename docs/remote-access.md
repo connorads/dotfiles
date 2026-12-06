@@ -134,15 +134,16 @@ Captures go to `~/.local/state/bb-watchdog/`, at most one per 30 minutes. The wa
 
 ### BB deployments on the Mini
 
-`bb-deploy` separates desired versions in the shared mise lock from the Mini's deployed versions.
-The Air keeps its interactive mise workflow.
-Private pins live in `~/.config/bb/deployment/{current,candidate,previous}/mise.toml`, outside Git.
+`bb-deploy` separates desired versions in the shared mise lock from deployed server versions on both the Mini (system daemon) and the Air (user launch agent).
+Both deployment modes run `bb-patch prepare-package` to build a private patched server package under `~/.local/share/bb-deploy/releases/` while keeping `/Applications/bb.app` stock.
+Private pins live in `~/.config/bb/deployment/{current,candidate,previous}/mise.toml`, outside Git, recording Node, `npm:bb-app` and `BB_DEPLOY_PACKAGE` (plus `BB_DEPLOY_SERVICE = "user"` on user-service hosts).
+System deployments omit `BB_DEPLOY_SERVICE` and default to `system`; older system pins without `BB_DEPLOY_PACKAGE` fall back to the stock mise package.
 Mise tracks these configurations and retains their installed BB and Node versions during pruning.
 Keep all three directories until deployment and recovery checks finish. Direct `mise uninstall` bypasses this protection.
 
 ```mermaid
 flowchart LR
-  Install[Install desired versions] --> Prepare[Verify candidate]
+  Install[Install desired versions] --> Prepare[Prepare private package]
   Prepare --> Idle{BB idle?}
   Idle -->|No or unknown| Defer[Keep current pins]
   Idle -->|Yes| Stop[Stop BB service]
@@ -165,10 +166,12 @@ Nix activation can restart the daemon when its launch configuration changes.
 
 For a release update:
 
-1. Run `up` to install desired versions and prepare the Mini's candidate without activating it.
+1. Run `up` to install desired versions and prepare the Mini's private server candidate without activating it.
 2. For a targeted update, run `mise install --locked node npm:bb-app`, then `bb-deploy prepare`.
-3. Run `bb-deploy status` to inspect current, candidate and previous pins.
+3. Run `bb-deploy status` to inspect current, candidate and previous pins, and review any patch warnings.
 4. Authenticate with `sudo -v`, then run `bb-deploy activate` when BB is idle.
+
+Patch incompatibility warns and produces a stock private package. Failed package copying or native-module checks block preparation.
 
 Activation returns 75 when tasks are running or their state is unavailable.
 Retry activation explicitly. No scheduled process activates pending releases.
@@ -205,11 +208,10 @@ The snapshot decision is recorded in [ADR 0026](./adr/0026-bb-deploy-snapshots-d
 
 ### BB user-server deployments
 
-A deployed user server uses mise for its runtime and the stock desktop as a client.
+A deployed user server on the MacBook Air uses mise for its runtime, runs a private patched server package prepared by `bb-patch prepare-package` ([the patcher](../src/bb-plugins/workflows-patch/README.md#private-server-packages)), and keeps `/Applications/bb.app` stock as a client.
 The user service is `gui/<uid>/org.nix-community.home.bb-server`.
 Its deployed configuration stores `BB_DEPLOY_SERVICE = "user"` and an absolute `BB_DEPLOY_PACKAGE` under `[env]`.
-The package path names a private release prepared by [the patcher](../src/bb-plugins/workflows-patch/README.md#private-server-packages).
-Configurations without these keys retain the Mini's system-service deployment behaviour.
+System-service deployments on the Mac mini omit `BB_DEPLOY_SERVICE`, default to `system`, and record `BB_DEPLOY_PACKAGE` in the same way.
 
 ```mermaid
 flowchart LR
