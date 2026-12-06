@@ -991,6 +991,17 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 
 ## Open: app and provider bugs
 
+### Expanding `<details>` or collapsible rows jumps the chat viewport to the bottom
+
+- Found: 2026-12-06, markdown-details, BB 0.50.1
+- Wanted: Expanding or collapsing a native `<details>` block (or BB collapsible row) keeps the clicked toggle pinned in place, grows content downward, and detaches cleanly from bottom-attached follow mode.
+- Gap: `BottomAnchoredScrollBody`'s `positionKeeper` (`workspace-route-BgBdpC3y.js`) sets `overflow-anchor: none` and observes `pageContentRef` with a `ResizeObserver`. When `position.kind === 'bottom'`, any `scrollHeight` increase snaps `scrollTop` to `maxScrollTop`, treating user-triggered disclosures identically to newly streamed output. `positionKeeper.hold()` (used by `holdContentPosition` / "Show more") also returns early when `position.kind === 'bottom'`. Separately, when scrolled up inside a tall message whose top edge is above the viewport and a newer row is visible below, `capture()` anchors to that newer row; expanding a `<details>` above it pushes the anchor down and scrolls the toggled `<summary>` upward out of view.
+- Workaround: [Markdown Details](../markdown-details/details.ts) snapshots the toggled `<summary>` viewport Y on user clicks, keyboard activations, and `Shift+Click`, dispatches a non-bubbling zero-delta `WheelEvent` on the scroll container so `positionKeeper` opens its input-session window (`extendInput`), and restores `scrollTop` by the `<summary>` delta across `ResizeObserver` and animation-frame passes until the next user scroll input.
+- Ask: Detach `positionKeeper` from `bottom` when a user-initiated disclosure expands inside the viewport, let `holdContentPosition` hold an element even from `position.kind === 'bottom'`, and anchor native `<details>` toggles on their `<summary>` so scrolled-up tall messages do not jump to a lower anchor row.
+- Status: open. Live Chromium verification on BB 0.50.1 confirmed both jumps (+901 px bottom-attached, +801 px scrolled-up anchor inversion) without the workaround and 0 px drift with it across click, Enter, Space, Shift+Click and short-thread overflow.
+- Category: app-bug
+- Evidence: Installed BB 0.50.1 `workspace-route-BgBdpC3y.js` (`xs.connect`, `xs.apply`, `xs.hold`, `xs.capture`), `thread-detail-BHTBAR-8.js` (`mH`), [details.ts](../markdown-details/details.ts), [details.test.ts](../markdown-details/details.test.ts), @thread:thr_4t5qmm2svh
+
 ### Generated turns are recorded as user messages
 
 - Found: 2026-11-06, a private thread-review collector, CLI 0.45.0

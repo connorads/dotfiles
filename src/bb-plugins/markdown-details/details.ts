@@ -2,6 +2,17 @@ export const STYLE_ATTR = 'data-bb-markdown-details-style';
 
 const GLOBAL_STORE_KEY = '__bbMarkdownDetailsStateV1';
 const MAX_STORED_ROWS = 300;
+const SCROLL_ANCHOR_WINDOW_MS = 180;
+const SCROLL_ANCHOR_EPSILON_PX = 0.5;
+const USER_SCROLL_KEYS = new Set([
+  'ArrowUp',
+  'ArrowDown',
+  'PageUp',
+  'PageDown',
+  'Home',
+  'End',
+  ' ',
+]);
 const INTERACTIVE_SELECTOR = [
   'a[href]',
   'button',
@@ -366,6 +377,57 @@ function findPrimarySummaryTarget(target: EventTarget | null): {
   return { summary, details };
 }
 
+function findScrollContainer(details: HTMLDetailsElement): HTMLElement | null {
+  const viewport = details.closest('[data-page-scroll-viewport]');
+  if (isElementNode(viewport)) {
+    return viewport as HTMLElement;
+  }
+
+  const preview = details.closest('[data-markdown-preview]');
+  const view = details.ownerDocument.defaultView;
+  let cur: Element | null = preview?.parentElement ?? details.parentElement;
+  while (
+    cur &&
+    cur !== details.ownerDocument.body &&
+    cur !== details.ownerDocument.documentElement
+  ) {
+    if (view) {
+      const style = view.getComputedStyle(cur);
+      const overflowY = style.overflowY;
+      if (
+        (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') &&
+        (cur.scrollHeight > cur.clientHeight || style.maxHeight !== 'none')
+      ) {
+        return cur as HTMLElement;
+      }
+    }
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
+function findDirectScrollChild(scrollEl: HTMLElement, descendant: Element): Element | null {
+  let cur: Element | null = descendant;
+  while (cur && cur.parentElement !== scrollEl) {
+    cur = cur.parentElement;
+  }
+  return cur;
+}
+
+function notifyScrollInputSession(scrollEl: HTMLElement): void {
+  const view = scrollEl.ownerDocument.defaultView;
+  const WheelCtor = view?.WheelEvent ?? (typeof WheelEvent !== 'undefined' ? WheelEvent : null);
+  const event = WheelCtor
+    ? new WheelCtor('wheel', { bubbles: false, cancelable: false, deltaY: 0 })
+    : new Event('wheel', { bubbles: false, cancelable: false });
+  scrollEl.dispatchEvent(event);
+}
+
+interface ScrollAnchorHandle {
+  restore: () => void;
+  stop: () => void;
+}
+
 export interface MountOptions {
   signal?: AbortSignal;
   store?: DetailsStateStore;
@@ -383,6 +445,7 @@ export function mountMarkdownDetails(doc: Document, options: MountOptions = {}):
   const programmaticOpen = new WeakMap<HTMLDetailsElement, boolean>();
   // Tracks user-initiated interactions so mount-time `<details open>` toggle events never pollute LRU.
   const userInteracted = new WeakSet<HTMLDetailsElement>();
+  let activeAnchor: ScrollAnchorHandle | null = null;
   let disposed = false;
 
   const styleHost = doc.head ?? doc.documentElement;
@@ -421,6 +484,121 @@ export function mountMarkdownDetails(doc: Document, options: MountOptions = {}):
     for (let i = 0; i < rows.length; i += 1) {
       restoreRow(rows[i]);
     }
+  };
+
+  const startScrollAnchor = (
+    summary: Element,
+    details: HTMLDetailsElement,
+  ): ScrollAnchorHandle | null => {
+    activeAnchor?.stop();
+    activeAnchor = null;
+
+    const scrollEl = findScrollContainer(details);
+    if (!scrollEl) return null;
+
+    const targetTop = summary.getBoundingClientRect().top;
+    if (!Number.isFinite(targetTop)) return null;
+
+    const win = doc.defaultView ?? globalThis;
+    let stopped = false;
+    let applying = false;
+    let rafId: number | null = null;
+    let resizeObserver: ResizeObserver | null = null;
+
+    const restore = () => {
+      if (stopped || applying || !summary.isConnected || !scrollEl.isConnected) return;
+      const currentTop = summary.getBoundingClientRect().top;
+      const delta = currentTop - targetTop;
+      if (Math.abs(delta) < SCROLL_ANCHOR_EPSILON_PX) return;
+
+      const maxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+      const clamped = Math.min(Math.max(0, scrollEl.scrollTop + delta), maxScroll);
+      if (Math.abs(clamped - scrollEl.scrollTop) < SCROLL_ANCHOR_EPSILON_PX) return;
+
+      applying = true;
+      try {
+        // Open BB positionKeeper's input-session window so restoring scrollTop detaches cleanly from bottom.
+        notifyScrollInputSession(scrollEl);
+        scrollEl.scrollTop = clamped;
+      } finally {
+        applying = false;
+      }
+    };
+
+    const onScroll = () => {
+      restore();
+    };
+
+    const onUserCancel = () => {
+      if (applying) return;
+      stop();
+    };
+
+    const onKeyCancel = (event: KeyboardEvent) => {
+      if (applying) return;
+      if (!USER_SCROLL_KEYS.has(event.key)) return;
+      if (isElementNode(event.target) && summary.contains(event.target)) return;
+      stop();
+    };
+
+    const timeoutId = win.setTimeout(() => {
+      stop();
+    }, SCROLL_ANCHOR_WINDOW_MS);
+
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      if (activeAnchor === handle) {
+        activeAnchor = null;
+      }
+      win.clearTimeout(timeoutId);
+      if (rafId !== null && typeof win.cancelAnimationFrame === 'function') {
+        win.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      resizeObserver?.disconnect();
+      resizeObserver = null;
+      scrollEl.removeEventListener('scroll', onScroll);
+      scrollEl.removeEventListener('wheel', onUserCancel, true);
+      scrollEl.removeEventListener('pointerdown', onUserCancel, true);
+      scrollEl.removeEventListener('touchstart', onUserCancel, true);
+      doc.removeEventListener('keydown', onKeyCancel, true);
+    };
+
+    const handle: ScrollAnchorHandle = { restore, stop };
+    activeAnchor = handle;
+
+    scrollEl.addEventListener('scroll', onScroll, { passive: true });
+    scrollEl.addEventListener('wheel', onUserCancel, { passive: true, capture: true });
+    scrollEl.addEventListener('pointerdown', onUserCancel, { passive: true, capture: true });
+    scrollEl.addEventListener('touchstart', onUserCancel, { passive: true, capture: true });
+    doc.addEventListener('keydown', onKeyCancel, true);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        restore();
+      });
+      resizeObserver.observe(details);
+      const contentChild = findDirectScrollChild(scrollEl, details);
+      if (contentChild && contentChild !== details) {
+        resizeObserver.observe(contentChild);
+      }
+    }
+
+    if (typeof win.requestAnimationFrame === 'function') {
+      rafId = win.requestAnimationFrame(() => {
+        rafId = null;
+        restore();
+        if (!stopped && typeof win.requestAnimationFrame === 'function') {
+          rafId = win.requestAnimationFrame(() => {
+            rafId = null;
+            restore();
+          });
+        }
+      });
+    }
+
+    return handle;
   };
 
   const toggleSiblings = (details: HTMLDetailsElement) => {
@@ -466,9 +644,12 @@ export function mountMarkdownDetails(doc: Document, options: MountOptions = {}):
       return;
     }
 
+    const anchor = startScrollAnchor(hit.summary, hit.details);
+
     if (event.shiftKey) {
       event.preventDefault();
       toggleSiblings(hit.details);
+      anchor?.restore();
       return;
     }
 
@@ -486,7 +667,9 @@ export function mountMarkdownDetails(doc: Document, options: MountOptions = {}):
     if (event.shiftKey) {
       event.preventDefault();
       if (!event.repeat) {
+        const anchor = startScrollAnchor(hit.summary, hit.details);
         toggleSiblings(hit.details);
+        anchor?.restore();
       }
       return;
     }
@@ -609,6 +792,8 @@ export function mountMarkdownDetails(doc: Document, options: MountOptions = {}):
     doc.removeEventListener('toggle', handleToggle, true);
     observer?.disconnect();
     observer = null;
+    activeAnchor?.stop();
+    activeAnchor = null;
     style.remove();
   };
 

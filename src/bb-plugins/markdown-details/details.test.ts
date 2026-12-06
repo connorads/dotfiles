@@ -316,4 +316,174 @@ describe('mountMarkdownDetails', () => {
     expect(afterAbort.defaultPrevented).toBe(false);
     expect(y.open).toBe(true);
   });
+
+  it('pins clicked summary and detaches a bottom-attached BB viewport when expanding', async () => {
+    mount({ store: createDetailsStateStore() });
+
+    const viewport = document.createElement('div');
+    viewport.setAttribute('data-page-scroll-viewport', '');
+    const content = document.createElement('div');
+    content.setAttribute('data-scroll-attached', '');
+    const row = document.createElement('div');
+    row.setAttribute('data-timeline-row-id', 'msg-scroll');
+    const preview = document.createElement('div');
+    preview.setAttribute('data-markdown-preview', 'true');
+    preview.innerHTML = `<details id="d"><summary>Section</summary><p>Long body</p></details>`;
+    row.appendChild(preview);
+    content.appendChild(row);
+    viewport.appendChild(content);
+    document.body.appendChild(viewport);
+
+    const details = preview.querySelector('#d') as HTMLDetailsElement;
+    const summary = details.querySelector('summary')!;
+
+    // Simulate BB bottom-attached scroll controller:
+    // - scrollHeight grows by 600px when details opens
+    // - BB snaps scrollTop to maxScrollTop unless detached via an input-session scroll
+    const clientHeight = 600;
+    let scrollHeight = 1600;
+    let scrollTop = 1000;
+    let attached = true;
+    let inputSessionActive = false;
+    const summaryDocTop = 1180; // viewport Y = summaryDocTop - scrollTop
+
+    Object.defineProperty(viewport, 'clientHeight', { get: () => clientHeight, configurable: true });
+    Object.defineProperty(viewport, 'scrollHeight', { get: () => scrollHeight, configurable: true });
+    Object.defineProperty(viewport, 'scrollTop', {
+      get: () => scrollTop,
+      set: (value: number) => {
+        const prev = scrollTop;
+        const clamped = Math.max(0, Math.min(scrollHeight - clientHeight, value));
+        scrollTop = clamped;
+        viewport.dispatchEvent(new Event('scroll'));
+        if (attached && clamped < prev) {
+          if (inputSessionActive) {
+            attached = false;
+            content.removeAttribute('data-scroll-attached');
+          } else {
+            // BB rejects non-input scroll when bottom-attached and snaps back.
+            scrollTop = scrollHeight - clientHeight;
+          }
+        }
+      },
+      configurable: true,
+    });
+    viewport.addEventListener('wheel', () => {
+      inputSessionActive = true;
+    });
+    summary.getBoundingClientRect = () =>
+      ({ top: summaryDocTop - scrollTop, bottom: summaryDocTop - scrollTop + 29 }) as DOMRect;
+
+    const summaryTopBefore = summary.getBoundingClientRect().top;
+    expect(summaryTopBefore).toBe(180);
+
+    summary.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    details.open = true;
+    scrollHeight = 2200;
+    // Simulate BB ResizeObserver snapping to new maxScrollTop right after layout.
+    scrollTop = scrollHeight - clientHeight;
+    viewport.dispatchEvent(new Event('scroll'));
+
+    await new Promise(resolve => setTimeout(resolve, 30));
+
+    expect(attached).toBe(false);
+    expect(scrollTop).toBe(1000);
+    expect(summary.getBoundingClientRect().top).toBe(summaryTopBefore);
+  });
+
+  it('pins clicked summary when Shift+Click expands a sibling above it', () => {
+    mount({ store: createDetailsStateStore() });
+
+    const viewport = document.createElement('div');
+    viewport.setAttribute('data-page-scroll-viewport', '');
+    const row = document.createElement('div');
+    row.setAttribute('data-timeline-row-id', 'msg-siblings');
+    const preview = document.createElement('div');
+    preview.setAttribute('data-markdown-preview', 'true');
+    preview.innerHTML = `
+      <details id="a"><summary>First</summary><p>A</p></details>
+      <details id="b"><summary>Second</summary><p>B</p></details>
+    `;
+    row.appendChild(preview);
+    viewport.appendChild(row);
+    document.body.appendChild(viewport);
+
+    const a = preview.querySelector('#a') as HTMLDetailsElement;
+    const b = preview.querySelector('#b') as HTMLDetailsElement;
+    const summaryB = b.querySelector('summary')!;
+
+    let scrollTop = 500;
+    const clientHeight = 600;
+    const getScrollHeight = () => 1400 + (a.open ? 300 : 0) + (b.open ? 400 : 0);
+    const getSummaryBDocTop = () => 720 + (a.open ? 300 : 0);
+
+    Object.defineProperty(viewport, 'clientHeight', { get: () => clientHeight, configurable: true });
+    Object.defineProperty(viewport, 'scrollHeight', { get: getScrollHeight, configurable: true });
+    Object.defineProperty(viewport, 'scrollTop', {
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = Math.max(0, Math.min(getScrollHeight() - clientHeight, value));
+      },
+      configurable: true,
+    });
+    summaryB.getBoundingClientRect = () =>
+      ({ top: getSummaryBDocTop() - scrollTop, bottom: getSummaryBDocTop() - scrollTop + 29 }) as DOMRect;
+
+    const topBefore = summaryB.getBoundingClientRect().top;
+    expect(topBefore).toBe(220);
+
+    summaryB.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }));
+
+    expect(a.open).toBe(true);
+    expect(b.open).toBe(true);
+    expect(scrollTop).toBe(800);
+    expect(summaryB.getBoundingClientRect().top).toBe(topBefore);
+  });
+
+  it('cancels scroll anchoring immediately when the user scrolls manually after toggling', async () => {
+    mount({ store: createDetailsStateStore() });
+
+    const viewport = document.createElement('div');
+    viewport.setAttribute('data-page-scroll-viewport', '');
+    const row = document.createElement('div');
+    row.setAttribute('data-timeline-row-id', 'msg-cancel');
+    const preview = document.createElement('div');
+    preview.setAttribute('data-markdown-preview', 'true');
+    preview.innerHTML = `<details id="d"><summary>Section</summary><p>Body</p></details>`;
+    row.appendChild(preview);
+    viewport.appendChild(row);
+    document.body.appendChild(viewport);
+
+    const details = preview.querySelector('#d') as HTMLDetailsElement;
+    const summary = details.querySelector('summary')!;
+
+    let scrollTop = 400;
+    const scrollHeight = 2000;
+    const clientHeight = 600;
+    const summaryDocTop = 580;
+
+    Object.defineProperty(viewport, 'clientHeight', { get: () => clientHeight, configurable: true });
+    Object.defineProperty(viewport, 'scrollHeight', { get: () => scrollHeight, configurable: true });
+    Object.defineProperty(viewport, 'scrollTop', {
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = Math.max(0, Math.min(scrollHeight - clientHeight, value));
+      },
+      configurable: true,
+    });
+    summary.getBoundingClientRect = () =>
+      ({ top: summaryDocTop - scrollTop, bottom: summaryDocTop - scrollTop + 29 }) as DOMRect;
+
+    summary.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    details.open = true;
+
+    // User immediately wheels down to read; anchor must not snap them back.
+    viewport.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 120 }));
+    scrollTop = 520;
+    viewport.dispatchEvent(new Event('scroll'));
+
+    await new Promise(resolve => setTimeout(resolve, 30));
+
+    expect(scrollTop).toBe(520);
+  });
 });
