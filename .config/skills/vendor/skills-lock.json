@@ -76,6 +76,13 @@
       "skillPath": ".agents/skills/explainer-motion/SKILL.md",
       "computedHash": "ac47c4df14996807913d0cae93bbac7c2d144bccc34ae4107375744cb55607e6"
     },
+    "extract-taste": {
+      "source": "ibelick/skills",
+      "commit": "aa3806d9817883d1c9d7a0a31d14d22d2da06571",
+      "sourceType": "github",
+      "skillPath": "skills/extract-taste/SKILL.md",
+      "computedHash": "3caa7f26de31c3e5dab5562b8c6ddf9063d0ce5f09114a6495821e811c3a0764"
+    },
     "feynman": {
       "source": "leostera/feynman",
       "sourceType": "github",
