@@ -37,7 +37,7 @@
   ];
 
   # -- Homebrew (base) --
-  # Casks/masApps/taps are host-specific (see darwin-desktop.nix). Uninstall
+  # Host-specific casks/masApps/taps live in darwin-desktop.nix. Uninstall
   # cleanup means the server's first switch removes the mini's old desktop casks.
   homebrew = {
     enable = true;
@@ -53,6 +53,9 @@
       "granted"
       "mole"
       "podman"
+    ];
+    casks = [
+      "cuadriver"
     ];
   };
 
