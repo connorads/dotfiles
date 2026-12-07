@@ -149,11 +149,6 @@ personal favourites. Escape returns to the draft. It records no usage counts.
 private Git repository, commits changes and pushes every hour while enabled.
 BB remains authoritative; snapshots never activate or modify scheduled work.
 
-## Voice controls
-
-[Handsfree](handsfree/README.md) connects Hex commands to the focused BB window.
-It provides thread navigation, draft creation, model selection and a command card.
-
 ## Composer keys
 
 [Composer Keys](composer-keys/README.md) gives BB's text fields terminal-style

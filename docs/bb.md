@@ -195,8 +195,6 @@ Read its guide and the affected plugin's README before changing source.
 The workspace guide owns build, test, installation and reload procedures.
 Record SDK gaps and workarounds in [SDK frictions](../src/bb-plugins/docs/sdk-frictions.md) as you find them.
 
-[Handsfree](../src/bb-plugins/handsfree/README.md) owns Hex voice controls for the focused BB window.
-
 ## Global instructions and feedback
 
 [Native global instructions](../.bb/AGENTS.md) supply personal rules to provider-backed sessions across projects.

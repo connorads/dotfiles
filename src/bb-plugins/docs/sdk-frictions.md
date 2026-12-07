@@ -537,7 +537,7 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
   press cannot confirm a choice.
 - Workaround: a hand-kept `catalogue.ts` and Essentials list; usage ranking is dropped:
   [shortcut-guide/README.md](../shortcut-guide/README.md). Handsfree clicks DOM buttons:
-  [choice-target.ts](../handsfree/choice-target.ts).
+  `handsfree/choice-target.ts`.
 - Ask: `app.commands.experimental_list()`, `experimental_dispatch(commandId, args?)` and
   `experimental_onInvoked(({ commandId, source }) => ...)`.
 - Planned trial: add invocation events in an isolated source build using the
@@ -681,7 +681,7 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 - Gap: `experimental_useQuestionFormHost` works only inside a `pendingInteraction`
   component. `bb thread` has no interactions command. Approvals already work through
   `threads.interactions.list/resolve`.
-- Workaround: [choice-target.ts](../handsfree/choice-target.ts) finds the focused pane by
+- Workaround: `handsfree/choice-target.ts` finds the focused pane by
   `[data-split-pane-id][data-focused]` and clicks `button[aria-pressed]` in the question
   `fieldset`.
 - Ask: `threads.interactions.answer(threadId, interactionId, choice)` and a

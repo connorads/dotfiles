@@ -156,8 +156,6 @@
 !/.config/hex/package.json
 !/.config/hex/bun.lock
 !/.config/hex/tsconfig.json
-!/.config/hex/voice/
-!/.config/hex/voice/**
 
 # jj: track config only; ~/.config/jj/repos/ is machine-local per-repo state
 !/.config/jj/
