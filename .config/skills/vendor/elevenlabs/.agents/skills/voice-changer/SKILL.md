@@ -101,8 +101,8 @@ English (US, UK, AU, CA), Japanese, Chinese, German, Hindi, French (FR, CA), Kor
 
 Use any voice ID from pre-made voices, your cloned voices, or the voice library. Free plans can use pre-made voices through the API, but not Voice Library voices: those fail with a `402` (`paid_plan_required`). Do not use a voice ID from memory, since tutorials still use voices that have since been retired.
 
-<!-- LOCAL PATCH (connorads dotfiles): Voice casting follows the brief and project choices; example voices are not defaults, and George requires an explicit request. -->
-Choose a target voice that fits the brief and project choices rather than copying an example ID. Do not use George unless the user explicitly asks for George. List available voices on the account:
+<!-- LOCAL PATCH (connorads dotfiles): Voice casting follows the brief and project choices; example voices are not defaults, and George (JBFqnCBsd6RMkjVDRZzb) is banned. -->
+Choose a target voice that fits the brief and project choices rather than copying an example ID. Never use George (`JBFqnCBsd6RMkjVDRZzb`): this voice is banned. List available voices on the account:
 
 ```python
 voices = client.voices.get_all()

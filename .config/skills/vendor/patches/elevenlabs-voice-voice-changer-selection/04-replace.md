@@ -1,2 +1,2 @@
 {{marker}}
-Choose a target voice that fits the brief and project choices rather than copying an example ID. Do not use George unless the user explicitly asks for George. List available voices on the account:
+Choose a target voice that fits the brief and project choices rather than copying an example ID. Never use George (`JBFqnCBsd6RMkjVDRZzb`): this voice is banned. List available voices on the account:
