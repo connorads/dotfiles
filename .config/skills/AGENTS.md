@@ -52,9 +52,11 @@ All third-party skills live under `~/.config/skills/vendor/`. Three shapes
 differ only in how they are refreshed and installed into projects:
 
 - **Set (`vendor/<set>/`)** - a cohesive multi-skill upstream in its own
-  `skills`-CLI project dir with its own `skills-lock.json` and
-  `skills-exclude.json`. `skl install <set>/` copies the whole group into a
-  matching repo as vetted bytes.
+  `vendor/<set>/.agents/skills/<name>/` dir so `skl install <set>/` copies the
+  whole group as vetted bytes. CLI-managed sets keep `skills-lock.json` and
+  `skills-exclude.json`; manual sets (4+ skills with no `skills`-CLI upstream,
+  such as [kitlangton](vendor/kitlangton/UPSTREAM.md)) keep `UPSTREAM.md` and
+  no lockfile.
 - **Unsorted bucket (`vendor/.agents/skills/`)** - CLI-vendored skills from
   upstreams backing fewer than four vendored skills, sharing
   `vendor/skills-lock.json`.
