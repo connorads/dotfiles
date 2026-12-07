@@ -223,8 +223,10 @@ done
 # --- Authoritative validator, when available ---------------------------------
 if command -v skills-ref >/dev/null 2>&1; then
 	skills-ref validate "$dir" || err "skills-ref validate failed (see output above)"
+elif command -v agentskills >/dev/null 2>&1; then
+	agentskills validate "$dir" || err "agentskills validate failed (see output above)"
 else
-	echo "note: skills-ref not installed; skipped the reference validator"
+	echo "note: skills-ref / agentskills not installed; skipped the reference validator"
 fi
 
 echo "$errors error(s), $warnings warning(s)"

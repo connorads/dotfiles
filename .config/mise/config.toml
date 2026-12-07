@@ -206,6 +206,7 @@ age = "1"
 "pipx:ty" = "0"
 "pipx:pyrefly" = "1"
 "pipx:google-colab-cli" = "0"
+"pipx:skills-ref" = "0"
 
 # Cargo tools (Rust): think twice before adding; builds are slow.
 # Sandboxes build.rs for every cargo build via ~/.cargo/config.toml's linker
