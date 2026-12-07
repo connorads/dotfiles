@@ -64,17 +64,5 @@
 .fork-menu-row kbd { font: 12px var(--font-mono); color: var(--muted-foreground); }
 .fork-menu-detail { color: var(--muted-foreground); font-weight: 400; }
 .fork-menu-note { margin: 0; padding: 8px; color: var(--muted-foreground); }
-.fork-menu-prompt { display: grid; gap: 6px; padding: 4px 8px 8px; color: var(--muted-foreground); }
-.fork-menu-prompt textarea {
-  width: 100%;
-  resize: vertical;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--background);
-  color: var(--foreground);
-  font: inherit;
-}
-
 .fork-panel { min-height: 0; height: 100%; }
 .fork-panel-missing { margin: 0; padding: 12px; color: var(--muted-foreground); font-size: 13px; }

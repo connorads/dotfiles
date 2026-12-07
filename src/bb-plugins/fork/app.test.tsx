@@ -4,7 +4,6 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { loadPluginApp, renderSlot, type CapturedPluginApp, type RenderedSlot } from '@get-bb/plugin-sdk/testing/app';
 
 let slot: RenderedSlot | undefined;
-let copied: string[] = [];
 let panels: unknown[] = [];
 let panelAccepts = true;
 beforeAll(() => {
@@ -12,14 +11,8 @@ beforeAll(() => {
   HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
 });
 beforeEach(() => {
-  localStorage.clear();
-  copied = [];
   panels = [];
   panelAccepts = true;
-  Object.defineProperty(navigator, 'clipboard', {
-    configurable: true,
-    value: { writeText: async (text: string) => { copied.push(text); } },
-  });
 });
 afterEach(() => { slot?.lifecycle.unmount(); slot = undefined; });
 
@@ -47,10 +40,8 @@ function fakeSdk(calls: Call[], fork: (args: unknown) => Promise<{ id: string; t
       fork: record('fork', fork),
       open: record('open', async () => ({})),
       update: record('update', async () => ({})),
-      send: record('send', async () => ({})),
       get: record('get', async () => ({ id: 'src', environmentId: 'env1', providerId: 'claude-code' })),
     },
-    environments: { get: record('environments.get', async () => ({ id: 'env1', hostId: 'host1' })) },
     providers: { models: record('models', async () => models) },
   };
 }
@@ -62,7 +53,7 @@ async function load(sdk: ReturnType<typeof fakeSdk>) {
 }
 
 const command = (app: CapturedPluginApp, id: string) =>
-  (app as unknown as { commandPaletteActions: Command[] }).commandPaletteActions.find(c => c.id === id)!;
+  (app as unknown as { commandPaletteActions: Command[] }).commandPaletteActions.find(c => c.id === id);
 
 function threadAction(app: CapturedPluginApp, sdk: ReturnType<typeof fakeSdk>, opened: unknown[] = []) {
   const registration = app.threadActions.find(action => action.id === 'fork')!;
@@ -71,18 +62,21 @@ function threadAction(app: CapturedPluginApp, sdk: ReturnType<typeof fakeSdk>, o
 }
 
 async function openMenu(app: CapturedPluginApp) {
-  await act(async () => { await command(app, 'menu').run(context()); });
+  await act(async () => { await command(app, 'menu')!.run(context()); });
   return screen.getByRole('dialog', { name: 'Fork thread' });
 }
 const press = (key: string) => act(async () => { fireEvent.keyDown(document.activeElement ?? document.body, { key }); });
 const forkCalls = (calls: Call[]) => calls.filter(call => call.method !== 'get' && call.method !== 'models');
 
-test('Alt+B opens the menu with Switch to fork focused, and Enter switches the pane to the fork', async () => {
+test('Alt+B opens the 3-row menu with Fork in new chat focused, and Enter switches the pane to the fork', async () => {
   const calls: Call[] = [];
   const app = await load(fakeSdk(calls));
-  expect(command(app, 'menu').defaultShortcut).toMatchObject({ key: 'b', alt: true, mod: false, shift: false });
-  await openMenu(app);
-  expect(document.activeElement?.textContent).toContain('Switch to fork');
+  expect(command(app, 'menu')?.defaultShortcut).toMatchObject({ key: 'b', alt: true, mod: false, shift: false });
+  expect((app as unknown as { commandPaletteActions: Command[] }).commandPaletteActions.map(c => c.id)).toEqual(['menu']);
+  const dialog = await openMenu(app);
+  const rows = Array.from(dialog.querySelectorAll('.fork-menu-row')).map(row => row.textContent);
+  expect(rows).toEqual(['⏎Fork in new chat', 'sFork in side panelstay here', 'mModelsame']);
+  expect(document.activeElement?.textContent).toContain('Fork in new chat');
   expect(calls).toEqual([]);
   await act(async () => { (document.activeElement as HTMLButtonElement).click(); });
   expect(calls).toEqual([
@@ -91,19 +85,6 @@ test('Alt+B opens the menu with Switch to fork focused, and Enter switches the p
   ]);
   expect(screen.queryByRole('dialog')).toBeNull();
   await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Now in fork (1) Plan. Original kept in the sidebar.'));
-});
-
-test.each([
-  ['|', 'right'], ['ArrowRight', 'right'], ['ArrowLeft', 'left'], ['-', 'down'], ['ArrowDown', 'down'], ['ArrowUp', 'top'],
-])('%s splits %s', async (key, split) => {
-  const calls: Call[] = [];
-  const app = await load(fakeSdk(calls));
-  await openMenu(app);
-  await press(key);
-  expect(calls).toEqual([
-    { method: 'fork', args: { sourceThreadId: 'src' } },
-    { method: 'open', args: { threadId: 'fork1', split, file: null } },
-  ]);
 });
 
 test('s opens the fork in a side panel tab beside this thread', async () => {
@@ -145,30 +126,7 @@ test('the panel launcher forks this thread into a new tab', async () => {
   expect(opened).toEqual([{ title: '(1) Plan', params: { threadId: 'fork1' } }]);
 });
 
-test('a count and w make that many worktree forks', async () => {
-  const calls: Call[] = [];
-  const app = await load(fakeSdk(calls));
-  await openMenu(app);
-  await press('3');
-  await press('w');
-  expect(screen.getByRole('dialog').querySelector('header')?.textContent).toContain('×3 · new worktree');
-  await press('s');
-  const environment = { type: 'host', hostId: 'host1', workspace: { type: 'managed-worktree', baseBranch: { kind: 'default' } } };
-  expect(forkCalls(calls).filter(call => call.method !== 'environments.get')).toEqual(
-    Array.from({ length: 3 }, () => ({ method: 'fork', args: { sourceThreadId: 'src', environment } })));
-});
-
-test('switching with a count shows the first fork and keeps the rest in the sidebar', async () => {
-  const calls: Call[] = [];
-  const app = await load(fakeSdk(calls));
-  await openMenu(app);
-  await press('2');
-  await act(async () => { (document.activeElement as HTMLButtonElement).click(); });
-  expect(calls.map(call => call.method)).toEqual(['fork', 'open', 'fork']);
-  await waitFor(() => expect(screen.getByRole('status').textContent).toContain('1 more in the sidebar.'));
-});
-
-test('m picks a model and effort that the fork keeps before its first prompt', async () => {
+test('m picks a model and effort that is applied to the fork before opening', async () => {
   const calls: Call[] = [];
   const app = await load(fakeSdk(calls));
   await openMenu(app);
@@ -178,15 +136,11 @@ test('m picks a model and effort that the fork keeps before its first prompt', a
   await press('2');
   await press('2');
   expect(screen.getByRole('dialog').querySelector('header')?.textContent).toContain('Fable · max');
-  await press('p');
-  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Try the other approach' } });
-  await press('Enter');
-  await press('|');
+  await act(async () => { (document.activeElement as HTMLButtonElement).click(); });
   expect(forkCalls(calls)).toEqual([
     { method: 'fork', args: { sourceThreadId: 'src' } },
     { method: 'update', args: { threadId: 'fork1', model: 'fable', reasoningLevel: 'max' } },
-    { method: 'send', args: { threadId: 'fork1', mode: 'start', input: [{ type: 'text', text: 'Try the other approach', mentions: [] }] } },
-    { method: 'open', args: { threadId: 'fork1', split: 'right', file: null } },
+    { method: 'open', args: { threadId: 'fork1', split: 'replace', file: null } },
   ]);
 });
 
@@ -202,28 +156,20 @@ test('Enter on the effort step takes the model default', async () => {
   expect(forkCalls(calls)).toContainEqual({ method: 'update', args: { threadId: 'fork1', model: 'opus', reasoningLevel: 'high' } });
 });
 
-test('Escape steps back before it closes', async () => {
+test('Escape steps back through effort and model before it closes', async () => {
   const calls: Call[] = [];
   const app = await load(fakeSdk(calls));
   const dialog = await openMenu(app);
-  await press('p');
+  await press('m');
+  await waitFor(() => expect(screen.getByText('Opus')).toBeTruthy());
+  await press('1');
   await act(async () => { dialog.dispatchEvent(new Event('cancel', { cancelable: true })); });
-  expect(screen.getByText('Switch to fork')).toBeTruthy();
+  expect(screen.getByText('Keep the source model')).toBeTruthy();
+  await act(async () => { dialog.dispatchEvent(new Event('cancel', { cancelable: true })); });
+  expect(screen.getByText('Fork in new chat')).toBeTruthy();
   await act(async () => { dialog.dispatchEvent(new Event('cancel', { cancelable: true })); });
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(calls).toEqual([]);
-});
-
-test('c and y copy the fork command and thread id without forking', async () => {
-  const calls: Call[] = [];
-  const app = await load(fakeSdk(calls));
-  await openMenu(app);
-  await press('w');
-  await press('c');
-  await openMenu(app);
-  await press('y');
-  expect(copied).toEqual(['bb thread fork src --new-environment worktree', 'src']);
-  expect(calls).toEqual([]);
+  expect(forkCalls(calls)).toEqual([]);
 });
 
 test('Fork from here opens the menu anchored on the message', async () => {
@@ -236,68 +182,44 @@ test('Fork from here opens the menu anchored on the message', async () => {
   expect(calls[0]).toEqual({ method: 'fork', args: { sourceThreadId: 'src', sourceSeqEnd: 42 } });
 });
 
-test('Alt+Shift+B repeats the last placement, worktree and count but not model or prompt', async () => {
-  const calls: Call[] = [];
-  const app = await load(fakeSdk(calls));
-  expect(command(app, 'repeat').defaultShortcut).toMatchObject({ key: 'B', alt: true, shift: true });
-  await act(async () => { await command(app, 'repeat').run(context()); });
-  expect(calls.map(call => call.method)).toEqual(['fork', 'open']);
-  expect(calls[1]?.args).toMatchObject({ split: 'replace' });
-
-  await openMenu(app);
-  await press('2');
-  await press('p');
-  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'once' } });
-  await press('Enter');
-  await press('-');
-  calls.length = 0;
-  await act(async () => { await command(app, 'repeat').run(context()); });
-  expect(calls.map(call => call.method)).toEqual(['fork', 'open', 'fork', 'open']);
-  expect(calls[1]?.args).toMatchObject({ split: 'down' });
-});
-
-test('the thread menu offers each placement and Side panel opens a panel tab', async () => {
+test('the thread menu offers new chat and side panel choices', async () => {
   const calls: Call[] = [];
   const sdk = fakeSdk(calls);
   const app = await load(sdk);
   const opened: unknown[] = [];
   const action = threadAction(app, sdk, opened);
-  expect(action.choices?.items.map(item => item.id)).toEqual(['switch', 'right', 'down', 'sidebar', 'worktree']);
+  expect(action.choices?.items.map(item => item.id)).toEqual(['switch', 'sidebar']);
   await act(async () => { await action.run({ value: 'sidebar', requestRename: () => {} }); });
   expect(calls.map(call => call.method)).toEqual(['fork']);
   expect(opened).toEqual([{ actionId: 'fork', title: '(1) Plan', params: { threadId: 'fork1' } }]);
 });
 
-test('the worktree choice branches a fresh worktree on the source machine', async () => {
-  const calls: Call[] = [];
-  const sdk = fakeSdk(calls);
-  const app = await load(sdk);
-  await act(async () => { await threadAction(app, sdk).run({ value: 'worktree', requestRename: () => {} }); });
-  expect(calls).toEqual([
-    { method: 'get', args: { threadId: 'src' } },
-    { method: 'environments.get', args: { environmentId: 'env1' } },
-    { method: 'fork', args: {
-      sourceThreadId: 'src',
-      environment: { type: 'host', hostId: 'host1', workspace: { type: 'managed-worktree', baseBranch: { kind: 'default' } } },
-    } },
-    { method: 'open', args: { threadId: 'fork1', split: 'right', file: null } },
-  ]);
-});
-
 test('a failed fork shows why', async () => {
   const calls: Call[] = [];
   const app = await load(fakeSdk(calls, async () => { throw new Error('provider cannot fork mid-turn'); }));
-  await act(() => command(app, 'repeat').run(context()) as Promise<void>);
-  expect(screen.getByRole('alert').textContent).toBe('Fork failed: provider cannot fork mid-turn');
+  await openMenu(app);
+  await press('s');
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Fork failed: provider cannot fork mid-turn'));
 });
 
-test('a second press while forking does not fork twice', async () => {
+test('a failure after creating the fork reports that the fork was made', async () => {
+  const calls: Call[] = [];
+  const sdk = fakeSdk(calls);
+  sdk.threads.open = async () => { throw new Error('pane unavailable'); };
+  const app = await load(sdk);
+  await openMenu(app);
+  await act(async () => { (document.activeElement as HTMLButtonElement).click(); });
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Made the fork, then failed: pane unavailable'));
+});
+
+test('a second fork while one is running does not fork twice', async () => {
   const calls: Call[] = [];
   let finish!: (value: { id: string; title: string | null }) => void;
-  const app = await load(fakeSdk(calls, () => new Promise(resolve => { finish = resolve; })));
-  const first = command(app, 'repeat').run(context()) as Promise<void>;
+  const sdk = fakeSdk(calls, () => new Promise(resolve => { finish = resolve; }));
+  const app = await load(sdk);
+  const first = threadAction(app, sdk).run({ value: 'switch', requestRename: () => {} }) as Promise<void>;
   await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Forking…'));
-  await command(app, 'repeat').run(context());
+  await threadAction(app, sdk).run({ value: 'switch', requestRename: () => {} });
   await act(async () => { finish({ id: 'fork1', title: null }); await first; });
   expect(calls.map(call => call.method)).toEqual(['fork', 'open']);
   expect(screen.getByRole('status').textContent).toBe('Now in the fork. Original kept in the sidebar.');
@@ -336,7 +258,7 @@ test('a failed model load keeps x in reach and loads again when the model step r
   await waitFor(() => expect(screen.getByText('Fable')).toBeTruthy());
   expect(screen.queryByRole('alert')).toBeNull();
   await press('x');
-  expect(screen.getByText('Switch to fork')).toBeTruthy();
+  expect(screen.getByText('Fork in new chat')).toBeTruthy();
 });
 
 test('models past the ninth are listed and can be picked', async () => {
@@ -350,25 +272,4 @@ test('models past the ninth are listed and can be picked', async () => {
   await act(async () => { fireEvent.click(screen.getByText('Model 11')); });
   await act(async () => { (document.activeElement as HTMLButtonElement).click(); });
   expect(screen.getByRole('dialog').querySelector('header')?.textContent).toContain('Model 11 · high');
-});
-
-test('a fork run that fails partway says how many forks were made', async () => {
-  const calls: Call[] = [];
-  let n = 0;
-  const app = await load(fakeSdk(calls, async () => {
-    if (++n === 2) throw new Error('provider cannot fork mid-turn');
-    return { id: `fork${n}`, title: null };
-  }));
-  await openMenu(app);
-  await press('3');
-  await press('|');
-  await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Made 1 of 3 forks, then failed: provider cannot fork mid-turn'));
-});
-
-test('a refused copy reads as a copy failure', async () => {
-  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('denied'); } } });
-  const app = await load(fakeSdk([]));
-  await openMenu(app);
-  await press('y');
-  await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Copy failed: denied'));
 });

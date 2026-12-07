@@ -160,8 +160,9 @@ message.
 ## Fork threads
 
 [Fork](fork/README.md) forks a thread with its whole conversation. `Alt+B` opens
-the fork in a right split. Messages get **Fork from here**, and the thread menu
-offers split, sidebar-only and new-worktree forks.
+a 3-row menu to fork into a new chat or the thread's side panel, with an
+optional model pick. Messages get **Fork from here**, and the thread menu and
+side panel **+** launcher offer the same placements.
 
 ## Keep awake
 
