@@ -39,7 +39,7 @@ small set instead of whichever names happen to come to mind.
 | Polish over many unattended rounds | `ui-hill-climb` | Each round still uses the build or review rows above |
 | Explore alternatives for one component | `variant` | - |
 | Interface copy: labels, errors, empty states | `better-writing` | - |
-| Extract a visual style from a reference (URL, image, video, app) or build from `taste/` | `extract-taste` | - |
+| Extract a visual style from a reference (URL, image, video, app) or build from `taste/` | `extract-taste` | `extract-piece` when isolating 1-4 specific widgets/moves from a noisy page or preserving a heavy WebGPU/3D spectacle |
 
 ## Skill locations
 
@@ -56,6 +56,7 @@ small set instead of whichever names happen to come to mind.
 | diagram-design | `~/.config/skills/vendor/.agents/skills/diagram-design/SKILL.md` |
 | explainer-motion | `~/.config/skills/vendor/.agents/skills/explainer-motion/SKILL.md` |
 | extract-taste | `~/.config/skills/vendor/.agents/skills/extract-taste/SKILL.md` |
+| extract-piece | `~/.config/skills/personal/extract-piece/SKILL.md` |
 | shadcn | `~/.config/skills/vendor/.agents/skills/shadcn/SKILL.md` |
 | modern-web-guidance | `~/.config/skills/vendor/.agents/skills/modern-web-guidance/SKILL.md` |
 | animate, animation-performance, choreograph, gestures, review-animations, break-ui, apple-design | `~/.config/skills/vendor/emilkowalski/.agents/skills/<name>/SKILL.md` |
