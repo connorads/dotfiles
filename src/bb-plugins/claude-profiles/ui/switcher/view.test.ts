@@ -1,15 +1,15 @@
 import { expect, test } from 'vitest';
-import { accountChips, missingAccount, placement, quickRows, ring, searchGroups, stepEffort, type ProviderCatalog } from './view.ts';
+import { accountChips, failureText, missingAccount, placement, quickRows, ring, searchGroups, stepEffort, type ProviderCatalog } from './view.ts';
 
 const efforts = (...levels: string[]) => levels.map(reasoningEffort => ({ reasoningEffort }));
 const catalog: ProviderCatalog[] = [
-  { providerId: 'claude-code', providerName: 'Claude Code', error: null, models: [
+  { providerId: 'claude-code', providerName: 'Claude Code', error: null, status: 'ready', failure: null, models: [
     { model: 'opus', displayName: 'Opus', defaultReasoningEffort: 'medium', supportedReasoningEfforts: efforts('low', 'medium', 'high') },
     { model: 'haiku', displayName: 'Haiku', defaultReasoningEffort: 'low', supportedReasoningEfforts: efforts('low') }] },
-  { providerId: 'codex', providerName: 'Codex', error: null, models: [
+  { providerId: 'codex', providerName: 'Codex', error: null, status: 'ready', failure: null, models: [
     { model: 'sol', displayName: 'Sol', defaultReasoningEffort: 'low', supportedReasoningEfforts: efforts('low', 'high'),
       supportedServiceTiers: [{ id: 'fast' }], sessionOptions: [{ id: 'daybreak', type: 'boolean', value: false }] }] },
-  { providerId: 'pi', providerName: 'Pi', error: 'Sign in required', models: [] },
+  { providerId: 'pi', providerName: 'Pi', error: 'Sign in required', status: 'failed', failure: { code: 'auth_required', detail: null }, models: [] },
 ];
 const favourites = [
   { id: 'f2', slot: 2, name: '', providerId: 'claude-code', model: 'opus', reasoningLevel: 'high' },
@@ -43,7 +43,26 @@ test('search matches model and provider names, shows saved slots and Daybreak va
 
 test('a failed catalogue appears only when its provider is searched for', () => {
   expect(searchGroups(catalog, favourites, '', () => false).map(g => g.provider)).toEqual(['Claude Code', 'Codex']);
-  expect(searchGroups(catalog, favourites, 'pi', () => false).map(g => [g.provider, g.error])).toEqual([['Pi', 'Sign in required']]);
+  expect(searchGroups(catalog, favourites, 'pi', () => false).map(g => [g.provider, g.source.error])).toEqual([['Pi', 'Sign in required']]);
+});
+
+const loading: ProviderCatalog = { providerId: 'agy', providerName: 'Antigravity', error: null, status: 'loading', failure: null, models: [] };
+
+test('a favourite on a provider still loading its first list waits without a reason', () => {
+  const rows = quickRows([{ id: 'g', slot: 3, name: '', providerId: 'agy', model: 'argon' }], [...catalog, loading], current('claude-code', 'opus'), none);
+  expect(rows.find(r => r.slot === 3)).toMatchObject({ pending: true, reason: null, name: 'argon' });
+});
+
+test('a loading provider shows in search until the query names something else', () => {
+  const groups = (query: string) => searchGroups([...catalog, loading], favourites, query, () => false).map(g => g.provider);
+  expect(groups('')).toContain('Antigravity');
+  expect(groups('anti')).toEqual(['Antigravity']);
+  expect(groups('sol')).toEqual(['Codex']);
+});
+
+test('failure copy names the cause and says when earlier models remain', () => {
+  expect(failureText('Antigravity', { code: 'timeout', detail: null }, true)).toBe('Antigravity didn’t respond in time. Showing the models it listed earlier.');
+  expect(failureText('Pi', { code: 'something_new', detail: null }, false)).toBe('Couldn’t load Pi models.');
 });
 
 test('effort steps within the model levels and starts from the default', () => {

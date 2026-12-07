@@ -38,6 +38,10 @@
 .sw-dots { display: inline-flex; gap: 3px; align-items: center; }
 .sw-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--muted-foreground); opacity: .28; }
 .sw-dots i[data-on] { background: var(--foreground); opacity: 1; }
+/* A favourite whose provider is still loading pulses where its effort dots will appear. */
+.sw-pending { width: 21px; height: 5px; border-radius: 3px; background: var(--muted-foreground); opacity: .28; animation: sw-pulse 1.4s ease-in-out infinite; }
+@keyframes sw-pulse { 50% { opacity: .6; } }
+@media (prefers-reduced-motion: reduce) { .sw-pending { animation: none; } }
 .sw-auto { font-size: 11.5px; color: var(--muted-foreground); }
 .sw-check { width: 14px; text-align: center; font-size: 12px; color: var(--brand, var(--primary)); }
 .sw-pill { all: unset; font-size: 11px !important; padding: 1px 7px; border-radius: 6px; border: 1px solid var(--border); color: var(--muted-foreground); cursor: pointer; }
@@ -101,6 +105,15 @@
   background: color-mix(in oklch, var(--destructive) 10%, transparent); }
 .sw-missing { margin: 6px 4px 0; padding: 6px 8px; border-radius: 8px; font-size: 12px; color: var(--warning-text, var(--warning));
   background: color-mix(in oklch, var(--warning) 10%, transparent); }
+/* A provider that failed says why beside its next step; the detail stays in the tooltip. */
+.sw-notice { display: flex; align-items: center; gap: 8px; margin: 6px 4px 0; padding: 6px 6px 6px 8px; border-radius: 8px; font-size: 12px;
+  color: var(--warning-text, var(--warning)); background: color-mix(in oklch, var(--warning) 10%, transparent); }
+.sw-notice p { flex: 1; min-width: 0; margin: 0; text-wrap: pretty; }
+.sw-notice-actions { display: flex; flex: none; gap: 4px; }
+.sw-notice-actions button { all: unset; box-sizing: border-box; padding: 2px 8px; border: 1px solid var(--border); border-radius: 6px;
+  font-size: 11.5px !important; color: var(--foreground); white-space: nowrap; cursor: pointer; }
+.sw-notice-actions button:hover { background: var(--accent); }
+.sw-notice-actions button[aria-disabled=true] { opacity: .55; cursor: progress; }
 .sw-conflict { margin: 6px 4px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; }
 .sw-conflict p, .sw-conflict ul { margin: 0 0 6px; }
 .sw-conflict ul { padding-left: 16px; color: var(--muted-foreground); }
@@ -139,6 +152,7 @@
   .sw-pill { font-size: 12px !important; }
   .sw-seg button { font-size: 12.5px !important; }
   .sw-search-row { height: 44px; }
+  .sw-notice-actions button { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; }
   .sw-search { height: 48px; }
 }
 .sw-dialog[data-sheet] { position: fixed; inset: auto 0 0; box-sizing: border-box; width: 100%; max-width: 100%; max-height: 85dvh; margin: 0;

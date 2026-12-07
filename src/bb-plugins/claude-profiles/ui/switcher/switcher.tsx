@@ -7,10 +7,11 @@ import type { Usage } from '../../src/accounts/quota.ts';
 import type { Effort, Favourite, Setup } from '../../src/models/contract.ts';
 import { createController, type Controller } from './controller.ts';
 import { close, open, openedState, reanchor, subscribe, type Anchor } from './store.ts';
-import { accountChips, missingAccount, modelOf, placement, quickRows, ring, searchGroups, stepEffort, tierLabel, type AccountChip, type ProviderCatalog, type Result, type Row } from './view.ts';
+import { accountChips, awaitingModels, failureText, missingAccount, modelOf, placement, quickRows, ring, searchGroups, stepEffort, tierLabel, type AccountChip, type ProviderCatalog, type Result, type Row } from './view.ts';
 import './switcher.css';
 import { antigravityAccountId } from '../../src/accounts/antigravity-account.ts';
 import { BrandIcon } from '../usage/brand-icon.tsx';
+import { openUsage } from '../usage/overlay-store.ts';
 
 type Accounts = { supported: boolean; target: 'thread' | 'next'; profiles: KeyedProfile[]; currentId: string; pendingId: string | null };
 const controllers = new Map<string, Controller>();
@@ -106,6 +107,21 @@ export function AccountBadge({ chip, usage }: { chip: Pick<AccountChip, 'profile
   </span>;
 }
 
+// A provider that failed says why, keeps any models it listed earlier, and offers the next step.
+function Notice({ provider, onRetry, onSignIn }: { provider: ProviderCatalog; onRetry: () => void; onSignIn: () => void }) {
+  if (!provider.failure) return null;
+  const retrying = provider.status === 'loading';
+  const signIn = provider.failure.code === 'auth_required' && antigravityAccountId(provider.providerId) !== null;
+  return <div className="sw-notice" title={provider.failure.detail ?? undefined}>
+    <p role="status">{failureText(provider.providerName, provider.failure, provider.models.length > 0)}</p>
+    <div className="sw-notice-actions">
+      {signIn && <button type="button" aria-label={`Sign in to ${provider.providerName}`} onClick={onSignIn}>Sign in</button>}
+      <button type="button" aria-label={`Retry ${provider.providerName}`} aria-disabled={retrying || undefined}
+        onClick={() => { if (!retrying) onRetry(); }}>{retrying ? 'Retrying…' : 'Retry'}</button>
+    </div>
+  </div>;
+}
+
 export function Switcher({ composer, onClose, anchor = null }: { composer: PluginComposerApi; onClose: () => void; anchor?: Anchor | null }) {
   const own = useController(composer);
   const controller = controllers.get(composer.key) ?? own;
@@ -115,7 +131,8 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
   const mounted = useRef(false);
   const [view, setView] = useState<'quick' | 'search'>('quick');
   const [query, setQuery] = useState('');
-  const [highlight, setHighlight] = useState(0);
+  // The highlight follows a model rather than a position, so results arriving above it do not move it.
+  const [highlightId, setHighlightId] = useState<string | null>(null);
   const [favourites, setFavourites] = useState<Favourite[]>([]);
   const [catalog, setCatalog] = useState<ProviderCatalog[]>([]);
   const [daybreak, setDaybreak] = useState<boolean | undefined>();
@@ -134,9 +151,12 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
   const loadModels = useCallback(async () => {
     const request = ++generation.current;
     try {
-      const [saved, available, programme] = await Promise.all([rpc.call('favourites.list', {}), controller.catalog(), controller.daybreak()]);
+      const [saved, programme] = await Promise.all([rpc.call('favourites.list', {}), controller.daybreak()]);
       if (request !== generation.current) return;
-      setFavourites(saved); setCatalog(available as ProviderCatalog[]); setDaybreak(programme);
+      await controller.catalog(saved.map(favourite => favourite.providerId), next => {
+        if (request !== generation.current) return;
+        setFavourites(saved); setDaybreak(programme); setCatalog(next); setLoading(false);
+      });
     } catch (cause) { if (request === generation.current) setError(message(cause)); }
     finally { if (request === generation.current) setLoading(false); }
   }, [rpc, controller]);
@@ -222,6 +242,9 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
   const currentModel = modelOf(catalog, providerId, composer.selection?.model);
   const groups = searchGroups(catalog, favourites, query, id => composer.scope.kind === 'thread' && id === providerId);
   const results = groups.flatMap(group => group.results);
+  const highlight = Math.max(0, results.findIndex(result => result.id === highlightId));
+  // Failures worth a notice in the quick view: the current provider's and those the favourites use.
+  const notices = catalog.filter(provider => provider.failure && (provider.providerId === providerId || favourites.some(f => f.providerId === provider.providerId)));
   const chips = accounts?.supported ? accountChips(providerId, accounts) : [];
   const missingId = providerId === 'claude-code' && accounts?.supported && !accounts.pendingId ? missingAccount(accounts) : null;
   const tiers = (currentModel?.supportedServiceTiers ?? []).filter(tier => tier.id !== 'default');
@@ -287,7 +310,9 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
     const kept = { ...(current.reasoningLevel ? { reasoningLevel: current.reasoningLevel } : {}), ...(current.serviceTier ? { serviceTier: current.serviceTier } : {}) };
     void run(async () => { await controller.apply({ providerId, model: currentModel.model, daybreak: !daybreak, ...kept }); await loadModels(); });
   };
-  const openSearch = () => { setView('search'); setHighlight(0); };
+  // Agent Usage owns Antigravity sign-in, so the switcher hands over to it.
+  const signIn = () => { onClose(); openUsage(); };
+  const openSearch = () => { setView('search'); setHighlightId(null); };
   const closeSearch = () => { setView('quick'); setQuery(''); };
 
   // Keyboard and letter-key changes land on rows a height-capped dialog may have scrolled out of view.
@@ -330,7 +355,7 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
       if (isButton(event.target) && (key === 'ArrowDown' || key === 'ArrowUp' || (key.length === 1 && key !== ' '))) search.current?.focus();
       if (key === 'ArrowDown' || key === 'ArrowUp') {
         event.preventDefault();
-        setHighlight(index => results.length ? (index + (key === 'ArrowDown' ? 1 : results.length - 1)) % results.length : 0);
+        setHighlightId(results[(highlight + (key === 'ArrowDown' ? 1 : results.length - 1)) % Math.max(1, results.length)]?.id ?? null);
       } else if (key === 'Enter' && !isButton(event.target)) {
         event.preventDefault();
         const result = results[highlight];
@@ -362,16 +387,16 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
 
   function quickRow(row: Row) {
     const saved = favourites.find(f => f.id === row.id);
-    return <li key={row.id} className="sw-row" data-selected={row.selected || undefined} data-unavailable={row.reason ? true : undefined}>
+    return <li key={row.id} className="sw-row" data-selected={row.selected || undefined} data-unavailable={row.reason ? true : undefined} aria-busy={row.pending || undefined}>
       {/* The current row is already applied, so pressing it closes instead of re-applying its saved effort. */}
       <button type="button" className="sw-select" aria-current={row.selected || undefined} aria-disabled={Boolean(row.reason) || undefined}
-        aria-label={`${row.slot ? `${row.slot}. ` : ''}${row.name}`} aria-describedby={row.levels.length ? `${ids}-effort-${row.id}` : undefined} title={row.reason ?? row.provider}
+        aria-label={`${row.slot ? `${row.slot}. ` : ''}${row.name}`} aria-describedby={row.levels.length ? `${ids}-effort-${row.id}` : undefined} title={row.reason ?? (row.pending ? `Loading ${row.provider} models…` : row.provider)}
         onClick={() => { if (row.selected && !row.reason) onClose(); else pick(row); }}>
         <kbd className="sw-slot" aria-hidden="true">{row.slot ?? ''}</kbd>
         <Glyph providerId={row.providerId} />
         <span className="sw-name">{row.name}</span>
       </button>
-      <Dots id={`${ids}-effort-${row.id}`} levels={row.levels} effort={row.effort} />
+      {row.pending ? <span className="sw-pending" aria-hidden="true" /> : <Dots id={`${ids}-effort-${row.id}`} levels={row.levels} effort={row.effort} />}
       <span className="sw-check" aria-hidden="true">{row.selected ? '✓' : ''}</span>
       {saved ? <button type="button" className="sw-star" aria-pressed="true" aria-label={`Unfavourite ${row.name}`} title="Remove from favourites"
         onClick={() => { void star(row.setup, saved); }}>★</button>
@@ -382,7 +407,7 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
   function searchRow(result: Result, index: number) {
     const saved = favourites.find(f => f.slot === result.slot);
     return <li key={result.id} className="sw-row" data-highlight={index === highlight || undefined}>
-      <button type="button" id={`${ids}-${index}`} className="sw-select" aria-label={result.name} onMouseEnter={() => setHighlight(index)}
+      <button type="button" id={`${ids}-${index}`} className="sw-select" aria-label={result.name} onMouseEnter={() => setHighlightId(result.id)}
         onClick={() => { void run(async () => { await controller.apply(result.setup); await loadModels(); closeSearch(); }); }}>
         <span className="sw-slot" aria-hidden="true" /><Glyph providerId={result.setup.providerId} />
         <span className="sw-name">{result.name}</span>
@@ -428,6 +453,7 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
         {favourites.length < 9 && <li className="sw-row sw-add"><button type="button" className="sw-select" onClick={openSearch}>
           <span className="sw-slot" aria-hidden="true" /><span className="sw-glyph" aria-hidden="true">+</span><span className="sw-name">Add model…</span></button></li>}
       </ul>}
+      {notices.map(provider => <Notice key={provider.providerId} provider={provider} onRetry={() => { void loadModels(); }} onSignIn={signIn} />)}
       {chips.length > 0 && <div className="sw-accounts" role="group" aria-label={providerId === 'claude-code' ? 'Claude account' : 'Antigravity account'}>
         {chips.map(chip => <button type="button" key={chip.profile.id} className="sw-account" aria-pressed={chip.selected}
           data-target={work?.accountId === chip.profile.id || undefined} aria-keyshortcuts={chip.profile.key ?? undefined}
@@ -455,14 +481,16 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
         <input ref={search} role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls={`${ids}-results`}
           aria-activedescendant={results[highlight] ? `${ids}-${highlight}` : undefined}
           aria-label="Search models" placeholder="Search models" value={query} autoComplete="off" spellCheck={false}
-          onChange={event => { setQuery(event.target.value); setHighlight(0); }} /></div>
+          onChange={event => { setQuery(event.target.value); setHighlightId(null); }} /></div>
       <div className="sw-results" id={`${ids}-results`}>
         {groups.map((group, groupIndex) => <section key={group.providerId} aria-label={group.provider}>
           <h3 className="sw-group">{group.provider}</h3>
-          {group.error ? <p className="sw-empty" title={group.error}>Not available on this machine</p>
-            : <ul className="sw-list">{group.results.map((result, index) => searchRow(result, offset(groupIndex) + index))}</ul>}
+          {group.results.length ? <ul className="sw-list">{group.results.map((result, index) => searchRow(result, offset(groupIndex) + index))}</ul>
+            : awaitingModels(group.source) ? <p className="sw-empty">Loading…</p>
+              : <Notice provider={group.source} onRetry={() => { void loadModels(); }} onSignIn={signIn} />}
         </section>)}
-        {!groups.length && <p className="sw-empty">No models match.</p>}
+        {!groups.length && <p role="status" className="sw-empty">{catalog.some(awaitingModels) ? 'Loading models…'
+          : query.trim() ? `No models match “${query.trim()}”.` : 'No models available.'}</p>}
       </div>
       <div className="sw-foot" aria-hidden="true">{results.length > 0 && <><span><kbd>↵</kbd> use</span><span><kbd>⌘S</kbd> favourite</span></>}<span><kbd>esc</kbd> back</span></div>
     </>}

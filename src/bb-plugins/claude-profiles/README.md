@@ -56,6 +56,15 @@ Each row shows its slot, provider, name and effort as dots, one per level the
 model supports. **auto** means the model's default effort. A model supplied
 by an unavailable provider is dimmed; hover over it or press it for the reason.
 
+Each provider loads its models on its own, so a slow provider holds back only
+its own rows. Until its list arrives, a row pulses where its effort dots go.
+The switcher keeps each provider's last list while BB stays open. Reopening it
+shows that list at once and refreshes it in the background.
+
+A provider that fails shows a notice under the favourites with the cause and
+**Retry**. A provider that answered before keeps its earlier models. An
+Antigravity sign-in failure also offers **Sign in**, which opens Agent Usage.
+
 The current model leads the list when it is not a favourite. Its **☆ Keep**
 button, or **⌘S**, saves it as a favourite. Each favourite's **★** removes it.
 **Add model…** opens search. Pressing the current row closes the switcher and
@@ -80,8 +89,9 @@ allowance window. It turns amber at 70% and red at 90%. Hover for each window.
 
 Type to filter by model, provider or route, such as **OpenCode Go**. **Up /
 Down** moves, **Enter** uses the highlighted model and **⌘S** stars it.
-**Escape** or the **‹** button returns to the favourites. A provider whose catalogue fails shows
-only when you search for its name. The catalogue does not verify account
+**Escape** or the **‹** button returns to the favourites. A provider still
+loading its first list shows **Loading…** unless the search names something
+else. A provider whose catalogue fails shows only when you search for its name. The catalogue does not verify account
 access; Go plan and workspace settings apply.
 
 ### Antigravity accounts

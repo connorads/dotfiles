@@ -10,6 +10,9 @@ import type { ComposerSelection } from '@get-bb/plugin-sdk/app';
 import { Switcher } from './switcher.tsx';
 import type { HistoryConflict, rpcContract } from '../../contracts.ts';
 import type { Favourite } from '../../src/models/contract.ts';
+import { openUsage } from '../usage/overlay-store.ts';
+
+vi.mock('../usage/overlay-store.ts', async importOriginal => ({ ...await importOriginal<object>(), openUsage: vi.fn() }));
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
@@ -36,8 +39,13 @@ const catalogue: Record<string, { name: string; models: string[] }> = {
 };
 
 type Options = { selection?: Partial<ComposerSelection>; running?: boolean; favourites?: Favourite[]; single?: boolean; currentId?: string; connectors?: Record<string, boolean>;
-  unsupported?: boolean; handoff?: boolean; newThread?: boolean; daybreak?: boolean; ultrafast?: boolean; chooseResult?: Promise<never>; conflict?: HistoryConflict };
+  unsupported?: boolean; handoff?: boolean; newThread?: boolean; daybreak?: boolean; ultrafast?: boolean; chooseResult?: Promise<never>; conflict?: HistoryConflict;
+  // A provider listed in `slow` answers only once `gate` settles; `failures` sets a provider's model-load error code.
+  slow?: string[]; gate?: Promise<void>; failures?: Record<string, string>; environmentId?: string };
+// Each render reads models from its own environment unless a test shares one, so remembered catalogues stay per test.
+let environments = 0;
 function render(options: Options = {}) {
+  const environmentId = options.environmentId ?? `env-${++environments}`;
   const selection = { providerId: 'claude-code', model: 'opus', reasoningLevel: 'low', environment: { type: 'host' as const, hostId: 'h', workspace: { type: 'personal' as const } }, ...options.selection };
   let saved = options.favourites ?? [sol, opus];
   let currentId = options.currentId ?? 'summit';
@@ -74,7 +82,7 @@ function render(options: Options = {}) {
     } as Partial<PluginRpcTestHandlers<typeof rpcContract>> as PluginRpcTestHandlers<typeof rpcContract>),
     sdk: {
       threads: {
-        get: async () => makeThreadResponse({ id: 'thread-test', environmentId: 'env', providerId: selection.providerId }),
+        get: async () => makeThreadResponse({ id: 'thread-test', environmentId, providerId: selection.providerId }),
         timeline: async () => ({ sessionOptions: selection.providerId === 'codex'
           ? [{ id: 'daybreak', label: 'Daybreak', type: 'boolean', value: daybreak, pendingValue: null, category: null, description: null }] : [] }),
         update: async (input: { sessionOptions?: { daybreak?: boolean } }) => {
@@ -83,13 +91,17 @@ function render(options: Options = {}) {
         },
       },
       environments: { get: async () => ({ hostId: 'h' }) },
-      system: { executionOptions: async ({ providerId = selection.providerId }: { providerId?: string }) => ({
+      system: { executionOptions: async ({ providerId = selection.providerId }: { providerId?: string }) => {
+        if (options.slow?.includes(providerId)) await options.gate;
+        const failure = options.failures?.[providerId];
+        return {
         providers: Object.entries(catalogue).map(([id, value]) => ({ id, available: true, displayName: value.name,
           capabilities: { supportsServiceTier: id === 'codex' } })),
         models: (catalogue[providerId]?.models ?? []).map(model => ({ model, id: model, displayName: model[0]!.toUpperCase() + model.slice(1),
           defaultReasoningEffort: 'medium', supportedReasoningEfforts: levels, ...(providerId === 'codex' ? { supportedServiceTiers: tiers, sessionOptions: [{ id: 'daybreak', label: 'Daybreak', type: 'boolean', value: false }] } : {}) })),
-        modelLoadError: null,
-      }) },
+        ...(failure ? { models: [] } : {}),
+        modelLoadError: failure ? { code: failure, detail: `${failure} detail`, providerId } : null,
+      }; } },
     } as never,
   });
   return slot;
@@ -464,4 +476,95 @@ test('a thread bound to a removed Claude account shows a notice and keeps the re
     fireEvent.click(await slot.findByRole('button', { name: 'Summit' }));
     await waitFor(() => expect(calls(slot, 'choose')).toEqual([{ threadId: 'thread-test', profileId: 'summit', replace: false }]));
   } finally { slot.lifecycle.unmount(); }
+});
+
+const agy: Favourite = { id: 'g', slot: 3, name: '', providerId: 'acp-antigravity', model: 'argon' };
+function deferred() {
+  let release = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  return { gate, release };
+}
+
+test('favourites show while a slow current provider is still loading its models', async () => {
+  const { gate, release } = deferred();
+  const slot = render({ favourites: [sol, opus, agy], selection: { providerId: 'acp-antigravity', model: 'argon' }, slow: ['acp-antigravity'], gate });
+  try {
+    await slot.findByRole('button', { name: '1. Sol' });
+    const row = slot.getByRole('button', { name: '3. argon' }).closest('li');
+    expect(row?.getAttribute('aria-busy')).toBe('true');
+    expect(row?.hasAttribute('data-unavailable')).toBe(false);
+    release();
+    await slot.findByRole('button', { name: '3. Argon' });
+  } finally { release(); slot.lifecycle.unmount(); }
+});
+
+test('search says models are loading instead of reporting no match', async () => {
+  const { gate, release } = deferred();
+  const slot = render({ slow: ['acp-antigravity', 'acp-antigravity-profile-secondary'], gate });
+  try {
+    await slot.findByRole('button', { name: '2. Opus' });
+    fireEvent.keyDown(dialog(slot), { key: '/' });
+    const input = await slot.findByRole('combobox', { name: 'Search models' });
+    fireEvent.change(input, { target: { value: 'argon' } });
+    await slot.findByText('Loading models…');
+    expect(slot.queryByText(/No models match/)).toBeNull();
+    release();
+    expect(await slot.findAllByRole('button', { name: 'Argon' })).toHaveLength(2);
+    fireEvent.change(input, { target: { value: 'zzz' } });
+    await slot.findByText('No models match “zzz”.');
+  } finally { release(); slot.lifecycle.unmount(); }
+});
+
+test('the search highlight stays on its model when a slower provider lists models above it', async () => {
+  const { gate, release } = deferred();
+  const slot = render({ slow: ['codex'], gate });
+  try {
+    await slot.findByRole('button', { name: '2. Opus' });
+    fireEvent.keyDown(dialog(slot), { key: '/' });
+    const input = await slot.findByRole('combobox', { name: 'Search models' });
+    await slot.findByRole('button', { name: 'Haiku' });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    release();
+    await slot.findByRole('button', { name: 'Luna' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(slot.inspection.composer.selection?.model).toBe('haiku'));
+  } finally { release(); slot.lifecycle.unmount(); }
+});
+
+test('an Antigravity sign-in failure says so and offers Sign in and Retry', async () => {
+  const failures: Record<string, string> = { 'acp-antigravity': 'auth_required' };
+  const slot = render({ favourites: [sol, opus, agy], failures });
+  try {
+    await slot.findByText('Antigravity says it’s signed out. Sign in, or retry if your connection dropped.');
+    expect(slot.getByRole('button', { name: '3. argon' }).closest('li')?.hasAttribute('data-unavailable')).toBe(true);
+    const before = closed;
+    fireEvent.click(slot.getByRole('button', { name: 'Sign in to Antigravity' }));
+    expect(openUsage).toHaveBeenCalled();
+    expect(closed).toBe(before + 1);
+    delete failures['acp-antigravity'];
+    fireEvent.click(slot.getByRole('button', { name: 'Retry Antigravity' }));
+    await slot.findByRole('button', { name: '3. Argon' });
+    expect(slot.queryByText(/signed out/)).toBeNull();
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('a provider that stops answering keeps the models it listed earlier and says so', async () => {
+  const first = render({ favourites: [sol, opus, agy], environmentId: 'env-stale' });
+  try { await first.findByRole('button', { name: '3. Argon' }); } finally { first.lifecycle.unmount(); }
+  const slot = render({ favourites: [sol, opus, agy], environmentId: 'env-stale', failures: { 'acp-antigravity': 'timeout' } });
+  try {
+    await slot.findByText('Antigravity didn’t respond in time. Showing the models it listed earlier.');
+    expect(slot.getByRole('button', { name: '3. Argon' }).closest('li')?.hasAttribute('data-unavailable')).toBe(false);
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('reopening the switcher shows remembered models at once while they refresh', async () => {
+  const first = render({ favourites: [sol, opus, agy], environmentId: 'env-remembered' });
+  try { await first.findByRole('button', { name: '3. Argon' }); } finally { first.lifecycle.unmount(); }
+  const { gate, release } = deferred();
+  const slot = render({ favourites: [sol, opus, agy], environmentId: 'env-remembered', slow: ['acp-antigravity'], gate });
+  try {
+    const row = (await slot.findByRole('button', { name: '3. Argon' })).closest('li');
+    expect(row?.hasAttribute('aria-busy')).toBe(false);
+  } finally { release(); slot.lifecycle.unmount(); }
 });

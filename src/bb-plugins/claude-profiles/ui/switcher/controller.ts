@@ -2,6 +2,11 @@ import type { PluginBrowserBbSdk, PluginComposerApi } from '@get-bb/plugin-sdk/a
 import { effortSchema, type Favourite, type Setup } from '../../src/models/contract.ts';
 import { selectionChanged } from './store.ts';
 import { availability, matches, planSelection } from '../../src/models/favourites.ts';
+import { failureText, type LoadFailure, type ProviderCatalog } from './view.ts';
+
+// The last catalogue each machine scope gave, kept while BB stays open, so a reopened switcher shows models at once.
+type Remembered = { providers: { id: string; name: string }[]; entries: Map<string, ProviderCatalog> };
+const remembered = new Map<string, Remembered>();
 
 export function createController(composer: PluginComposerApi, sdk: PluginBrowserBbSdk, rpc: {
   call(method: 'favourites.list', input: Record<string, never>): Promise<Favourite[]>;
@@ -101,18 +106,46 @@ export function createController(composer: PluginComposerApi, sdk: PluginBrowser
     async models(providerId: string) {
       return (await executionOptions(providerId)).models;
     },
-    async catalog() {
-      const initial = await executionOptions(composer.selection?.providerId);
-      return Promise.all(initial.providers.filter(provider => provider.available).map(async provider => {
+    // Every provider loads at once and `publish` reports each as it settles, so one slow provider holds back only itself.
+    // `seeds` are providers to start before BB lists them, such as those the favourites use.
+    async catalog(seeds: readonly string[], publish: (catalog: ProviderCatalog[]) => void): Promise<void> {
+      const key = JSON.stringify(await scope());
+      const memory = remembered.get(key) ?? { providers: [], entries: new Map<string, ProviderCatalog>() };
+      remembered.set(key, memory);
+      let listed: { id: string; name: string }[] | null = null;
+      const entries = new Map<string, ProviderCatalog>();
+      const nameOf = (id: string) => (listed ?? memory.providers).find(p => p.id === id)?.name ?? memory.entries.get(id)?.providerName ?? id;
+      const emit = () => publish(listed ? listed.flatMap(p => entries.get(p.id) ?? []) : [...entries.values()]);
+      const settle = (entry: ProviderCatalog) => { entries.set(entry.providerId, entry); memory.entries.set(entry.providerId, entry); emit(); };
+      const load = async (providerId: string): Promise<void> => {
+        const kept = memory.entries.get(providerId);
+        entries.set(providerId, { providerId, providerName: nameOf(providerId), models: kept?.models ?? [], error: kept?.error ?? null,
+          failure: kept?.failure ?? null, status: 'loading' });
+        let failure: LoadFailure | null;
+        let models = kept?.models ?? [];
         try {
-          const options = provider.id === composer.selection?.providerId ? initial : await executionOptions(provider.id);
-          return { providerId: provider.id, providerName: provider.displayName, models: options.models,
-            error: options.modelLoadError?.detail ?? null };
+          const options = await executionOptions(providerId);
+          if (!listed) {
+            listed = options.providers.filter(p => p.available).map(p => ({ id: p.id, name: p.displayName }));
+            memory.providers = listed;
+            for (const provider of listed) if (!entries.has(provider.id)) start(provider.id);
+          }
+          const error = options.modelLoadError;
+          failure = error ? { code: error.code, detail: error.detail } : null;
+          if (!error) models = options.models;
         } catch (cause) {
-          return { providerId: provider.id, providerName: provider.displayName, models: [],
-            error: cause instanceof Error ? cause.message : 'Could not load models' };
+          failure = { code: 'failed', detail: cause instanceof Error ? cause.message : null };
         }
-      }));
+        const providerName = nameOf(providerId);
+        settle({ providerId, providerName, models, failure, status: failure ? 'failed' : 'ready',
+          error: failure && !models.length ? failureText(providerName, failure, false) : null });
+      };
+      const loads: Promise<void>[] = [];
+      const start = (providerId: string) => { loads.push(load(providerId)); };
+      for (const id of new Set([composer.selection?.providerId, ...seeds, ...memory.providers.map(p => p.id)])) if (id) start(id);
+      emit();
+      // A load can start more loads once BB lists its providers, so this waits for those as well.
+      for (let index = 0; index < loads.length; index++) await loads[index];
     },
     apply(favourite: Setup) {
       return exclusive(() => applyChecked(favourite));

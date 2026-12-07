@@ -12,7 +12,23 @@ export type CatalogModel = {
   supportedServiceTiers?: readonly { id: string; label?: string | null }[] | null;
   sessionOptions?: readonly { id: string; type: string; value: string | boolean; fixed?: boolean }[];
 };
-export type ProviderCatalog = { providerId: string; providerName: string; models: readonly CatalogModel[]; error: string | null };
+export type LoadFailure = { code: string; detail: string | null };
+// `models` holds the last list the provider gave, so a loading or failed provider can still offer them.
+// `error` is set only when a failure leaves no models to offer.
+export type ProviderCatalog = { providerId: string; providerName: string; models: readonly CatalogModel[]; error: string | null;
+  status: 'loading' | 'ready' | 'failed'; failure: LoadFailure | null };
+
+const FAILURES: Record<string, (name: string) => string> = {
+  auth_required: name => `${name} says it’s signed out. Sign in, or retry if your connection dropped.`,
+  timeout: name => `${name} didn’t respond in time.`,
+  missing_executable: name => `${name} isn’t installed on this machine.`,
+  provider_unavailable: name => `${name} isn’t available on this machine.`,
+};
+export function failureText(providerName: string, failure: LoadFailure, kept: boolean): string {
+  const text = (FAILURES[failure.code] ?? (name => `Couldn’t load ${name} models.`))(providerName);
+  return kept ? `${text} Showing the models it listed earlier.` : text;
+}
+export const awaitingModels = (provider: ProviderCatalog) => provider.status === 'loading' && !provider.models.length;
 export type Current = { providerId: string | undefined; model: string | undefined; reasoningLevel: string | null | undefined;
   serviceTier: string | null | undefined; daybreak: boolean | undefined };
 
@@ -41,7 +57,7 @@ export function displayName(catalog: readonly ProviderCatalog[], setup: Setup): 
 
 export type Row = {
   id: string; setup: Setup; slot: number | null; name: string; providerId: string; provider: string;
-  levels: Effort[]; effort: Effort | null; selected: boolean; reason: string | null;
+  levels: Effort[]; effort: Effort | null; selected: boolean; reason: string | null; pending: boolean;
 };
 
 // Favourites in slot order; the current model leads when it is not a favourite, so ⌘S can keep it.
@@ -52,16 +68,18 @@ export function quickRows(favourites: readonly Favourite[], catalog: readonly Pr
   const rows: Row[] = [...favourites].sort((a, b) => a.slot - b.slot).map(favourite => {
     const selected = matches(favourite, selection as never, current.daybreak);
     const provider = catalog.find(p => p.providerId === favourite.providerId);
+    const pending = provider !== undefined && awaitingModels(provider);
     return { id: favourite.id, setup: favourite, slot: favourite.slot, name: displayName(catalog, favourite),
       providerId: favourite.providerId, provider: providerLabel(catalog, favourite.providerId, favourite.model),
-      levels: levelsOf(favourite), effort: selected ? current.reasoningLevel ?? null : favourite.reasoningLevel ?? null, selected,
-      reason: provider ? scopeReason(favourite) ?? availability(favourite, { available: true, error: provider.error, models: provider.models }) : 'Provider unavailable on this machine' };
+      levels: levelsOf(favourite), effort: selected ? current.reasoningLevel ?? null : favourite.reasoningLevel ?? null, selected, pending,
+      reason: !provider ? 'Provider unavailable on this machine'
+        : scopeReason(favourite) ?? (pending ? null : availability(favourite, { available: true, error: provider.error, models: provider.models })) };
   });
   if (selection && !rows.some(row => row.selected)) {
     const setup: Setup = { ...selection, ...(current.daybreak ? { daybreak: true } : {}) };
     rows.unshift({ id: 'current', setup, slot: null, name: displayName(catalog, setup), providerId: selection.providerId,
       provider: providerLabel(catalog, selection.providerId, selection.model), levels: levelsOf(setup),
-      effort: current.reasoningLevel ?? null, selected: true, reason: null });
+      effort: current.reasoningLevel ?? null, selected: true, reason: null, pending: false });
   }
   return rows;
 }
@@ -72,15 +90,19 @@ function savedSlot(favourites: readonly Favourite[], providerId: string, model: 
 }
 
 export type Result = { id: string; setup: Setup; name: string; slot: number | null };
-export type Group = { providerId: string; provider: string; error: string | null; results: Result[] };
+export type Group = { providerId: string; provider: string; source: ProviderCatalog; results: Result[] };
 
-// Search matches model, provider and route names. A failed catalogue shows only when its provider is searched for.
+// Search matches model, provider and route names. A provider still loading its first list shows as loading
+// unless the search names something else; a failed catalogue shows only when its provider is searched for.
 // A standard result states Daybreak off only where BB can apply it: a thread already on that provider.
 export function searchGroups(catalog: readonly ProviderCatalog[], favourites: readonly Favourite[], query: string, applyOff: (providerId: string) => boolean): Group[] {
   const search = query.trim().toLowerCase();
   return catalog.flatMap((provider): Group[] => {
-    if (provider.error) return provider.providerName.toLowerCase().includes(search) && search
-      ? [{ providerId: provider.providerId, provider: provider.providerName, error: provider.error, results: [] }] : [];
+    if (!provider.models.length) {
+      const named = Boolean(search) && provider.providerName.toLowerCase().includes(search);
+      const shown = awaitingModels(provider) ? !search || named : provider.error !== null && named;
+      return shown ? [{ providerId: provider.providerId, provider: provider.providerName, source: provider, results: [] }] : [];
+    }
     const results = provider.models.flatMap(model => {
       const option = model.sessionOptions?.find(o => o.id === 'daybreak' && o.type === 'boolean');
       const programmes = option ? (option.fixed ? [option.value === true] : [false, true]) : [false];
@@ -91,7 +113,7 @@ export function searchGroups(catalog: readonly ProviderCatalog[], favourites: re
       });
     }).filter(result => `${result.name} ${result.setup.model} ${provider.providerName} ${providerLabel(catalog, provider.providerId, result.setup.model)}`
       .toLowerCase().includes(search));
-    return results.length ? [{ providerId: provider.providerId, provider: provider.providerName, error: null, results }] : [];
+    return results.length ? [{ providerId: provider.providerId, provider: provider.providerName, source: provider, results }] : [];
   });
 }
 
