@@ -144,6 +144,15 @@ setup_test_home() {
   export XDG_STATE_HOME="$TEST_HOME/.local/state"
   export XDG_CACHE_HOME="$TEST_HOME/.cache"
   export XDG_BIN_HOME="$TEST_HOME/.local/bin"
+  # Caller-process identity, reset to an interactive terminal's. An agent shell
+  # (Claude via the SDK, launched from a GUI app) carries
+  # CLAUDE_CODE_ENTRYPOINT=sdk-cli, which agent-state.sh treats as a nested
+  # `claude -p` and ignores, and no locale at all, under which tmux prints `_`
+  # for the control characters its -F output delimits fields with. Either one
+  # fails tmux suites at commit time that pass from a terminal.
+  unset CLAUDE_CODE_ENTRYPOINT
+  export LANG=en_GB.UTF-8
+  unset LC_ALL LC_CTYPE
   # An explicit PATH, not one derived from wherever the caller's zsh happened to
   # live. Order: stubs, then the native host dirs, then whichever nix profile
   # dirs exist. Native-first mirrors production - in the tmux server's PATH /bin
