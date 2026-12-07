@@ -183,8 +183,9 @@ previous grouping (`project` or `machine`) and global recent threads
 
 ## Auto retitle
 
-[Auto Retitle](auto-retitle/README.md) regenerates a visible user or fork
-thread's title once after the third user turn if you have not renamed it.
+[Auto Retitle](auto-retitle/README.md) regenerates a thread's title once if you
+have not renamed it: after the first user turn for visible forks, and after the
+third user turn for normal user threads.
 
 ## Chat links
 

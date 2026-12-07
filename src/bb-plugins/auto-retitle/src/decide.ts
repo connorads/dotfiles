@@ -1,4 +1,5 @@
 export const TARGET_USER_TURNS = 3;
+export const FORK_TARGET_USER_TURNS = 1;
 
 const WORKFLOW_NOTICE_PREFIX = '[BB workflow finished';
 
@@ -31,6 +32,7 @@ export type TurnRequestEvent = {
 
 export type TrackedThread = {
   turns: number;
+  targetTurns: number;
   initialTitle: string | null;
   lastTurnSeq: number;
   done: boolean;
@@ -53,8 +55,13 @@ export function parseState(raw: unknown): TrackedThread | null {
   ) {
     return null;
   }
+  const targetTurns = r.targetTurns === undefined ? TARGET_USER_TURNS : r.targetTurns;
+  if (typeof targetTurns !== 'number' || !Number.isInteger(targetTurns) || targetTurns < 1) {
+    return null;
+  }
   return {
     turns: r.turns,
+    targetTurns,
     initialTitle: r.initialTitle,
     lastTurnSeq: r.lastTurnSeq,
     done: r.done,
@@ -74,6 +81,7 @@ export function seedOnCreate(thread: ThreadSummary): TrackedThread | null {
 
   return {
     turns: 0,
+    targetTurns: isFork ? FORK_TARGET_USER_TURNS : TARGET_USER_TURNS,
     initialTitle: thread.title,
     lastTurnSeq: 0,
     done: false,
@@ -103,7 +111,7 @@ export function isUserTurn(event: TurnRequestEvent): boolean {
 
 /**
  * Advance tracked state after a turn completes.
- * Regenerates once on the 3rd user turn unless the title changed before then (manual rename).
+ * Regenerates once on the target user turn (1 for forks, 3 for normal threads) unless renamed before then.
  */
 export function advanceOnIdle(
   state: TrackedThread,
@@ -124,10 +132,10 @@ export function advanceOnIdle(
 
   const initialTitle = state.initialTitle ?? currentTitle;
   const turns = state.turns + 1;
-  const regenerate = turns >= TARGET_USER_TURNS;
+  const regenerate = turns >= state.targetTurns;
 
   return {
-    next: { turns, initialTitle, lastTurnSeq: latestTurn.seq, done: regenerate },
+    next: { ...state, turns, initialTitle, lastTurnSeq: latestTurn.seq, done: regenerate },
     regenerate,
   };
 }

@@ -113,6 +113,21 @@ test('regenerates once on turn 3 and cleans up kv on thread.deleted', async () =
   assert.equal(h.kv.has('thread:thr_abc'), false);
 });
 
+test('regenerates a fork after its first user turn', async () => {
+  const h = createHarness();
+  const fork = makeThread({ id: 'thr_fork', title: '(1) Original', originKind: 'fork', originPluginId: 'fork' });
+
+  await h.emit('thread.created', { thread: fork });
+  h.setLatestEvent(makeTurnEvent(2, 'Try Redis rotation'));
+  await h.emit('thread.idle', { thread: fork });
+  assert.deepEqual(h.regenerated, ['thr_fork']);
+
+  // Second turn does not regenerate again.
+  h.setLatestEvent(makeTurnEvent(5, 'Follow up'));
+  await h.emit('thread.idle', { thread: { ...fork, title: 'Redis rotation' } });
+  assert.deepEqual(h.regenerated, ['thr_fork']);
+});
+
 test('ignores pre-existing threads with no kv record', async () => {
   const h = createHarness();
   h.setLatestEvent(makeTurnEvent(1));
