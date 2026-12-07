@@ -51,7 +51,7 @@ EOF
   [[ "$output" == *"profile name must match"* ]]
 }
 
-@test "claude-code-profile sets CLAUDE_CONFIG_DIR and clears ambient auth overrides" {
+@test "claude-code-profile --new creates the profile, sets CLAUDE_CONFIG_DIR and clears ambient auth overrides" {
   write_stub claude <<'EOF'
 #!/usr/bin/env bash
 printf 'CLAUDE_CONFIG_DIR:%s\n' "${CLAUDE_CONFIG_DIR-unset}"
@@ -70,7 +70,7 @@ EOF
   export CLAUDE_CODE_USE_VERTEX=1
   export CLAUDE_CODE_USE_FOUNDRY=1
 
-  run_zsh_function "$CODE_PROFILE" work --version
+  run_zsh_function "$CODE_PROFILE" --new work --version
 
   [ "$status" -eq 0 ]
   [[ "$output" == *"CLAUDE_CONFIG_DIR:$HOME/.claude-profiles/code/work"* ]]
@@ -99,6 +99,7 @@ exit 0
 EOF
 
   local acct=work
+  mkdir -p "$HOME/.claude-profiles/code/$acct"
   run_zsh_function "$CODE_PROFILE" "$acct" --version
 
   [ "$status" -eq 0 ]
@@ -116,6 +117,7 @@ printf 'ANTHROPIC_API_KEY:%s\n' "\${ANTHROPIC_API_KEY-unset}"
 printf '%s\n' "\$@" >"$TEST_LOG"
 EOF
   export ANTHROPIC_API_KEY=sk-ant-test
+  mkdir -p "$HOME/.claude-profiles/code/work"
 
   run_zsh_function "$CODE_PROFILE" --mcp stretch work --resume abc
 
@@ -155,4 +157,21 @@ EOF
 
   [ "$status" -eq 2 ]
   [[ "$output" == *"profile name must match"* ]]
+}
+
+@test "claude-code-profile refuses an unknown profile without --new" {
+  mkdir -p "$HOME/.claude-profiles/code/work"
+  write_stub claude <<EOF
+#!/usr/bin/env bash
+printf 'claude-ran\n' >"$TEST_LOG"
+EOF
+
+  run_zsh_function "$CODE_PROFILE" list
+
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"no profile 'list'"* ]]
+  [[ "$output" == *"work"* ]]
+  [[ "$output" == *"--new"* ]]
+  [ ! -e "$HOME/.claude-profiles/code/list" ]
+  [ ! -s "$TEST_LOG" ]
 }

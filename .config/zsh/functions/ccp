@@ -7,13 +7,15 @@ emulate -L zsh
 setopt pipefail
 
 _ccp_usage() {
-  print -u2 "usage: ccp [-y|--yolo] [--mcp <bundle>] [<name>|default] [claude-args...]"
+  print -u2 "usage: ccp [-y|--yolo] [--new] [--mcp <bundle>] [<name>|default] [claude-args...]"
+  print -u2 "       ccp ls      list accounts"
 }
 
 local root="$HOME/.claude-profiles/code"
 local choice
 local yolo=""
 local mcp_bundle=""
+local create=""
 
 # Leading flags own the front of the arg list; everything after the account
 # name forwards to claude untouched.
@@ -25,6 +27,10 @@ while [[ "${1:-}" == -* ]]; do
     ;;
   -y | --yolo)
     yolo=1
+    shift
+    ;;
+  --new)
+    create=1
     shift
     ;;
   --mcp)
@@ -44,6 +50,11 @@ while [[ "${1:-}" == -* ]]; do
     ;;
   esac
 done
+
+if [[ "${1:-}" == (ls|list) ]]; then
+  print -rl -- default "$root"/*(/N:t)
+  return 0
+fi
 
 # Flags injected ahead of the user's claude-args, from the shared owner - ccp
 # launches are interactive, mirroring the `c` alias (append), and -y adds
@@ -110,6 +121,7 @@ fi
 
 # Delegate name validation + auth scrubbing to claude-code-profile; pass the
 # bundle through so it runs mcpz under the scrubbed, relocated env.
-local -a mcp_flag=()
-[[ -n "$mcp_bundle" ]] && mcp_flag=(--mcp "$mcp_bundle")
-claude-code-profile "${mcp_flag[@]}" "$choice" "${inject[@]}" "$@"
+local -a profile_flags=()
+[[ -n "$create" ]] && profile_flags+=(--new)
+[[ -n "$mcp_bundle" ]] && profile_flags+=(--mcp "$mcp_bundle")
+claude-code-profile "${profile_flags[@]}" "$choice" "${inject[@]}" "$@"

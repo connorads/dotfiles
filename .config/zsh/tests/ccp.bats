@@ -245,3 +245,35 @@ EOF
   [[ "$output" == *"profile name must match"* ]]
   [ ! -s "$TEST_LOG" ]
 }
+
+@test "--new passes through to the profile launcher" {
+  stub_arg_logger claude-code-profile
+
+  run_zsh_function "$CCP" --new acme
+
+  [ "$status" -eq 0 ]
+  run cat "$TEST_LOG"
+  [ "${lines[0]}" = "--new" ]
+  [ "${lines[1]}" = "acme" ]
+}
+
+@test "ls prints default and each profile without launching" {
+  # Build the path via a var so no concrete profile path is committed.
+  local acct root="$HOME/.claude-profiles/code"
+  for acct in acme beta; do mkdir -p "$root/$acct"; done
+  write_stub claude-code-profile <<EOF
+#!/usr/bin/env bash
+printf 'should-not-run\n' >"$TEST_LOG"
+EOF
+
+  for verb in ls list; do
+    run_zsh_function "$CCP" "$verb"
+
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "default" ]
+    [ "${lines[1]}" = "acme" ]
+    [ "${lines[2]}" = "beta" ]
+    [ "${#lines[@]}" -eq 3 ]
+  done
+  [ ! -s "$TEST_LOG" ]
+}

@@ -4,10 +4,11 @@ emulate -L zsh
 setopt pipefail
 
 _claude_code_profile_usage() {
-  print -u2 "usage: claude-code-profile [--mcp <bundle>] <name> [claude-args...]"
+  print -u2 "usage: claude-code-profile [--new] [--mcp <bundle>] <name> [claude-args...]"
 }
 
 local mcp_bundle=""
+local create=""
 
 # Leading flags mirror ccp's; everything from the name onward is the account
 # plus claude-args.
@@ -16,6 +17,10 @@ while [[ "${1:-}" == -* ]]; do
   -h | --help)
     _claude_code_profile_usage
     return 0
+    ;;
+  --new)
+    create=1
+    shift
     ;;
   --mcp)
     mcp_bundle="${2:-}"
@@ -49,6 +54,14 @@ fi
 
 local root="$HOME/.claude-profiles/code"
 local profile_dir="$root/$name"
+
+# Creation needs --new, so a stray word (`ccp list`) never becomes an account.
+if [[ ! -d "$profile_dir" && -z "$create" ]]; then
+  local -a existing=("$root"/*(/N:t))
+  print -u2 "claude-code-profile: no profile '$name' (existing: ${(j:, :)existing:-none})"
+  print -u2 "create it with: ccp --new $name"
+  return 2
+fi
 
 mkdir -p "$profile_dir" || return
 chmod 700 "$HOME/.claude-profiles" "$root" "$profile_dir" 2>/dev/null || true
