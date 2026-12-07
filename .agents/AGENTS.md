@@ -14,6 +14,10 @@
 
 - Close disposable Playwright sessions before finishing: `playwright-cli -s=<name> close`; `close-all` only when every open session is disposable (it also kills other agents' sessions).
 
+## Desktop automation
+
+- Use `cua-driver` for macOS GUI and computer-use tasks (`cua-driver list-tools`, `cua-driver call --text get_guide '{"topic":"overview"}'`). End your session with `end_session`; never run `cua-driver stop` on the shared daemon.
+
 ## Secrets
 
 Use `fnox exec -- <command>` for command API credentials; do not add plaintext
