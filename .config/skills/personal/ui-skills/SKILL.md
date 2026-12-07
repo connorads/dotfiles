@@ -1,12 +1,14 @@
 ---
 name: ui-skills
 description: >-
-  Router for the user's UI and design skill catalogue. Use first whenever the
-  user asks to use "my UI skills", "the design skills" or "all my skills" for
-  interface work, or asks to make a web or app interface look good, feel
-  polished, be redesigned, or be reviewed without naming a specific skill. It
-  picks a small, ordered set of catalogue skills for the task and says which
-  ones it loaded. Not needed when the user names one skill directly.
+  Router for the user's UI and design skill catalogue. Use first when creating
+  or redesigning a user-facing web or app screen, page, dashboard, modal, or
+  visual HTML/video surface; when asked to make an interface look good, feel
+  polished, or be reviewed without naming a specific skill; or when the user
+  asks for "my UI skills", "the design skills", or "all my skills". Picks a
+  small, ordered set of catalogue skills and says which ones it loaded. Skip
+  for trivial one-line copy or prop tweaks, or when the user names one skill
+  directly.
 ---
 
 # UI skills router
