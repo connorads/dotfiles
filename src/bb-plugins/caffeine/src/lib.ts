@@ -27,7 +27,7 @@ if [ "$m" = lid ]; then caffeine_start_lid "$t"; else caffeine_start "$t"; fi`,
 export type Script = keyof typeof SCRIPTS;
 
 /** Resolved per call, so tests can point HOME at a temp dir. */
-export const libPath = () => join(homedir(), '.config/tmux/scripts/caffeine-lib.sh');
+export const libPath = () => join(homedir(), 'src/caffeine/caffeine-lib.sh');
 
 /**
  * `detached` gives the shell, and the caffeinate it starts, their own process

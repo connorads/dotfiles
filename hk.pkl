@@ -905,7 +905,7 @@ local fast_steps = new Mapping<String, Step> {
     // US (0x1f). shellcheck has no rule for it. Self-path in the glob so
     // editing the checker re-triggers it.
     ["tsv-separator-lint"] {
-        glob = List(".config/tmux/**", ".hk-hooks/tsv-separator-lint.py")
+        glob = List(".config/tmux/**", "src/caffeine/**", "src/memwatch/**", "src/vox/**", ".hk-hooks/tsv-separator-lint.py")
         check = "python3 .hk-hooks/tsv-separator-lint.py {{files}}"
 
         // {{tmp}}-scoped fixtures, and the checker copied in: with a bare
@@ -1193,7 +1193,7 @@ local fast_steps = new Mapping<String, Step> {
     // never-brick posture as ts-typecheck.sh; `mise run zsh-tests` runs
     // everything by hand.
     ["bats-scoped"] {
-        glob = List(".config/zsh/functions/**", ".config/tmux/scripts/**", ".config/zsh/tests/**", ".config/vale/**", ".vale.ini", "src/pin-audit/**", "src/skl/**", "src/xreview/**", "src/codex-recover/**", ".zshenv", ".zshrc", ".hk-hooks/ts-tests.sh", ".hk-hooks/py-tests.sh", ".claude/*.sh", ".claude/hooks/*.sh", ".config/nix/modules/bb-service-launcher.nix", ".config/nix/modules/darwin-server.nix")
+        glob = List(".config/zsh/functions/**", ".config/tmux/scripts/**", "src/caffeine/**", "src/memwatch/**", "src/vox/**", ".config/zsh/tests/**", ".config/vale/**", ".vale.ini", "src/pin-audit/**", "src/skl/**", "src/xreview/**", "src/codex-recover/**", ".zshenv", ".zshrc", ".hk-hooks/ts-tests.sh", ".hk-hooks/py-tests.sh", ".claude/*.sh", ".claude/hooks/*.sh", ".config/nix/modules/bb-service-launcher.nix", ".config/nix/modules/darwin-server.nix")
         check = "bash .hk-hooks/bats-tests.sh {{files}}"
     }
 
@@ -1468,8 +1468,12 @@ local fast_steps = new Mapping<String, Step> {
     // plugin checkout, so gating it would report missing-import noise. That
     // split is why the path logic lives in a plugin-free file at all.
     ["py-typecheck-tmux"] {
-        glob = List(".config/tmux/fzf_link_paths.py", ".config/tmux/memory_trace.py", ".config/tmux/pyrefly.toml")
+        glob = List(".config/tmux/fzf_link_paths.py", ".config/tmux/pyrefly.toml")
         check = "bash .hk-hooks/py-typecheck.sh .config/tmux"
+    }
+    ["py-typecheck-memory-trace"] {
+        glob = List("src/memory-trace/memory_trace.py", "src/memory-trace/pyrefly.toml")
+        check = "bash .hk-hooks/py-typecheck.sh src/memory-trace"
     }
     ["py-typecheck-handoff"] {
         glob = List("src/handoff/src/**/*.py", "src/handoff/pyrefly.toml")
@@ -1523,11 +1527,15 @@ local fast_steps = new Mapping<String, Step> {
     ["py-tests-tmux"] {
         glob = List(
             ".config/tmux/fzf_link_paths.py",
-            ".config/tmux/memory_trace.py",
             ".config/tmux/test_*.py",
             ".config/tmux/pytest.ini"
         )
         check = "bash .hk-hooks/py-tests-dir.sh .config/tmux"
+    }
+
+    ["py-tests-memory-trace"] {
+        glob = List("src/memory-trace/*.py", "src/memory-trace/pytest.ini")
+        check = "bash .hk-hooks/py-tests-dir.sh src/memory-trace"
     }
 
     // The checkers' own pytest suites (.hk-hooks/test_*.py), so a checker

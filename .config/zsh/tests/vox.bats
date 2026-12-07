@@ -7,7 +7,7 @@ source "$BATS_TEST_DIRNAME/test_helper.bash"
 
 # Captured against the real HOME at file-load, before setup_test_home swaps it.
 VOX="$HOME/.config/zsh/functions/macos/vox"
-VOX_LIB_REAL="$HOME/.config/tmux/scripts/vox-lib.sh"
+VOX_LIB_REAL="$HOME/src/vox/vox-lib.sh"
 MERGE_REAL="$HOME/.config/vox/merge.py"
 SEGMENTS_REAL="$HOME/.config/vox/segments.py"
 SNAPSHOT_REAL="$HOME/.config/vox/snapshot.py"

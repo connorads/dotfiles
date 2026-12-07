@@ -23,7 +23,7 @@ set -u
 # shellcheck disable=SC1007  # `CDPATH= cd` is the env-prefix idiom
 SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # shellcheck source=/dev/null
-. "$SELF_DIR/caffeine-lib.sh"
+. "$SELF_DIR/../../../src/caffeine/caffeine-lib.sh"
 
 HAS_CAFFEINATE=0
 command -v caffeinate >/dev/null 2>&1 && HAS_CAFFEINATE=1

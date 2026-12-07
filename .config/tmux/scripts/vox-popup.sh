@@ -63,7 +63,7 @@ SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 VOX_BIN=${VOX_BIN:-$HOME/.local/bin/vox}
 OSC52="$SELF_DIR/osc52-copy-to-client.sh"
 # shellcheck source=/dev/null
-. "$SELF_DIR/vox-lib.sh"
+. "$SELF_DIR/../../../src/vox/vox-lib.sh"
 
 # preview DIR — the transcript, or an honest note about what is there instead.
 # Four cases, not two: a transcript that exists and is empty is FINISHED, and

@@ -52,7 +52,7 @@ TOGGLE="$SELF_DIR/vox-toggle.sh"
 POPUP="$SELF_DIR/vox-popup.sh"
 GRAB="$SELF_DIR/vox-grab.sh"
 # shellcheck source=/dev/null
-. "$SELF_DIR/vox-lib.sh"
+. "$SELF_DIR/../../../src/vox/vox-lib.sh"
 
 client=${1:-}
 mx=${2:-C}

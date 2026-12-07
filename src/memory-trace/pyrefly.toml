@@ -1,0 +1,12 @@
+# Typecheck gate for the memory-trace recorder (hk py-typecheck-memory-trace).
+project-includes = ["memory_trace.py"]
+project-excludes = ["test_*.py"] # tests run via pytest, not type-gated (mirrors ts-typecheck)
+# `strict` is the gate. A config file present here means the preset in effect
+# is `default` (the `basic` fallback only applies when no config is found, and
+# it silences every type diagnostic - which is why py-typecheck.sh passes -c).
+preset = "strict"
+
+[errors]
+# Stale suppressions must expire. strict expires `# pyrefly: ignore[...]` only;
+# mypy-style `# type: ignore[...]` needs this kind spelled out.
+unused-type-ignore = true

@@ -10,7 +10,7 @@ without its line and its lever is not actionable: the popup marks the lines on
 the bar and names the distance and the action, the banner carries the
 distance, and the help section reads as a procedure. Change as a set:
 
-- [`scripts/mem-lib.sh`](../scripts/mem-lib.sh) - **canonical** thresholds
+- [`scripts/mem-lib.sh`](mem-lib.sh) - **canonical** thresholds
   (`MEM_BUSY_SLOTS_PCT` 60 / `MEM_CRITICAL_SLOTS_PCT` 80 / `MEM_BUSY_SEGS_PCT`
   70 / `MEM_CRITICAL_SEGS_PCT` 85), state mapping (`mem_state` /
   `mem_state_from PRESSURE SLOTS SEGS`), the colour/glyph language
@@ -39,7 +39,7 @@ distance, and the help section reads as a procedure. Change as a set:
   `mem_compressor_pcts`, `mem_binding_arm` (the arm at its line binds; both or
   neither over → the higher percentage, ties to slots). Sourced, never run.
   On Linux the macOS sysctls are absent → fill 0, pressure 1 → flat `OK`.
-- [`scripts/status-right.sh`](../scripts/status-right.sh) - `mem_segment()`, the
+- [`scripts/status-right.sh`](../../.config/tmux/scripts/status-right.sh) - `mem_segment()`, the
   quiet-when-healthy pill (width ≥ 80 only). It gathers pressure and the four
   compressor counters in one `sysctl` fork (five keys; anything but five lines
   back zeroes the fill), then uses the lib's pure `*_from` derivations.
@@ -50,7 +50,7 @@ distance, and the help section reads as a procedure. Change as a set:
   once, while one lock-guarded, five-second-bounded sampler writes atomically in
   the background. Fresh data appears on the next native status tick; never force
   a refresh from the sampler.
-- [`scripts/mem-popup.sh`](../scripts/mem-popup.sh) - `prefix + Alt+m` bounded
+- [`scripts/mem-popup.sh`](../../.config/tmux/scripts/mem-popup.sh) - `prefix + Alt+m` bounded
   triage (top 5 sampled `phys_footprint` apps + 3 agents). The header is
   built to answer three questions without the docs: what the number is, how
   far it is from the line that changes colour, and what lowers it. It gathers
@@ -78,8 +78,8 @@ distance, and the help section reads as a procedure. Change as a set:
   directly; several require confirmation. Every selected pane is attempted,
   and one result line reports hibernated, refused and failed counts. `r`
   refreshes and `q` closes.
-- [`../zsh/functions/macos/memwatch`](../../zsh/functions/macos/memwatch) - launchd
-  watcher (desktop-only, [`darwin-desktop.nix`](../../nix/modules/darwin-desktop.nix)).
+- [`../zsh/functions/macos/memwatch`](../../.config/zsh/functions/macos/memwatch) - launchd
+  watcher (desktop-only, [`darwin-desktop.nix`](../../.config/nix/modules/darwin-desktop.nix)).
   Every 5 s (`MEMWATCH_INTERVAL`) it reads the pressure level and the four
   compressor counters, derives state and cause through the lib, and on a
   transition into BUSY/CRITICAL posts a banner - `slots 62% (18 to red) · segs
@@ -110,7 +110,7 @@ distance, and the help section reads as a procedure. Change as a set:
   memwatch's own scheduling, a proxy for watchdogd's thread and not that
   thread, so the thresholds sit well inside the kernel's ~90 s deadline.
   `MEMWATCH_TICKS` bounds the loop (`--once` = 1, and never sleeps). Its one
-  automatic action ([ADR 0020](../../../docs/adr/0020-memwatch-kills-headless-chrome-at-critical.md)):
+  automatic action ([ADR 0020](../../docs/adr/0020-memwatch-kills-headless-chrome-at-critical.md)):
   on every CRITICAL tick, any cause, it SIGKILLs every `chrome-headless-shell`,
   logs `<ts>  killed=chrome-headless-shell  n=  rss=  cause=` and posts a
   "Memory CRITICAL: killed headless Chrome" banner. `MEMWATCH_KILL=0` turns it
@@ -118,17 +118,17 @@ distance, and the help section reads as a procedure. Change as a set:
   `launchctl kickstart -k "gui/$(id -u)/dev.connorads.memwatch"`; a dry run is
   `MEMWATCH_KILL=0 MEM_CRITICAL_SLOTS_PCT=1 memwatch --once`.
 
-Tests: [`../zsh/tests/mem-lib.bats`](../../zsh/tests/mem-lib.bats) (lib vocabulary,
+Tests: [`../zsh/tests/mem-lib.bats`](../../.config/zsh/tests/mem-lib.bats) (lib vocabulary,
 including the gather under zsh with `no_unset`),
-[`../zsh/tests/mem-popup.bats`](../../zsh/tests/mem-popup.bats) (bounded summary,
+[`../zsh/tests/mem-popup.bats`](../../.config/zsh/tests/mem-popup.bats) (bounded summary,
 the two-arm header and the hibernate flow),
-[`../zsh/tests/memwatch.bats`](../../zsh/tests/memwatch.bats) (the watcher: log
+[`../zsh/tests/memwatch.bats`](../../.config/zsh/tests/memwatch.bats) (the watcher: log
 grammar, banner, the top-5 rows with no leaked parameter echo, the stall
 probe against a real overrunning `sleep` stub, `--once`, the `wired` cause,
 and the headless Chrome kill against `pgrep` / `pkill` stubs),
 and the RAM/mem
-pills in [`../zsh/tests/status-right.bats`](../../zsh/tests/status-right.bats).
-Keep the gauge legend in [`help.md`](../help.md) in sync with the lib.
+pills in [`../zsh/tests/status-right.bats`](../../.config/zsh/tests/status-right.bats).
+Keep the gauge legend in [`help.md`](../../.config/tmux/help.md) in sync with the lib.
 
 ## Browser and graphics history
 
@@ -179,9 +179,9 @@ not an atomic snapshot. PID reuse within one start-time second remains ambiguous
 Use the Nix Python interpreter or an installed Python 3.11+:
 
 ```sh
-python3 ~/.config/tmux/memory_trace.py --once
-python3 ~/.config/tmux/memory_trace.py --summary
-python3 ~/.config/tmux/memory_trace.py --samples 13
+python3 ~/src/memory-trace/memory_trace.py --once
+python3 ~/src/memory-trace/memory_trace.py --summary
+python3 ~/src/memory-trace/memory_trace.py --samples 13
 sudo launchctl print system/org.nixos.memory-trace
 ```
 

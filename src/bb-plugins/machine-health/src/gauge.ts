@@ -1,4 +1,4 @@
-// Memory-pressure vocabulary ported from ~/.config/tmux/scripts/mem-lib.sh.
+// Memory-pressure vocabulary ported from ~/src/memwatch/mem-lib.sh.
 // State comes from three kernel readings: the pressure level and the fill of
 // the compressor's two ceilings (slots and segments). Each ceiling is a hard
 // limit the kernel panics at, so fill is the early signal and pressure 4 the

@@ -1,6 +1,6 @@
 # AGENTS.md - zsh BATS tests
 
-Tests for shell functions (`../functions/**`) and tmux scripts (`../../tmux/scripts/**`).
+Tests for shell functions (`../functions/**`), tmux scripts (`../../tmux/scripts/**`) and the shared shell libraries in `~/src/{caffeine,memwatch,vox}`.
 
 ## Running
 

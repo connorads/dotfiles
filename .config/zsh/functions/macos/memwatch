@@ -62,7 +62,7 @@ export PATH="$PATH:/usr/bin:/usr/sbin:/bin"
 	return 1
 }
 
-local mem_lib="${MEM_LIB:-$HOME/.config/tmux/scripts/mem-lib.sh}"
+local mem_lib="${MEM_LIB:-$HOME/src/memwatch/mem-lib.sh}"
 [[ -r "$mem_lib" ]] || {
 	print -u2 "memwatch: missing mem-lib at $mem_lib"
 	return 1

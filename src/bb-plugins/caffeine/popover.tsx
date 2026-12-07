@@ -10,7 +10,7 @@ import { act, dismissError, message, rpc, useNow, visibleChip, type ActionError,
 const UNSUPPORTED: Record<Extract<CaffeineView, { kind: 'unsupported' }>['reason'], string> = {
   'not-macos': 'Keep awake works only on macOS.',
   'no-caffeinate': 'This Mac has no caffeinate binary, so there is nothing to toggle.',
-  'no-lib': 'Keep awake drives the tmux caffeine subsystem, and ~/.config/tmux/scripts/caffeine-lib.sh is missing.',
+  'no-lib': 'Keep awake drives the tmux caffeine subsystem, and ~/src/caffeine/caffeine-lib.sh is missing.',
   'no-host': 'BB has no primary host.',
 };
 

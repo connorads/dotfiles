@@ -1,5 +1,5 @@
 # Plugin-free modules. user_schemes.py imports a plugin absent in CI.
-project-includes = ["fzf_link_paths.py", "memory_trace.py"]
+project-includes = ["fzf_link_paths.py"]
 project-excludes = ["test_*.py"] # tests run via pytest, not type-gated (mirrors ts-typecheck)
 # `strict` is the gate. A config file present here means the preset in effect
 # is `default` (the `basic` fallback only applies when no config is found, and

@@ -41,7 +41,10 @@ Detail lives in each file's header comment or the linked subsystem doc.
 | [tmux.conf](../.config/tmux/tmux.conf) | tmux config; maintenance: [.config/tmux/AGENTS.md](../.config/tmux/AGENTS.md) |
 | [help.md](../.config/tmux/help.md) | tmux keybindings cheatsheet (`Ctrl+b ?`) |
 | [.claude/subagent-statusline.sh](../.claude/subagent-statusline.sh) | Model and context gauge on each row of Claude Code's agent panel; tests: [subagent-statusline.bats](../.config/zsh/tests/subagent-statusline.bats) |
-| [tmux/scripts/mem-lib.sh](../.config/tmux/scripts/mem-lib.sh) | Memory-pressure states (OK/BUSY/CRITICAL) shared by the status gauge, popup and `memwatch` |
+| [src/memwatch/mem-lib.sh](../src/memwatch/mem-lib.sh) | Memory-pressure states (OK/BUSY/CRITICAL) shared by the status gauge, popup and `memwatch` |
+| [~/src/caffeine](../src/caffeine/README.md) | Keep-awake lib and the lid-mode `caffeine-reconcile.sh` launchd backstop. Tests: `caffeine-lib.bats`, `caffeine-reconcile.bats` |
+| [~/src/vox](../src/vox/README.md) | `vox-lib.sh`, the recording state shared by `vox` and its surfaces. Tests: `vox-lib.bats`, `vox.bats` |
+| [~/src/memory-trace](../src/memory-trace/memory_trace.py) | Root launchd daemon recording browser and graphics memory history. Tests: `uv run --with pytest python -m pytest` there |
 | [tmux/scripts/agent-state.sh](../.config/tmux/scripts/agent-state.sh) | Per-pane `@agent_state`. Agents: use `agent wait`/`agent ls`, don't scrape |
 | [tmux/strategies/](../.config/tmux/strategies/) | Resurrect restore that resumes each Claude/Codex conversation. Already built - do not re-implement |
 | [zsh/functions/macos/memwatch](../.config/zsh/functions/macos/memwatch) | launchd memory watcher; at CRITICAL it hibernates the heaviest idle agent pane. Log `~/.cache/memwatch.log` |
@@ -53,7 +56,7 @@ Detail lives in each file's header comment or the linked subsystem doc.
 | [~/.config/zsh/aliases/](../.config/zsh/aliases/) | Tool-specific aliases (sourced from `.zshrc`) |
 | [~/.config/remobi/remobi.config.ts](../.config/remobi/remobi.config.ts) | remobi config ([connorads/remobi](https://github.com/connorads/remobi)) |
 | [~/src/raycast/shotpath](../src/raycast/shotpath) | Raycast extension for `shotpath`; outside dot dirs because Raycast rejects hidden source paths |
-| [.config/vox/](../.config/vox/) | `vox` merge filter and vocabulary map; docs: [.config/tmux/docs/vox.md](../.config/tmux/docs/vox.md) |
+| [.config/vox/](../.config/vox/) | `vox` merge filter and vocabulary map; docs: [src/vox/README.md](../src/vox/README.md) |
 | [~/src/codex-recover](../src/codex-recover/README.md) | `agent recover` (Python). Tests: `cd ~/src/codex-recover && uv run --group dev pytest -c pyproject.toml` |
 | [~/src/handoff](../src/handoff/README.md) | `handoff` (Python). Tests: `cd ~/src/handoff && uv run --group dev pytest -c pyproject.toml` |
 | [~/src/agent-guard](../src/agent-guard/README.md) | One PreToolUse policy core for Claude Code, Codex, Antigravity, Grok CLI, OpenCode and pi. Tests: `pnpm test` there |

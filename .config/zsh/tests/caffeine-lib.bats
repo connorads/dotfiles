@@ -9,7 +9,7 @@ source "$BATS_TEST_DIRNAME/test_helper.bash"
 # for an isolated temp dir. The lib is sourced against the isolated HOME; state
 # is driven with real pidfiles under CAFFEINE_PIDFILE (env-overridable default),
 # so no clock stubbing is needed.
-CALF_LIB="$HOME/.config/tmux/scripts/caffeine-lib.sh"
+CALF_LIB="$HOME/src/caffeine/caffeine-lib.sh"
 
 setup() {
   setup_test_home
@@ -356,7 +356,7 @@ EOF
 
 # --- drive layer: the constraints, not the privileged path ------------------
 # Starting a real lid session needs sudo and mutates a machine-wide kernel flag,
-# so the happy path stays a manual smoke test (see ../../tmux/docs/caffeine.md). What is
+# so the happy path stays a manual smoke test (see ../../../src/caffeine/README.md). What is
 # asserted here is what a caller can rely on without ever reaching sudo.
 
 @test "lid mode refuses an indefinite session" {

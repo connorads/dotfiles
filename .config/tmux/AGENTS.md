@@ -109,7 +109,7 @@ key-table and both halves of a terminal-alias pair; see
 ## tmux gotchas
 
 These apply to every binding and script, not one subsystem. Measurements and
-repros: [docs/vox.md](./docs/vox.md#findings-that-break-things-if-ignored).
+repros: [src/vox/README.md](../../src/vox/README.md#findings-that-break-things-if-ignored).
 
 - **Text prompts need `command-prompt -l`.** Without it tmux splits `-p` and
   `-I` on commas into a sequence of prompts, and the second one swallows every
@@ -231,7 +231,7 @@ Detail: [docs/ai-usage.md](./docs/ai-usage.md).
 
 ## Memory-pressure monitoring (custom subsystem)
 
-- Thresholds live only in [`scripts/mem-lib.sh`](./scripts/mem-lib.sh). Every
+- Thresholds live only in [`src/memwatch/mem-lib.sh`](../../src/memwatch/mem-lib.sh). Every
   surface derives state through it.
 - State comes from the compressor's two ceilings, slots and segments. Swap is
   a figure, not an input, and kernel pressure 2 adds only the `▲` marker.
@@ -239,7 +239,7 @@ Detail: [docs/ai-usage.md](./docs/ai-usage.md).
   `MEM_CRITICAL_SLOTS_PCT=1 memwatch --once`; in `observe` it logs
   `would hibernate` and touches no pane.
 
-Detail: [docs/memory.md](./docs/memory.md).
+Detail: [src/memwatch/README.md](../../src/memwatch/README.md).
 
 ## Resurrect save freshness (custom subsystem)
 
@@ -261,7 +261,7 @@ Detail: [docs/save-freshness.md](./docs/save-freshness.md).
   ordinary exit, and `caffeine-reconcile.sh` for crash, panic and reboot.
   Neither is enough alone.
 
-Detail: [docs/caffeine.md](./docs/caffeine.md).
+Detail: [src/caffeine/README.md](../../src/caffeine/README.md).
 
 ## vox (recording + transcription, custom subsystem)
 
@@ -272,7 +272,7 @@ Detail: [docs/caffeine.md](./docs/caffeine.md).
 - Pin the model per invocation (`mw transcribe --model`), never with
   `mw models select`, which changes the GUI app's state.
 
-Detail: [docs/vox.md](./docs/vox.md).
+Detail: [src/vox/README.md](../../src/vox/README.md).
 
 ## fzf-links path schemes (`prefix + u`)
 

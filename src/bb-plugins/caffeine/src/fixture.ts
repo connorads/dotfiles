@@ -6,7 +6,7 @@ import { access, chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const realLib = join(homedir(), '.config/tmux/scripts/caffeine-lib.sh');
+const realLib = join(homedir(), 'src/caffeine/caffeine-lib.sh');
 const hasLib = await access(realLib).then(() => true, () => false);
 export const skip = process.platform !== 'darwin' ? 'macOS only' : !hasLib ? 'caffeine-lib.sh is not installed' : false;
 
@@ -17,10 +17,10 @@ export const pidfile = join(home, '.cache/tmux-caffeinate.pid');
 const realPath = process.env.PATH ?? '';
 export const stubbedPath = `${bin}:${realPath}`;
 
-await mkdir(join(home, '.config/tmux/scripts'), { recursive: true });
+await mkdir(join(home, 'src/caffeine'), { recursive: true });
 await mkdir(join(home, '.cache'), { recursive: true });
 await mkdir(bin);
-if (hasLib) await symlink(realLib, join(home, '.config/tmux/scripts/caffeine-lib.sh'));
+if (hasLib) await symlink(realLib, join(home, 'src/caffeine/caffeine-lib.sh'));
 
 async function stub(name: string, body: string) {
   await writeFile(join(bin, name), `#!/bin/sh\n${body}\n`);

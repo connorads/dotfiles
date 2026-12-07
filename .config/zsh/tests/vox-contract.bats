@@ -215,7 +215,7 @@ PY
   [ -s "$BATS_TEST_TMPDIR/rec/sys.asr.json" ] || skip "fluidaudiocli refused the silent track"
   python3 "$SEGMENTS_REAL" --asr "$BATS_TEST_TMPDIR/rec/sys.asr.json" >"$BATS_TEST_TMPDIR/rec/sys.json"
 
-  run bash -c "source '$HOME/.config/tmux/scripts/vox-lib.sh'; vox_session_kind '$BATS_TEST_TMPDIR/rec'"
+  run bash -c "source '$HOME/src/vox/vox-lib.sh'; vox_session_kind '$BATS_TEST_TMPDIR/rec'"
 
   [ "$output" = "solo" ]
 }

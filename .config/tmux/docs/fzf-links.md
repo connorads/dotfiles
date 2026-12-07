@@ -91,7 +91,7 @@ too - it is upstream's, not ours:
 4. The plugin binds its key with a **foreground `run-shell`**, so the client's
    keys and clicks queue behind the job (see "A foreground `run-shell` queues
    the client's keys" in
-   [vox](./vox.md#findings-that-break-things-if-ignored)). The terminal appears dead and has to be killed;
+   [vox](../../../src/vox/README.md#findings-that-break-things-if-ignored)). The terminal appears dead and has to be killed;
    the python is still there afterwards, sleeping in `open`, and shows up under
    `ps -Ao pid,ppid,command | grep tmux_fzf_links` parented by the server.
 

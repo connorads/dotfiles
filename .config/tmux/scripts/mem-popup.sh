@@ -9,7 +9,7 @@ set -u
 SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 AGENT_HIBERNATE_SH=${AGENT_HIBERNATE_SH:-$SELF_DIR/agent-hibernate.sh}
 # shellcheck source=/dev/null
-. "$SELF_DIR/mem-lib.sh"
+. "$SELF_DIR/../../../src/memwatch/mem-lib.sh"
 # shellcheck source=/dev/null
 . "$SELF_DIR/agent-state-lib.sh"
 

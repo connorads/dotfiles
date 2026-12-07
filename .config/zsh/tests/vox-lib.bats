@@ -9,7 +9,7 @@ source "$BATS_TEST_DIRNAME/test_helper.bash"
 # for an isolated temp dir. The lib is sourced against the isolated HOME; state
 # is driven with real statefiles under VOX_STATEFILE (env-overridable default),
 # with a start_epoch in the past — so no clock stubbing is needed.
-VOX_LIB="$HOME/.config/tmux/scripts/vox-lib.sh"
+VOX_LIB="$HOME/src/vox/vox-lib.sh"
 SEGMENTS="$HOME/.config/vox/segments.py"
 FIXTURES="$BATS_TEST_DIRNAME/fixtures"
 

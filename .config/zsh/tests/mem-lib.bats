@@ -8,7 +8,7 @@ source "$BATS_TEST_DIRNAME/test_helper.bash"
 # Captured against the real HOME at file-load, before setup_test_home swaps it
 # for an isolated temp dir. The lib reads nothing from HOME (sysctl/footprint
 # come via the PATH shims), so sourcing the real file is correct.
-MEM_LIB="$HOME/.config/tmux/scripts/mem-lib.sh"
+MEM_LIB="$HOME/src/memwatch/mem-lib.sh"
 
 setup() {
   setup_test_home

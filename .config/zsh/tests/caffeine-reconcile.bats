@@ -15,7 +15,7 @@ bats_require_minimum_version 1.5.0
 source "$BATS_TEST_DIRNAME/test_helper.bash"
 
 # Captured against the real HOME at file-load, before setup_test_home swaps it.
-RECONCILE="$HOME/.config/tmux/scripts/caffeine-reconcile.sh"
+RECONCILE="$HOME/src/caffeine/caffeine-reconcile.sh"
 
 setup() {
   setup_test_home

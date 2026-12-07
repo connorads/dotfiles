@@ -87,7 +87,7 @@ extend like any other, and each extension is itself timed, so the always-timed
 invariant survives any number of them.
 
 **Dependency: a sudoers rule.** `environment.etc."sudoers.d/20-caffeine-pmset"`
-in [`../nix/modules/darwin-shared.nix`](../../nix/modules/darwin-shared.nix) grants
+in [`../nix/modules/darwin-shared.nix`](../../.config/nix/modules/darwin-shared.nix) grants
 exactly two argument vectors, no wildcard. `NOPASSWD` is required, not a
 convenience: the trap must run unattended at 04:00 and the reconciler runs from
 launchd with no tty, so a Touch ID or password prompt would break the auto-clear
@@ -98,7 +98,7 @@ and leave the Mac unable to sleep. It adds a rule, so the desktop's
 
 Change as a set:
 
-- [`scripts/caffeine-lib.sh`](../scripts/caffeine-lib.sh) - **canonical** state
+- [`scripts/caffeine-lib.sh`](caffeine-lib.sh) - **canonical** state
   (`caffeine_state` ON / ON-LID / OFF from pidfile-pid liveness plus the mode
   field), the colour/glyph/token language (`caffeine_state_colour` peach `fab387`
   / maroon `eba0ac`, `caffeine_state_glyph` ☼ / ✷ - both single-width, not the
@@ -132,7 +132,7 @@ Change as a set:
   trap, so a stop leaves no stray caffeinate. `caffeine_stop` **waits** for the
   pid to die: without it an outgoing lid trap can fire *after* a new lid session
   raised the flag, silently disarming a session the pill reports as ON-LID.
-- [`scripts/caffeine-popup.sh`](../scripts/caffeine-popup.sh) - `prefix + Alt+k`
+- [`scripts/caffeine-popup.sh`](../../.config/tmux/scripts/caffeine-popup.sh) - `prefix + Alt+k`
   key-loop popup (mem-popup shape). OFF: `i` indefinite, `t` timed
   (30m/1h/2h/4h/8h/12h via fzf), `l` lid-closed (straight to the same picker - lid
   mode has no indefinite path to offer), `q` close. ON / ON-LID: `+` (or `=`) add
@@ -152,7 +152,7 @@ Change as a set:
   coexist with any state. Refreshes the client after each toggle so the pill
   updates at once. Only the *start* action is macOS-gated
   (`command -v caffeinate`); Linux explains it is unsupported and waits for a key.
-- [`scripts/caffeine-reconcile.sh`](../scripts/caffeine-reconcile.sh) - layer 2,
+- [`scripts/caffeine-reconcile.sh`](caffeine-reconcile.sh) - layer 2,
   mirroring `resurrect-keepalive.sh` in shape and logging posture (capture rc and
   stderr, never `>/dev/null`). Flag set + no live ON-LID session → clear it, log
   it, and `display-message -c` each attached client by name (from launchd there is
@@ -161,16 +161,16 @@ Change as a set:
   control must not act on no evidence. A failed clear never fails the run.
   Log at `~/.cache/tmux-caffeine-reconcile.log`. Driven by the launchd agent
   `dev.connorads.tmux-caffeine-reconcile` in
-  [`../nix/modules/darwin-shared.nix`](../../nix/modules/darwin-shared.nix), beside
+  [`../nix/modules/darwin-shared.nix`](../../.config/nix/modules/darwin-shared.nix), beside
   `dev.connorads.tmux-resurrect-save`: `StartInterval` 300 **and** `RunAtLoad`.
-- [`scripts/status-right.sh`](../scripts/status-right.sh) - `caffeine_segment()`,
+- [`scripts/status-right.sh`](../../.config/tmux/scripts/status-right.sh) - `caffeine_segment()`,
   a **self-hiding** bright accent pill (width ≥ 80): OFF prints nothing, ON shows
   peach `☼ ∞` / `☼ 42m`, ON-LID maroon `✷ 4h`. No structural change was needed for
   lid mode - it already passes state to `_colour`/`_glyph`, so the escalated
   colour arrives through the existing path; only the self-hide guard has to test
   for OFF specifically rather than for "not ON". Grouped with the other custom-lib
   pills after `resurrect_segment`.
-- [`~/src/bb-plugins/caffeine`](../../../src/bb-plugins/caffeine/README.md) - the
+- [`~/src/bb-plugins/caffeine`](../../src/bb-plugins/caffeine/README.md) - the
   BB plugin: a self-hiding header chip and an Alt+K popover that drive this lib
   through fixed `sh` scripts, so both surfaces read one pidfile. Its "while agents
   run" mode holds an owned, renewable 1 h lease (`caffeine_start 3600 bb-agents`)
@@ -178,7 +178,7 @@ Change as a set:
   one goes idle. It renews or stops only while `caffeine_owner` still reads
   `bb-agents`, so it never touches a session someone started by hand.
 
-Tests: [`../zsh/tests/caffeine-lib.bats`](../../zsh/tests/caffeine-lib.bats) (pure
+Tests: [`../zsh/tests/caffeine-lib.bats`](../../.config/zsh/tests/caffeine-lib.bats) (pure
 lib: state via real pidfiles including the three-field and legacy two-field
 forms, mode, remaining/token, colour/glyph, human-age matrix, the
 `caffeine_state`-never-forks-pmset guard, `caffeine_sleep_disabled` against a
@@ -186,7 +186,7 @@ forms, mode, remaining/token, colour/glyph, human-age matrix, the
 refusals (nothing running / bad addition / indefinite), the cross-platform
 wall-clock, the stop-wait, and the owner field: written by an owned start,
 dropped when invalid or by a later un-owned start, and the `A` token) and
-[`../zsh/tests/caffeine-reconcile.bats`](../../zsh/tests/caffeine-reconcile.bats)
+[`../zsh/tests/caffeine-reconcile.bats`](../../.config/zsh/tests/caffeine-reconcile.bats)
 (the reconciler's branches, driving `sudo`/`pmset` stubs over a flag *file* so
 the two failure shapes - refused, and returns 0 without taking - can be provoked
 at all).
@@ -199,7 +199,7 @@ sleep → stop → process gone. For lid mode additionally assert `pmset -g | gr
 SleepDisabled` is `1` while ON-LID and gone after stop, and prove the actual bug
 end to end: start a lid session, shut the lid ~10 min, reopen, and check `pmset
 -g log | grep -i clamshell` shows **no** new `Clamshell Sleep` entry in that
-window. Keep the pill legend in [`help.md`](../help.md) in sync with the lib.
+window. Keep the pill legend in [`help.md`](../../.config/tmux/help.md) in sync with the lib.
 
 ## Open questions
 

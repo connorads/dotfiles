@@ -73,7 +73,7 @@ SELF="$SELF_DIR/${0##*/}"
 # rather than assuming the run-shell inherited it.
 VOX_BIN=${VOX_BIN:-$HOME/.local/bin/vox}
 # shellcheck source=/dev/null
-. "$SELF_DIR/vox-lib.sh"
+. "$SELF_DIR/../../../src/vox/vox-lib.sh"
 # ring_bell: the canonical "write BEL to the session's client ttys" helper, so
 # the outer terminal marks the window the same way a blocked agent does.
 # shellcheck source=/dev/null

@@ -52,7 +52,7 @@ ram_script="$HOME/.config/tmux/plugins/tmux-cpu/scripts/ram_percentage.sh"
 # shellcheck disable=SC1007  # `CDPATH= cd` is the env-prefix idiom
 SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # shellcheck source=/dev/null
-. "$SELF_DIR/mem-lib.sh"
+. "$SELF_DIR/../../../src/memwatch/mem-lib.sh"
 # Shared resurrect-freshness vocabulary (FRESH/AGING/STALE/NONE → colour + glyph
 # + age token). Reads the newest save file's mtime each render — cheap, no
 # caching — so a live green "saved 2m" is visible confidence that saving works,
@@ -62,11 +62,11 @@ SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # Shared keep-awake vocabulary (ON/OFF → colour + glyph + ∞/remaining token).
 # Reads the caffeinate pidfile; OFF → the pill self-hides. See caffeine_segment.
 # shellcheck source=/dev/null
-. "$SELF_DIR/caffeine-lib.sh"
+. "$SELF_DIR/../../../src/caffeine/caffeine-lib.sh"
 # Shared recording vocabulary (IDLE/RECORDING → colour + glyph + elapsed token).
 # Reads the vox statefile; IDLE → the pill self-hides. See vox_segment below.
 # shellcheck source=/dev/null
-. "$SELF_DIR/vox-lib.sh"
+. "$SELF_DIR/../../../src/vox/vox-lib.sh"
 # Canonical agent-state helpers: other_sessions_badge (the cross-session
 # attention rollup) plus the agent_hex/agent_char glyph mapping it echoes. See
 # agent_elsewhere_segment below.

@@ -13,7 +13,7 @@ source "$BATS_TEST_DIRNAME/test_helper.bash"
 
 POPUP="$HOME/.config/tmux/scripts/vox-popup.sh"
 VOX_REAL="$HOME/.config/zsh/functions/macos/vox"
-VOX_LIB_REAL="$HOME/.config/tmux/scripts/vox-lib.sh"
+VOX_LIB_REAL="$HOME/src/vox/vox-lib.sh"
 
 setup() {
   setup_test_home

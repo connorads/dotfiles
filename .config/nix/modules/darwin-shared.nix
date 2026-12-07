@@ -19,7 +19,7 @@
 }:
 {
   # `command` waits for the encrypted /nix volume; a bare store path fails at boot with EX_CONFIG.
-  launchd.daemons.memory-trace.command = "${pkgs.python3}/bin/python3 ${config.home-manager.users.connorads.home.homeDirectory}/.config/tmux/memory_trace.py";
+  launchd.daemons.memory-trace.command = "${pkgs.python3}/bin/python3 ${config.home-manager.users.connorads.home.homeDirectory}/src/memory-trace/memory_trace.py";
   launchd.daemons.memory-trace.serviceConfig = {
     UserName = "connorads";
     GroupName = "staff";
@@ -263,8 +263,8 @@
   # adds a rule; it does not relax normal sudo, so the desktop's
   # security.pam.services.sudo_local (Touch ID) is unaffected.
   #
-  # Consumed by scripts/caffeine-lib.sh (caffeine_start_lid's supervisor trap)
-  # and scripts/caffeine-reconcile.sh. See .config/tmux/docs/caffeine.md.
+  # Consumed by src/caffeine/caffeine-lib.sh (caffeine_start_lid's supervisor trap)
+  # and src/caffeine/caffeine-reconcile.sh. See src/caffeine/README.md.
   environment.etc."sudoers.d/20-caffeine-pmset".text = ''
     ${config.system.primaryUser} ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1
   '';
@@ -338,7 +338,7 @@
       Label = "dev.connorads.tmux-caffeine-reconcile";
       ProgramArguments = [
         "${pkgs.bash}/bin/bash"
-        "/Users/connorads/.config/tmux/scripts/caffeine-reconcile.sh"
+        "/Users/connorads/src/caffeine/caffeine-reconcile.sh"
       ];
       StartInterval = 300; # every 5 min: catches a killed supervisor
       RunAtLoad = true; # covers the panic and reboot cases

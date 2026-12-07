@@ -10,7 +10,7 @@ source "$BATS_TEST_DIRNAME/test_helper.bash"
 # file is handed over explicitly; every kernel and system tool it forks is a
 # PATH stub below.
 MEMWATCH="$HOME/.config/zsh/functions/macos/memwatch"
-MEM_LIB="$HOME/.config/tmux/scripts/mem-lib.sh"
+MEM_LIB="$HOME/src/memwatch/mem-lib.sh"
 
 setup() {
   [ "$(uname)" = Darwin ] || skip "memwatch is macOS-only ($OSTYPE guard)"

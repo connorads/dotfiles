@@ -2,13 +2,13 @@
 
 Local audio capture and on-device transcription, in the same
 one-lib-many-surfaces shape as the caffeine toggle. One detached
-[`voxtap record`](../../nix/voxtap/main.swift) captures the mic and the system's own
+[`voxtap record`](../../.config/nix/voxtap/main.swift) captures the mic and the system's own
 output (a Core Audio process tap) through one aggregate device to two mono
 16 kHz WAVs; `vox stop` finalises them, transcribes each with FluidAudio's CLI
 (`fluidaudiocli`, Parakeet v3 on Core ML, diarising the system track), merges
 them into one timestamped `transcript.md` and compacts the WAVs to Opus. Why
 FluidAudio rather than MacWhisper's `mw`:
-[ADR 0018](../../../docs/adr/0018-vox-transcribes-with-the-fluidaudio-cli.md). General-purpose by design - meetings,
+[ADR 0018](../../docs/adr/0018-vox-transcribes-with-the-fluidaudio-cli.md). General-purpose by design - meetings,
 monologues, dictation - with no consumer baked in: integration is
 `cat "$(vox last)/transcript.md" | claude -p …`.
 
@@ -21,9 +21,9 @@ Device, no default-output switch, headphones optional. `vox` *refuses to start*
 when the tap or the mic is unavailable rather than half-capturing a meeting;
 `VOX_MIC_ONLY=1` is the named escape hatch (the same helper, the tap left out).
 Why a tap and why no fallback:
-[`docs/adr/0003`](../../../docs/adr/0003-vox-system-audio-capture.md); why one
+[`docs/adr/0003`](../../docs/adr/0003-vox-system-audio-capture.md); why one
 process and one clock, and what was measured before building it:
-[`docs/adr/0012`](../../../docs/adr/0012-vox-captures-both-tracks-in-one-voxtap-aggregate.md).
+[`docs/adr/0012`](../../docs/adr/0012-vox-captures-both-tracks-in-one-voxtap-aggregate.md).
 
 **The store convention is the decision everything else depends on.** One directory per
 recording under `${VOX_STORE:-~/Recordings/vox}`:
@@ -55,7 +55,7 @@ mode at start.
 
 Change as a set:
 
-- [`scripts/vox-lib.sh`](../scripts/vox-lib.sh) - **canonical** state
+- [`scripts/vox-lib.sh`](vox-lib.sh) - **canonical** state
   (`vox_state`: `RECORDING > TRANSCRIBING > EMPTY > READY > IDLE`, in that
   precedence, the same worst-first shape as the agent dots' `rank`) and the
   colour/glyph/token language (`vox_state_colour` subtext0 `a6adc8`, blue
@@ -92,7 +92,7 @@ Change as a set:
   owns the **pure text parser** the reclaim path needs - `vox_mean_volume` /
   `vox_classify_track` (over `volumedetect` output) - so the monologue/meeting
   call is testable with fixtures and no audio hardware. Sourced, never run.
-- [`../zsh/functions/macos/vox`](../../zsh/functions/macos/vox) - the dual-mode
+- [`../zsh/functions/macos/vox`](../../.config/zsh/functions/macos/vox) - the dual-mode
   command (`vox` / `--name` / `stop` / `cancel` / `status` / `ls` / `last` /
   `grab` / `<file>` / `transcribe` / `rename` / `compact` / `prune`). Every subcommand
   prints **bare paths to stdout, one per line**, with progress and diagnostics on
@@ -112,8 +112,8 @@ Change as a set:
   and is the production caller of the lib's loudness parsers. It measures only
   its candidates, at the moment you ask, and refuses a recording whose every
   track is silent: that is a delete-the-recording decision, not a reclaim one.
-- [`../nix/voxtap/main.swift`](../../nix/voxtap/main.swift) - the capture engine,
-  built by [`../nix/modules/voxtap.nix`](../../nix/modules/voxtap.nix) with the
+- [`../nix/voxtap/main.swift`](../../.config/nix/voxtap/main.swift) - the capture engine,
+  built by [`../nix/modules/voxtap.nix`](../../.config/nix/modules/voxtap.nix) with the
   system `swiftc` (desktop-only, like `imagepaste`). `voxtap record
   <dir> --mic <name> [--no-sys]` puts the microphone (named by a case-insensitive
   substring of its Core Audio name, or its exact UID) and a process tap in one
@@ -128,26 +128,26 @@ Change as a set:
   (a detached first start would sit behind it until the 10 s wait expired; the
   grant is to the terminal and persists across rebuilds).
 - **`vox grab [5m]`** transcribes the call in progress on demand, for pasting
-  into an agent mid-meeting ([ADR 0019](../../../docs/adr/0019-vox-transcribes-a-live-call-on-demand.md)).
+  into an agent mid-meeting ([ADR 0019](../../docs/adr/0019-vox-transcribes-a-live-call-on-demand.md)).
   Both tracks are snapshotted, transcribed in parallel without diarisation and
   merged under a one-line context header into `grab.md` in a fresh temp
   directory - never the recording's own. It follows the same exit contract as
-  `stop`. [`scripts/vox-grab.sh`](../scripts/vox-grab.sh) is its clipboard
+  `stop`. [`scripts/vox-grab.sh`](../../.config/tmux/scripts/vox-grab.sh) is its clipboard
   end: `prefix + Alt+y` copies the whole call, the pill menu the last 5 min.
-- [`../vox/snapshot.py`](../../vox/snapshot.py) - copies a WAV voxtap is still
+- [`../vox/snapshot.py`](../../.config/vox/snapshot.py) - copies a WAV voxtap is still
   writing into a complete one. The header says the data is empty until stop, so
   the file length is trusted instead, rounded down to whole frames; `--last`
   keeps the tail and prints where it starts, for `segments.py --offset-ms`.
-- [`../vox/segments.py`](../../vox/segments.py) - a real Unix filter:
+- [`../vox/segments.py`](../../.config/vox/segments.py) - a real Unix filter:
   `fluidaudiocli` word timings plus optional diarisation in, the per-track
   segment JSON out (the schema `mw` wrote, so older recordings read the same).
   Segments end at a sentence end, a 1.5 s pause or a speaker change;
   sentence-sized is what lets `merge.py` interleave the other track between them.
-- [`../vox/merge.py`](../../vox/merge.py) - a real Unix filter: two per-track JSON
+- [`../vox/merge.py`](../../.config/vox/merge.py) - a real Unix filter: two per-track JSON
   files in, interleaved `[hh:mm:ss] Name: text` markdown out, no side effects.
   Both filters are stdlib-only so the directory stays eligible for the
   `py-typecheck-vox` pyrefly gate. Recognised words pass through unchanged.
-- [`scripts/vox-toggle.sh`](../scripts/vox-toggle.sh) - `prefix + Alt+v`, the
+- [`scripts/vox-toggle.sh`](../../.config/tmux/scripts/vox-toggle.sh) - `prefix + Alt+v`, the
   key the subsystem is actually used through: idle starts, recording stops. Two
   orderings are the design. **The title prompt appears at once, with the capture
   starting behind it**, and how the prompt is dismissed decides the recording's
@@ -170,12 +170,12 @@ Change as a set:
   and reads the answer back through a tmux user option, and `vox-toggle.sh
   prompt DIR [CLIENT]` is the single door for the pill menu's Name…, where Esc
   means "no rename" - that prompt did not start the capture, so it is not its to
-  end. **The key runs detached** (`run-shell -b`, in [`tmux.conf`](../tmux.conf)):
+  end. **The key runs detached** (`run-shell -b`, in [`tmux.conf`](../../.config/tmux/tmux.conf)):
   the script lives for as long as the prompt is open, and a foreground job
   queues every key pressed while it lives.
-- [`scripts/vox-menu.sh`](../scripts/vox-menu.sh) - the menu behind a click on
+- [`scripts/vox-menu.sh`](../../.config/tmux/scripts/vox-menu.sh) - the menu behind a click on
   the pill (`#[range=user|vox]`, dispatched from the `MouseDown1Status` chain in
-  [`tmux.conf`](../tmux.conf) beside `agents` and `mem`). **Its rows match the
+  [`tmux.conf`](../../.config/tmux/tmux.conf) beside `agents` and `mem`). **Its rows match the
   state**: recording offers Stop / Name… / Discard / Recordings, everything else
   offers Recordings alone. A Stop row with nothing to stop is exactly the drift
   the one-lib rule exists to prevent, which is why the menu is a script reading
@@ -186,7 +186,7 @@ Change as a set:
   clicking client through so the question lands where it was asked for; the
   pill-click row is `run-shell -b` because `display-menu` blocks its caller the
   same way `command-prompt` does.
-- [`scripts/vox-popup.sh`](../scripts/vox-popup.sh) - `prefix + Alt+Shift+V` fzf
+- [`scripts/vox-popup.sh`](../../.config/tmux/scripts/vox-popup.sh) - `prefix + Alt+Shift+V` fzf
   library over `vox ls`, previewing each transcript and carrying the derived
   `solo`/`2-way` column - or `empty`, for a recording that transcribed to
   nothing, which `solo` would make indistinguishable from a real monologue. The
@@ -209,7 +209,7 @@ Change as a set:
   **after** fzf exits (`--expect`), not inside `--bind execute()`, so each owns
   the popup's real tty; the action list is a second `--expect` stage for the
   same reason - it only decides the key, the action still runs outside fzf.
-- [`scripts/status-right.sh`](../scripts/status-right.sh) - `vox_segment()`, a
+- [`scripts/status-right.sh`](../../.config/tmux/scripts/status-right.sh) - `vox_segment()`, a
   **self-hiding** pill (width ≥ 80) following one capture from start to read:
   IDLE prints nothing, then `~ 12m` recording, `≈ 40s` transcribing, `✓ 2`
   waiting, `! 1` red for a recording that transcribed to nothing. It reads the
@@ -230,8 +230,8 @@ Change as a set:
   first half, and Enter opens a second prompt that swallows every keystroke: the
   "tmux is frozen" symptom, from a wording change nobody thought was a flag
   change. The splitting is deliberate in
-  [`scripts/claude-branch-menu.sh`](../scripts/claude-branch-menu.sh) and
-  [`scripts/codex-branch-menu.sh`](../scripts/codex-branch-menu.sh), which ask for
+  [`scripts/claude-branch-menu.sh`](../../.config/tmux/scripts/claude-branch-menu.sh) and
+  [`scripts/codex-branch-menu.sh`](../../.config/tmux/scripts/codex-branch-menu.sh), which ask for
   several values at once - hence a rule, not a blanket `-l`.
 - **A foreground `run-shell` queues the client's keys.** Keys pressed while the
   job is alive are delivered only once it exits (measured on 3.7b), and a job
@@ -269,7 +269,7 @@ Change as a set:
   (POSIX), and a shell cannot then `trap` it. voxtap's dispatch signal source
   fires regardless of the inherited disposition - so `vox stop` works - but a
   `trap … INT` shell *fake* cannot model that and would appear to prove the
-  opposite. The voxtap stub in [`../zsh/tests/vox.bats`](../../zsh/tests/vox.bats)
+  opposite. The voxtap stub in [`../zsh/tests/vox.bats`](../../.config/zsh/tests/vox.bats)
   is therefore Python.
 - **A `DispatchSourceSignal` must be held for the life of the process.** Swift
   releases a local after its *last use*, not at scope end, and a released source
@@ -293,7 +293,7 @@ Change as a set:
   its mean level - when `vox_track_blanked` finds audible audio behind an empty
   transcript. Do not add a `silenceremove` pass: it cut real speech at the
   first quiet gap. Why, with the measurements:
-  [ADR 0014](../../../docs/adr/0014-vox-hands-mw-the-stored-audio-unprocessed.md).
+  [ADR 0014](../../docs/adr/0014-vox-hands-mw-the-stored-audio-unprocessed.md).
 - **The mic track is channel 0 of the mic's first buffer**, never a downmix: a
   multichannel input would otherwise get a surround matrix (LFE and height
   coefficients) instead of the channel apps actually write. The tap is mono at
@@ -326,22 +326,22 @@ Change as a set:
   mic's floor and `prune --empty` finds a monologue's *mic* track silent too,
   and skips the recording as having captured nothing.
 
-Tests: [`../zsh/tests/vox-lib.bats`](../../zsh/tests/vox-lib.bats) (pure lib: the
+Tests: [`../zsh/tests/vox-lib.bats`](../../.config/zsh/tests/vox-lib.bats) (pure lib: the
 four states and their precedence via real statefiles and marker mtimes, elapsed,
 colour/glyph/token, and the loudness parser against captured fixtures),
-[`../zsh/tests/vox.bats`](../../zsh/tests/vox.bats) (the command:
+[`../zsh/tests/vox.bats`](../../.config/zsh/tests/vox.bats) (the command:
 ls/last/status/rename/cancel/compact/prune, plus the voxtap argv and SIGINT stop
 via PATH-shadow fakes - the voxtap fake is Python, for the reasons in the
 [findings](#findings-that-break-things-if-ignored)),
-[`../zsh/tests/vox-toggle.bats`](../../zsh/tests/vox-toggle.bats) (the binding, on a
+[`../zsh/tests/vox-toggle.bats`](../../.config/zsh/tests/vox-toggle.bats) (the binding, on a
 bare server with a real pty client answering the real prompt: prompt-before-start
 order, Esc/Enter/title outcomes, the no-client path and the detached stop),
-[`../zsh/tests/vox-menu.bats`](../../zsh/tests/vox-menu.bats) (the pill menu's rows
-per state), [`../zsh/tests/vox-popup.bats`](../../zsh/tests/vox-popup.bats) (the
-library's actions, driven through a stubbed fzf), [`../zsh/tests/vox-contract.bats`](../../zsh/tests/vox-contract.bats)
+[`../zsh/tests/vox-menu.bats`](../../.config/zsh/tests/vox-menu.bats) (the pill menu's rows
+per state), [`../zsh/tests/vox-popup.bats`](../../.config/zsh/tests/vox-popup.bats) (the
+library's actions, driven through a stubbed fzf), [`../zsh/tests/vox-contract.bats`](../../.config/zsh/tests/vox-contract.bats)
 (integration-tagged: drives the **real** `fluidaudiocli` against the JSON
 schema `segments.py` parses - the one contract here that is not ours to keep -
 and the **real** `voxtap` against the alignment invariant),
-[`../vox/test_segments.py`](../../vox/test_segments.py) and
-[`../vox/test_merge.py`](../../vox/test_merge.py) (the filters). Keep the pill legend
-in [`help.md`](../help.md) in sync with the lib.
+[`../vox/test_segments.py`](../../.config/vox/test_segments.py) and
+[`../vox/test_merge.py`](../../.config/vox/test_merge.py) (the filters). Keep the pill legend
+in [`help.md`](../../.config/tmux/help.md) in sync with the lib.

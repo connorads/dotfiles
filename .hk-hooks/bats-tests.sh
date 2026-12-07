@@ -67,7 +67,7 @@ select_suites() {
 			;;
 		# A case pattern's `*` crosses `/`, so the .claude arm covers both the
 		# top-level scripts (statusline.sh, subagent-statusline.sh) and hooks/.
-		.config/zsh/functions/* | .config/tmux/scripts/* | .claude/*.sh)
+		.config/zsh/functions/* | .config/tmux/scripts/* | src/caffeine/* | src/memwatch/* | src/vox/* | .claude/*.sh)
 			stem=$(basename "$f")
 			stem=${stem%.sh}
 			if [[ -f $TESTS_DIR/$stem.bats ]]; then

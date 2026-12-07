@@ -54,7 +54,7 @@
 emulate -L zsh
 setopt local_options no_unset
 
-local vox_lib="${VOX_LIB:-$HOME/.config/tmux/scripts/vox-lib.sh}"
+local vox_lib="${VOX_LIB:-$HOME/src/vox/vox-lib.sh}"
 [[ -r "$vox_lib" ]] || {
   print -u2 "vox: missing vox-lib at $vox_lib"
   return 1

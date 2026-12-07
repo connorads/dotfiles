@@ -23,7 +23,7 @@ bats_require_minimum_version 1.5.0
 source "$BATS_TEST_DIRNAME/test_helper.bash"
 
 TOGGLE="$HOME/.config/tmux/scripts/vox-toggle.sh"
-VOX_LIB_REAL="$HOME/.config/tmux/scripts/vox-lib.sh"
+VOX_LIB_REAL="$HOME/src/vox/vox-lib.sh"
 TMUX_BIN="$(command -v tmux)"
 
 setup() {

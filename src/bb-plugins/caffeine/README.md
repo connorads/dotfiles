@@ -78,7 +78,7 @@ flowchart LR
 ```
 
 - **The lib is the only source of truth.** The host runs fixed `sh` scripts that
-  source `~/.config/tmux/scripts/caffeine-lib.sh` and pass values as positional
+  source `~/src/caffeine/caffeine-lib.sh` and pass values as positional
   arguments. No caffeinate or pmset handling lives in TypeScript, so lid mode
   keeps its sudoers rule, supervisor trap and launchd reconciler.
 - **Agents mode lives in the pidfile.** Field 4, `bb-agents`, is the only record
@@ -98,11 +98,11 @@ flowchart LR
 
 ## Dependencies
 
-- `~/.config/tmux/scripts/caffeine-lib.sh`. Without it the popover says so.
+- `~/src/caffeine/caffeine-lib.sh`. Without it the popover says so.
 - The `20-caffeine-pmset` sudoers rule and the
   `dev.connorads.tmux-caffeine-reconcile` launchd agent, for lid mode.
 
-See [the tmux caffeine guide](../../../.config/tmux/docs/caffeine.md) for the
+See [the caffeine guide](../../caffeine/README.md) for the
 pidfile contract and the lid-mode safety model.
 
 ## Known limits
