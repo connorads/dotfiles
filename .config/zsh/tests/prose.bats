@@ -14,7 +14,10 @@ PROSE="$FUNCTIONS_DIR/prose"
 
 setup() {
   WORK="$BATS_TEST_TMPDIR/work"
-  mkdir -p "$WORK"
+  # prose is a zsh script, and ~/.zshenv prepends the mise shims to PATH, so a
+  # test that narrows PATH to hide vale points ZDOTDIR here to skip it.
+  NO_ZSHENV="$BATS_TEST_TMPDIR/zdotdir"
+  mkdir -p "$WORK" "$NO_ZSHENV"
   cd "$WORK" || return 1
 }
 
@@ -67,7 +70,7 @@ setup() {
 # Never brick a caller over a checker it cannot run (ts-typecheck.sh's posture).
 @test "warns and passes when vale is absent" {
   printf '%s\n' 'The gate blocks the commit — that is the point.' >doc.md
-  PATH=/usr/bin:/bin run "$PROSE" doc.md
+  PATH=/usr/bin:/bin ZDOTDIR="$NO_ZSHENV" run "$PROSE" doc.md
   [ "$status" -eq 0 ]
   [[ $output == *"vale absent"* ]]
 }
@@ -86,7 +89,7 @@ exit 1
 EOF
   chmod +x "$BATS_TEST_TMPDIR/shims/vale"
 
-  PATH="$BATS_TEST_TMPDIR/shims:/usr/bin:/bin" run "$PROSE" doc.md
+  PATH="$BATS_TEST_TMPDIR/shims:/usr/bin:/bin" ZDOTDIR="$NO_ZSHENV" run "$PROSE" doc.md
   [ "$status" -eq 0 ]
   [[ $output == *"vale absent"* ]]
 }
