@@ -31,7 +31,7 @@ small set instead of whichever names happen to come to mind.
 | Task | Load in this order | Conditional |
 | --- | --- | --- |
 | Build or redesign an app screen, dashboard, settings, tool UI | `ui-design` → `ui-design-playbook` → `interface-taste` → `accessibility` | `shadcn` if `components.json` exists; `modern-web-guidance` for native dialogs, popovers, forms, anchor positioning |
-| Build or redesign a public page: landing, marketing, portfolio, product page | `ui-design-playbook` → `no-ai-design-slop` → `accessibility` | `brand-positioning` + `voice` first when copy is open; `inspo` when references or direction are open |
+| Build or redesign a public page: landing, marketing, portfolio, product page | `ui-design-playbook` → `no-ai-design-slop` → `accessibility` | `brand-positioning` + `voice` first when copy is open; check the KB `notes/design-specimens.md` (read saved `.webp` stills) and `taste/` canvases alongside `inspo` when references or direction are open |
 | Conceptual or animated diagrams | `diagram-design` | `explainer-motion` or `canvas-film` when animated |
 | Add or fix motion | `animate` → `animation-performance` | `choreograph` for several elements moving together; `gestures` for drag, swipe or sheets; `apple-design` for momentum and spring physics |
 | Review a screen or page that exists | `better-interface` (it loads its `better-*` owners) | `break-ui` for worst-case data; `review-animations` for motion; `audit-ai-design-slop` when it looks generic or AI-made |
