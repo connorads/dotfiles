@@ -11,7 +11,7 @@ alternatives live in [`docs/adr/0009`](../../../docs/adr/0009-hibernate-agent-pa
   engine: `hibernate` / `thaw` / `park` / `list`. Identity is snapshotted with
   the same resolvers the restore and fork paths use. Claude keeps its ccp
   account and launch posture. Codex keeps the exact current thread ID, cwd,
-  argv boundaries, CLI version and optional `mcpz` bundle name.
+  argv boundaries and CLI version.
 - **The record store is keyed by session id**, at
   `~/.local/state/agent-hibernate/<sessionId>.json` (`AGENT_HIBERNATE_DIR`
   relocates it), with the pane's screen capture beside it as

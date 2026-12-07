@@ -224,17 +224,6 @@ print(json.dumps(kept, ensure_ascii=False))
 PY
 }
 
-process_env_value() {
-	local pid="$1" key="$2"
-	local environ="${RESURRECT_PROC_ROOT:-/proc}/$pid/environ"
-	if [ -r "$environ" ]; then
-		tr '\0' '\n' <"$environ" 2>/dev/null | grep -m1 "^$key=" | cut -d= -f2- || true
-		return
-	fi
-	ps -E -o command= -p "$pid" 2>/dev/null | tr ' ' '\n' |
-		grep -m1 "^$key=" | cut -d= -f2- || true
-}
-
 # record_label RECFILE [PANE] - the most recognisable available label. A live
 # window name wins over the saved one so renames made after hibernation show up.
 # Old records remain readable through the pane-key and short-session fallbacks.
@@ -297,7 +286,7 @@ cmd_hibernate() {
 	# Snapshot identity the way teleport/resurrect do: config dir from the live
 	# env, session id from the per-PID registry (golden source), resolver
 	# fallback; flags from the live argv with stale resume/continue stripped.
-	local config_dir="" meta sid rollout_path="" cli_version="" executable="" mcp_bundle="" flags_json
+	local config_dir="" meta sid rollout_path="" cli_version="" executable="" flags_json
 	if [ "$kind" = claude ]; then
 		config_dir=$(claude_config_dir_for_pid "$pid")
 		meta=$(claude_session_meta_for_pid "$pid" "${config_dir:-$HOME/.claude}")
@@ -328,29 +317,6 @@ cmd_hibernate() {
 			die 1 "remote Codex sessions are not supported by local hibernation"
 		fi
 		executable=$(lsof -a -p "$pid" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)
-		mcp_bundle=$(process_env_value "$pid" MCPZ_BUNDLE)
-		if jq -e 'any(.[]; startswith("mcp_servers."))' <<<"$flags_json" >/dev/null 2>&1 && [ -z "$mcp_bundle" ]; then
-			die 1 "Codex uses mcpz arguments but has no MCPZ_BUNDLE marker - restart it through the current mcpz before hibernating"
-		fi
-		if [ -n "$mcp_bundle" ]; then
-			# mcpz regenerates these overrides with freshly resolved secrets at
-			# thaw. Do not replay the captured, potentially stale copy as well.
-			flags_json=$(
-				python3 - "$flags_json" <<'PY'
-import json, sys
-args = json.loads(sys.argv[1])
-kept = []
-i = 0
-while i < len(args):
-    if args[i] in {"-c", "--config"} and i + 1 < len(args) and args[i + 1].startswith("mcp_servers."):
-        i += 2
-    else:
-        kept.append(args[i])
-        i += 1
-print(json.dumps(kept, ensure_ascii=False))
-PY
-			) || die 1 "cannot normalise the mcpz launch arguments"
-		fi
 	fi
 
 	local name rss_kb pgid
@@ -399,14 +365,14 @@ PY
 		--arg cwd "$cwd" --arg config_dir "$config_dir" --arg name "$name" \
 		--arg window_name "$window_name" --arg kind "$kind" \
 		--arg rollout "$rollout_path" --arg cli "$cli_version" \
-		--arg executable "$executable" --arg bundle "$mcp_bundle" \
+		--arg executable "$executable" \
 		--arg at "$at" --arg last_activity "$last_activity" \
 		--argjson flags "$flags_json" --argjson rss "$rss_kb" \
 		'{schemaVersion: 2, kind: $kind, sessionId: $sid, pane: $pane, paneKey: $key, windowName: $window_name, cwd: $cwd,
 		  configDir: $config_dir, flags: $flags, name: $name,
 		  hibernatedAt: $at, lastActivityAt: $last_activity, rssKb: $rss}
 		 + (if $kind == "codex" then {rolloutPath: $rollout, cliVersion: $cli,
-		    executable: $executable} + (if $bundle == "" then {} else {mcpBundle: $bundle} end)
+		    executable: $executable}
 		    else {} end)' >"$tmp"; then
 		rm -f "$tmp"
 		die 1 "failed to write the hibernation record for $sid"
@@ -574,7 +540,7 @@ thaw_record() {
 	if [ "$kind" = claude ]; then
 		command=(claude "${flags[@]}" --resume "$sid")
 	else
-		local recorded_version current_version bundle
+		local recorded_version current_version
 		recorded_version=$(jq -r '.cliVersion // empty' "$recfile" 2>/dev/null)
 		current_version=$(codex --version 2>/dev/null | awk '{print $2}')
 		if [ -n "$recorded_version" ] && [ -n "$current_version" ] &&
@@ -587,12 +553,7 @@ PY
 		then
 			printf 'agent-hibernate: warning: available Codex %s is older than recorded %s; attempting resume\n' "$current_version" "$recorded_version" >&2
 		fi
-		bundle=$(jq -r '.mcpBundle // empty' "$recfile" 2>/dev/null)
-		if [ -n "$bundle" ]; then
-			command=(mcpz run codex "$bundle" -- "${flags[@]}" -C "$cwd" resume "$sid")
-		else
-			command=(codex "${flags[@]}" -C "$cwd" resume "$sid")
-		fi
+		command=(codex "${flags[@]}" -C "$cwd" resume "$sid")
 	fi
 
 	local pane

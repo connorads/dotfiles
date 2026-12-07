@@ -27,10 +27,9 @@ mise run zsh-tests     # the whole bats suite
 prose [path...]        # lint markdown and code comments against the house rules, in any repo
 telemetry-bb-sync      # apply Nix telemetry defaults to BB's global environment
 bb-deploy <sub>         # Mini BB deployment: prepare, adopt, activate, status
-ccp [-y] [<name>]      # launch Claude Code on an account (bare = picker); --mcp <bundle> adds MCP
+ccp [-y] [<name>]      # launch Claude Code on an account (bare = picker)
 ccp ls | ccp --new <n> # list accounts | create an account (unknown names fail)
 claude-usage --all     # refresh usage for every Claude account
-mcpz                   # MCP bundles: list, show, render, run per agent
 agent <sub>            # live agent panes: ls, state, wait, prompt, name, pick, goto, hibernate, thaw, recover, auto, pin
 atp                    # teleport a live Claude/Codex session to another host
 handoff                # translate a session between Claude Code and Codex

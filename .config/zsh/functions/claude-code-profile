@@ -4,10 +4,9 @@ emulate -L zsh
 setopt pipefail
 
 _claude_code_profile_usage() {
-  print -u2 "usage: claude-code-profile [--new] [--mcp <bundle>] <name> [claude-args...]"
+  print -u2 "usage: claude-code-profile [--new] <name> [claude-args...]"
 }
 
-local mcp_bundle=""
 local create=""
 
 # Leading flags mirror ccp's; everything from the name onward is the account
@@ -21,14 +20,6 @@ while [[ "${1:-}" == -* ]]; do
   --new)
     create=1
     shift
-    ;;
-  --mcp)
-    mcp_bundle="${2:-}"
-    [[ -n "$mcp_bundle" ]] || {
-      print -u2 "claude-code-profile: --mcp needs a bundle"
-      return 2
-    }
-    shift 2
     ;;
   --)
     shift
@@ -74,28 +65,12 @@ claude-profile-materialise "$profile_dir"
 
 # Claude Code auth precedence lets ambient env vars override subscription OAuth.
 # Make profile selection explicit and avoid silently billing an unrelated API key.
-# With --mcp, mcpz runs inside the scrubbed+relocated env: it resolves secrets,
-# then execs claude, which inherits the scrub, CLAUDE_CONFIG_DIR and secret vars.
-# --strict-mcp-config keeps the inline bundle authoritative, so it never conflicts
-# with the materialised settings.json (which never writes MCP config).
-if [[ -n "$mcp_bundle" ]]; then
-  env \
-    -u ANTHROPIC_API_KEY \
-    -u ANTHROPIC_AUTH_TOKEN \
-    -u CLAUDE_CODE_OAUTH_TOKEN \
-    -u CLAUDE_CODE_USE_BEDROCK \
-    -u CLAUDE_CODE_USE_VERTEX \
-    -u CLAUDE_CODE_USE_FOUNDRY \
-    CLAUDE_CONFIG_DIR="$profile_dir" \
-    mcpz run claude "$mcp_bundle" -- "$@"
-else
-  env \
-    -u ANTHROPIC_API_KEY \
-    -u ANTHROPIC_AUTH_TOKEN \
-    -u CLAUDE_CODE_OAUTH_TOKEN \
-    -u CLAUDE_CODE_USE_BEDROCK \
-    -u CLAUDE_CODE_USE_VERTEX \
-    -u CLAUDE_CODE_USE_FOUNDRY \
-    CLAUDE_CONFIG_DIR="$profile_dir" \
-    claude "$@"
-fi
+env \
+  -u ANTHROPIC_API_KEY \
+  -u ANTHROPIC_AUTH_TOKEN \
+  -u CLAUDE_CODE_OAUTH_TOKEN \
+  -u CLAUDE_CODE_USE_BEDROCK \
+  -u CLAUDE_CODE_USE_VERTEX \
+  -u CLAUDE_CODE_USE_FOUNDRY \
+  CLAUDE_CONFIG_DIR="$profile_dir" \
+  claude "$@"
