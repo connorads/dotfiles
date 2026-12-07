@@ -51,6 +51,15 @@ EOF
   ! grep -q '^bb-patch inspect ' "$TEST_LOG"
 }
 
+@test "up skips desktop patch inspection when system server pins a prepared package" {
+  stub_bb_deployment
+  export BB_DEPLOY_PACKAGE="/Users/example/.local/share/bb-deploy/releases/example/package"
+  run zsh --no-rcs "$UP" --no-audit
+  [ "$status" -eq 0 ]
+  grep -qFx 'bb-deploy prepare' "$TEST_LOG"
+  ! grep -q '^bb-patch inspect ' "$TEST_LOG"
+}
+
 setup() {
   # Darwin-gate for determinism: the dispatch we assert is the macOS branch
   # (mise + brew + flake + drs). Linux paths (apt/nrs/hms) differ.
@@ -182,6 +191,11 @@ if [ "$*" = "current agy" ]; then
 fi
 if [[ "$*" == 'config get --file '*env.BB_DEPLOY_SERVICE ]]; then
   echo "${BB_DEPLOY_SERVICE:-system}"
+  exit 0
+fi
+if [[ "$*" == 'config get --file '*env.BB_DEPLOY_PACKAGE ]]; then
+  [ -n "${BB_DEPLOY_PACKAGE:-}" ] || exit 1
+  printf '%s\n' "$BB_DEPLOY_PACKAGE"
   exit 0
 fi
 echo "mise-cwd=$PWD" >>"$TEST_LOG"
