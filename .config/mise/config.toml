@@ -64,6 +64,7 @@ usage = "7"
 hcloud = "1"
 deno = "2"
 pandoc = "3"
+"aqua:max-sixty/worktrunk" = "0"
 # mise owns the Claude install (docs/adr/0011). postinstall checks the
 # built-in Bash-tool git note that ~/.claude/system-append.md countermands
 # still exists in each new bundle; it warns and drops a marker but exits 0, so

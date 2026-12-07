@@ -117,6 +117,25 @@ checksum = "sha256:bb7f6bdd0fdc7514211a5110b0048924d17b62fb91131af3434b73394d58d
 url = "https://github.com/lindell/multi-gitter/releases/download/v0.64.0/multi-gitter_0.64.0_Darwin_ARM64.tar.gz"
 url_api = "https://api.github.com/repos/lindell/multi-gitter/releases/assets/666804198"
 
+[[tools."aqua:max-sixty/worktrunk"]]
+version = "0.83.0"
+backend = "aqua:max-sixty/worktrunk"
+
+[tools."aqua:max-sixty/worktrunk"."platforms.linux-arm64"]
+checksum = "sha256:92c68827a18b037c608b7728bcf7ce1d594771ac814bec7412a35129f276d4ae"
+url = "https://github.com/max-sixty/worktrunk/releases/download/v0.83.0/worktrunk-aarch64-unknown-linux-musl.tar.xz"
+url_api = "https://api.github.com/repos/max-sixty/worktrunk/releases/assets/776207072"
+
+[tools."aqua:max-sixty/worktrunk"."platforms.linux-x64"]
+checksum = "sha256:e0dd5e5eb365890ddc7b255183c227e441fbb7da04cab5b72e54fa80fd21818b"
+url = "https://github.com/max-sixty/worktrunk/releases/download/v0.83.0/worktrunk-x86_64-unknown-linux-musl.tar.xz"
+url_api = "https://api.github.com/repos/max-sixty/worktrunk/releases/assets/776207130"
+
+[tools."aqua:max-sixty/worktrunk"."platforms.macos-arm64"]
+checksum = "sha256:5e489089672b553b6277595875ef3479df011755153021c84def90eddaeef7b8"
+url = "https://github.com/max-sixty/worktrunk/releases/download/v0.83.0/worktrunk-aarch64-apple-darwin.tar.xz"
+url_api = "https://api.github.com/repos/max-sixty/worktrunk/releases/assets/776207071"
+
 [[tools."aqua:shenwei356/rush"]]
 version = "0.11.1"
 backend = "aqua:shenwei356/rush"
