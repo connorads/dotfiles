@@ -74,10 +74,20 @@ SELF="$SELF_DIR/${0##*/}"
 VOX_BIN=${VOX_BIN:-$HOME/.local/bin/vox}
 # shellcheck source=/dev/null
 . "$SELF_DIR/../../../src/vox/vox-lib.sh"
-# ring_bell: the canonical "write BEL to the session's client ttys" helper, so
-# the outer terminal marks the window the same way a blocked agent does.
-# shellcheck source=/dev/null
-. "$SELF_DIR/agent-state-lib.sh"
+
+# ring_bell PANE — write a BEL to every writable client TTY of the pane's
+# session, so the outer terminal marks the window. Writes direct to the client
+# TTY, bypassing tmux's monitor-bell.
+ring_bell() {
+	_pane=$1
+	_session=$(tmux display-message -p -t "$_pane" '#{session_name}' 2>/dev/null) || return 0
+	[ -n "$_session" ] || return 0
+	tmux list-clients -t "$_session" -F '#{client_tty}' 2>/dev/null |
+		while IFS= read -r _tty; do
+			[ -n "$_tty" ] && [ -w "$_tty" ] || continue
+			printf '\a' >"$_tty" 2>/dev/null || true
+		done
+}
 
 note() { tmux display-message "$1" 2>/dev/null || true; }
 

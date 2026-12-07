@@ -32,7 +32,6 @@ pane_path="${2:-$HOME}"
 host_short="${3:-}"
 host_full="${4:-}"
 hostname_full_flag="${5:-}"
-attached_session="${6:-}"
 
 if ! [[ "$width_raw" =~ ^[0-9]+$ ]]; then
 	width_raw=0
@@ -67,11 +66,6 @@ SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # Reads the vox statefile; IDLE → the pill self-hides. See vox_segment below.
 # shellcheck source=/dev/null
 . "$SELF_DIR/../../../src/vox/vox-lib.sh"
-# Canonical agent-state helpers: other_sessions_badge (the cross-session
-# attention rollup) plus the agent_hex/agent_char glyph mapping it echoes. See
-# agent_elsewhere_segment below.
-# shellcheck source=/dev/null
-. "$SELF_DIR/agent-state-lib.sh"
 
 # cpu_percentage — serve the last sample immediately and refresh stale data in
 # the background. The tmux-cpu sampler blocks for ~1s; it must never hold up a
@@ -209,7 +203,7 @@ resurrect_segment() {
 }
 
 # caffeine_segment — keep-awake indicator, self-hiding: OFF prints nothing (like
-# agent_elsewhere_segment), so an idle Mac shows no pill. ON is a bright peach
+# ssh_info), so an idle Mac shows no pill. ON is a bright peach
 # accent pill (dark text on #fab387, the reboot/battery bright-pill idiom) so an
 # active caffeinate is never silently left running — the surface1-adjacency
 # caveat the resurrect pill raises doesn't apply to a bright accent bg. Token is
@@ -237,7 +231,7 @@ caffeine_segment() {
 # read. Deliberately the opposite treatment to caffeine's bright peach alarm:
 # muted subtext0 on the surface1 data-pill shade (shared with disk/git) for
 # quiet, low-noise status-bar styling rather than a warning. READY is the one
-# exception, in the same blue the agent dots use for unread. Still clears WCAG
+# exception, in blue (#89b4fa). Still clears WCAG
 # AA on that background. Elapsed comes from the shared human_age formatter - not
 # mm:ss, which would tick in 15 s jumps at this status-interval and read as
 # broken.
@@ -251,22 +245,6 @@ vox_segment() {
 	# the state (vox-menu.sh), so the pill is a control and not only a report.
 	printf "#[range=user|vox]#[fg=#45475a]#[bg=#45475a]#[fg=#%s] %s %s #[norange]" \
 		"$colour" "$glyph" "$(vox_token "$state")"
-}
-
-# agent_elsewhere_segment — the cross-session attention badge: a bright pill
-# showing the worst attention state's glyph + a count of blocked/done agent panes
-# living in *other* sessions (exactly what prefix + A / Alt+a would jump to). It
-# restores the ambient "agents need you elsewhere" signal that the per-attached-
-# session tab dots lose the moment work spreads across sessions. Self-hides when
-# nothing is elsewhere (early return, like ssh_info) and when disabled via
-# `@cross_session_badge off` (handled in other_sessions_badge). Placed leftmost in
-# the right-aligned cluster so it sits toward screen-centre where it catches the eye.
-agent_elsewhere_segment() {
-	local badge hex char count
-	badge="$(other_sessions_badge "$attached_session")"
-	[ -n "$badge" ] || return 0
-	read -r hex char count <<<"$badge"
-	printf "#[range=user|agents]#[fg=#313244]#[bg=#313244]#[fg=#%s]#[bold] %s%s #[norange]" "$hex" "$char" "$count"
 }
 
 disk_percentage() {
@@ -481,7 +459,6 @@ print_medium() {
 	git_ref="$(git_branch_and_dirty)"
 	host="$(host_label)"
 
-	agent_elsewhere_segment
 	printf "#[fg=#45475a]#[bg=#45475a]#[fg=#a6e3a1]  %s " "$git_ref"
 	ssh_info
 	printf "#[fg=#89b4fa]#[bg=#89b4fa]#[fg=#1e1e2e]#[bold] %s" "$host"
@@ -490,7 +467,6 @@ print_medium() {
 print_compact() {
 	local host
 	host="$(host_label)"
-	agent_elsewhere_segment
 	ssh_info
 	printf "#[fg=#89b4fa]#[bg=#89b4fa]#[fg=#1e1e2e]#[bold] %s" "$host"
 }
@@ -506,8 +482,6 @@ elif [ "$width_raw" -ge 45 ]; then
 	print_medium
 elif [ "$width_raw" -ge 35 ]; then
 	print_compact
-else
-	agent_elsewhere_segment
 fi
-# < 35: aggregate agent attention only (plus reboot when present); tmux.conf
-# supplies the clock. The rail is most likely to trim at this width.
+# < 35: reboot only when present; tmux.conf supplies the clock. The rail is most
+# likely to trim at this width.

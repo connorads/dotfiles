@@ -9,14 +9,11 @@ FUNCTIONS_DIR="$ZSH_DIR/functions"
 # throwaway dir, and the nix profile discovery below still needs the real one.
 REAL_HOME="$HOME"
 
-# Caller-process identity, reset to an interactive terminal's. An agent shell
-# (Claude via the SDK, launched from a GUI app) carries
-# CLAUDE_CODE_ENTRYPOINT=sdk-cli, which agent-state.sh treats as a nested
-# `claude -p` and ignores, and no locale at all, under which tmux prints `_`
-# for the control characters its -F output delimits fields with. Either one
-# fails tmux suites at commit time that pass from a terminal. Reset at source
+# Locale, reset to an interactive terminal's. An agent shell (Claude via the
+# SDK, launched from a GUI app) carries no locale at all, under which tmux
+# prints `_` for the control characters its -F output delimits fields with, and
+# tmux suites that pass from a terminal fail at commit time. Reset at source
 # time, so suites that keep the real HOME are covered too.
-unset CLAUDE_CODE_ENTRYPOINT
 export LANG=en_GB.UTF-8
 unset LC_ALL LC_CTYPE
 

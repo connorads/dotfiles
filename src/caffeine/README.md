@@ -33,8 +33,8 @@ heat in a closed shell. Lid mode is for when the work must stay on this machine.
 
 `disablesleep` has no process to hang a lifetime on, which breaks the subsystem's
 core invariant (`pid liveness == state`). It is restored with the same
-hooks-plus-backstop shape used twice already here (agent-state hooks +
-`agent-sweep.sh`; continuum + `resurrect-keepalive.sh`):
+hooks-plus-backstop shape used already here (continuum +
+`resurrect-keepalive.sh`):
 
 1. **A supervisor owns the flag.** The recorded pid is a wrapper whose trap
    clears the flag on every *ordinary* exit - manual stop, deadline expiry,
@@ -133,7 +133,7 @@ Change as a set:
   pid to die: without it an outgoing lid trap can fire *after* a new lid session
   raised the flag, silently disarming a session the pill reports as ON-LID.
 - [`scripts/caffeine-popup.sh`](../../.config/tmux/scripts/caffeine-popup.sh) - `prefix + Alt+k`
-  key-loop popup (mem-popup shape). OFF: `i` indefinite, `t` timed
+  key-loop popup. OFF: `i` indefinite, `t` timed
   (30m/1h/2h/4h/8h/12h via fzf), `l` lid-closed (straight to the same picker - lid
   mode has no indefinite path to offer), `q` close. ON / ON-LID: `+` (or `=`) add
   time to what is left - an fzf picker whose rows name the resulting *end time*,

@@ -18,39 +18,7 @@
     "DISABLE_UPDATES": "1"
   },
   "hooks": {
-    "Notification": [
-      {
-        "hooks": [
-          {
-            "command": "sh ~/.config/tmux/scripts/agent-state.sh blocked claude || true",
-            "type": "command"
-          }
-        ],
-        "matcher": "permission_prompt"
-      }
-    ],
-    "PermissionRequest": [
-      {
-        "hooks": [
-          {
-            "command": "sh ~/.config/tmux/scripts/agent-state.sh blocked claude || true",
-            "type": "command"
-          }
-        ],
-        "matcher": "*"
-      }
-    ],
     "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "async": true,
-            "command": "sh ~/.config/tmux/scripts/agent-state.sh working claude || true",
-            "type": "command"
-          }
-        ],
-        "matcher": "*"
-      },
       {
         "hooks": [
           {
@@ -92,35 +60,9 @@
           }
         ],
         "matcher": "Bash|Monitor|WebFetch|WebSearch"
-      },
-      {
-        "hooks": [
-          {
-            "async": true,
-            "command": "sh ~/.config/tmux/scripts/agent-state.sh working claude || true",
-            "type": "command"
-          }
-        ],
-        "matcher": "*"
       }
     ],
     "SessionEnd": [
-      {
-        "hooks": [
-          {
-            "command": "sh ~/.config/tmux/scripts/agent-state.sh clear || true",
-            "type": "command"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "command": "sh ~/.config/tmux/scripts/claude-profile-tag.sh clear || true",
-            "type": "command"
-          }
-        ]
-      },
       {
         "hooks": [
           {
@@ -138,23 +80,11 @@
             "type": "command"
           }
         ]
-      },
-      {
-        "hooks": [
-          {
-            "command": "sh ~/.config/tmux/scripts/claude-profile-tag.sh",
-            "type": "command"
-          }
-        ]
       }
     ],
     "Stop": [
       {
         "hooks": [
-          {
-            "command": "sh ~/.config/tmux/scripts/agent-stop.sh || true",
-            "type": "command"
-          },
           {
             "command": "python3 ~/.claude/hooks/hk-unstaged-check.py",
             "statusMessage": "Linting unstaged changes",
@@ -172,25 +102,7 @@
         ]
       }
     ],
-    "StopFailure": [
-      {
-        "hooks": [
-          {
-            "command": "sh ~/.config/tmux/scripts/agent-stop.sh || true",
-            "type": "command"
-          }
-        ]
-      }
-    ],
     "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "command": "sh ~/.config/tmux/scripts/agent-state.sh working claude || true",
-            "type": "command"
-          }
-        ]
-      },
       {
         "hooks": [
           {

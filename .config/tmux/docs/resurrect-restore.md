@@ -88,9 +88,7 @@ session - and a fork of that id (`prefix + Alt+b`) opens the child's thread,
 not the pane's. `codex_open_rollouts_for_pid <pid>` is that list, nothing more;
 `codex_session_file_for_pid <pid> [pane]` picks from it in two tiers:
 
-1. **Exact.** Codex's own `SessionStart` hook
-   ([`scripts/agent-codex-session.sh`](../scripts/agent-codex-session.sh), wired
-   in [`~/.codex/hooks.json`](../../../.codex/hooks.json)) publishes the thread's
+1. **Exact.** Codex's own `SessionStart` hook publishes the thread's
    rollout to the pane as `@codex_rollout_path`. Codex documents the event as
    thread-scoped for the parent thread only - subagents get `SubagentStart` -
    and re-fires it with `source` `resume`, `clear` and `compact`, so the option

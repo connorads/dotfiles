@@ -134,7 +134,8 @@ Notes:
   - claude-temp is opt-in. It removes scratch directories older than 60 minutes
     only after protecting every live and hibernated Claude session.
   - worktree-build is opt-in. It removes exact rebuildable artefact names only
-    from managed worktrees with no live or hibernated agent working inside.
+    from managed worktrees with no live BB thread or hibernated agent working
+    inside.
   - In non-interactive mode, execution requires --yes.
   - --dry-run reports only and never prompts.
   - Planned sizes are logical or tool-reported candidates, not promised
@@ -430,12 +431,17 @@ _cleanup_worktree_build_candidates() {
     print -u2 "error: cannot inspect managed worktrees"
     return 1
   }
-  command -v agent >/dev/null 2>&1 || {
-    print -u2 "error: cannot read live agent state"
-    return 1
-  }
   command -v jq >/dev/null 2>&1 || {
     print -u2 "error: jq required to inspect worktree state"
+    return 1
+  }
+  local bb_db="$CLEANUP_BB_DIR/bb.db"
+  [[ -e "$bb_db" ]] || {
+    print -u2 "error: cannot read live agent state (missing $bb_db)"
+    return 1
+  }
+  command -v python3 >/dev/null 2>&1 || {
+    print -u2 "error: python3 required to read live agent state"
     return 1
   }
 
@@ -452,16 +458,25 @@ _cleanup_worktree_build_candidates() {
   }
   worktrees=("${(@f)$(print -r -- "$worktree_state" | jq -r '.[].path')}")
 
-  agent_state=$(agent ls --json 2>/dev/null) || {
+  # Live agents are BB threads that are neither archived nor deleted; each
+  # works in its environment's path.
+  agent_state=$(
+    python3 - "$bb_db" 2>/dev/null <<'PY'
+import sqlite3, sys
+conn = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True, timeout=5.0)
+for (path,) in conn.execute(
+    "SELECT DISTINCT e.path FROM threads t "
+    "JOIN environments e ON e.id = t.environment_id "
+    "WHERE t.archived_at IS NULL AND t.deleted_at IS NULL "
+    "AND e.path IS NOT NULL AND e.path != ''"
+):
+    print(path)
+PY
+  ) || {
     print -u2 "error: cannot read live agent state"
     return 1
   }
-  print -r -- "$agent_state" | jq -e \
-    'type == "array" and all(.[]; .cwd == null or (.cwd | type) == "string")' >/dev/null 2>&1 || {
-    print -u2 "error: cannot read live agent state"
-    return 1
-  }
-  active_cwds=("${(@f)$(print -r -- "$agent_state" | jq -r '.[] | .cwd // empty')}")
+  active_cwds=("${(@f)agent_state}")
 
   records=("$CLEANUP_HIBERNATE_DIR"/*.json(N.))
   for record in "${records[@]}"; do

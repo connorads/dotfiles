@@ -1,13 +1,12 @@
 # Memory-pressure monitoring (custom subsystem)
 
-macOS-only memory gauge, parallel in shape to the agent dots: one shared lib and
-three surfaces speaking one vocabulary - `OK | BUSY | CRITICAL`, encoded as
+macOS-only memory gauge: one shared lib and
+its surfaces speaking one vocabulary - `OK | BUSY | CRITICAL`, encoded as
 colour plus glyph plus a compressor-fill percentage, with a `▲` pressure marker
 before the figure under kernel warn or critical pressure. Every surface is
 built to answer three questions at a glance - what the number is, how far it
 is from the line that changes the colour, and what lowers it - because a figure
-without its line and its lever is not actionable: the popup marks the lines on
-the bar and names the distance and the action, the banner carries the
+without its line and its lever is not actionable: the banner carries the
 distance, and the help section reads as a procedure. Change as a set:
 
 - [`scripts/mem-lib.sh`](mem-lib.sh) - **canonical** thresholds
@@ -50,34 +49,6 @@ distance, and the help section reads as a procedure. Change as a set:
   once, while one lock-guarded, five-second-bounded sampler writes atomically in
   the background. Fresh data appears on the next native status tick; never force
   a refresh from the sampler.
-- [`scripts/mem-popup.sh`](../../.config/tmux/scripts/mem-popup.sh) - `prefix + Alt+m` bounded
-  triage (top 5 sampled `phys_footprint` apps + 3 agents). The header is
-  built to answer three questions without the docs: what the number is, how
-  far it is from the line that changes colour, and what lowers it. It gathers
-  the compressor counters once, then renders each ceiling through `render_arm`
-  as its own state glyph and figure (coloured by that arm's standing, via
-  `mem_arm_state`, while the header glyph stays the overall state), a 20-wide
-  `mem_bar_marked` bar with a `│` tick at the amber and red lines, the
-  `mem_arm_gap` distance (`27 to amber`, `3 to red`, `2 over red`), and the
-  logical size (`x of y GiB`: pages × `hw.pagesize`, segments ×
-  `vm.compressor_segment_buffer_size`, defaults 16384 / 65536). A gloss under
-  each arm names what it holds and what lowers it; swap sits on the segments
-  gloss because only a swapout releases a segment, wired on the state line
-  beside `pressure N/4` and its `▲ warn` / `▲ critical` marker. The ratio row
-  compares pages-per-segment against the limits' own ratio and says which arm
-  fills first. The `Action` row names the heaviest idle/done pane `h` would
-  stop first, or the `k` fallback. `render_arm` pads only ASCII fields: POSIX
-  printf pads by bytes, so a width on `▓ │ ⬡` or an escape misaligns the row.
-  `render()` gathers `mem_hibernate_rows` in the background alongside the app
-  snapshot, uncapped ("heaviest" needs every candidate measured), into
-  `CURRENT_HIB_ROWS`, which both the action row and `h` read - so the picker
-  opens at once. `k` chooses a visible app then a process before handing to
-  `pclose --pid`; `a`/`g` open scrollable sampled-app/all-agent details. `h`
-  opens a multi-select list of idle/done Claude panes, ranked by the largest
-  physical footprint in each pane's process tree. One selection hibernates
-  directly; several require confirmation. Every selected pane is attempted,
-  and one result line reports hibernated, refused and failed counts. `r`
-  refreshes and `q` closes.
 - [`../zsh/functions/macos/memwatch`](../../.config/zsh/functions/macos/memwatch) - launchd
   watcher (desktop-only, [`darwin-desktop.nix`](../../.config/nix/modules/darwin-desktop.nix)).
   Every 5 s (`MEMWATCH_INTERVAL`) it reads the pressure level and the four
@@ -120,8 +91,6 @@ distance, and the help section reads as a procedure. Change as a set:
 
 Tests: [`../zsh/tests/mem-lib.bats`](../../.config/zsh/tests/mem-lib.bats) (lib vocabulary,
 including the gather under zsh with `no_unset`),
-[`../zsh/tests/mem-popup.bats`](../../.config/zsh/tests/mem-popup.bats) (bounded summary,
-the two-arm header and the hibernate flow),
 [`../zsh/tests/memwatch.bats`](../../.config/zsh/tests/memwatch.bats) (the watcher: log
 grammar, banner, the top-5 rows with no leaked parameter echo, the stall
 probe against a real overrunning `sleep` stub, `--once`, the `wired` cause,

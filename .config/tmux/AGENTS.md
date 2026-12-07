@@ -1,8 +1,7 @@
 # AGENTS.md - tmux config
 
 Codex recovery commands and lifecycle are owned by
-[`src/codex-recover`](../../src/codex-recover/README.md). See
-[agent task recovery](./docs/agent-state.md#opt-in-codex-task-recovery) before changing
+[`src/codex-recover`](../../src/codex-recover/README.md). Read it before changing
 recovery or its pane identity checks.
 
 ## Interpreter contract: every bash script here runs under bash >= 5
@@ -25,7 +24,7 @@ Two halves, because you cannot `exec` a sourced file:
   **above `set -u`** (bash < 4.4 treats `"$@"` with zero args as unbound).
 - **Libs assert.** Everything under [`scripts/lib/`](./scripts/lib/) is sourced,
   so it instead asserts `BASH_VERSINFO[0] >= 5` and fails loudly. The rule keys
-  on the `lib/` directory, not a shebang, because `lib/claude-plan.sh` has none.
+  on the `lib/` directory, not a shebang, because a sourced file needs none.
 
 `#!/bin/sh` and `#!/usr/bin/env sh` files are **exempt** - they are genuinely
 POSIX-clean. The rule keys on the **shebang, not the `.sh` extension**.
@@ -127,8 +126,7 @@ repros: [src/vox/README.md](../../src/vox/README.md#findings-that-break-things-i
 - **Multi-field records separate with US (`0x1f`), never a tab.** Tab is IFS
   whitespace, so `IFS=<tab> read` collapses a run of tabs: an empty interior
   field vanishes and every later field shifts one slot left, silently. Fields
-  here are routinely empty - an unset `@agent_state`, `@agent_kind` or
-  `@agent_name`, an unnamed window, and `#{pane_current_path}` on a dead pane
+  here are routinely empty - an unset user option, an unnamed window, and `#{pane_current_path}` on a dead pane
   held open by `remain-on-exit`. tmux emits `\037` verbatim from
   `display-message -p` and `list-panes -F`, and `read`, `awk -F '\037'`,
   `sort -t`, `cut -d`, fzf `--delimiter` and jq `split("\u001f")` all keep the
@@ -156,27 +154,6 @@ repros: [src/vox/README.md](../../src/vox/README.md#findings-that-break-things-i
   restore brings floats back tiled.
 
 Detail: [docs/popups-vs-floats.md](./docs/popups-vs-floats.md).
-
-## Agent state dots (custom subsystem)
-
-- Every write to `@agent_state` goes through `agent_set_state` /
-  `agent_clear_state` in
-  [`scripts/agent-state-lib.sh`](./scripts/agent-state-lib.sh), called by
-  [`scripts/agent-state.sh`](./scripts/agent-state.sh) or the sweep. Hooks,
-  menus, hibernate and the `agent` CLI call `agent-state.sh`; nothing sets the
-  option directly.
-- The [`agent`](../zsh/functions/agents/agent) CLI already lists, waits on,
-  prompts, names and jumps to agent panes. Use it; do not re-implement pane
-  enumeration. `agent_list_rows` in
-  [`scripts/agent-cli-lib.sh`](./scripts/agent-cli-lib.sh) is the one
-  enumerator.
-- The state -> glyph + colour mapping lives in `agent-state-lib.sh`. A change
-  to it also updates the legend in [`help.md`](./help.md),
-  `tmux-agent-tabs.bats` and `agent-glyphs.bats`.
-- Codex working detection reads the pane title spinner, the app's own OSC
-  status. Never scrape the screen body.
-
-Detail: [docs/agent-state.md](./docs/agent-state.md).
 
 ## Agent hibernate / thaw (custom subsystem)
 

@@ -41,7 +41,7 @@ apply_patch_freeform = true
 shell_snapshot = true
 fast_mode = true
 goals = true
-# Lifecycle hooks -> ~/.codex/hooks.json (tmux agent-state dots). Trust once via /hooks.
+# Lifecycle hooks -> ~/.codex/hooks.json (agent-guard). Trust once via /hooks.
 hooks = true
 
 [[skills.config]]

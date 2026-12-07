@@ -43,7 +43,6 @@ Tests:
 filtering, pagination, escaped labels, linked-window labelling, sole-pane break
 constraints and marked-pane join directions. [`../zsh/tests/context-menu.bats`](../../zsh/tests/context-menu.bats)
 covers context-menu delegation plus the retained worktree popup modes.
-[`../zsh/tests/tmux-agent-tabs.bats`](../../zsh/tests/tmux-agent-tabs.bats) guards
-the status/control ranges, and [`../zsh/tests/status-right.bats`](../../zsh/tests/status-right.bats)
+[`../zsh/tests/status-right.bats`](../../zsh/tests/status-right.bats)
 guards the tappable memory range. Keep [`help.md`](../help.md) in sync with any
 control or binding change.

@@ -1,26 +1,7 @@
 {
   "hooks": {
-    "SessionStart": [
-      { "hooks": [ { "type": "command", "command": "sh \"$HOME/.config/tmux/scripts/agent-codex-session.sh\" SessionStart codex || true", "timeout": 3 } ] }
-    ],
-    "SessionEnd": [
-      { "hooks": [ { "type": "command", "command": "sh \"$HOME/.config/tmux/scripts/agent-codex-session.sh\" SessionEnd codex || true", "timeout": 3 } ] }
-    ],
-    "UserPromptSubmit": [
-      { "hooks": [ { "type": "command", "command": "sh \"$HOME/.config/tmux/scripts/agent-state.sh\" working codex || true", "timeout": 10 } ] }
-    ],
     "PreToolUse": [
-      { "hooks": [ { "type": "command", "command": "sh \"$HOME/.config/tmux/scripts/agent-pretooluse.sh\" codex || true", "timeout": 10 } ] },
       { "matcher": "^Bash$", "hooks": [ { "type": "command", "command": "\"$HOME/.local/bin/agent-guard\" codex" } ] }
-    ],
-    "PostToolUse": [
-      { "hooks": [ { "type": "command", "command": "sh \"$HOME/.config/tmux/scripts/agent-state.sh\" working codex || true", "timeout": 10 } ] }
-    ],
-    "PermissionRequest": [
-      { "hooks": [ { "type": "command", "command": "sh \"$HOME/.config/tmux/scripts/agent-state.sh\" blocked codex || true", "timeout": 10 } ] }
-    ],
-    "Stop": [
-      { "hooks": [ { "type": "command", "command": "sh \"$HOME/.config/tmux/scripts/agent-state.sh\" done codex || true", "timeout": 10 } ] }
     ]
   }
 }

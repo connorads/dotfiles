@@ -12,7 +12,7 @@ anywhere" needs a real parser - and that is the rule that rotted last time.
 
 Three rules, keyed on the SHEBANG (not the .sh extension - the sh-shebang files
 here are genuinely POSIX-clean) except for libs, which key on the directory
-(lib/claude-plan.sh carries no shebang at all):
+(a sourced lib needs no shebang):
 
   1. Executable + `#!/usr/bin/env bash` under the three script dirs
      -> must contain the re-exec preamble block.

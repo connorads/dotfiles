@@ -1,9 +1,8 @@
 #!/bin/sh
-# mem-lib.sh — shared memory-pressure vocabulary for the three monitoring
-# surfaces (status segment, prefix+M-m popup, memwatch notifier). Sourced
-# (never executed) so all three speak one vocabulary — OK/BUSY/CRITICAL — with
-# one colour/glyph language and one set of thresholds, defined once here so the
-# surfaces never drift. Mirrors agent-state-lib.sh's role for the agent dots.
+# mem-lib.sh — shared memory-pressure vocabulary for the monitoring surfaces
+# (status segment, memwatch notifier). Sourced (never executed) so every surface
+# speaks one vocabulary — OK/BUSY/CRITICAL — with one colour/glyph language and
+# one set of thresholds, defined once here so the surfaces never drift.
 #
 # Metric note: the jetsam killer (and Activity Monitor's "Memory" column) judge
 # on phys_footprint, NOT RSS — RSS over-counts shared pages. The cheap signals
@@ -28,7 +27,7 @@
 
 # Record separator. Every multi-field row this lib emits or parses is split on
 # US (0x1f), not tab: tab is IFS whitespace, so `read` collapses runs of it and
-# an empty field - an unset @agent_name, say - shifts every later field left.
+# an empty field - an unnamed app, say - shifts every later field left.
 # `printf`, not $'\037': this file is #!/bin/sh and dash leaves $'...' literal.
 _US=$(printf '\037')
 
@@ -461,43 +460,4 @@ mem_bar_marked() {
 		}
 		printf "%s", s
 	}'
-}
-
-# mem_heaviest_pid_mb ROOT_PID — the largest phys_footprint (integer MB) in
-# ROOT_PID's process tree, ROOT_PID included. A pane's agent is a descendant of
-# the pane shell, so this ranks a pane by the process that actually holds the
-# memory rather than by the shell.
-mem_heaviest_pid_mb() {
-	_pids=$(ps -axo pid=,ppid= | awk -v root="$1" '
-		{ ppid[$1] = $2 }
-		END {
-			desc[root] = 1; changed = 1
-			while (changed) {
-				changed = 0
-				for (p in ppid) if (!(p in desc) && (ppid[p] in desc)) { desc[p] = 1; changed = 1 }
-			}
-			for (p in desc) print p
-		}')
-	_best=0
-	for _pid in $_pids; do
-		_mb=$(mem_footprint_mb "$_pid")
-		[ "$_mb" -gt "$_best" ] 2>/dev/null && _best=$_mb
-	done
-	printf '%s\n' "$_best"
-}
-
-# mem_hibernate_rows — the panes it is safe to hibernate, heaviest first:
-# every idle or done Claude/Codex pane as "pane<US>mb<US>label<US>state<US>loc", for
-# the popup's `h` list.
-mem_hibernate_rows() {
-	tmux list-panes -a -F "#{@agent_state}${_US}#{@agent_kind}${_US}#{@agent_name}${_US}#{window_name}${_US}#{session_name}:#{window_index}.#{pane_index}${_US}#{pane_pid}${_US}#{pane_id}" 2>/dev/null |
-		awk -F '\037' '$1 ~ /^(idle|done)$/ && $2 ~ /^(claude|codex)$/ {
-			label = $3 == "" ? $4 : $3
-			print $6 "\037" $7 "\037" label "\037" $1 "\037" $5
-		}' |
-		while IFS="$_US" read -r _ppid _pane _label _state _loc; do
-			[ -n "$_pane" ] || continue
-			printf '%s\037%s\037%s\037%s\037%s\n' \
-				"$_pane" "$(mem_heaviest_pid_mb "$_ppid")" "$_label" "$_state" "$_loc"
-		done | sort -t "$_US" -k2,2nr
 }

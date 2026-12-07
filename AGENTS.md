@@ -175,7 +175,7 @@ tmux -L probe -f /dev/null new-session -d 'sleep 1'   # isolated server
 tmux -L probe kill-server
 ```
 
-This bans *probing*, not legitimate scripted use - `agent-state.sh`, resurrect,
+This bans *probing*, not legitimate scripted use - resurrect
 and other first-party scripts drive `tmux set-option`/`split-window` by design.
 Don't delegate tmux verification to a general-purpose subagent either; the same
 rule binds it, and a broad-tools agent is likelier to experiment on the live

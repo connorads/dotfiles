@@ -76,7 +76,6 @@
 | `Ctrl+b f` | Fresh editor |
 | `Ctrl+b F` | Fresh help |
 | `Ctrl+b b` | system monitor (bottom) |
-| `Ctrl+b Alt+m` | memory triage (top 5 sampled footprint offenders + 3 agents; `h` multi-selects safe Claude/Codex panes to hibernate, `k`→app→process→TERM, `a`/`g`→scrollable apps/agents, `r`→refresh) |
 | `Ctrl+b Alt+g` → `d` / `u` | gh-dash dashboard · ghui cockpit |
 
 Floats are real panes: persistent, non-modal, mouse-drag to move/resize. Switch
@@ -94,8 +93,6 @@ way back (`-v` to join below rather than beside).
 | `Ctrl+b s` / `w` | session / window tree (tmux default choose-tree) |
 | `Ctrl+b S` | session switch/create (fzf: pick existing, or type a new name to create + switch) |
 | `Ctrl+b Alt+Shift+W` | worktree picker: repo (only when more than one), PR verdict (`✓ reap`/`✓ merged`/`○ open`/`✗ closed`/`· -`/`? …`), local flags (`◉ live`/`● dirty`/`↑ahead`/`↓behind`), then branch (last, so only it truncates) + git log/status preview below the list; enter→focus/open window, ctrl-v→pane here, ctrl-x→remove (refused if pane open or dirty; merged branch deleted, unmerged kept), alt-R→reap merged (all repos; warns about open panes) |
-| `Ctrl+b A` | agents popup (fzf: jump to a coding-agent pane, ranked blocked>done>working>idle; shows agent name) |
-| `Ctrl+b Alt+a` | jump to next blocked agent pane (wraps across windows/sessions; falls back to done when none blocked) |
 | `Ctrl+b Alt+s` | skill loader (skl picker → enter injects pointer into this pane, ctrl-y copies to clipboard) |
 | `Ctrl+b Alt+f` | function/alias search |
 | `Ctrl+b T` | Tools launcher (fzf: tmux join-all/burst, Git review, Claude plan viewer, connections, ports, pclose, bandwhich, tsp, tpm-clean) |
@@ -104,7 +101,6 @@ way back (`-v` to join below rather than beside).
 | `Ctrl+b Alt+t` | teleport this pane's Claude/Codex session to another host (fork + ship over ssh; window in target tmux or copy resume cmd) |
 | `Ctrl+b Alt+i` | save clipboard PNG/GIF, paste its local path into current pane + copy (no popup; result on status line) |
 | `Ctrl+b Alt+Shift+I` | upload clipboard PNG/GIF to remote host, paste remote path into current pane + copy (local tmux only; use `shotpath` from Mac for remote tmux) |
-| `Ctrl+b Alt+.` | agent dot menu (set this tab's state by hand: working/blocked/unread/idle/clear) |
 | `Ctrl+b Alt+z` | hibernate the current idle/done Claude/Codex pane and park it in place |
 | `Ctrl+b Alt+Shift+Z` | thaw picker for parked panes and orphaned hibernation records |
 | `Ctrl+b Alt+k` | caffeine - keep awake, screens still sleep (`i` indefinite, `t` timed, `l` lid-closed (timed only), `+` add time to a running one, space off) |
@@ -137,36 +133,6 @@ Move, unlink, join and kill prompts appear when the action closes a source
 session or affects every link. Break is disabled when the pane is already the
 window's only pane.
 
-## Agent tab dots
-
-Each window tab shows a dot for the worst agent state across its panes (driven by
-agent hooks → `agent-state.sh`). Shape encodes state too, so it reads without colour.
-
-| Dot | State | Meaning |
-|-----|-------|---------|
-| `◆` red | blocked | needs you (permission/input) - also rings the bell |
-| `◐` peach | working | agent mid-turn |
-| `●` blue | done | finished, unseen |
-| `○` green | idle | seen / at rest |
-| `◌` dim grey | hibernated | agent stopped to free RAM; Enter in the pane (or `agent thaw`) resumes it |
-| `·` grey | unknown | present but unclassified |
-
-Focusing a window marks `done → idle` (read). `Ctrl+b Alt+.` → **unread** re-flags
-it `done` (blue) before you leave - like marking an email unread.
-
-### Cross-session agents (status bar)
-
-The bottom session rail adds a summary dot beside each session: red `◆` for
-blocked, blue `●` for finished and unseen, peach `◐` for working. Idle and
-hibernated stay at window level, so a session with no dot has no agent running.
-Linked agent windows mark every session through which they are reachable.
-
-Below 80 columns, where the session rail is likely to trim, the right side also
-shows the worst blocked/done state plus a count from *other* sessions (`◆1`). The
-fallback self-hides when nothing is elsewhere and opens the same ranked agent
-popup as `Ctrl+b A`. Disable only this compact fallback with
-`tmux set -g @cross_session_badge off`; session dots remain enabled.
-
 ## Memory pressure (status bar)
 
 The right-side pill (macOS, width ≥ 80) shows how full the memory compressor
@@ -195,21 +161,8 @@ The compressor has two limits, and the kernel panics at either:
 
 To lower the number:
 
-1. Press `Ctrl+b Alt+m` to open the popup. Its action row names the heaviest
-   idle or done agent pane, and `h` hibernates it. That frees its pages from
-   both limits.
-2. Quit the largest app in the list, or press `k` to end one of its processes.
-3. Reboot. That resets both limits.
-
-The popup shows each limit as a bar with a tick at its amber and red lines,
-the distance to the next line (for example `27 to amber`), what lowers it, the
-ratio that decides which limit fills first, swap and wired memory, the top apps
-by footprint and the agent panes. `h` lists idle or done Claude and Codex
-panes, heaviest first. Choose one or more to hibernate. One selection
-hibernates directly. Several ask for confirmation and end with one summary.
-
-Hibernation is manual only. Nothing hibernates a pane on its own, even at
-CRITICAL.
+1. Quit the largest app, or end one of its processes.
+2. Reboot. That resets both limits.
 
 ## Caffeine (status bar)
 
@@ -317,14 +270,13 @@ Keybinding usage is logged to `~/.local/state/tmux/usage.jsonl`.
 | left-click | select pane/window |
 | left-click session rail | switch session |
 | left-click session badge | session menu |
-| left-click agent badge / memory pill | agents popup / memory popup |
 | left-click recording pill | vox menu, rows matching the state (recording: stop, name, copy call so far, copy last 5 min, discard; otherwise: recordings) |
 | scroll | scroll the pane under the pointer; keyboard focus stays put (type/dictate in one pane while scrolling another) |
 | drag border | resize pane |
 | double-click pane | zoom toggle |
-| right-click pane | pane organiser (zoom, mark, break, join marked pane, copy info, agent dot, hibernate/thaw, kill pane) |
+| right-click pane | pane organiser (zoom, mark, break, join marked pane, copy info, kill pane) |
 | right-click window tab | window organiser (move, share, unlink, rename, kill; `~/.trees` windows add publish PR / finish / remove worktree) |
-| right-click session name (status left) | session menu (organise, pickers, agents, memory, detach) |
+| right-click session name (status left) | session menu (organise, pickers, detach) |
 | Alt+right-click | tmux's stock menus (Copy Word/Line, Search, hyperlinks, respawn…) |
 
 When an app owns the mouse (nvim, `less --mouse`, …) a plain right-click passes

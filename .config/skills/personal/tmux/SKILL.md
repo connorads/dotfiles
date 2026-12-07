@@ -8,8 +8,7 @@ description: >
   wizard presents modal prompts or menus, when a long-running interactive
   command must be watched without blocking, when something asks for
   confirmation or a permission prompt mid-run, or when a tool has no
-  non-interactive flag and the only path is driving its TUI. For observing
-  or prompting coding-agent panes, use the coding-agents skill.
+  non-interactive flag and the only path is driving its TUI.
 ---
 
 # tmux Skill
@@ -180,16 +179,6 @@ tmux send-keys -t "$pane" Enter
 - Use `send-keys -l` when text might look like a key name.
 - Resolve targets with `tmux display-message -p -t "$target" '#{pane_id}|#{session_id}'`.
 - For private servers, use `tmux -L "$name"` or `tmux -S "$path"` consistently across all commands.
-
-## Coding Agents in Panes
-
-When the target pane runs a coding agent (Claude Code, Codex), switch to the
-**coding-agents** skill: it owns the `agent` CLI
-(`ls`/`wait`/`prompt`/`name`/`pick`) and the hook-driven `#{@agent_state}`
-vocabulary, so you wait on state instead of scraping the screen. Come back
-here the moment the agent is `blocked` (a modal prompt needing the
-observe-before-commit loop) or the pane is untracked (capture-based
-observation).
 
 ## Remote Execution (Codespaces/SSH)
 

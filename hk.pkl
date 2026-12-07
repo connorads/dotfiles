@@ -1416,7 +1416,6 @@ local fast_steps = new Mapping<String, Step> {
     }
     ["ts-typecheck-extensions"] {
         glob = List(
-            ".pi/agent/extensions/agent-state/**/*.ts",
             ".pi/agent/extensions/web-search/**/*.ts",
             ".pi/agent/extensions/web-search/**/*.mjs",
             ".pi/agent/extensions/tsconfig.json"

@@ -23,7 +23,6 @@
     "forceConsistentCasingInFileNames": true
   },
   "include": [
-    "agent-state/index.ts",
     "web-search/index.ts",
     "web-search/core.mjs"
   ]

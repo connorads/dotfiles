@@ -18,8 +18,8 @@ fixture_tree() {
   cd "$BATS_TEST_TMPDIR"
   mkdir -p .config/tmux/scripts/lib .config/tmux/strategies .config/tmux/save_command_strategies
   cp "$REAL_SCRIPTS/status-right.sh" .config/tmux/scripts/entry.sh
-  cp "$REAL_SCRIPTS/lib/claude-plan.sh" .config/tmux/scripts/lib/alib.sh
-  cp "$REAL_SCRIPTS/agent-state.sh" .config/tmux/scripts/posix.sh
+  cp "$REAL_SCRIPTS/lib/resurrect-argv.sh" .config/tmux/scripts/lib/alib.sh
+  cp "$REAL_SCRIPTS/fix-ssh-agent.sh" .config/tmux/scripts/posix.sh
   chmod +x .config/tmux/scripts/entry.sh .config/tmux/scripts/posix.sh
 }
 

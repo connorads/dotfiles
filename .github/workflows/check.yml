@@ -98,7 +98,6 @@ jobs:
             .config/zsh/tests/tmux-resurrect-sessions.bats \
             .config/zsh/tests/agent-session-lib.bats \
             .config/zsh/tests/claude-account-lib.bats \
-            .config/zsh/tests/claude-plan-popup.bats \
             .config/zsh/tests/claude-branch-menu.bats \
             .config/zsh/tests/claude-session-adopt.bats \
             .config/zsh/tests/cleanup.bats

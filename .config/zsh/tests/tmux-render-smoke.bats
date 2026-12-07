@@ -15,9 +15,7 @@ load test_helper
 # redraw path of the exact installed binary. A patched redraw bug once
 # coincided with losing a live agent server; this harness exists so that class
 # of regression is caught by tests, not by losing panes. It runs under the real
-# $HOME so status-right.sh and friends resolve; the config's agent journal is
-# silenced via AGENT_JOURNAL_DISABLE so no events land in the shared
-# ~/.local/state/agent-journal/.
+# $HOME so status-right.sh and friends resolve.
 #
 # Shape: ONE shared server + pty client for the whole file (the real config
 # costs ~2.8s per server start), tests ordered cheap -> historically risky,
@@ -70,7 +68,7 @@ setup() {
 
 # Keep pane processes alive independently of terminal input.
 start_server() {
-  AGENT_JOURNAL_DISABLE=1 "$TMUX_BIN" -L "$SOCK" -f "$HOME/.config/tmux/tmux.conf" \
+  "$TMUX_BIN" -L "$SOCK" -f "$HOME/.config/tmux/tmux.conf" \
     new-session -d -s SMOKE -x 80 -y 24 -- sh -c 'exec sleep 2147483647'
 }
 

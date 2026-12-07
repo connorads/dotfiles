@@ -92,7 +92,7 @@ this directory:
   *word*, so naming it in a test title or a `grep` is not a match, and it is
   scoped to `*.bats` so `test_helper.bash` can hold the one real call. The two
   shapes that waive it, one line at a time and with a reason, are a mid-test
-  kill that *simulates* the server dying (`agent-sweep.bats`) and a suite whose
+  kill that *simulates* the server dying and a suite whose
   socket sits in a private `TMUX_TMPDIR` it removes wholesale.
 
 `bats-lint.bats` gates the rules themselves: the real tree is clean today, and
@@ -209,8 +209,7 @@ that rule's instance.
 
 ## tmux tests: bare servers (`-f /dev/null`), never the real config
 
-Tests that need a real tmux server (`agent-state`, `agent-sweep`, `*-agent-hooks`,
-`*-agent-plugin`, `*-agent-extension`, `agent-popup`, `agent-glyphs`, `tmux-agent-tabs`)
+Tests that need a real tmux server (for example `skl-pick`, `tmux-skill-scripts`)
 start a throwaway private server on a unique socket and **must pass `-f /dev/null`** so it
 loads no real config:
 
@@ -224,27 +223,17 @@ teardown() { stop_private_server; }     # kills the server AND unlinks the socke
 
 Two reasons for `-f /dev/null`:
 
-- **Correctness (the real one).** `../../tmux/tmux.conf` registers focus hooks
-  (`set-hook -ga after-select-pane` / `session-window-changed`) that fire
-  `agent-state.sh seen` as a side-effect. Tests do `split-window` / `new-window` /
-  `select-pane`, so with the real config loaded those hooks can mutate the very
-  `@agent_state` a test then asserts on - hidden, ordering-dependent flakiness. A bare
-  server has no such hooks: the test's own explicit calls are the only thing that writes
-  state.
+- **Correctness.** `../../tmux/tmux.conf` registers hooks and options that can
+  fire as side-effects of a test's own `split-window` / `new-window` / `select-pane`,
+  which makes results ordering-dependent. A bare server has no such hooks: the test's
+  own explicit calls are the only thing that writes state.
 - **Speed.** Parsing the full interactive config costs ~2.8s per server *start*. With one
-  server per test that dominated wall-clock: `agent-state.bats` was ~88s, now ~2.8s (~31x).
-  It is the suite's single biggest cost, not the visible `sleep`s.
-
-This is safe because these scripts read only the `@agent_state` option they manage
-themselves plus runtime values (`#{pane_id}`, `#{session_name}`, ...) - nothing the config
-sets. The earlier `agent-popup.bats` / `agent-glyphs.bats` already did this; the rest were
-brought into line.
+  server per test that dominates wall-clock.
 
 **Deliberate exception:** `tmux-render-smoke.bats` loads the REAL config on its private
 socket - its purpose is to drive the actual `tmux.conf` + local nix render patches through
-the tty redraw path. It pays the config parse once via a shared `setup_file` server and
-silences the config's journal side-effects with `AGENT_JOURNAL_DISABLE=1`; see its header
-comment before copying the pattern.
+the tty redraw path. It pays the config parse once via a shared `setup_file` server; see
+its header comment before copying the pattern.
 
 ### The teardown is half the pattern, not an afterthought
 
@@ -264,9 +253,8 @@ suite that instead points `TMUX_TMPDIR` at a short private dir (`resurrect-keepa
 
 - **A test sets/sources every tmux option its script-under-test depends on, explicitly.**
   Never rely on the dev's interactive `tmux.conf` being loaded. Tests run against tmux
-  defaults. If a test genuinely needs config lines, extract just those onto the bare server
-  - see `tmux-agent-tabs.bats`, which `grep`s the `@agent_dotfmt` mapping and the seen hooks
-  out of the real `tmux.conf` into a curated `agent.conf` and `source-file`s only that. This
+  defaults. If a test genuinely needs config lines, `grep` just those out of the real
+  `tmux.conf` into a curated file and `source-file` only that onto the bare server. This
   keeps it testing the real wiring while staying isolated from everything else.
 - **Assert via stable IDs, not indices.** Use `#{pane_id}` / `#{window_id}` (the `%N`/`@N`
   unique IDs), never `#{pane_index}` / `#{window_index}`, so `base-index` / `pane-base-index`

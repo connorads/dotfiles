@@ -1062,7 +1062,25 @@ setup_worktree_build_fixture() {
   printf '[{"path":"%s"},{"path":"%s"},{"path":"%s"}]\n' \
     "$CLEANUP_WORKTREE_ROOT/active" "$CLEANUP_WORKTREE_ROOT/parked" \
     "$CLEANUP_WORKTREE_ROOT/inactive" >"$HOME/worktrees.json"
-  printf '[{"cwd":"%s"}]\n' "$CLEANUP_WORKTREE_ROOT/active/apps/web" >"$HOME/agents.json"
+  mkdir -p "$HOME/.bb"
+  python3 - "$HOME/.bb/bb.db" "$CLEANUP_WORKTREE_ROOT" <<'PY'
+import sqlite3, sys
+conn = sqlite3.connect(sys.argv[1])
+root = sys.argv[2]
+conn.execute("CREATE TABLE environments (id TEXT PRIMARY KEY, path TEXT)")
+conn.execute(
+    "CREATE TABLE threads (id TEXT PRIMARY KEY, environment_id TEXT, archived_at INTEGER, deleted_at INTEGER)"
+)
+conn.executemany("INSERT INTO environments VALUES (?, ?)", [
+    ("env_live", root + "/active/apps/web"),
+    ("env_archived", root + "/inactive"),
+])
+conn.executemany("INSERT INTO threads VALUES (?, ?, ?, ?)", [
+    ("thr_live", "env_live", None, None),
+    ("thr_archived", "env_archived", 1, None),
+])
+conn.commit()
+PY
   printf '{"sessionId":"33333333-3333-4333-8333-333333333333","cwd":"%s"}\n' \
     "$CLEANUP_WORKTREE_ROOT/parked" >"$AGENT_HIBERNATE_DIR/parked.json"
 
@@ -1070,11 +1088,6 @@ setup_worktree_build_fixture() {
 #!/usr/bin/env bash
 [ "$*" = "--all --json" ] || exit 1
 cat "$HOME/worktrees.json"
-EOF
-  write_stub agent <<'EOF'
-#!/usr/bin/env bash
-[ "$*" = "ls --json" ] || exit 1
-cat "$HOME/agents.json"
 EOF
   write_stub git <<'EOF'
 #!/usr/bin/env bash
@@ -1113,7 +1126,7 @@ EOF
 
 @test "worktree-build fails closed when live agent state is unreadable" {
   setup_worktree_build_fixture
-  printf '{broken\n' >"$HOME/agents.json"
+  printf 'corrupt\n' >"$HOME/.bb/bb.db"
 
   run zsh --no-rcs "$CLEANUP" --yes --worktree-build
 

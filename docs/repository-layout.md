@@ -45,7 +45,6 @@ Detail lives in each file's header comment or the linked subsystem doc.
 | [~/src/caffeine](../src/caffeine/README.md) | Keep-awake lib and the lid-mode `caffeine-reconcile.sh` launchd backstop. Tests: `caffeine-lib.bats`, `caffeine-reconcile.bats` |
 | [~/src/vox](../src/vox/README.md) | `vox-lib.sh`, the recording state shared by `vox` and its surfaces. Tests: `vox-lib.bats`, `vox.bats` |
 | [~/src/memory-trace](../src/memory-trace/memory_trace.py) | Root launchd daemon recording browser and graphics memory history. Tests: `uv run --with pytest python -m pytest` there |
-| [tmux/scripts/agent-state.sh](../.config/tmux/scripts/agent-state.sh) | Per-pane `@agent_state`. Agents: use `agent wait`/`agent ls`, don't scrape |
 | [tmux/strategies/](../.config/tmux/strategies/) | Resurrect restore that resumes each Claude/Codex conversation. Already built - do not re-implement |
 | [zsh/functions/macos/memwatch](../.config/zsh/functions/macos/memwatch) | launchd memory watcher; at CRITICAL it hibernates the heaviest idle agent pane. Log `~/.cache/memwatch.log` |
 | [init.lua](../.config/nvim/init.lua) | Neovim config |
