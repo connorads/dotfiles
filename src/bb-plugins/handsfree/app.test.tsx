@@ -683,12 +683,13 @@ test('accounts reject unsupported providers and running turns without sending a 
 });
 
 test('focus loss during final model validation prevents changing the old composer', async () => {
-  let reads = 0;
+  let selecting = false;
   const view = await render('idle', undefined, undefined, { sdk: { threads: { get: async () => {
-    if (++reads === 3) vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    if (selecting) vi.spyOn(document, 'hasFocus').mockReturnValue(false);
     return makeThreadResponse({ id: 't1', environmentId: 'e1' });
   } } } });
   const list = await view.command({ action: 'list', kind: 'model' });
+  selecting = true;
   expect(await view.command({ action: 'select', kind: 'model', id: '["codex","new-model"]', context: list.context! })).toMatchObject({ ok: false, message: expect.stringMatching(/focus changed/) });
   expect(view.slot.inspection.composer.selections).toEqual([]);
 });

@@ -2,6 +2,7 @@ import type { PluginBrowserBbSdk, PluginComposerApi } from '@get-bb/plugin-sdk/a
 import { z } from 'zod';
 import { listSchema } from '../claude-profiles/src/models/contract.ts';
 import { createController } from '../claude-profiles/ui/switcher/controller.ts';
+import type { ProviderCatalog } from '../claude-profiles/ui/switcher/view.ts';
 
 const accountsSchema = z.object({ supported: z.boolean(), currentId: z.string(),
   profiles: z.array(z.object({ id: z.string(), label: z.string() })) });
@@ -21,14 +22,16 @@ export function switcher(composer: PluginComposerApi, sdk: PluginBrowserBbSdk, a
     controller,
     favourites,
     async models() {
-      const catalog = await controller.catalog();
-      const rows = catalog.flatMap(provider => provider.models
-        .filter(model => !model.routeProviderId || model.routeProviderId === provider.providerId)
-        .map(model => ({
+      let catalog: ProviderCatalog[] = [];
+      await controller.catalog([], next => { catalog = next; });
+      const rows = catalog.flatMap(provider => provider.models.map(model => {
+        const title = model.displayName || model.model;
+        return {
           id: JSON.stringify([provider.providerId, model.model]),
-          title: model.displayName,
-          label: `${model.displayName} (${provider.providerName})`,
-        })));
+          title,
+          label: `${title} (${provider.providerName})`,
+        };
+      }));
       if (!rows.length) throw new Error(catalog.find(provider => provider.error)?.error ?? 'No models are available on this machine.');
       return rows;
     },
