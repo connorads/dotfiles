@@ -1002,6 +1002,19 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 - Category: app-bug
 - Evidence: BB 0.50.1 `start-server.js` (`rememberProjectExecutionDefaultsForCreate`, `resolveProjectExecutionDefaultsForCreate`), `server.34.log` (`modelCount: 3` -> `8`), `acp-worker-20261204_100459-40319.log`, @thread:thr_xzfmimpvgi
 
+### Antigravity model discovery reports network timeouts as signed out
+
+- Found: 2026-12-07, Agent Switcher, BB 0.50.1, agy 1.5.15
+- Wanted: a model-load failure says whether the account is signed out or the provider could not be reached, and its sign-in advice matches the account route.
+- Gap: for 29 minutes both Antigravity accounts returned `auth_required`. Most refreshes took about 21s before failing, which points to a timeout. Both recovered without signing in.
+  Codex logged a request timeout in the same window. The error text tells users to run `agy acp --process-per-session --login`. For an isolated account it prints the whole `zsh -c 'exec …agy-profile…'` launcher command.
+  `executionOptions` gives no cached-first read, so each switcher open waits 5-28s for a fresh Antigravity catalogue.
+- Workaround: Agent Switcher loads providers independently, keeps each last catalogue in memory and keeps it on failure. Its sign-in copy also suggests retrying, and **Sign in** opens Agent Usage.
+- Ask: return `timeout` when the provider exceeds the discovery deadline, and let a provider or plugin supply the sign-in action. Offer a cached-first `executionOptions` read with a `provider-model-catalog-changed` event that plugin UI can subscribe to.
+- Status: open
+- Category: provider-issue
+- Evidence: `server.37.log` (17 `auth_required` outcomes at `durationMs` ~21000 or ~400, then `success`), `host-daemon.37.log` (`provider.list_models` `AgentRuntimeRecoveryError`), commit `4e30129e`, @thread:thr_gjhtp56bs6
+
 ### Expanding `<details>` or collapsible rows jumps the chat viewport to the bottom
 
 - Found: 2026-12-06, markdown-details, BB 0.50.1
