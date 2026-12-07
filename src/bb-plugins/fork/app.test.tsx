@@ -18,9 +18,15 @@ afterEach(() => { slot?.lifecycle.unmount(); slot = undefined; });
 
 interface Call { method: string; args: unknown }
 interface Command { id: string; defaultShortcut?: unknown; run(context: unknown): unknown }
-// A BB action context: its openPanel reaches the focused thread's side panel.
-const context = (extra: object = {}) =>
-  ({ threadId: 'src', projectId: null, openPanel: (options: unknown) => { panels.push(options); return panelAccepts; }, ...extra });
+const forkTab = { id: 'fork', context: { kind: 'thread' }, availability: 'action' };
+
+// A BB action context: its experimental_panel reaches the focused thread's side panel.
+const context = (extra: object = {}) => ({
+  threadId: 'src',
+  projectId: null,
+  experimental_panel: { openTab: (options: unknown) => { panels.push(options); return panelAccepts; } },
+  ...extra,
+});
 
 const models = {
   modelLoadError: null,
@@ -32,7 +38,14 @@ const models = {
   ],
 };
 
-function fakeSdk(calls: Call[], fork: (args: unknown) => Promise<{ id: string; title: string | null }> = async () => ({ id: 'fork1', title: '(1) Plan' })) {
+function fakeSdk(
+  calls: Call[],
+  fork: (args: unknown) => Promise<{ id: string; title: string | null }> = async () => ({ id: 'fork1', title: '(1) Plan' }),
+  timeline: (args: unknown) => Promise<{ rows: unknown[]; timelinePage: { olderCursor: { anchorId: string; anchorSeq: number } | null } }> = async () => ({
+    rows: [{ kind: 'turn', id: 'turn1', children: [{ kind: 'conversation', id: 'msg1', sourceSeqEnd: 42 }] }],
+    timelinePage: { olderCursor: null },
+  }),
+) {
   const record = <T,>(method: string, result: (args: unknown) => Promise<T>) =>
     async (args: unknown) => { calls.push({ method, args }); return result(args); };
   return {
@@ -41,6 +54,7 @@ function fakeSdk(calls: Call[], fork: (args: unknown) => Promise<{ id: string; t
       open: record('open', async () => ({})),
       update: record('update', async () => ({})),
       get: record('get', async () => ({ id: 'src', environmentId: 'env1', providerId: 'claude-code' })),
+      timeline: record('timeline', timeline),
     },
     providers: { models: record('models', async () => models) },
   };
@@ -48,7 +62,7 @@ function fakeSdk(calls: Call[], fork: (args: unknown) => Promise<{ id: string; t
 
 async function load(sdk: ReturnType<typeof fakeSdk>) {
   const app = await loadPluginApp(() => import('./app.tsx'));
-  slot = renderSlot(app.appOverlays[0]!, {}, { sdk: sdk as never, openThreadPanel: () => false });
+  slot = renderSlot(app.appOverlays[0]!, {}, { sdk: sdk as never, experimental_panel: { openTab: () => false } });
   return app;
 }
 
@@ -57,8 +71,14 @@ const command = (app: CapturedPluginApp, id: string) =>
 
 function threadAction(app: CapturedPluginApp, sdk: ReturnType<typeof fakeSdk>, opened: unknown[] = []) {
   const registration = app.threadActions.find(action => action.id === 'fork')!;
-  const navigate = { openThreadPanel: (options: unknown) => { opened.push(options); return true; } };
-  return registration.item({ thread: { id: 'src' } as never, data: undefined, sdk: sdk as never, navigate: navigate as never })!;
+  const experimental_panel = { openTab: (options: unknown) => { opened.push(options); return true; } };
+  return registration.item({
+    thread: { id: 'src' } as never,
+    data: undefined,
+    sdk: sdk as never,
+    navigate: {} as never,
+    experimental_panel: experimental_panel as never,
+  })!;
 }
 
 async function openMenu(app: CapturedPluginApp) {
@@ -93,7 +113,7 @@ test('s opens the fork in a side panel tab beside this thread', async () => {
   await openMenu(app);
   await press('s');
   expect(calls.map(call => call.method)).toEqual(['fork']);
-  expect(panels).toEqual([{ actionId: 'fork', title: '(1) Plan', params: { threadId: 'fork1' } }]);
+  expect(panels).toEqual([{ tab: forkTab, title: '(1) Plan', params: { threadId: 'fork1' } }]);
   expect(screen.queryByRole('status')).toBeNull();
 });
 
@@ -108,10 +128,10 @@ test('s says where the fork went when BB has no side panel', async () => {
 test('the panel tab shows the fork conversation, and a tab without one says so', async () => {
   const app = await loadPluginApp(() => import('./app.tsx'));
   const panel = app.threadPanelActions.find(action => action.id === 'fork')!;
-  const tab = renderSlot(panel, { threadId: 'src', params: { threadId: 'fork1' } });
+  const tab = renderSlot(panel, { threadId: 'src', environment: null, params: { threadId: 'fork1' } });
   expect(screen.queryByRole('alert')).toBeNull();
   tab.lifecycle.unmount();
-  const broken = renderSlot(panel, { threadId: 'src', params: null });
+  const broken = renderSlot(panel, { threadId: 'src', environment: null, params: null });
   expect(screen.getByRole('alert').textContent).toBe('This fork tab has lost its thread.');
   broken.lifecycle.unmount();
 });
@@ -121,9 +141,14 @@ test('the panel launcher forks this thread into a new tab', async () => {
   const app = await load(fakeSdk(calls));
   const opened: unknown[] = [];
   const panel = app.threadPanelActions.find(action => action.id === 'fork')!;
-  await act(async () => { await panel.run!({ threadId: 'src', openPanel: options => { opened.push(options); return true; } }); });
+  await act(async () => {
+    await panel.run!({
+      threadId: 'src',
+      experimental_panel: { openTab: (options: unknown) => { opened.push(options); return true; } } as never,
+    });
+  });
   expect(calls.map(call => call.method)).toEqual(['fork']);
-  expect(opened).toEqual([{ title: '(1) Plan', params: { threadId: 'fork1' } }]);
+  expect(opened).toEqual([{ tab: forkTab, title: '(1) Plan', params: { threadId: 'fork1' } }]);
 });
 
 test('m picks a model and effort that is applied to the fork before opening', async () => {
@@ -172,14 +197,91 @@ test('Escape steps back through effort and model before it closes', async () => 
   expect(forkCalls(calls)).toEqual([]);
 });
 
-test('Fork from here opens the menu anchored on the message', async () => {
+test('Fork from here renders only in the message action row, resolves sourceSeqEnd across timeline pages, and opens the menu', async () => {
   const calls: Call[] = [];
-  const app = await load(fakeSdk(calls));
-  const action = app.messageActions.find(a => a.id === 'fork-here')!;
-  await act(async () => { await action.run(context({ message: { sourceSeqEnd: 42 } }) as never); });
-  expect(screen.getByRole('dialog', { name: 'Fork from this message' })).toBeTruthy();
-  await press('s');
-  expect(calls[0]).toEqual({ method: 'fork', args: { sourceThreadId: 'src', sourceSeqEnd: 42 } });
+  let page = 0;
+  const sdk = fakeSdk(calls, undefined, async () => {
+    page += 1;
+    if (page === 1) {
+      return {
+        rows: [{ kind: 'conversation', id: 'msg-newer', sourceSeqEnd: 80 }],
+        timelinePage: { olderCursor: { anchorId: 'msg-newer', anchorSeq: 80 } },
+      };
+    }
+    return {
+      rows: [{ kind: 'turn', id: 'turn1', children: [{ kind: 'conversation', id: 'msg-target', sourceSeqEnd: 42 }] }],
+      timelinePage: { olderCursor: null },
+    };
+  });
+  const app = await load(sdk);
+  expect(app.messageActions).toEqual([]);
+  const meta = app.messageMetadata.find(m => m.id === 'fork-here')!;
+  expect(meta.placement).toBe('actionRow');
+
+  const opened: unknown[] = [];
+  const buttonSlot = renderSlot(
+    meta,
+    { message: { id: 'msg-target', threadId: 'src', createdAt: 1, turnId: 'turn1', role: 'assistant' } },
+    {
+      sdk: sdk as never,
+      context: { threadId: 'src', projectId: 'p1' },
+      sidebarThreads: { status: 'ready', threads: [{ id: 'src', providerId: 'claude-code' } as never] },
+      providers: { status: 'ready', providers: [{ id: 'claude-code', capabilities: { supportsFork: true } } as never] },
+      experimental_panel: { openTab: (options: unknown) => { opened.push(options); return true; } },
+    },
+  );
+  try {
+    const btn = screen.getByRole('button', { name: 'Fork from here' });
+    await act(async () => { fireEvent.click(btn); });
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Fork from this message' })).toBeTruthy());
+    await press('s');
+    expect(calls.filter(c => c.method === 'timeline')).toHaveLength(2);
+    expect(calls.find(c => c.method === 'fork')).toEqual({ method: 'fork', args: { sourceThreadId: 'src', sourceSeqEnd: 42 } });
+    expect(opened).toEqual([{ tab: forkTab, title: '(1) Plan', params: { threadId: 'fork1' } }]);
+  } finally {
+    buttonSlot.lifecycle.unmount();
+  }
+});
+
+test('Fork from here hides when the thread provider does not support forks', async () => {
+  const sdk = fakeSdk([]);
+  const app = await load(sdk);
+  const meta = app.messageMetadata.find(m => m.id === 'fork-here')!;
+  const buttonSlot = renderSlot(
+    meta,
+    { message: { id: 'msg1', threadId: 'src', createdAt: 1, turnId: 'turn1', role: 'assistant' } },
+    {
+      sdk: sdk as never,
+      context: { threadId: 'src', projectId: 'p1' },
+      sidebarThreads: { status: 'ready', threads: [{ id: 'src', providerId: 'acp-antigravity' } as never] },
+      providers: { status: 'ready', providers: [{ id: 'acp-antigravity', capabilities: { supportsFork: false } } as never] },
+    },
+  );
+  try {
+    expect(screen.queryByRole('button', { name: 'Fork from here' })).toBeNull();
+  } finally {
+    buttonSlot.lifecycle.unmount();
+  }
+});
+
+test('Fork from here reports an error instead of forking the tip if the message is not in the timeline', async () => {
+  const calls: Call[] = [];
+  const sdk = fakeSdk(calls, undefined, async () => ({ rows: [], timelinePage: { olderCursor: null } }));
+  const app = await load(sdk);
+  const meta = app.messageMetadata.find(m => m.id === 'fork-here')!;
+  const buttonSlot = renderSlot(
+    meta,
+    { message: { id: 'missing', threadId: 'src', createdAt: 1, turnId: null, role: 'assistant' } },
+    { sdk: sdk as never, context: { threadId: 'src', projectId: 'p1' } },
+  );
+  try {
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Fork from here' })); });
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Fork failed: Could not locate that message in the thread timeline.'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(calls.filter(c => c.method === 'fork')).toEqual([]);
+  } finally {
+    buttonSlot.lifecycle.unmount();
+  }
 });
 
 test('the thread menu offers new chat and side panel choices', async () => {
@@ -191,7 +293,7 @@ test('the thread menu offers new chat and side panel choices', async () => {
   expect(action.choices?.items.map(item => item.id)).toEqual(['switch', 'sidebar']);
   await act(async () => { await action.run({ value: 'sidebar', requestRename: () => {} }); });
   expect(calls.map(call => call.method)).toEqual(['fork']);
-  expect(opened).toEqual([{ actionId: 'fork', title: '(1) Plan', params: { threadId: 'fork1' } }]);
+  expect(opened).toEqual([{ tab: forkTab, title: '(1) Plan', params: { threadId: 'fork1' } }]);
 });
 
 test('a failed fork shows why', async () => {

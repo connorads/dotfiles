@@ -66,3 +66,30 @@
 .fork-menu-note { margin: 0; padding: 8px; color: var(--muted-foreground); }
 .fork-panel { min-height: 0; height: 100%; }
 .fork-panel-missing { margin: 0; padding: 12px; color: var(--muted-foreground); font-size: 13px; }
+
+.fork-message-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.fork-message-action:is(:hover, :focus-visible) {
+  background: var(--accent);
+  color: var(--foreground);
+  outline: none;
+}
+.fork-message-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.fork-message-action svg {
+  width: 14px;
+  height: 14px;
+}

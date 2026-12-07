@@ -6,7 +6,7 @@ fork clones the provider session.
 | Surface | Action | Result |
 | --- | --- | --- |
 | `Alt+B` | Open the fork menu for the focused thread | Pick a key below |
-| Message bar **Fork from here** | Open the fork menu at that message | Pick a key below |
+| Message footer **Fork from here** | Open the fork menu at that message | Hidden on providers without fork support; omitted from text-highlight toolbar |
 | Side panel **+** → **Fork** | Fork this thread into a new panel tab | Like side chat |
 | Thread menu **Fork** | Fork in new chat, Fork in side panel | As named |
 
@@ -27,9 +27,13 @@ A model choice is set on the fork before it opens, so the first turn uses it.
 An assistant message keeps its turn in the fork. A user message branches before
 it, like editing that prompt.
 
-Commands and message actions get no SDK client. An app overlay lends them its
-`useSdk()` client, hosts the menu, and shows progress and failures, which BB
-would only log. The menu uses the shared [Chip](../chip/README.md) popover.
+Commands get no SDK client, and BB only logs their errors. An app overlay lends
+them its `useSdk()` client, hosts the menu, and shows progress and failures.
+The message footer **Fork from here** button uses
+`experimental_messageMetadata` (`placement: "actionRow"`) so it stays out of
+BB's text-highlight toolbar, hides on providers whose `supportsFork` capability
+is false, and resolves the message's `sourceSeqEnd` from `threads.timeline` on
+click. The menu uses the shared [Chip](../chip/README.md) popover.
 One fork runs at a time, so a repeated key press does not fork twice.
 
 Run `pnpm test`, `pnpm typecheck`, and `pnpm build` from this directory.

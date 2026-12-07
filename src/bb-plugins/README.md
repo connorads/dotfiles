@@ -161,8 +161,9 @@ message.
 
 [Fork](fork/README.md) forks a thread with its whole conversation. `Alt+B` opens
 a 3-row menu to fork into a new chat or the thread's side panel, with an
-optional model pick. Messages get **Fork from here**, and the thread menu and
-side panel **+** launcher offer the same placements.
+optional model pick. Messages get a footer-only **Fork from here** button on
+providers that support forks, and the thread menu and side panel **+** launcher
+offer the same placements.
 
 ## Keep awake
 

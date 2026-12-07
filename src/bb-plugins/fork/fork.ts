@@ -20,6 +20,48 @@ export interface ForkPlan {
 }
 
 type ForkSdk = Pick<PluginBrowserBbSdk, 'threads'>;
+type TimelineSdk = Pick<PluginBrowserBbSdk['threads'], 'timeline'>;
+
+const MAX_TIMELINE_PAGES = 100;
+
+interface TimelineRowLike {
+  id: string;
+  kind: string;
+  sourceSeqEnd?: number;
+  children?: readonly TimelineRowLike[] | null;
+}
+
+function findMessageSeqEnd(rows: readonly TimelineRowLike[], messageId: string): number | null {
+  for (const row of rows) {
+    if (row.kind === 'conversation' && row.id === messageId && typeof row.sourceSeqEnd === 'number') {
+      return row.sourceSeqEnd;
+    }
+    if (row.kind === 'turn' && row.children) {
+      const nested = findMessageSeqEnd(row.children, messageId);
+      if (nested !== null) return nested;
+    }
+  }
+  return null;
+}
+
+/** Walks newest timeline pages backwards to locate a conversation row's `sourceSeqEnd`. */
+export async function resolveMessageSeqEnd(threads: TimelineSdk, threadId: string, messageId: string): Promise<number | null> {
+  let cursor: { anchorId: string; anchorSeq: number } | null = null;
+  for (let page = 0; page < MAX_TIMELINE_PAGES; page++) {
+    const result: Awaited<ReturnType<TimelineSdk['timeline']>> = await threads.timeline({
+      threadId,
+      deferContent: 'true',
+      includeNestedRows: 'true',
+      segmentLimit: '20',
+      ...(cursor ? { beforeAnchorId: cursor.anchorId, beforeAnchorSeq: String(cursor.anchorSeq) } : {}),
+    });
+    const seq = findMessageSeqEnd(result.rows as readonly TimelineRowLike[], messageId);
+    if (seq !== null) return seq;
+    cursor = result.timelinePage.olderCursor;
+    if (!cursor) break;
+  }
+  return null;
+}
 
 export const CHOICES = [
   { id: 'switch', label: 'Fork in new chat', icon: 'Fork' },

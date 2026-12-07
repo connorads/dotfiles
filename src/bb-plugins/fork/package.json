@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "bb": ">=0.46", "bbPluginSdk": ">=0.6.37" },
+  "engines": { "bb": ">=0.50", "bbPluginSdk": ">=0.6.132" },
   "bb": {
     "name": "Fork",
     "description": "Fork a thread with its full context into a new chat or side panel.",
@@ -20,7 +20,7 @@
   },
   "dependencies": { "@bb-plugins/chip": "workspace:*" },
   "devDependencies": {
-    "@get-bb/plugin-sdk": "catalog:",
+    "@get-bb/plugin-sdk": "0.6.132",
     "@testing-library/react": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
