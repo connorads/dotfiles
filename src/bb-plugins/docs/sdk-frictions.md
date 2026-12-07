@@ -32,7 +32,7 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 - Found: 2026-12-04, built-in Workflows plugin, BB 0.50.1
 - Wanted: launch a workflow whose workers use a configured or per-run default model rather than silently inheriting a lightweight coordinator thread's model, or override `model` without restating all three selection fields.
 - Gap: `workflows` plugin settings expose no default worker selection; `bb_workflow_run` and `bb workflows run` accept no default-selection override; `agent()` requires all three of `provider`, `model`, and `reasoningLevel` or inherits the launch-time origin snapshot; `bb_workflow_run` omits the snapshotted origin model from its return payload; `message.dispatch` hooks can only `proceed`, `wait`, or `reject` and cannot rewrite `requestedExecution`.
-- Workaround: [Global BB instructions](../../../.bb/AGENTS.md) instruct agents to pass explicit `{ provider, model, reasoningLevel }` tuples in `agent()` calls unless the thread's active model is confirmed.
+- Workaround: [Global BB instructions](../../../.bb/AGENTS.md) instruct agents to omit selection in `agent()` calls by default and override only with a clear reason.
 - Ask: add optional `defaultSelection` (`{ provider, model, reasoningLevel }`) to `workflows` settings and `bb_workflow_run` / `bb workflows run`, allow partial overrides in `agent()`, and echo `originSelection` in the `bb_workflow_run` response.
 - Status: open
 - Category: sdk-gap
@@ -990,6 +990,17 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 - Evidence: @thread:thr_gjb5jjbvwv, `spikes/remote-proxy`
 
 ## Open: app and provider bugs
+
+### Transient provider catalog shrink poisons `project_execution_defaults`
+
+- Found: 2026-12-04, provider-acp / thread creation, BB 0.50.1
+- Wanted: a brief partial model-catalog probe from an ACP provider does not silently switch a new thread to a fallback model and overwrite the project's saved default model.
+- Gap: when `acp-antigravity` briefly advertised 3 models instead of 8 during a startup race (`fetchAvailableModels` vs AICode flag routing), BB cached the 3-model catalog; creating a thread during that 63-second window fell back to the partial catalog's default (`gemini-4-hydrogen`) and `rememberProjectExecutionDefaultsForCreate` overwrote `project_execution_defaults`, propagating the fallback model to subsequent CLI `bb thread create` calls until manually overridden.
+- Workaround: none - detect and switch back manually.
+- Ask: avoid overwriting `project_execution_defaults` when thread creation fell back because the previously saved default disappeared from the catalog, or retain previously known models across a sudden catalog shrink until confirmed.
+- Status: open
+- Category: app-bug
+- Evidence: BB 0.50.1 `start-server.js` (`rememberProjectExecutionDefaultsForCreate`, `resolveProjectExecutionDefaultsForCreate`), `server.34.log` (`modelCount: 3` -> `8`), `acp-worker-20261204_100459-40319.log`, @thread:thr_xzfmimpvgi
 
 ### Expanding `<details>` or collapsible rows jumps the chat viewport to the bottom
 
