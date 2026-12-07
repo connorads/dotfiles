@@ -178,13 +178,22 @@ function drainColour(amount = .85, darken = .45) {
 
 // ---------------------------------------------------------------- caption: paper tape
 function drawCaption(words, c, t, a) {
-  ctx.save(); ctx.font = `42px ${F.type}`;
-  const full = words.map(w => w.w).join(" "), w = ctx.measureText(full).width + 70, x = W / 2 - w / 2, y = H - 118;
+  ctx.save();
+  let fs = 42;
+  ctx.font = `${fs}px ${F.type}`;
+  const full = words.map(w => w.w).join(" ");
+  let rawW = ctx.measureText(full).width + 70;
+  if (rawW > 1800) {
+    fs = Math.max(24, Math.floor(fs * (1780 / rawW)));
+    ctx.font = `${fs}px ${F.type}`;
+    rawW = ctx.measureText(full).width + 64;
+  }
+  const w = rawW, x = W / 2 - w / 2, y = H - 118;
   ctx.globalAlpha = a; ctx.translate(0, (1 - a) * 20);
   ctx.fillStyle = "rgba(30,20,10,.3)"; ctx.fillRect(x + 6, y + 8, w, 70);
   ctx.fillStyle = "#f4ead2"; wobblePath([[x, y], [x + w, y + 2], [x + w - 8, y + 36], [x + w + 4, y + 70], [x, y + 68], [x + 7, y + 34]], t, 3, 1); ctx.fill();
   ctx.fillStyle = INK; ctx.textBaseline = "middle"; ctx.textAlign = "left";
-  let xx = x + 35;
+  let xx = x + 32;
   words.forEach(wd => { const s = wd.w + " "; ctx.globalAlpha = a * (t >= wd.s - .04 ? 1 : .18); ctx.fillText(s, xx, y + 37); xx += ctx.measureText(s).width; });
   ctx.restore();
 }

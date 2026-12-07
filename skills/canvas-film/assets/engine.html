@@ -165,8 +165,7 @@ function renderAt(t) {
   t = clamp(t, 0, END);
   const active = SCENES.filter(s => t >= s.a && t < s.b);
   const cur = active[active.length - 1] || SCENES[SCENES.length - 1], prev = active.length > 1 ? active[active.length - 2] : null;
-  main.save(); main.fillStyle = "#efe4cc"; main.fillRect(0, 0, W, H);
-  main.translate(jit(t, 99, 1.6), jit(t, 98, 1.6));
+  main.save(); main.fillStyle = "#121722"; main.fillRect(0, 0, W, H);
   if (prev && cur.tr && cur.tr !== "cut") {
     drawScene(prev, t, gA); drawScene(cur, t, gB);
     const k = Ez.io(inv(cur.a, prev.b, t));
@@ -179,7 +178,7 @@ function renderAt(t) {
       main.beginPath(); main.moveTo(W + 100, -20); edge.forEach(([ex, ey]) => main.lineTo(ex + 14, ey)); main.lineTo(W + 100, H + 20); main.closePath(); main.clip();
       main.drawImage(bufB, 0, 0);
     } else {
-      main.translate(0, lerp(-H - 40, 0, Ez.back(k))); main.rotate((1 - k) * -.04);
+      main.translate(0, lerp(-H - 40, 0, Ez.out(k))); main.rotate((1 - k) * -.03);
       main.shadowColor = "rgba(30,18,8,.5)"; main.shadowBlur = 30; main.shadowOffsetY = 16; main.fillStyle = "#fbf5e6"; main.fillRect(-10, -10, W + 20, H + 20); main.shadowColor = "transparent";
       main.drawImage(bufB, 0, 0);
     }
