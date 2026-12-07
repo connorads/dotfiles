@@ -19,7 +19,7 @@ export function LabView({ state, pending, error, onPrepare, onRun, onReconcile, 
     : lab?.phase === 'blocked' ? 'The test could not finish'
     : 'Test the fixes without changing your BB';
   const refused = error === null && state?.kind === 'unavailable';
-  const description = refused ? 'See the reason in Test details, then select Refresh.'
+  const description = refused ? 'See the reason in Test details, then select Prepare test copy or Refresh.'
     : unavailable ? 'Check your connection, then select Refresh.'
     : finished ? 'Your current BB has not changed. You do not need to restart anything.'
     : active ? 'Your BB stays running. You can close this window and check back later.'
@@ -36,11 +36,11 @@ export function LabView({ state, pending, error, onPrepare, onRun, onReconcile, 
     <p role={unavailable ? 'alert' : undefined}>{description}</p>
     {finished && <p>Installing the fixes in your BB is the next step. That is not available here yet.</p>}
     {(unavailable || !finished) && <div className="ph-next-actions">
-      {unavailable ? <button type="button" disabled={pending} onClick={onRefresh}>Refresh</button>
+      {unavailable ? <>{refused && prepareButton()}<button type="button" disabled={pending} onClick={onRefresh}>Refresh</button></>
         : lab?.phase === 'ready' ? <button type="button" disabled={blocked} onClick={() => onRun(lab.id, lab.revision)}>Run test</button>
           : lab?.phase === 'interrupted' ? <button type="button" disabled={blocked} onClick={() => onReconcile(lab.id, lab.revision)}>Stop test copy</button>
             : !active && prepareButton()}
-      {pending && state && !unavailable && !active && <span role="status">Working…</span>}
+      {pending && state && error === null && !active && <span role="status">Working…</span>}
     </div>}
     {(lab || unavailable) && <details open={refused}><summary>Test details</summary>
       {(error || state?.kind === 'unavailable') && <p>{error ?? (state?.kind === 'unavailable' ? state.reason : '')}</p>}

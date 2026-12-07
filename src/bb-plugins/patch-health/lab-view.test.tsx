@@ -67,6 +67,23 @@ test('a refused action shows its reason with one refresh instead of blaming the 
   expect(view.queryByText(/Check your connection/)).toBeNull();
   expect(view.getAllByRole('button', { name: 'Refresh' })).toHaveLength(1);
 });
+test('an unavailable host state offers both preparing a fresh test copy and refresh', () => {
+  let prepared = 0;
+  let refreshed = 0;
+  const view = render(
+    { kind: 'unavailable', reason: 'Rehearsal unavailable' },
+    { onPrepare: () => { prepared++; }, onRefresh: () => { refreshed++; } },
+  );
+  fireEvent.click(view.getByRole('button', { name: 'Prepare test copy' }));
+  fireEvent.click(view.getByRole('button', { name: 'Refresh' }));
+  expect(prepared).toBe(1);
+  expect(refreshed).toBe(1);
+});
+test('a connection error offers only refresh and hides prepare test copy', () => {
+  const view = render({ kind: 'unavailable', reason: 'Stale reason' }, { error: 'Disconnected' });
+  expect(view.getAllByRole('button', { name: 'Refresh' })).toHaveLength(1);
+  expect(view.queryByRole('button', { name: 'Prepare test copy' })).toBeNull();
+});
 test('a sent action reports progress while its button is disabled', () => {
   const view = render(sample('ready'), { pending: true });
   expect(view.getByRole('button', { name: 'Run test' }).hasAttribute('disabled')).toBe(true);
