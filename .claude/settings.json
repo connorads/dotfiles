@@ -989,6 +989,12 @@
       "Read(~/.config/cloudflare/config/**)",
       "Read(~/Library/Preferences/cloudflare/config)",
       "Read(~/Library/Preferences/cloudflare/config/**)",
+      "Read(~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared)",
+      "Read(~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared/**)",
+      "Read(~/Library/Application Support/wa-gateway)",
+      "Read(~/Library/Application Support/wa-gateway/**)",
+      "Read(~/.bb/plugins/whatsapp/secrets)",
+      "Read(~/.bb/plugins/whatsapp/secrets/**)",
       "Edit(~/.ssh)",
       "Edit(~/.ssh/**)",
       "Edit(~/.config/gh)",
@@ -1052,6 +1058,12 @@
       "Edit(~/.config/cloudflare/config/**)",
       "Edit(~/Library/Preferences/cloudflare/config)",
       "Edit(~/Library/Preferences/cloudflare/config/**)",
+      "Edit(~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared)",
+      "Edit(~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared/**)",
+      "Edit(~/Library/Application Support/wa-gateway)",
+      "Edit(~/Library/Application Support/wa-gateway/**)",
+      "Edit(~/.bb/plugins/whatsapp/secrets)",
+      "Edit(~/.bb/plugins/whatsapp/secrets/**)",
       "Edit(~/git/dotfiles)",
       "Edit(~/git/dotfiles/**)",
       "Edit(~/.zshenv)"
@@ -1080,5 +1092,6 @@
     "command": "~/.claude/subagent-statusline.sh",
     "type": "command"
   },
-  "theme": "dark"
+  "theme": "dark",
+  "tui": "fullscreen"
 }

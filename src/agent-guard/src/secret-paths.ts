@@ -63,6 +63,9 @@ export const FALLBACK_SECRET_PATHS: readonly string[] = [
   "Library/Preferences/.wrangler/config",
   ".config/cloudflare/config",
   "Library/Preferences/cloudflare/config",
+  "Library/Group Containers/group.net.whatsapp.WhatsApp.shared",
+  "Library/Application Support/wa-gateway",
+  ".bb/plugins/whatsapp/secrets",
 ];
 
 export const BYPASS_FALSEY: ReadonlySet<string> = new Set(["", "0", "false", "False", "no"]);

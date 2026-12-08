@@ -19,7 +19,9 @@
       "~/.grok/auth.json","~/.local/share/amp/secrets.json","~/.config/hcloud",
       "~/.local/share/atuin/key","~/.bb/auth.json","~/.bb/auth-secret","~/.bb/machine-environment-key",
       "~/.config/.wrangler/config","~/Library/Preferences/.wrangler/config",
-      "~/.config/cloudflare/config","~/Library/Preferences/cloudflare/config"],
+      "~/.config/cloudflare/config","~/Library/Preferences/cloudflare/config",
+      "~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared",
+      "~/Library/Application Support/wa-gateway","~/.bb/plugins/whatsapp/secrets"],
     "allowRead": [],
     "allowWrite": [".","./**","$TMPDIR/**","/private/tmp/**","/tmp/**",
       "~/.cache/**","~/Library/Caches/**","~/.local/share/pnpm/**","~/.npm/**"],
@@ -36,6 +38,8 @@
       "~/.local/share/atuin/key","~/.bb/auth.json","~/.bb/auth-secret","~/.bb/machine-environment-key",
       "~/.config/.wrangler/config","~/Library/Preferences/.wrangler/config",
       "~/.config/cloudflare/config","~/Library/Preferences/cloudflare/config",
+      "~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared",
+      "~/Library/Application Support/wa-gateway","~/.bb/plugins/whatsapp/secrets",
       "~/git/dotfiles","~/.zshenv"]
   }
 }
