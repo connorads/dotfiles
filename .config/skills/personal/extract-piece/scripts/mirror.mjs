@@ -137,18 +137,78 @@ function safeRelPath(pathname) {
   return norm
 }
 
+const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|avif|gif|svg|ico)$/i
+
+function unpackNextImage(urlStr, baseUrl, origin) {
+  let u
+  try { u = new URL(urlStr, baseUrl) } catch { return null }
+  if (u.origin !== origin) return null
+  if (u.pathname === '/_next/image') {
+    const inner = u.searchParams.get('url')
+    if (inner && inner.startsWith('/') && !inner.startsWith('//')) return inner.split('?')[0]
+    return null
+  }
+  return u.pathname
+}
+
+async function collectMissingAssetPaths({ cdp, sid, baseUrl, origin, cssTexts, htmlTexts }) {
+  const res = await cdp.send('Runtime.evaluate', {
+    expression: `(() => {
+      const urls = new Set()
+      const addSrcset = (val) => {
+        if (!val) return
+        for (const part of val.split(',')) {
+          const u = part.trim().split(/\\s+/)[0]
+          if (u) urls.add(u)
+        }
+      }
+      for (const img of document.querySelectorAll('img')) {
+        if (img.getAttribute('src')) urls.add(img.getAttribute('src'))
+        addSrcset(img.getAttribute('srcset'))
+      }
+      for (const s of document.querySelectorAll('source')) {
+        addSrcset(s.getAttribute('srcset'))
+      }
+      for (const v of document.querySelectorAll('video[poster]')) {
+        if (v.getAttribute('poster')) urls.add(v.getAttribute('poster'))
+      }
+      return [...urls]
+    })()`,
+    returnByValue: true,
+  }, sid)
+  const paths = new Set()
+  const addRaw = (raw) => {
+    const p = unpackNextImage(raw, baseUrl, origin)
+    if (p && IMAGE_EXT_RE.test(p)) paths.add(p)
+  }
+  for (const raw of res.result?.value || []) addRaw(raw)
+  for (const css of cssTexts) {
+    for (const m of css.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gi)) addRaw(m[1].trim())
+  }
+  for (const doc of htmlTexts) {
+    for (const m of doc.matchAll(/\b(?:src|poster)="([^"]+)"/gi)) addRaw(m[1].trim())
+  }
+  return [...paths]
+}
+
+async function fetchDirect(url) {
+  try {
+    const resp = await fetch(url)
+    if (!resp.ok) return null
+    const mime = resp.headers.get('content-type') || ''
+    return { body: Buffer.from(await resp.arrayBuffer()), mime }
+  } catch {
+    return null
+  }
+}
+
 async function fetchBody(cdp, sid, reqId, url) {
   try {
     const res = await cdp.send('Network.getResponseBody', { requestId: reqId }, sid)
     return Buffer.from(res.body, res.base64Encoded ? 'base64' : 'utf8')
   } catch {
-    try {
-      const resp = await fetch(url)
-      if (!resp.ok) return null
-      return Buffer.from(await resp.arrayBuffer())
-    } catch {
-      return null
-    }
+    const direct = await fetchDirect(url)
+    return direct ? direct.body : null
   }
 }
 
@@ -166,7 +226,7 @@ async function main() {
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 1440,
       height: 900,
-      deviceScaleFactor: 1,
+      deviceScaleFactor: 2,
       mobile: false,
     }, sid)
 
@@ -221,38 +281,59 @@ async function main() {
     const savedFiles = []
     const skipped = []
     const writtenRel = new Set()
+    const cssTexts = []
+    const htmlTexts = []
     let totalBytes = 0
 
-    for (const [reqId, rec] of seen.entries()) {
-      if (!rec.finished || rec.status < 200 || rec.status >= 300) continue
-      let parsed
-      try { parsed = new URL(rec.url) } catch { continue }
-      if (parsed.origin !== origin) continue
-      if (!includeMedia && /^(audio|video)\//.test(rec.mime)) {
-        skipped.push({ path: parsed.pathname, reason: rec.mime })
-        continue
-      }
-      const rel = safeRelPath(parsed.pathname)
-      if (!rel || writtenRel.has(rel)) continue
+    const writeAsset = (pathname, body, mime) => {
+      const rel = safeRelPath(pathname)
+      if (!rel || writtenRel.has(rel)) return false
       if (savedFiles.length >= maxFiles) {
-        skipped.push({ path: parsed.pathname, reason: 'max-files' })
-        continue
-      }
-      const body = await fetchBody(cdp, sid, reqId, rec.url)
-      if (!body) {
-        skipped.push({ path: parsed.pathname, reason: 'body-unavailable' })
-        continue
+        skipped.push({ path: pathname, reason: 'max-files' })
+        return false
       }
       if (totalBytes + body.length > maxBytes) {
-        skipped.push({ path: parsed.pathname, reason: 'max-mb' })
-        continue
+        skipped.push({ path: pathname, reason: 'max-mb' })
+        return false
       }
       const dest = join(outDir, rel)
       mkdirSync(dirname(dest), { recursive: true })
       writeFileSync(dest, body)
       writtenRel.add(rel)
       totalBytes += body.length
-      savedFiles.push({ path: '/' + rel, bytes: body.length, mime: rec.mime })
+      savedFiles.push({ path: '/' + rel, bytes: body.length, mime })
+      if (mime.includes('css') || rel.endsWith('.css')) cssTexts.push(body.toString('utf8'))
+      if (mime.includes('html') || rel.endsWith('.html')) htmlTexts.push(body.toString('utf8'))
+      return true
+    }
+
+    for (const [reqId, rec] of seen.entries()) {
+      if (!rec.finished || rec.status < 200 || rec.status >= 300) continue
+      let parsed
+      try { parsed = new URL(rec.url) } catch { continue }
+      if (parsed.origin !== origin) continue
+      if (parsed.pathname === '/_next/image') continue
+      if (!includeMedia && /^(audio|video)\//.test(rec.mime)) {
+        skipped.push({ path: parsed.pathname, reason: rec.mime })
+        continue
+      }
+      const rel = safeRelPath(parsed.pathname)
+      if (!rel || writtenRel.has(rel)) continue
+      const body = await fetchBody(cdp, sid, reqId, rec.url)
+      if (!body) {
+        skipped.push({ path: parsed.pathname, reason: 'body-unavailable' })
+        continue
+      }
+      writeAsset(parsed.pathname, body, rec.mime)
+    }
+
+    const extraPaths = await collectMissingAssetPaths({ cdp, sid, baseUrl: finalUrl.href, origin, cssTexts, htmlTexts })
+    for (const pathname of extraPaths) {
+      const rel = safeRelPath(pathname)
+      if (!rel || writtenRel.has(rel)) continue
+      const direct = await fetchDirect(origin + pathname)
+      if (!direct) continue
+      writeAsset(pathname, direct.body, direct.mime)
     }
 
     const manifest = {
