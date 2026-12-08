@@ -1,7 +1,0 @@
-# wta: add a worktree and cd into it
-# zsh-only: cd (must run in caller's shell)
-# usage: wta [--base <ref>] [--no-setup] <branch>
-emulate -L zsh
-local wt_path
-wt_path=$(wt-add "$@") || return $?
-cd "$wt_path"

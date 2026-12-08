@@ -35,15 +35,11 @@ vox                    # record mic + system audio; `vox stop` transcribes local
 vox grab [5m]          # the live call so far, while recording (prefix + Alt+y copies it)
 ts | tsp               # Tailscale wrapper | serve/funnel ports (see Tailscale)
 svc <sub>              # agent services: ls, up, down, restart, ui
-wt-add <branch>        # new worktree under ~/.trees, set up, print path (agent-callable)
-wta <branch>           # wt-add + cd (human)
-wt-status | wti        # worktree status; wti = --all
-wt-publish             # push the worktree branch, optionally open a PR
-wt-finish --mode local|pr  # merge locally and remove, or push and open a PR
-wt-clean | wtc         # reap worktrees whose PR merged, and their branches
-wt-remove [path]       # remove one managed worktree
-wtu | wts              # worktree TUI | fzf switch
-wt-prune | wt-repair   # fix stale or moved worktree metadata
+wt new <branch>        # worktrunk: fetch, branch from the remote default, run rs, under ~/.trees (agent-callable)
+wt list | wt switch    # worktree status | switch to (or create with -c) a worktree
+wt remove [branch]     # remove a worktree; deletes its branch when merged
+wt-sweep [--dry-run]   # remove provably safe worktrees and merged branches (weekly automation)
+lwt                    # lazyworktree TUI
 gh-attach [-R repo] [--md] <file>...  # upload images/videos to GitHub user-attachments (`gh attach`)
 ghcl [owner]           # fzf clone from GitHub
 ghcl-org <org>         # bulk-clone or re-sync an org into cwd

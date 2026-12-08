@@ -202,8 +202,8 @@ each assignment's value rather than matching text, and scans only shell files
 so prose about the rule is not itself a finding. The checker reports 32 sites
 against the pre-migration tree and none after it.
 
-The eleven sites the same checker finds in `.config/zsh/functions/**` (across
-`wt-clean`, `tsp` and the three usage functions) stay **convention-only**: none has been judged for a
+The sites the same checker finds in `.config/zsh/functions/**` (across `tsp`
+and the three usage functions) stay **convention-only**: none has been judged for a
 nullable interior field, so a gate over them would be exactly the ratchet
 against an unclean tree. Clean a subtree first, then extend the glob.
 

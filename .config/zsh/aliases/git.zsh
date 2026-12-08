@@ -11,10 +11,6 @@ alias gcnvm='git commit --no-verify --message'
 # https://github.com/chmouel/lazyworktree
 alias lwt='lazyworktree'
 alias wtl='git worktree list'
-alias wtu='wtui'
-alias wti='wt-status --all'
-alias wtm='wt-finish --mode local'
-alias wtc='wt-clean'
 
 # https://github.com/jesseduffield/lazygit
 alias lg='lazygit --use-config-dir ~/.config/lazygit'
