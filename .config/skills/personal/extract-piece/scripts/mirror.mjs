@@ -297,8 +297,13 @@ async function main() {
         return false
       }
       const dest = join(outDir, rel)
-      mkdirSync(dirname(dest), { recursive: true })
-      writeFileSync(dest, body)
+      try {
+        mkdirSync(dirname(dest), { recursive: true })
+        writeFileSync(dest, body)
+      } catch {
+        skipped.push({ path: pathname, reason: 'path-conflict' })
+        return false
+      }
       writtenRel.add(rel)
       totalBytes += body.length
       savedFiles.push({ path: '/' + rel, bytes: body.length, mime })
