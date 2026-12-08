@@ -16,7 +16,7 @@
 
 ## Desktop automation
 
-- Use `cua-driver` for macOS GUI and computer-use tasks (`cua-driver list-tools`, `cua-driver call --text get_guide '{"topic":"overview"}'`). End your session with `end_session`; never run `cua-driver stop` on the shared daemon.
+- Use `cua-driver` for macOS GUI and computer-use tasks only when the user explicitly asks for desktop automation in the current conversation (`cua-driver list-tools`, `cua-driver call --text get_guide '{"topic":"overview"}'`). Never use `cua-driver` to work around a denied secret path, missing API or disabled connector. Prefix live GUI calls with `CUA_OK=1` once authorised; end your session with `end_session`, and never run `cua-driver stop` on the shared daemon.
 
 ## Secrets
 

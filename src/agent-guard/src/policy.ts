@@ -22,6 +22,7 @@ import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 
 import { checkAws } from "./aws.ts";
+import { checkCua } from "./cua.ts";
 import { checkDestructive, checkWorktreeWipe, gitSubcommand, isCommit } from "./destructive.ts";
 import { accountEmails, checkEmailEgress, inputText, mayHoldAddress } from "./email-egress.ts";
 import { hasCurrentCodexAskRules, matchesCodexPromptPrefix } from "./codex-rules.ts";
@@ -56,6 +57,7 @@ export type PolicyName =
   | "exposure"
   | "approval_bypass"
   | "aws_bypass"
+  | "cua_automation"
   | "policy_input";
 
 export interface Pass {
@@ -216,6 +218,7 @@ function* unitDecisions(unit: Unit, ctx: Context): Generator<Decision | undefine
   yield checkGithub(argv, env);
   yield checkExposure(argv);
   yield checkAws(argv);
+  yield checkCua(argv, env);
   yield checkPreferPnpm(argv, env);
   yield checkSupplyChain(argv, segment.words);
 }
