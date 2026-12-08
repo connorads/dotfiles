@@ -60,6 +60,7 @@ function setupPlugin(options: SetupOptions = {}) {
   let threadCounter = 0;
   let failSend = false;
   let failGet = false;
+  let failSpawn = false;
   const threadStatuses = new Map<string, 'idle' | 'active' | 'error'>();
   const threadOverrides = new Map<string, Record<string, unknown>>();
   const threadExecDefaults = new Map<
@@ -151,6 +152,7 @@ function setupPlugin(options: SetupOptions = {}) {
       },
       threads: {
         spawn: async args => {
+          if (failSpawn) throw new Error('spawn unavailable');
           spawnCalls.push(args as unknown as Record<string, unknown>);
           const id = `thr_bot_${++threadCounter}`;
           threadStatuses.set(id, 'idle');
@@ -357,6 +359,9 @@ function setupPlugin(options: SetupOptions = {}) {
     },
     setFailGet: (value: boolean) => {
       failGet = value;
+    },
+    setFailSpawn: (value: boolean) => {
+      failSpawn = value;
     },
   };
 }
@@ -1221,5 +1226,104 @@ describe('bots plugin server integration (Stage 2 + Stage 4 backend)', () => {
         )
       ).action,
     ).toBe('reject');
+  });
+
+  it('characterises quiet-report-then-idle, thread.failed, busy retry, failed rotation, and thread.archived', async () => {
+    let now = Date.UTC(2026, 6, 15, 10, 0, 0);
+    const {
+      harness,
+      threadStatuses,
+      pluginRpcCalls,
+      setFailSpawn,
+    } = setupPlugin({ now: () => now });
+
+    // 1. Create a bot and transition checking -> watching via bot_report("ready").
+    const created = (await harness.callRpc('createBot', {
+      initialPrompt: 'Watch invoices every weekday at 9am',
+      projectId: 'proj_personal',
+      name: 'Characterisation Bot',
+      cron: '0 9 * * 1-5',
+      timezone: 'UTC',
+    })) as { bot: BotSummaryView };
+    const botId = created.bot.id;
+    const threadId = created.bot.threadId!;
+
+    await harness.callAgentTool(
+      'bot_report',
+      { outcome: 'ready', summary: 'Verified mail and accounting' },
+      { threadId },
+    );
+
+    // 2. Manual run -> bot_report("quiet") -> thread.idle preserves nothing_to_do without double-writing or alerting.
+    now += 60_000;
+    const runRes = (await harness.callRpc('runBotNow', { botId })) as { outcome: string; runId: string };
+    expect(runRes.outcome).toBe('dispatched');
+    await harness.callAgentTool(
+      'bot_report',
+      { outcome: 'quiet', summary: 'No new invoices' },
+      { threadId },
+    );
+    await harness.emitThreadEvent('thread.idle', {
+      thread: makeThreadResponse({ id: threadId, status: 'idle' }),
+      lastAssistantText: null,
+    });
+    const afterQuiet = (await harness.callRpc('getBot', { botId })) as {
+      bot: BotDetailView;
+      runs: BotRunView[];
+    };
+    expect(afterQuiet.bot.needsYou).toBe(false);
+    expect(afterQuiet.bot.lastCheckedAt).toBe(now);
+    expect(afterQuiet.runs[0]!.status).toBe('nothing_to_do');
+
+    // 3. Busy thread tick returns skipped_busy and schedules retry without moving lastCheckedAt.
+    const checkedBeforeBusy = afterQuiet.bot.lastCheckedAt;
+    threadStatuses.set(threadId, 'active');
+    now += 60_000;
+    const busyRes = (await harness.callRpc('runBotNow', { botId })) as { outcome: string };
+    expect(busyRes.outcome).toBe('skipped_busy');
+    const afterBusy = (await harness.callRpc('getBot', { botId })) as { bot: BotDetailView };
+    expect(afterBusy.bot.lastCheckedAt).toBe(checkedBeforeBusy);
+    expect(afterBusy.bot.nextRunAt).toBe(now + BUSY_RETRY_DELAY_MS);
+    threadStatuses.set(threadId, 'idle');
+
+    // 4. Active run + thread.failed marks attention and sends urgent push.
+    now += 60_000;
+    const pushCountBeforeFail = pluginRpcCalls.filter(c => c.method === 'notifications.send').length;
+    await harness.callRpc('runBotNow', { botId });
+    await harness.emitThreadEvent('thread.failed', {
+      thread: makeThreadResponse({ id: threadId, status: 'error' }),
+      error: 'Provider timeout',
+    });
+    const afterFail = (await harness.callRpc('getBot', { botId })) as {
+      bot: BotDetailView;
+      runs: BotRunView[];
+    };
+    expect(afterFail.bot.needsYou).toBe(true);
+    expect(afterFail.bot.attentionSummary).toBe('Last check failed');
+    expect(afterFail.runs[0]!.status).toBe('failed');
+    expect(
+      pluginRpcCalls.filter(c => c.method === 'notifications.send').length,
+    ).toBeGreaterThan(pushCountBeforeFail);
+
+    // 5. Failed provider rotation leaves existing thread, generation, and provider intact.
+    setFailSpawn(true);
+    await expect(
+      harness.callRpc('rotateProvider', { botId, providerId: 'acp-gemini' }),
+    ).rejects.toThrow();
+    setFailSpawn(false);
+    const afterFailedRotate = (await harness.callRpc('getBot', { botId })) as {
+      bot: BotDetailView;
+    };
+    expect(afterFailedRotate.bot.threadId).toBe(threadId);
+    expect(afterFailedRotate.bot.providerId).toBe('codex');
+    expect(afterFailedRotate.bot.threadGeneration).toBe(1);
+
+    // 6. External thread.archived event pauses the bot and clears nextRunAt.
+    await harness.emitThreadEvent('thread.archived', {
+      thread: makeThreadResponse({ id: threadId }),
+    });
+    const afterArchive = (await harness.callRpc('getBot', { botId })) as { bot: BotDetailView };
+    expect(afterArchive.bot.status).toBe('paused');
+    expect(afterArchive.bot.nextRunAt).toBeNull();
   });
 });
