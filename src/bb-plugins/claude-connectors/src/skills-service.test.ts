@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { resolveProfileLocation } from './profile.ts';
 import { UserFacingError } from './service.ts';
 import { SKILLS_CACHE_MIGRATIONS, SqliteSkillCache } from './skills-cache.ts';
-import { SkillsService } from './skills-service.ts';
+import { readProfileOrgUuid, SkillsService } from './skills-service.ts';
 import { buildTestZip } from './test-zip.ts';
 
 function makeHarness(opts: {
@@ -171,5 +172,42 @@ test('sync refuses profiles lacking user:plugins scope and retries once on 401',
     assert.ok(retry.requests.filter(r => r.endsWith('/marketplaces')).length >= 2);
   } finally {
     retry.close();
+  }
+});
+
+test('readProfileOrgUuid reads ~/.claude.json and ~/.claude synced buckets for default, and configDir for named profiles', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bb-org-uuid-test-'));
+  try {
+    const homeDir = join(root, 'home');
+    const profilesRoot = join(root, 'profiles');
+    const defaultStateDir = join(homeDir, '.claude');
+    const namedDir = join(profilesRoot, 'work');
+    mkdirSync(defaultStateDir, { recursive: true });
+    mkdirSync(namedDir, { recursive: true });
+
+    // Default reads <homeDir>/.claude.json even when a stale <homeDir>/.claude/.claude.json exists.
+    writeFileSync(join(defaultStateDir, '.claude.json'), JSON.stringify({ oauthAccount: { organizationUuid: 'stale-org' } }));
+    writeFileSync(join(homeDir, '.claude.json'), JSON.stringify({ oauthAccount: { organizationUuid: 'live-default-org' } }));
+    assert.equal(
+      await readProfileOrgUuid(resolveProfileLocation('default', { profilesRoot, homeDir })),
+      'live-default-org',
+    );
+
+    // When <homeDir>/.claude.json has no org UUID, default falls back to <homeDir>/.claude/skills/synced.
+    writeFileSync(join(homeDir, '.claude.json'), JSON.stringify({}));
+    mkdirSync(join(defaultStateDir, 'skills', 'synced', 'fallback-default-org_acct'), { recursive: true });
+    assert.equal(
+      await readProfileOrgUuid(resolveProfileLocation('default', { profilesRoot, homeDir })),
+      'fallback-default-org',
+    );
+
+    // Named profile reads <configDir>/.claude.json and falls back to <configDir>/plugins/synced.
+    writeFileSync(join(namedDir, '.claude.json'), JSON.stringify({ oauthAccount: { organizationUuid: 'named-org' } }));
+    assert.equal(
+      await readProfileOrgUuid(resolveProfileLocation('work', { profilesRoot, homeDir })),
+      'named-org',
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

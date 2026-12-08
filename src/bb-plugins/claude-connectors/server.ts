@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readdir } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -19,6 +19,7 @@ import {
   type Access, type ConnectorMode, type ConnectorModes, type Overrides,
 } from './src/policy.ts';
 import { PolicyStore } from './src/policy-store.ts';
+import { resolveProfileLocation } from './src/profile.ts';
 import { bounded as boundText, formatConnectorToolList, formatToolResult } from './src/result.ts';
 import { ConnectorService, UserFacingError, type Run } from './src/service.ts';
 import { formatSkillsInstruction, type SkillSummary } from './src/skill-format.ts';
@@ -54,15 +55,19 @@ export default async function plugin(bb: BbPluginApi) {
   });
   const initial = await settings.get();
   let claudePath = initial.executable || 'claude';
+  const homeDir = homedir();
   const profilesRoot = expandHome(initial.profileRoot || '~/.claude-profiles/code');
-  const chrome = new NativeChrome({ executable: () => claudePath, configDir: profile => join(profilesRoot, profile) });
+  const profileLocation = (profile: string) => resolveProfileLocation(profile, { profilesRoot, homeDir });
+  const chrome = new NativeChrome({ executable: () => claudePath, profileLocation });
   bb.onDispose(() => chrome.close());
   const service = new ConnectorService({
     run, fetch, now: Date.now, user: userInfo().username,
-    artifacts: new NativeArtifacts({ executable: () => claudePath, configDir: profile => join(profilesRoot, profile) }),
+    artifacts: new NativeArtifacts({ executable: () => claudePath, profileLocation }),
     chrome,
     listDir: async path => (await readdir(path, { withFileTypes: true })).filter(d => d.isDirectory()).map(d => d.name),
+    hasDefaultDir: async path => stat(path).then(s => s.isDirectory(), () => false),
     profilesRoot,
+    homeDir,
     claudePath: () => claudePath,
   });
 
@@ -74,7 +79,7 @@ export default async function plugin(bb: BbPluginApi) {
   const skillsService = new SkillsService({
     tokenInfo: (profile, force) => service.tokenInfo(profile, force),
     authed: (profile, fn) => service.authed(profile, fn),
-    readOrgUuid: profile => readProfileOrgUuid(service.configDir(profile)),
+    readOrgUuid: profile => readProfileOrgUuid(service.profileLocation(profile)),
     fetch,
     cache: skillsCache,
     now: Date.now,

@@ -2,6 +2,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import type { FetchLike } from './mcp.ts';
+import type { ProfileLocation } from './profile.ts';
 import { UserFacingError } from './service.ts';
 import {
   decodeTextFile, extractPluginArchive, extractStandaloneArchive, resolveSkillFilePath,
@@ -22,9 +23,13 @@ const claudeJsonSchema = z.object({
 }).passthrough();
 
 /** Reads the profile's organisation UUID from `.claude.json`, falling back to synced bucket dirs. */
-export async function readProfileOrgUuid(configDir: string): Promise<string> {
+export async function readProfileOrgUuid(location: ProfileLocation): Promise<string> {
+  const claudeJsonPath = location.kind === 'default'
+    ? join(location.homeDir, '.claude.json')
+    : join(location.configDir, '.claude.json');
+  const stateDir = location.kind === 'default' ? location.stateDir : location.configDir;
   try {
-    const raw = await readFile(join(configDir, '.claude.json'), 'utf8');
+    const raw = await readFile(claudeJsonPath, 'utf8');
     const parsed = claudeJsonSchema.safeParse(JSON.parse(raw));
     if (parsed.success && parsed.data.oauthAccount?.organizationUuid) {
       return parsed.data.oauthAccount.organizationUuid;
@@ -33,12 +38,12 @@ export async function readProfileOrgUuid(configDir: string): Promise<string> {
 
   for (const sub of ['plugins/synced', 'skills/synced']) {
     try {
-      const entries = await readdir(join(configDir, sub), { withFileTypes: true });
+      const entries = await readdir(join(stateDir, sub), { withFileTypes: true });
       const bucket = entries.find(d => d.isDirectory() && !d.name.startsWith('.') && d.name.includes('_'));
       if (bucket) return bucket.name.split('_', 1)[0]!;
     } catch { /* try next */ }
   }
-  throw new UserFacingError(`Could not find an organisation ID for profile at "${configDir}". Sign in to Claude Code in that profile first.`);
+  throw new UserFacingError(`Could not find an organisation ID for profile at "${stateDir}". Sign in to Claude Code in that profile first.`);
 }
 
 async function mapBounded<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {

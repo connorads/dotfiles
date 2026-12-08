@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { inScope, ownerOf, resolveChoice } from './choice.ts';
 import { parseRpcBody } from './mcp.ts';
 import { decide } from './policy.ts';
+import { resolveProfileLocation } from './profile.ts';
 import { ConnectorService, UserFacingError, type Run } from './service.ts';
 import { keychainService, parseToken } from './token.ts';
 
@@ -92,9 +93,14 @@ test('a call goes through without prompting exactly when the tool list shows it 
       }
 });
 
-test('the Keychain service matches Claude Code for a profile directory', () => {
-  assert.match(keychainService('/home/someone/profiles/work'), /^Claude Code-credentials-[0-9a-f]{8}$/);
-  assert.notEqual(keychainService('/a'), keychainService('/b'));
+test('the Keychain service matches Claude Code for default and named profiles', () => {
+  const roots = { profilesRoot: '/home/someone/profiles', homeDir: '/home/someone' };
+  assert.equal(keychainService(resolveProfileLocation('default', roots)), 'Claude Code-credentials');
+  assert.match(keychainService(resolveProfileLocation('work', roots)), /^Claude Code-credentials-[0-9a-f]{8}$/);
+  assert.notEqual(
+    keychainService({ kind: 'named', configDir: '/a' }),
+    keychainService({ kind: 'named', configDir: '/b' }),
+  );
 });
 
 test('a malformed Keychain item fails without echoing it', () => {
@@ -147,10 +153,16 @@ test('multi-line SSE data events and interleaved SSE frames parse to the matchin
 const item = (expiresAt: number, scopes = ['user:mcp_servers']) =>
   JSON.stringify({ claudeAiOauth: { accessToken: `tok-${expiresAt}`, expiresAt, scopes } });
 
-function harness(keychain: string[], replies: Record<string, unknown> = {}) {
+function harness(
+  keychain: string[],
+  replies: Record<string, unknown> = {},
+  opts: { dirs?: string[]; hasDefaultDir?: (path: string) => Promise<boolean> } = {},
+) {
   const calls: string[] = [];
-  const run: Run = async (file, args) => {
+  const envs: Array<{ file: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
+  const run: Run = async (file, args, options) => {
     calls.push([file, ...args].join(' '));
+    envs.push({ file, args, env: options.env });
     if (file === '/usr/bin/security') return keychain.shift() ?? keychain.at(-1)!;
     return '';
   };
@@ -162,16 +174,58 @@ function harness(keychain: string[], replies: Record<string, unknown> = {}) {
     return Response.json({ jsonrpc: '2.0', id: body?.id, result }, { headers: { 'mcp-session-id': 's1' } });
   }) as typeof fetch;
   const service = new ConnectorService({
-    run, fetch: fetchFn, now: () => 1_000_000, user: 'me', profilesRoot: '/profiles',
-    listDir: async () => ['work', '.hidden'], claudePath: () => 'claude',
+    run, fetch: fetchFn, now: () => 1_000_000, user: 'me', profilesRoot: '/profiles', homeDir: '/home/me',
+    listDir: async () => opts.dirs ?? ['work', '.hidden'],
+    hasDefaultDir: opts.hasDefaultDir,
+    claudePath: () => 'claude',
   });
-  return { service, calls };
+  return { service, calls, envs };
 }
 
 test('an expiring login is renewed through the Claude Code binary, then re-read', async () => {
-  const { service, calls } = harness([item(1_000_000 + 60_000), item(1_000_000 + 3_600_000)]);
+  const { service, calls, envs } = harness([item(1_000_000 + 60_000), item(1_000_000 + 3_600_000)]);
   assert.equal(await service.token('work'), `tok-${1_000_000 + 3_600_000}`);
   assert.ok(calls.includes('claude mcp list'));
+  const refresh = envs.find(e => e.file === 'claude');
+  assert.equal(refresh?.env?.CLAUDE_CONFIG_DIR, '/profiles/work');
+});
+
+test('the default profile is discovered when ~/.claude exists and uses the un-suffixed Keychain login without CLAUDE_CONFIG_DIR', async () => {
+  const checkedPaths: string[] = [];
+  const withDefault = harness(
+    [item(1_000_000 + 60_000), item(1_000_000 + 3_600_000)],
+    {},
+    {
+      dirs: ['zeta', 'default', 'alpha', '.hidden'],
+      hasDefaultDir: async path => { checkedPaths.push(path); return path === '/home/me/.claude'; },
+    },
+  );
+  assert.deepEqual(await withDefault.service.profiles(), ['default', 'alpha', 'zeta']);
+  assert.deepEqual(checkedPaths, ['/home/me/.claude']);
+
+  const prevConfigDir = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = '/leaked/from/parent';
+  try {
+    assert.equal(await withDefault.service.token('default'), `tok-${1_000_000 + 3_600_000}`);
+  } finally {
+    if (prevConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = prevConfigDir;
+  }
+
+  const securityCalls = withDefault.envs.filter(e => e.file === '/usr/bin/security');
+  assert.equal(securityCalls.length, 2);
+  for (const call of securityCalls) {
+    assert.equal(call.args[call.args.indexOf('-s') + 1], 'Claude Code-credentials');
+  }
+  const refresh = withDefault.envs.find(e => e.file === 'claude');
+  assert.ok(refresh?.env);
+  assert.equal('CLAUDE_CONFIG_DIR' in refresh.env, false);
+
+  const withoutDefault = harness([], {}, {
+    dirs: ['work', 'default'],
+    hasDefaultDir: async () => false,
+  });
+  assert.deepEqual(await withoutDefault.service.profiles(), ['work']);
 });
 
 test('a login without connector scope is refused with guidance', async () => {

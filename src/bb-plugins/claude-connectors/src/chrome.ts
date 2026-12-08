@@ -4,6 +4,7 @@ import { createInterface, type Interface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { z } from 'zod';
 import { toolSchema, type Tool } from './mcp.ts';
+import { applyProfileEnv, type ProfileLocation } from './profile.ts';
 
 export const CHROME_CONNECTOR = { id: 'native-chrome', name: 'Claude in Chrome' };
 
@@ -48,7 +49,7 @@ export type ChromeBridge = {
 
 type Launch = {
   executable: () => string;
-  configDir: (profile: string) => string;
+  profileLocation: (profile: string) => ProfileLocation;
   timeoutMs?: number;
   idleMs?: number;
 };
@@ -73,14 +74,15 @@ class ChromeSession {
   #idleTimer: ReturnType<typeof setTimeout> | null = null;
   #ended = false;
 
-  constructor(opts: { executable: string; configDir: string; timeoutMs: number; idleMs: number; onExit: () => void }) {
+  constructor(opts: { executable: string; location: ProfileLocation; timeoutMs: number; idleMs: number; onExit: () => void }) {
     this.executable = opts.executable;
     this.#timeoutMs = opts.timeoutMs;
     this.#idleMs = opts.idleMs;
     this.#onExit = opts.onExit;
 
-    const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CONFIG_DIR: opts.configDir, ENABLE_CLAUDEAI_MCP_SERVERS: 'false' };
+    const env: NodeJS.ProcessEnv = { ...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: 'false' };
     for (const key of SCRUB) delete env[key];
+    applyProfileEnv(env, opts.location);
 
     this.#child = spawn(opts.executable, ['--claude-in-chrome-mcp'], {
       cwd: tmpdir(),
@@ -233,7 +235,7 @@ export class NativeChrome implements ChromeBridge {
     }
     const session = new ChromeSession({
       executable,
-      configDir: this.launch.configDir(profile),
+      location: this.launch.profileLocation(profile),
       timeoutMs: this.launch.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       idleMs: this.launch.idleMs ?? DEFAULT_IDLE_MS,
       onExit: () => { if (this.#sessions.get(profile) === session) this.#sessions.delete(profile); },

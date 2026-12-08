@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { z } from 'zod';
 import { toolSchema, type Tool } from './mcp.ts';
+import { applyProfileEnv, type ProfileLocation } from './profile.ts';
 
 export const ARTIFACT_CONNECTOR = { id: 'native-artifacts', name: 'Claude Code Artifacts' };
 const NAMES = new Set(['Artifact', 'ArtifactComments', 'ArtifactData']);
@@ -16,7 +17,7 @@ export type Artifacts = {
   tools: (profile: string, signal?: AbortSignal) => Promise<Tool[]>;
   call: (request: ArtifactCall) => Promise<unknown>;
 };
-type Launch = { executable: () => string; configDir: (profile: string) => string };
+type Launch = { executable: () => string; profileLocation: (profile: string) => ProfileLocation };
 
 /** Native Claude Code owns authentication. This transport never reads its credentials. */
 export class NativeArtifacts implements Artifacts {
@@ -26,10 +27,10 @@ export class NativeArtifacts implements Artifacts {
   async #request(request: { profile: string; method: string; params: Record<string, unknown>; signal?: AbortSignal }): Promise<unknown> {
     request.signal?.throwIfAborted();
     const cwd = await mkdtemp(join(tmpdir(), 'bb-artifacts-'));
-    const configDir = this.launch.configDir(request.profile);
-    const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CONFIG_DIR: configDir, CLAUDE_CODE_ARTIFACT: '1', ENABLE_CLAUDEAI_MCP_SERVERS: 'false' };
+    const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CODE_ARTIFACT: '1', ENABLE_CLAUDEAI_MCP_SERVERS: 'false' };
     for (const key of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDECODE',
       'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']) delete env[key];
+    applyProfileEnv(env, this.launch.profileLocation(request.profile));
     const signal = AbortSignal.any([request.signal ?? new AbortController().signal, AbortSignal.timeout(120_000)]);
     const child = spawn(this.launch.executable(), ['mcp', 'serve'], { cwd, env, stdio: ['pipe', 'pipe', 'ignore'], signal });
     const closed = new Promise<void>(resolve => { child.once('close', () => resolve()); });

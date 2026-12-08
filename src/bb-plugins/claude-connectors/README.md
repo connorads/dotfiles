@@ -6,7 +6,8 @@ project, or turn it off.
 
 ## Use
 
-1. Sign in to Claude Code in the profile, for example `~/.claude-profiles/code/<name>`.
+1. Sign in to Claude Code in the `default` account (`~/.claude`) or a named profile
+   (`~/.claude-profiles/code/<name>`).
 2. Set a default: `bb claude-connectors default work`, or per project with
    `bb claude-connectors use work --project`, or per thread with
    `bb claude-connectors use work`.
@@ -122,8 +123,9 @@ and schemas depend on the installed Claude Code version.
 ## Claude in Chrome
 
 The `Claude in Chrome` connector drives the selected profile's connected Chrome
-extension through `claude --claude-in-chrome-mcp`. `CLAUDE_CONFIG_DIR` selects
-the Claude profile, so each profile reaches its own connected Chrome browser.
+extension through `claude --claude-in-chrome-mcp`. `CLAUDE_CONFIG_DIR` selects a
+named Claude profile (or stays unset for `default`), so each profile reaches its
+own connected Chrome browser.
 
 ```sh
 bb claude-connectors tools "Claude in Chrome"

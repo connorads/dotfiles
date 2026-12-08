@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import type { ProfileLocation } from './profile.ts';
 
-/** Claude Code's Keychain service for a non-default CLAUDE_CONFIG_DIR. */
-export function keychainService(configDir: string): string {
-  const suffix = createHash('sha256').update(configDir.normalize('NFC')).digest('hex').slice(0, 8);
-  return `Claude Code-credentials-${suffix}`;
+const DEFAULT_KEYCHAIN_SERVICE = 'Claude Code-credentials';
+
+/** Claude Code's macOS Keychain service for the default account or an isolated CLAUDE_CONFIG_DIR. */
+export function keychainService(location: ProfileLocation): string {
+  if (location.kind === 'default') return DEFAULT_KEYCHAIN_SERVICE;
+  const suffix = createHash('sha256').update(location.configDir.normalize('NFC')).digest('hex').slice(0, 8);
+  return `${DEFAULT_KEYCHAIN_SERVICE}-${suffix}`;
 }
 
 const stored = z.object({

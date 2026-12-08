@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { NativeArtifacts } from './artifacts.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { resolveProfileLocation } from './profile.ts';
 import { ConnectorService } from './service.ts';
 
 function harness() {
@@ -12,7 +13,7 @@ function harness() {
   const service = new ConnectorService({
     run: async () => JSON.stringify({ claudeAiOauth: { accessToken: 'synthetic', expiresAt: Date.now() + 3_600_000, scopes: ['user:mcp_servers'] } }),
     fetch: async () => Response.json({ data: [] }),
-    listDir: async () => ['work'], now: Date.now, user: 'user', profilesRoot: '/profiles', claudePath: () => 'claude',
+    listDir: async () => ['work'], now: Date.now, user: 'user', profilesRoot: '/profiles', homeDir: '/home/user', claudePath: () => 'claude',
     artifacts: {
       tools: async (profile) => {
         calls.push(`tools:${profile}`);
@@ -61,25 +62,55 @@ rl.on('line', line => {
     { name: 'Artifact', annotations: { readOnlyHint: true } }, { name: 'Bash' }
   ] } }));
   if (request.method === 'tools/call' && request.params.arguments.action !== 'hang')
-    console.log(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { content: [{ type: 'text', text: String(process.pid) }] } }));
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { content: [{ type: 'text', text: JSON.stringify({
+      pid: process.pid,
+      hasConfigDir: 'CLAUDE_CONFIG_DIR' in process.env,
+      configDir: process.env.CLAUDE_CONFIG_DIR ?? null,
+    }) }] } }));
 });
 `, { mode: 0o700 });
-  return new NativeArtifacts({ executable: () => executable, configDir: () => dir });
+  return {
+    dir,
+    client: new NativeArtifacts({
+      executable: () => executable,
+      profileLocation: profile => resolveProfileLocation(profile, { profilesRoot: dir, homeDir: '/home/user' }),
+    }),
+  };
 }
 
-test('the native transport hides unrelated tools and closes the process after a call', async () => {
-  const client = await nativeFixture();
+test('the native transport hides unrelated tools, scopes CLAUDE_CONFIG_DIR by profile, and closes the process after a call', async () => {
+  const { dir, client } = await nativeFixture();
   const tools = await client.tools('work');
   assert.deepEqual(tools.map(t => t.name), ['Artifact']);
   assert.equal(tools[0]?.annotations?.readOnlyHint, false);
-  const result = await client.call({ profile: 'work', tool: 'Artifact', args: { action: 'list' } });
-  const parsed = z.object({ content: z.array(z.object({ text: z.string() })) }).parse(result);
-  const pid = Number(parsed.content[0]?.text);
-  assert.throws(() => process.kill(pid, 0), /ESRCH/);
+
+  const prevConfigDir = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = '/leaked/from/parent';
+  try {
+    const namedResult = await client.call({ profile: 'work', tool: 'Artifact', args: { action: 'list' } });
+    const named = JSON.parse(z.object({ content: z.array(z.object({ text: z.string() })) }).parse(namedResult).content[0]!.text) as {
+      pid: number; hasConfigDir: boolean; configDir: string | null;
+    };
+    assert.throws(() => process.kill(named.pid, 0), /ESRCH/);
+    assert.equal(named.hasConfigDir, true);
+    assert.equal(named.configDir, join(dir, 'work'));
+
+    const defaultResult = await client.call({ profile: 'default', tool: 'Artifact', args: { action: 'list' } });
+    const def = JSON.parse(z.object({ content: z.array(z.object({ text: z.string() })) }).parse(defaultResult).content[0]!.text) as {
+      pid: number; hasConfigDir: boolean; configDir: string | null;
+    };
+    assert.throws(() => process.kill(def.pid, 0), /ESRCH/);
+    assert.equal(def.hasConfigDir, false);
+    assert.equal(def.configDir, null);
+  } finally {
+    if (prevConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = prevConfigDir;
+  }
+
   await assert.rejects(client.call({ profile: 'work', tool: 'Bash', args: {} }), /Only Claude Code/);
 });
 
 test('cancelling an artefact call stops a native process that does not reply', async () => {
-  const client = await nativeFixture();
+  const { client } = await nativeFixture();
   await assert.rejects(client.call({ profile: 'work', tool: 'Artifact', args: { action: 'hang' }, signal: AbortSignal.timeout(200) }), /cancelled/);
 });

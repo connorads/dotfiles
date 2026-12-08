@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { z } from 'zod';
 import { NativeChrome } from './chrome.ts';
+import { resolveProfileLocation } from './profile.ts';
 import { formatToolResult } from './result.ts';
 import { ConnectorService, UserFacingError } from './service.ts';
 
@@ -13,7 +14,7 @@ function harness() {
   const service = new ConnectorService({
     run: async () => JSON.stringify({ claudeAiOauth: { accessToken: 'synthetic', expiresAt: Date.now() + 3_600_000, scopes: ['user:mcp_servers'] } }),
     fetch: async () => Response.json({ data: [] }),
-    listDir: async () => ['work'], now: Date.now, user: 'user', profilesRoot: '/profiles', claudePath: () => 'claude',
+    listDir: async () => ['work'], now: Date.now, user: 'user', profilesRoot: '/profiles', homeDir: '/home/user', claudePath: () => 'claude',
     chrome: {
       tools: async profile => {
         calls.push(`tools:${profile}`);
@@ -103,7 +104,12 @@ rl.on('line', line => {
       jsonrpc: '2.0',
       id: req.id,
       result: {
-        content: [{ type: 'text', text: JSON.stringify({ pid: process.pid, configDir: process.env.CLAUDE_CONFIG_DIR, args: process.argv.slice(2) }) }],
+        content: [{ type: 'text', text: JSON.stringify({
+          pid: process.pid,
+          hasConfigDir: 'CLAUDE_CONFIG_DIR' in process.env,
+          configDir: process.env.CLAUDE_CONFIG_DIR ?? null,
+          args: process.argv.slice(2),
+        }) }],
       },
     }));
   }
@@ -111,7 +117,7 @@ rl.on('line', line => {
 `, { mode: 0o700 });
   return new NativeChrome({
     executable: () => executable,
-    configDir: profile => join(dir, profile),
+    profileLocation: profile => resolveProfileLocation(profile, { profilesRoot: dir, homeDir: '/home/user' }),
     idleMs: opts.idleMs ?? 60_000,
     timeoutMs: opts.timeoutMs ?? 5_000,
   });
@@ -119,7 +125,7 @@ rl.on('line', line => {
 
 const textPayload = z.object({ content: z.array(z.object({ text: z.string() })) });
 const metaOf = (result: unknown) =>
-  JSON.parse(textPayload.parse(result).content[0]!.text) as { pid: number; configDir: string; args: string[] };
+  JSON.parse(textPayload.parse(result).content[0]!.text) as { pid: number; hasConfigDir: boolean; configDir: string | null; args: string[] };
 
 test('NativeChrome annotates tools, reuses one persistent process per profile and closes cleanly', async t => {
   const client = await chromeFixture();
@@ -129,19 +135,36 @@ test('NativeChrome annotates tools, reuses one persistent process per profile an
   assert.equal(tools.find(tool => tool.name === 'read_page')?.annotations?.readOnlyHint, true);
   assert.equal(tools.find(tool => tool.name === 'computer')?.annotations?.readOnlyHint, false);
 
-  const first = metaOf(await client.call({ profile: 'work', tool: 'read_page', args: {} }));
-  const second = metaOf(await client.call({ profile: 'work', tool: 'read_page', args: {} }));
-  const other = metaOf(await client.call({ profile: 'client', tool: 'read_page', args: {} }));
+  const prevConfigDir = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = '/leaked/from/parent';
+  let first: ReturnType<typeof metaOf>;
+  let second: ReturnType<typeof metaOf>;
+  let other: ReturnType<typeof metaOf>;
+  let def: ReturnType<typeof metaOf>;
+  try {
+    first = metaOf(await client.call({ profile: 'work', tool: 'read_page', args: {} }));
+    second = metaOf(await client.call({ profile: 'work', tool: 'read_page', args: {} }));
+    other = metaOf(await client.call({ profile: 'client', tool: 'read_page', args: {} }));
+    def = metaOf(await client.call({ profile: 'default', tool: 'read_page', args: {} }));
+  } finally {
+    if (prevConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = prevConfigDir;
+  }
 
   assert.deepEqual(first.args, ['--claude-in-chrome-mcp']);
   assert.equal(first.pid, second.pid);
   assert.notEqual(first.pid, other.pid);
-  assert.ok(first.configDir.endsWith('/work'));
-  assert.ok(other.configDir.endsWith('/client'));
+  assert.notEqual(first.pid, def.pid);
+  assert.equal(first.hasConfigDir, true);
+  assert.ok(first.configDir?.endsWith('/work'));
+  assert.ok(other.configDir?.endsWith('/client'));
+  assert.equal(def.hasConfigDir, false);
+  assert.equal(def.configDir, null);
 
   await client.close();
   assert.throws(() => process.kill(first.pid, 0), /ESRCH/);
   assert.throws(() => process.kill(other.pid, 0), /ESRCH/);
+  assert.throws(() => process.kill(def.pid, 0), /ESRCH/);
 });
 
 test('NativeChrome recovers on the next call after a child crash and supports per-call abort', async t => {

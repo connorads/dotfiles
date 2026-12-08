@@ -6,20 +6,25 @@ import {
   decide, isToolOverridden, refusal,
   type Access, type ConnectorMode, type Decision, type Overrides,
 } from './policy.ts';
+import { applyProfileEnv, DEFAULT_PROFILE, resolveProfileLocation, type ProfileLocation } from './profile.ts';
 import { CONNECTOR_SCOPE, keychainService, needsRefresh, parseToken, type Token } from './token.ts';
 
 export type Run = (file: string, args: string[], options: { env?: NodeJS.ProcessEnv; timeoutMs: number }) => Promise<string>;
 export type ListDir = (path: string) => Promise<string[]>;
+export type DirExists = (path: string) => Promise<boolean>;
 
 export type Deps = {
   artifacts?: Artifacts;
   chrome?: ChromeBridge;
   run: Run;
   listDir: ListDir;
+  hasDefaultDir?: DirExists;
   fetch: FetchLike;
   now: () => number;
-  /** Absolute directory holding one CLAUDE_CONFIG_DIR per profile. */
+  /** Absolute directory holding one CLAUDE_CONFIG_DIR per named profile. */
   profilesRoot: string;
+  /** Home directory holding `~/.claude` and `~/.claude.json` for the default profile. */
+  homeDir: string;
   claudePath: () => string;
   user: string;
 };
@@ -53,18 +58,25 @@ export class ConnectorService {
   private readonly deps: Deps;
   constructor(deps: Deps) { this.deps = deps; }
 
-  configDir(profile: string): string { return join(this.deps.profilesRoot, profile); }
+  profileLocation(profile: string): ProfileLocation {
+    return resolveProfileLocation(profile, { profilesRoot: this.deps.profilesRoot, homeDir: this.deps.homeDir });
+  }
 
   async profiles(): Promise<string[]> {
-    const names = await this.deps.listDir(this.deps.profilesRoot).catch(() => []);
-    return names.filter(n => !n.startsWith('.')).sort();
+    const names = (await this.deps.listDir(this.deps.profilesRoot).catch(() => []))
+      .filter(n => !n.startsWith('.') && n !== DEFAULT_PROFILE)
+      .sort();
+    const hasDefault = this.deps.hasDefaultDir
+      ? await this.deps.hasDefaultDir(join(this.deps.homeDir, '.claude')).catch(() => false)
+      : false;
+    return hasDefault ? [DEFAULT_PROFILE, ...names] : names;
   }
 
   async #readKeychain(profile: string): Promise<Token> {
     let raw: string;
     try {
       raw = await this.deps.run('/usr/bin/security',
-        ['find-generic-password', '-s', keychainService(this.configDir(profile)), '-a', this.deps.user, '-w'], { timeoutMs: 10_000 });
+        ['find-generic-password', '-s', keychainService(this.profileLocation(profile)), '-a', this.deps.user, '-w'], { timeoutMs: 10_000 });
     } catch {
       throw new UserFacingError(`No Claude Code login found for profile "${profile}". Sign in with Claude Code in that profile first.`);
     }
@@ -78,7 +90,7 @@ export class ConnectorService {
   async #refresh(profile: string): Promise<Token> {
     const env: NodeJS.ProcessEnv = { ...process.env };
     for (const key of SCRUB) delete env[key];
-    env.CLAUDE_CONFIG_DIR = this.configDir(profile);
+    applyProfileEnv(env, this.profileLocation(profile));
     await this.deps.run(this.deps.claudePath(), ['mcp', 'list'], { env, timeoutMs: 120_000 }).catch(() => '');
     return this.#readKeychain(profile);
   }
