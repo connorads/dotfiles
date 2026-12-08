@@ -369,6 +369,17 @@ empty() {
   [ "$output" = "2" ]
 }
 
+@test "the newest job dir reads cleanly when SIGPIPE is ignored" {
+  # A caller that inherits SIGPIPE as ignored (hk's pre-commit run does) turns
+  # an early-closed pipe into a printf write error on stderr instead of a quiet
+  # exit, so a reader must not stop before the writer finishes.
+  jobfile "$(spawn)" "$(date +%s)" "$VOX_STORE/2026-07-28-140312"
+  jobfile "$(spawn)" "$(date +%s)" "$VOX_STORE/2026-07-28-150000"
+  lib "trap '' PIPE; vox_job_dir"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$VOX_STORE/2026-07-28-150000" ]
+}
+
 @test "job dirs list the live transcriptions newest first" {
   jobfile "$(spawn)" "$(date +%s)" "$VOX_STORE/2026-07-28-140312"
   jobfile "$(spawn)" "$(date +%s)" "$VOX_STORE/2026-07-28-150000"

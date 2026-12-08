@@ -168,8 +168,10 @@ vox_job_count() {
 }
 
 # vox_job_dir — the newest recording being transcribed, empty when none is.
+# `sed -n 1p` reads to the end: `head` would close the pipe early, and a caller
+# that ignores SIGPIPE would get printf's write error on stderr.
 vox_job_dir() {
-	vox_job_dirs | head -n 1
+	vox_job_dirs | sed -n 1p
 }
 
 # vox_job_active — true while any transcription's pid is alive. A job that died
