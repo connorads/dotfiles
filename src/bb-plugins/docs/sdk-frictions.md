@@ -1392,13 +1392,19 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
   `catalog:` with the SDK version. The `bb` CLI on PATH lagged the app version.
   On BB 0.45.0 with builder SDK 0.6.104, build and reload can serve new JavaScript
   while an open browser retains the previous preview after an ordinary reload.
+  On BB 0.51.0, `bb plugin list` and `bb plugin install` exit with a zod
+  `invalid_type` error when any installed plugin's bundle lacks `staticChunkUrls`,
+  `lazyChunkUrls` or `lazyRuntimeSlots`. The install still applies on the server.
+- Workaround for the 0.51.0 response check: confirm a reinstall from the reload
+  line it writes to `~/.bb/plugins/<id>/logs/plugin.log`.
 - Workaround for stale app code: clear the disposable browser's HTTP cache and
   reload with caching disabled. This revealed the rebuilt Git Glance preview.
 - Ask: fix each diagnostic; ensure frontend asset URLs change with their bytes
-  and plugin reload invalidates the active app bundle.
+  and plugin reload invalidates the active app bundle. Let the CLI tolerate
+  missing bundle arrays, or name the plugin whose record fails validation.
 - Status: open
 - Category: cli
-- Evidence: @thread:thr_w2ahaf7phe, commit `ef48adfe`
+- Evidence: @thread:thr_w2ahaf7phe, @thread:thr_3da878v5xx, commit `ef48adfe`
   Stale-app reproduction: build Git Glance, reload the plugin, reload its page,
   compare the preview with the served app JavaScript, then clear the HTTP cache.
 
