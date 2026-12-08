@@ -257,6 +257,11 @@
 !/src/xreview/**
 /src/xreview/node_modules/
 
+# wa-gateway: local Touch ID-gated WhatsApp Desktop SQLite broker (Go + ObjC)
+!/src/wa-gateway/
+!/src/wa-gateway/**
+/src/wa-gateway/bin/
+
 !/.pi/
 /.pi/**
 !/.pi/agent/
