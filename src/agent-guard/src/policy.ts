@@ -41,6 +41,7 @@ import {
 import { commandName, isLoneCommand, parseCommand, segmentFromArgv, type Segment } from "./shell.ts";
 import { checkPreferPnpm, checkSupplyChain, scanRawSupplyChain } from "./supply-chain.ts";
 import { isLocalCurl, stripAttribution } from "./claude-extras.ts";
+import { checkWhatsapp } from "./whatsapp.ts";
 
 export type PolicyName =
   | "secret_path"
@@ -57,6 +58,7 @@ export type PolicyName =
   | "exposure"
   | "approval_bypass"
   | "aws_bypass"
+  | "whatsapp_bypass"
   | "cua_automation"
   | "policy_input";
 
@@ -218,6 +220,7 @@ function* unitDecisions(unit: Unit, ctx: Context): Generator<Decision | undefine
   yield checkGithub(argv, env);
   yield checkExposure(argv);
   yield checkAws(argv);
+  yield checkWhatsapp(argv);
   yield checkCua(argv, env);
   yield checkPreferPnpm(argv, env);
   yield checkSupplyChain(argv, segment.words);

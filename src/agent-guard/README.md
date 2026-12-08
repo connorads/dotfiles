@@ -23,6 +23,7 @@ It is erasable TypeScript with only `node:` built-ins, so the same files run in 
 | `destructive` (force push including `--force-with-lease`, recursive force `rm`) | deny | none |
 | `approval_bypass` (`bb thread interactions approve`/`grant`/`respond`) | deny | none |
 | `aws_bypass` (`granted`, `assume`/`assumego` including `. assume`/`source assume`, `aws sso login`/`logout`, `aws configure`, `bb plugin rpc [call] aws setChoice`/`signIn`; explicit help/version, ordinary AWS API calls and read-only `state`/`thread` RPCs pass) | deny | none |
+| `whatsapp_bypass` (`bb plugin rpc [call] whatsapp` mutating/privileged RPCs: `unlockChats`, `mintGrant`, `revokeGrant`, `openDraft`, `saveDraft`, `listDrafts`, `openWhatsAppApp`, `listAllGrants`, `revokeGrantById`; explicit `--help`/`-h`, `list`, `inspect` and read-only `gatewayHealth`/`threadState` RPCs pass) | deny | none |
 | `cua_automation` (`cua-driver` live GUI calls, `test`, `permissions grant`/`vnc`, `mcp`, `serve`, `revoke`; `cua-driver stop` hard-denies with no bypass; read-only introspection, `call get_guide` and `call end_session` pass) | deny | `CUA_OK=1` (none for `cua-driver stop`) |
 | `git_add_sweep` (`add -A`, `--all`, `.`) | deny | none |
 | `git_hook_bypass` (`--no-verify`, `-n` on commit, `HK`/`HUSKY` skip env, `core.hooksPath` write, `commit-tree`) | deny | none |
