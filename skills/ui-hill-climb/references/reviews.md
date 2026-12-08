@@ -58,7 +58,9 @@ these paths: ...]
 Do not change the app. Write only to [report path].
 
 Criteria:
-- Visual: hierarchy, typography, spacing, colour, consistency.
+- Visual: hierarchy, typography, spacing, colour, consistency, and restraint
+  (flag additive clutter from earlier fixes; ask what can be removed or moved
+  to progressive disclosure without losing task completion).
 - Usability: navigation, feedback, accessibility, task completion, recovery
   from interruption and failure.
 - Engineering: correctness, regressions, responsiveness, unnecessary rendering,
@@ -87,6 +89,9 @@ what they saw and sometimes wrong about why.
   user.
 - **Preference:** record it. Act when two reviewers raise it, or when it recurs
   across rounds.
+- **Additive drift:** before adding a box, border, banner or extra label to fix
+  a finding, check whether deleting, simplifying or using progressive disclosure
+  solves it cleaner.
 
 Speculation about performance needs a measurement. A reviewer's suspicion of
 lag is not a finding until a timing shows it.
