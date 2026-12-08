@@ -3,6 +3,25 @@ import type { BotPermissionMode } from './types.ts';
 
 type ProviderListItem = Awaited<ReturnType<BbPluginApi['sdk']['providers']['list']>>[number];
 
+export type CreateThreadEnvironmentArgs = Parameters<
+  BbPluginApi['sdk']['threads']['spawn']
+>[0]['environment'];
+
+export function parseEnvironmentJson(raw: string): CreateThreadEnvironmentArgs {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === 'object' && 'type' in parsed) {
+      const obj = parsed as { type?: unknown; environmentId?: unknown };
+      if (obj.type === 'reuse' && typeof obj.environmentId === 'string' && obj.environmentId) {
+        return { type: 'reuse', environmentId: obj.environmentId };
+      }
+    }
+  } catch {
+    // Fall back to project-default.
+  }
+  return { type: 'project-default' };
+}
+
 export interface ResolveExecutionInput {
   projectId: string;
   originThreadId?: string | null;

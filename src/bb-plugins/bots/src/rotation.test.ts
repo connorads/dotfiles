@@ -151,7 +151,7 @@ describe('crash-safe provider rotation', () => {
     expect(result.bot.threadGeneration).toBe(2);
 
     // Spawn args carry concrete Executor submission, generation metadata, and ACP full permission.
-    expect(spawnCalls[0]!['pluginMetadata']).toEqual({ botId: bot.id, generation: 2, gen: 2 });
+    expect(spawnCalls[0]!['pluginMetadata']).toEqual({ botId: bot.id, generation: 2 });
     expect(spawnCalls[0]!['pluginSubmission']).toEqual({
       pluginId: 'executor',
       data: { executorChoice: { kind: 'connection', id: 'conn_alpha' } },

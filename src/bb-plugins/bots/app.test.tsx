@@ -146,9 +146,6 @@ function makeBotDetail(overrides: Partial<BotDetailView> = {}): BotDetailView {
     providerId: 'codex',
     agreement: 'Check Acme Support Ticket #42 weekday mornings and draft a polite follow-up.',
     state: { ticket: '#42', stage: 'waiting' },
-    activeHoursStart: null,
-    activeHoursEnd: null,
-    snoozedUntil: null,
     createdAt: Date.now() - 86_400_000,
     ...overrides,
   };

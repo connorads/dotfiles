@@ -375,9 +375,6 @@ export function createBotRunner(deps: BotRunnerDeps) {
       try {
         const evaluation = evaluateBotDue(bot, nowMs);
         if (!evaluation.due) {
-          if ('nextRunAt' in evaluation) {
-            store.advanceNextRunAt(bot.id, bot.nextRunAt, evaluation.nextRunAt, nowMs);
-          }
           continue;
         }
 

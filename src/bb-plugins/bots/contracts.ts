@@ -5,7 +5,7 @@ export const botStatusSchema = z.enum(['checking', 'watching', 'blocked', 'pause
 export const botMutableStatusSchema = z.enum(['watching', 'paused', 'done', 'archived']);
 export const botPermissionModeSchema = z.enum(['accept-edits', 'auto', 'full']);
 export const botRunTriggerSchema = z.enum(['schedule', 'manual', 'catchup', 'wakeup', 'retry']);
-export const botRunKindSchema = z.enum(['llm_turn', 'precheck']);
+export const botRunKindSchema = z.enum(['llm_turn']);
 export const botRunStatusSchema = z.enum([
   'running',
   'done',
@@ -111,9 +111,6 @@ export const botDetailViewSchema = botSummaryViewSchema.extend({
   providerId: z.string(),
   agreement: z.string(),
   state: z.record(z.string(), z.unknown()),
-  activeHoursStart: z.string().nullable(),
-  activeHoursEnd: z.string().nullable(),
-  snoozedUntil: z.number().nullable(),
   createdAt: z.number(),
 });
 
@@ -178,8 +175,6 @@ export const createBotInputSchema = z
     agreement: z.string().max(16_000).optional(),
     cron: z.string().trim().max(120).nullable().optional(),
     timezone: z.string().trim().min(1).max(80).optional(),
-    activeHoursStart: z.string().trim().max(5).nullable().optional(),
-    activeHoursEnd: z.string().trim().max(5).nullable().optional(),
     wakeups: z.array(botWakeupSchema).optional(),
     pushEnabled: z.boolean().optional(),
     executorChoice: executorChoiceSchema.optional(),
@@ -204,8 +199,6 @@ export const updateBotInputSchema = z.object({
   agreement: z.string().max(16_000).optional(),
   cron: z.string().trim().max(120).nullable().optional(),
   timezone: z.string().trim().min(1).max(80).optional(),
-  activeHoursStart: z.string().trim().max(5).nullable().optional(),
-  activeHoursEnd: z.string().trim().max(5).nullable().optional(),
   wakeups: z.array(botWakeupSchema).optional(),
   pushEnabled: z.boolean().optional(),
   status: botMutableStatusSchema.optional(),

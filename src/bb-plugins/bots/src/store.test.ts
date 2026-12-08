@@ -191,13 +191,13 @@ describe('store: bots, attention, drafts, threads, and runs', () => {
     expect(store.getBot('bot_alpha')?.nextRunAt).toBe(20_000);
 
     // bot_threads lineage tracks generation rotation.
-    store.retireBotThread('thr_alpha', 11_000);
-    store.recordBotThread({
-      threadId: 'thr_alpha_v2',
+    store.rotateBotThreadTx({
       botId: 'bot_alpha',
-      generation: 2,
+      oldThreadId: 'thr_alpha',
+      newThreadId: 'thr_alpha_v2',
+      nextGeneration: 2,
       providerId: 'acp-antigravity',
-      createdAt: 11_000,
+      nowMs: 11_000,
     });
     const lineage = store.listBotThreads('bot_alpha');
     expect(lineage).toHaveLength(2);

@@ -9,6 +9,7 @@ import type {
   NotificationPolicyView,
   TestNotifyResult,
 } from '../contracts.ts';
+import { parseTimestampInput } from './engine.ts';
 import type { ExecutorThreadChoice, NotificationChannel } from './types.ts';
 
 export interface BotsCliUpdateInput {
@@ -59,13 +60,8 @@ function parseExecutorFlag(value: string | undefined): ExecutorThreadChoice | un
 
 function parseWakeAtFlag(value: string | undefined): number | undefined {
   if (!value) return undefined;
-  const trimmed = value.trim();
-  if (/^\d+$/u.test(trimmed)) {
-    const num = Number(trimmed);
-    if (Number.isFinite(num)) return num;
-  }
-  const parsed = Date.parse(trimmed);
-  if (!Number.isFinite(parsed)) {
+  const parsed = parseTimestampInput(value);
+  if (parsed === null) {
     throw new PluginCliError(`Invalid --wake-at timestamp "${value}".`, {
       code: 'invalid_wake_at',
       hint: 'Pass an ISO-8601 timestamp (e.g. 2026-03-12T10:00:00Z) or epoch milliseconds.',

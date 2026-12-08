@@ -464,7 +464,7 @@ describe('bots plugin server integration (Stage 2 + Stage 4 backend)', () => {
       pluginId: 'executor',
       data: { executorChoice: { kind: 'connection', id: 'conn_alpha' } },
     });
-    expect(spawnArg['pluginMetadata']).toEqual({ botId: payload.botId, generation: 1, gen: 1 });
+    expect(spawnArg['pluginMetadata']).toEqual({ botId: payload.botId, generation: 1 });
 
     const detailRes = (await harness.callRpc('getBot', { botId: payload.botId })) as {
       bot: BotDetailView;
@@ -1070,7 +1070,7 @@ describe('bots plugin server integration (Stage 2 + Stage 4 backend)', () => {
 
     // Verify new thread received generation 2 metadata & quoted handoff seed.
     const rotSpawn = spawnCalls[1]!;
-    expect(rotSpawn['pluginMetadata']).toEqual({ botId: bot.id, generation: 2, gen: 2 });
+    expect(rotSpawn['pluginMetadata']).toEqual({ botId: bot.id, generation: 2 });
     expect(rotSpawn['pluginSubmission']).toEqual({
       pluginId: 'executor',
       data: { executorChoice: { kind: 'connection', id: 'conn_alpha' } },

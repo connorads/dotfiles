@@ -14,8 +14,6 @@ export type CronValidationResult =
 
 export type BotDueEvaluation =
   | { due: false; reason: 'not_due' }
-  | { due: false; reason: 'snoozed'; nextRunAt: number | null }
-  | { due: false; reason: 'outside_active_hours'; nextRunAt: number | null }
   | {
       due: true;
       trigger: 'schedule' | 'catchup' | 'wakeup' | 'retry';
@@ -272,17 +270,25 @@ export function computeNextActiveWindowStart(
   return candidate;
 }
 
+export function parseTimestampInput(value: number | string): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (/^\d+$/u.test(trimmed)) {
+    const asNum = Number(trimmed);
+    return Number.isFinite(asNum) ? asNum : null;
+  }
+  const parsed = Date.parse(trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 export function evaluateBotDue(
-  bot: Pick<
-    BotRecord,
-    | 'status'
-    | 'cron'
-    | 'timezone'
-    | 'nextRunAt'
-    | 'snoozedUntil'
-    | 'activeHoursStart'
-    | 'activeHoursEnd'
-  > & { wakeupsJson?: string; busyRetryCount?: number },
+  bot: Pick<BotRecord, 'status' | 'cron' | 'timezone' | 'nextRunAt'> & {
+    wakeupsJson?: string;
+    busyRetryCount?: number;
+  },
   nowMs: number,
 ): BotDueEvaluation {
   const wakeups = parseWakeupsJson(bot.wakeupsJson);
@@ -305,29 +311,6 @@ export function evaluateBotDue(
     wakeups: remainingWakeups,
     nowMs,
   });
-
-  if (bot.snoozedUntil !== null && bot.snoozedUntil > nowMs) {
-    const nextCronAfterSnooze = bot.cron
-      ? computeNextRunAt(bot.cron, bot.timezone, bot.snoozedUntil)
-      : null;
-    const earliestWakeAfterSnooze =
-      wakeups.length > 0 ? Math.max(bot.snoozedUntil, Math.min(...wakeups.map(w => w.at))) : null;
-    const afterSnooze =
-      nextCronAfterSnooze === null
-        ? earliestWakeAfterSnooze
-        : earliestWakeAfterSnooze === null
-          ? nextCronAfterSnooze
-          : Math.min(nextCronAfterSnooze, earliestWakeAfterSnooze);
-    return { due: false, reason: 'snoozed', nextRunAt: afterSnooze };
-  }
-
-  if (
-    dueWakeups.length === 0 &&
-    !isRetry &&
-    !isWithinActiveHours(nowMs, bot.timezone, bot.activeHoursStart, bot.activeHoursEnd)
-  ) {
-    return { due: false, reason: 'outside_active_hours', nextRunAt: nextFutureRunAt };
-  }
 
   const trigger: 'schedule' | 'catchup' | 'wakeup' | 'retry' =
     dueWakeups.length > 0
@@ -367,14 +350,6 @@ export function shouldAutoPauseRunaway(
   hasUnresolvedAttention: boolean,
 ): boolean {
   return hasUnresolvedAttention && unreadRunCount >= RUNAWAY_UNREAD_LIMIT;
-}
-
-export function canTransitionBotStatus(from: BotStatus, to: BotStatus): boolean {
-  if (from === to) return true;
-  if (from === 'archived') {
-    return to === 'checking' || to === 'watching' || to === 'paused';
-  }
-  return true;
 }
 
 function pad2(value: number): string {

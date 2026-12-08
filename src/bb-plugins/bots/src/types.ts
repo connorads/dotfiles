@@ -1,7 +1,5 @@
 export type BotStatus = 'checking' | 'watching' | 'blocked' | 'paused' | 'done' | 'archived';
 
-export type BotVisibility = 'hidden' | 'visible';
-
 export type BotPermissionMode = 'accept-edits' | 'auto' | 'full';
 
 export type ExecutorThreadChoice =
@@ -33,7 +31,7 @@ export interface BotDeferredPush {
 
 export type BotRunTrigger = 'schedule' | 'manual' | 'catchup' | 'wakeup' | 'retry';
 
-export type BotRunKind = 'llm_turn' | 'precheck';
+export type BotRunKind = 'llm_turn';
 
 export type BotRunStatus = 'running' | 'done' | 'nothing_to_do' | 'failed' | 'ran' | 'skipped_busy';
 
@@ -56,8 +54,6 @@ export interface BotRecord {
   statusSummary: string | null;
   cron: string | null;
   timezone: string;
-  activeHoursStart: string | null;
-  activeHoursEnd: string | null;
   wakeupsJson: string;
   blockerJson: string | null;
   attentionSummary: string | null;
@@ -69,7 +65,6 @@ export interface BotRecord {
   nextRunAt: number | null;
   lastCheckedAt: number | null;
   lastAttemptAt: number | null;
-  snoozedUntil: number | null;
   createdAt: number;
   updatedAt: number;
 }

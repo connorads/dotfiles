@@ -145,9 +145,6 @@ describe('engine: unified nextWake = min(cron, wakeups) & sleep-safe catch-up', 
           { id: 'w_fri', at: futureWakeupAt, label: 'escalate' },
         ]),
         nextRunAt: dueWakeupAt,
-        snoozedUntil: null,
-        activeHoursStart: null,
-        activeHoursEnd: null,
       },
       dueWakeupAt + 10_000,
     );
@@ -172,9 +169,6 @@ describe('engine: unified nextWake = min(cron, wakeups) & sleep-safe catch-up', 
         timezone: 'UTC',
         wakeupsJson: '[]',
         nextRunAt: dueAt,
-        snoozedUntil: null,
-        activeHoursStart: '08:00',
-        activeHoursEnd: '20:00',
       },
       wakeAt,
     );
@@ -194,61 +188,10 @@ describe('engine: unified nextWake = min(cron, wakeups) & sleep-safe catch-up', 
         timezone: 'UTC',
         wakeupsJson: '[]',
         nextRunAt: eval1.due ? eval1.nextRunAt : null,
-        snoozedUntil: null,
-        activeHoursStart: '08:00',
-        activeHoursEnd: '20:00',
       },
       wakeAt + 5_000,
     );
     expect(eval2).toEqual({ due: false, reason: 'not_due' });
-  });
-
-  it('skips when snoozed and advances nextRunAt past snoozedUntil', () => {
-    const dueAt = Date.UTC(2026, 2, 10, 9, 0, 0);
-    const nowMs = Date.UTC(2026, 2, 10, 9, 1, 0);
-    const snoozedUntil = Date.UTC(2026, 2, 10, 10, 15, 0);
-
-    const res = evaluateBotDue(
-      {
-        status: 'watching',
-        cron: '*/30 * * * *',
-        timezone: 'UTC',
-        wakeupsJson: '[]',
-        nextRunAt: dueAt,
-        snoozedUntil,
-        activeHoursStart: null,
-        activeHoursEnd: null,
-      },
-      nowMs,
-    );
-
-    expect(res).toEqual({
-      due: false,
-      reason: 'snoozed',
-      nextRunAt: Date.UTC(2026, 2, 10, 10, 30, 0),
-    });
-  });
-
-  it('skips outside active hours and advances nextRunAt', () => {
-    const dueAt = Date.UTC(2026, 2, 10, 21, 0, 0);
-    const res = evaluateBotDue(
-      {
-        status: 'watching',
-        cron: '*/30 * * * *',
-        timezone: 'UTC',
-        wakeupsJson: '[]',
-        nextRunAt: dueAt,
-        snoozedUntil: null,
-        activeHoursStart: '08:00',
-        activeHoursEnd: '20:00',
-      },
-      dueAt + 1_000,
-    );
-    expect(res).toEqual({
-      due: false,
-      reason: 'outside_active_hours',
-      nextRunAt: Date.UTC(2026, 2, 10, 21, 30, 0),
-    });
   });
 });
 

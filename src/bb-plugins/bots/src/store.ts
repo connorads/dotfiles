@@ -93,8 +93,6 @@ export interface CreateBotRecordInput {
   statusSummary?: string | null;
   cron?: string | null;
   timezone?: string;
-  activeHoursStart?: string | null;
-  activeHoursEnd?: string | null;
   wakeupsJson?: string;
   blockerJson?: string | null;
   pushEnabled?: boolean;
@@ -116,8 +114,6 @@ export interface UpdateBotRecordInput {
   statusSummary?: string | null;
   cron?: string | null;
   timezone?: string;
-  activeHoursStart?: string | null;
-  activeHoursEnd?: string | null;
   wakeupsJson?: string;
   blockerJson?: string | null;
   attentionSummary?: string | null;
@@ -129,7 +125,6 @@ export interface UpdateBotRecordInput {
   nextRunAt?: number | null;
   lastCheckedAt?: number | null;
   lastAttemptAt?: number | null;
-  snoozedUntil?: number | null;
 }
 
 export interface CreateDraftInput {
@@ -171,8 +166,6 @@ function mapBotRow(row: BotRow): BotRecord {
     statusSummary: row.status_summary,
     cron: row.cron,
     timezone: row.timezone,
-    activeHoursStart: row.active_hours_start,
-    activeHoursEnd: row.active_hours_end,
     wakeupsJson: row.wakeups_json,
     blockerJson: row.blocker_json,
     attentionSummary: row.attention_summary,
@@ -184,7 +177,6 @@ function mapBotRow(row: BotRow): BotRecord {
     nextRunAt: row.next_run_at,
     lastCheckedAt: row.last_checked_at,
     lastAttemptAt: row.last_attempt_at,
-    snoozedUntil: row.snoozed_until,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -309,7 +301,7 @@ export function createBotStore(sql: Sql) {
           ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?,
           ?, ?, ?, ?,
-          ?, ?, ?, ?,
+          ?, ?, NULL, NULL,
           ?, ?, NULL, NULL, NULL,
           ?, 0, 0,
           ?, NULL, NULL, NULL, ?, ?
@@ -332,8 +324,6 @@ export function createBotStore(sql: Sql) {
         input.statusSummary ?? null,
         input.cron ?? null,
         input.timezone ?? 'UTC',
-        input.activeHoursStart ?? null,
-        input.activeHoursEnd ?? null,
         input.wakeupsJson ?? '[]',
         input.blockerJson ?? null,
         input.pushEnabled === false ? 0 : 1,
@@ -381,8 +371,6 @@ export function createBotStore(sql: Sql) {
     if (patch.statusSummary !== undefined) push('status_summary', patch.statusSummary);
     if (patch.cron !== undefined) push('cron', patch.cron);
     if (patch.timezone !== undefined) push('timezone', patch.timezone);
-    if (patch.activeHoursStart !== undefined) push('active_hours_start', patch.activeHoursStart);
-    if (patch.activeHoursEnd !== undefined) push('active_hours_end', patch.activeHoursEnd);
     if (patch.wakeupsJson !== undefined) push('wakeups_json', patch.wakeupsJson);
     if (patch.blockerJson !== undefined) push('blocker_json', patch.blockerJson);
     if (patch.attentionSummary !== undefined) push('attention_summary', patch.attentionSummary);
@@ -394,7 +382,6 @@ export function createBotStore(sql: Sql) {
     if (patch.nextRunAt !== undefined) push('next_run_at', patch.nextRunAt);
     if (patch.lastCheckedAt !== undefined) push('last_checked_at', patch.lastCheckedAt);
     if (patch.lastAttemptAt !== undefined) push('last_attempt_at', patch.lastAttemptAt);
-    if (patch.snoozedUntil !== undefined) push('snoozed_until', patch.snoozedUntil);
 
     if (sets.length === 0) return existing;
 
@@ -523,25 +510,6 @@ export function createBotStore(sql: Sql) {
       .prepare('SELECT * FROM bot_threads WHERE thread_id = ?')
       .get(threadId) as BotThreadRow | undefined;
     return row ? mapThreadRow(row) : null;
-  };
-
-  const recordBotThread = (input: {
-    threadId: string;
-    botId: string;
-    generation: number;
-    providerId: string;
-    createdAt: number;
-  }): BotThreadRecord => {
-    sql
-      .prepare(
-        `INSERT OR REPLACE INTO bot_threads (thread_id, bot_id, generation, provider_id, created_at, retired_at)
-         VALUES (?, ?, ?, ?, ?, NULL)`,
-      )
-      .run(input.threadId, input.botId, input.generation, input.providerId, input.createdAt);
-    const row = sql
-      .prepare('SELECT * FROM bot_threads WHERE thread_id = ?')
-      .get(input.threadId) as BotThreadRow;
-    return mapThreadRow(row);
   };
 
   const retireBotThread = (threadId: string, retiredAt: number): boolean => {
@@ -710,7 +678,6 @@ export function createBotStore(sql: Sql) {
     mergeBotState,
     deleteBot,
     getBotThread,
-    recordBotThread,
     retireBotThread,
     rotateBotThreadTx,
     listBotThreads,

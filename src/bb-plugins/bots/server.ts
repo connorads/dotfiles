@@ -9,10 +9,7 @@ import {
   rpcContract,
   type BotCardView,
   type BotDetailView,
-  type BotDraftView,
-  type BotRunView,
   type BotSummaryView,
-  type BotThreadView,
   type ConcreteExecutorChoice,
   type CreateBotInput,
   type ExecutorConnectionView,
@@ -32,18 +29,20 @@ import {
   formatScheduleLabel,
   formatStatusHeadline,
   getSystemTimezone,
-  isValidHHMM,
   isValidTimezone,
   parseBlockerJson,
+  parseTimestampInput,
   parseWakeupsJson,
   shouldAutoPauseRunaway,
   validateCron,
 } from './src/engine.ts';
 import {
   getLiveThreadExecution,
+  parseEnvironmentJson,
   resolveOriginProjectId,
   resolvePersonalProjectId,
   resolveSpawnExecution,
+  type CreateThreadEnvironmentArgs,
 } from './src/execution.ts';
 import {
   buildExecutorPluginSubmission,
@@ -71,17 +70,12 @@ import { createBotStore } from './src/store.ts';
 import type {
   BotBlocker,
   BotDeferredPush,
-  BotDraftRecord,
   BotRecord,
-  BotRunRecord,
-  BotThreadRecord,
   BotWakeup,
   ExecutorThreadChoice,
   NotificationSettings,
   Sql,
 } from './src/types.ts';
-
-type CreateThreadEnvironmentArgs = Parameters<BbPluginApi['sdk']['threads']['spawn']>[0]['environment'];
 
 const SCHEDULER_POLL_MS = 15_000;
 const PING_PONG_WINDOW_MS = 10 * 60_000;
@@ -118,35 +112,6 @@ function parseJsonObject(raw: string): Record<string, unknown> {
     // Ignore malformed JSON and return empty object.
   }
   return {};
-}
-
-function parseEnvironmentJson(raw: string): CreateThreadEnvironmentArgs {
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (parsed && typeof parsed === 'object' && 'type' in parsed) {
-      const obj = parsed as { type?: unknown; environmentId?: unknown };
-      if (obj.type === 'reuse' && typeof obj.environmentId === 'string' && obj.environmentId) {
-        return { type: 'reuse', environmentId: obj.environmentId };
-      }
-    }
-  } catch {
-    // Fall back to project-default.
-  }
-  return { type: 'project-default' };
-}
-
-function parseTimestampInput(value: number | string): number | null {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : null;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  if (/^\d+$/u.test(trimmed)) {
-    const asNum = Number(trimmed);
-    return Number.isFinite(asNum) ? asNum : null;
-  }
-  const parsed = Date.parse(trimmed);
-  return Number.isFinite(parsed) ? parsed : null;
 }
 
 function normaliseWakeupsInput(
@@ -188,9 +153,6 @@ function extractMetaGeneration(meta: Record<string, unknown>): number | null {
   if (typeof meta['generation'] === 'number' && Number.isInteger(meta['generation'])) {
     return meta['generation'];
   }
-  if (typeof meta['gen'] === 'number' && Number.isInteger(meta['gen'])) {
-    return meta['gen'];
-  }
   return null;
 }
 
@@ -202,42 +164,6 @@ function isInteractionApproved(value: unknown): boolean {
     if (obj['action'] === 'approve' || obj['action'] === 'allow') return true;
   }
   return false;
-}
-
-function mapRunView(run: BotRunRecord): BotRunView {
-  return {
-    id: run.id,
-    botId: run.botId,
-    trigger: run.trigger,
-    kind: run.kind,
-    status: run.status,
-    summary: run.summary,
-    error: run.error,
-    startedAt: run.startedAt,
-    finishedAt: run.finishedAt,
-  };
-}
-
-function mapThreadView(thread: BotThreadRecord): BotThreadView {
-  return {
-    threadId: thread.threadId,
-    botId: thread.botId,
-    generation: thread.generation,
-    providerId: thread.providerId,
-    createdAt: thread.createdAt,
-    retiredAt: thread.retiredAt,
-  };
-}
-
-function mapDraftView(draft: BotDraftRecord): BotDraftView {
-  return {
-    id: draft.id,
-    botId: draft.botId,
-    title: draft.title,
-    body: draft.body,
-    link: draft.link,
-    createdAt: draft.createdAt,
-  };
 }
 
 export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
@@ -316,10 +242,6 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
     const publishChanged = (botId?: string) => {
       bb.realtime.publish(BOTS_CHANGED_CHANNEL, botId ? { botId } : {});
     };
-
-    const buildBotPanelPath = (botId: string): string => `/plugins/bots/bots/${botId}`;
-    const buildBotCardDirective = (botId: string): string => `::bot-card{id="${botId}"}`;
-    const buildBotDraftDirective = (draftId: string): string => `::bot-draft{id="${draftId}"}`;
 
     const getNotificationSettings = async (): Promise<NotificationSettings> => {
       const s = await settingsHandle.get();
@@ -474,9 +396,6 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
       providerId: bot.providerId,
       agreement: bot.agreement,
       state: parseJsonObject(bot.stateJson),
-      activeHoursStart: bot.activeHoursStart,
-      activeHoursEnd: bot.activeHoursEnd,
-      snoozedUntil: bot.snoozedUntil,
       createdAt: bot.createdAt,
     });
 
@@ -505,7 +424,7 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
         needsYou: summary.needsYou,
         lastCheckedAt: summary.lastCheckedAt,
         nextRunAt: summary.nextRunAt,
-        panelPath: buildBotPanelPath(bot.id),
+        panelPath: `/plugins/bots/bots/${bot.id}`,
         readOnlyNote,
       };
     };
@@ -513,32 +432,12 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
     const validateScheduleFields = (args: {
       cron: string | null;
       timezone: string;
-      activeHoursStart: string | null;
-      activeHoursEnd: string | null;
       nowMs: number;
     }): { nextRunAt: number | null } => {
       if (!isValidTimezone(args.timezone)) {
         throw new experimental_PluginRpcRefusal({
           code: 'invalid',
           message: `Invalid timezone "${args.timezone}". Use an IANA timezone such as Europe/London.`,
-        });
-      }
-      if (Boolean(args.activeHoursStart) !== Boolean(args.activeHoursEnd)) {
-        throw new experimental_PluginRpcRefusal({
-          code: 'invalid',
-          message: 'Set both active hours start and end, or leave both blank.',
-        });
-      }
-      if (args.activeHoursStart && !isValidHHMM(args.activeHoursStart)) {
-        throw new experimental_PluginRpcRefusal({
-          code: 'invalid',
-          message: `Invalid active hours start "${args.activeHoursStart}". Use HH:MM.`,
-        });
-      }
-      if (args.activeHoursEnd && !isValidHHMM(args.activeHoursEnd)) {
-        throw new experimental_PluginRpcRefusal({
-          code: 'invalid',
-          message: `Invalid active hours end "${args.activeHoursEnd}". Use HH:MM.`,
         });
       }
       if (!args.cron) {
@@ -611,15 +510,11 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
       const nowMs = nowFn();
       const timezone = input.timezone?.trim() || defaultTimezone;
       const cron = input.cron?.trim() || null;
-      const activeHoursStart = input.activeHoursStart?.trim() || null;
-      const activeHoursEnd = input.activeHoursEnd?.trim() || null;
       const wakeups = input.wakeups ?? [];
 
       validateScheduleFields({
         cron,
         timezone,
-        activeHoursStart,
-        activeHoursEnd,
         nowMs,
       });
 
@@ -694,8 +589,6 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
         agreement,
         cron,
         timezone,
-        activeHoursStart,
-        activeHoursEnd,
         wakeupsJson: JSON.stringify(wakeups),
         pushEnabled,
         nextRunAt: null,
@@ -729,7 +622,7 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
           permissionMode: exec.permissionMode,
           visibility: 'hidden',
           parentNotifications: 'off',
-          pluginMetadata: { botId, generation: 1, gen: 1 },
+          pluginMetadata: { botId, generation: 1 },
           ...(pluginSubmission ? { pluginSubmission } : {}),
         });
 
@@ -895,7 +788,6 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
           nextRunAt,
           ...(status === 'watching'
             ? {
-                snoozedUntil: null,
                 unreadRunCount: 0,
                 busyRetryCount: 0,
                 blockerJson: null,
@@ -927,14 +819,6 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
       const nowMs = nowFn();
       const nextTimezone = input.timezone?.trim() || existing.timezone;
       const nextCron = input.cron !== undefined ? (input.cron?.trim() || null) : existing.cron;
-      const nextActiveStart =
-        input.activeHoursStart !== undefined
-          ? (input.activeHoursStart?.trim() || null)
-          : existing.activeHoursStart;
-      const nextActiveEnd =
-        input.activeHoursEnd !== undefined
-          ? (input.activeHoursEnd?.trim() || null)
-          : existing.activeHoursEnd;
       const nextWakeups =
         input.wakeups !== undefined ? input.wakeups : parseWakeupsJson(existing.wakeupsJson);
       const nextStatus = input.status ?? existing.status;
@@ -942,8 +826,6 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
       const scheduleChanged =
         input.cron !== undefined ||
         input.timezone !== undefined ||
-        input.activeHoursStart !== undefined ||
-        input.activeHoursEnd !== undefined ||
         input.wakeups !== undefined ||
         input.status !== undefined;
 
@@ -952,8 +834,6 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
         validateScheduleFields({
           cron: nextCron,
           timezone: nextTimezone,
-          activeHoursStart: nextActiveStart,
-          activeHoursEnd: nextActiveEnd,
           nowMs,
         });
         nextRunAt = computeNextWakeAt({
@@ -995,8 +875,6 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
           agreement: nextAgreement,
           cron: nextCron,
           timezone: nextTimezone,
-          activeHoursStart: nextActiveStart,
-          activeHoursEnd: nextActiveEnd,
           wakeupsJson: JSON.stringify(nextWakeups),
           ...(input.pushEnabled !== undefined ? { pushEnabled: input.pushEnabled } : {}),
           ...(input.status !== undefined
@@ -1004,7 +882,6 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
                 status: nextStatus,
                 ...(nextStatus === 'watching'
                   ? {
-                      snoozedUntil: null,
                       unreadRunCount: 0,
                       busyRetryCount: 0,
                       blockerJson: null,
@@ -1666,7 +1543,7 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
                 ...(savedDraft
                   ? {
                       draftId: savedDraft.id,
-                      directive: buildBotDraftDirective(savedDraft.id),
+                      directive: `::bot-draft{id="${savedDraft.id}"}`,
                       instruction:
                         'Emit the directive verbatim on its own line in your reply so the user sees an inline copyable draft card; do not paste the draft body a second time.',
                     }
@@ -1865,8 +1742,6 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
             validateScheduleFields({
               cron: nextCron,
               timezone: nextTimezone,
-              activeHoursStart: bot.activeHoursStart,
-              activeHoursEnd: bot.activeHoursEnd,
               nowMs,
             });
             nextRunAt = computeNextWakeAt({
@@ -2097,8 +1972,8 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
                   providerId: finalBot.providerId,
                   model: created.model,
                   threadId: finalBot.threadId,
-                  panelPath: buildBotPanelPath(finalBot.id),
-                  directive: buildBotCardDirective(finalBot.id),
+                  panelPath: `/plugins/bots/bots/${finalBot.id}`,
+                  directive: `::bot-card{id="${finalBot.id}"}`,
                 }),
               },
             ],
@@ -2155,7 +2030,7 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
               originThreadId: bot.originThreadId,
               nextRunAt: summary.nextRunAt,
               lastCheckedAt: summary.lastCheckedAt,
-              panelPath: buildBotPanelPath(summary.id),
+              panelPath: `/plugins/bots/bots/${summary.id}`,
             };
           });
 
@@ -2209,10 +2084,10 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
                 bot: detail,
                 model: liveExec.model,
                 reasoningLevel: liveExec.reasoningLevel,
-                recentRuns: store.listRuns(bot.id, 10).map(mapRunView),
-                threads: store.listBotThreads(bot.id).map(mapThreadView),
-                panelPath: buildBotPanelPath(bot.id),
-                directive: buildBotCardDirective(bot.id),
+                recentRuns: store.listRuns(bot.id, 10),
+                threads: store.listBotThreads(bot.id),
+                panelPath: `/plugins/bots/bots/${bot.id}`,
+                directive: `::bot-card{id="${bot.id}"}`,
               }),
             },
           ],
@@ -2345,8 +2220,8 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
                 text: JSON.stringify({
                   ok: true,
                   bot: updated,
-                  panelPath: buildBotPanelPath(updated.id),
-                  directive: buildBotCardDirective(updated.id),
+                  panelPath: `/plugins/bots/bots/${updated.id}`,
+                  directive: `::bot-card{id="${updated.id}"}`,
                 }),
               },
             ],
@@ -2836,8 +2711,8 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
 
       return {
         bot: buildBotDetail(bot, nameMap),
-        runs: store.listRuns(bot.id, 50).map(mapRunView),
-        threads: store.listBotThreads(bot.id).map(mapThreadView),
+        runs: store.listRuns(bot.id, 50),
+        threads: store.listBotThreads(bot.id),
         threadStatus,
         model: liveExec.model,
         reasoningLevel: liveExec.reasoningLevel,
@@ -2881,7 +2756,7 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
 
       async getBotDraft({ draftId }) {
         const draft = store.getDraft(draftId);
-        return { draft: draft ? mapDraftView(draft) : null };
+        return { draft };
       },
 
       async listLinkedBots({ originThreadId }) {
@@ -3083,7 +2958,7 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
             permissionMode: exec.permissionMode,
             visibility: 'hidden',
             parentNotifications: 'off',
-            pluginMetadata: { botId: bot.id, generation: nextGen, gen: nextGen },
+            pluginMetadata: { botId: bot.id, generation: nextGen },
             ...(pluginSubmission ? { pluginSubmission } : {}),
           });
 

@@ -1,5 +1,5 @@
 import { experimental_PluginRpcRefusal, type BbPluginApi } from '@get-bb/plugin-sdk';
-import { resolveSpawnExecution } from './execution.ts';
+import { parseEnvironmentJson, resolveSpawnExecution } from './execution.ts';
 import {
   buildExecutorPluginSubmission,
   copyClaudeConnectorsOverride,
@@ -9,24 +9,7 @@ import {
 import type { BotStore } from './store.ts';
 import type { BotRecord, BotRunRecord, ExecutorThreadChoice } from './types.ts';
 
-type CreateThreadEnvironmentArgs = Parameters<BbPluginApi['sdk']['threads']['spawn']>[0]['environment'];
-
 const MAX_ROTATION_RUN_SUMMARIES = 8;
-
-function parseEnvironmentJson(raw: string): CreateThreadEnvironmentArgs {
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (parsed && typeof parsed === 'object' && 'type' in parsed) {
-      const obj = parsed as { type?: unknown; environmentId?: unknown };
-      if (obj.type === 'reuse' && typeof obj.environmentId === 'string' && obj.environmentId) {
-        return { type: 'reuse', environmentId: obj.environmentId };
-      }
-    }
-  } catch {
-    // Fall back to project-default.
-  }
-  return { type: 'project-default' };
-}
 
 function quoteBlock(text: string): string {
   return text
@@ -207,7 +190,7 @@ export function createBotRotator(deps: BotRotatorDeps) {
         permissionMode: exec.permissionMode,
         visibility: 'hidden',
         parentNotifications: 'off',
-        pluginMetadata: { botId: bot.id, generation: nextGen, gen: nextGen },
+        pluginMetadata: { botId: bot.id, generation: nextGen },
         ...(pluginSubmission ? { pluginSubmission } : {}),
       });
       newThreadId = spawned.id;
