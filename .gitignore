@@ -193,14 +193,6 @@
 /src/raycast/**/*.js.map
 /src/raycast/**/*.tsbuildinfo
 
-# handoff: Claude Code <-> Codex session translator
-!/src/handoff/
-!/src/handoff/**
-/src/handoff/.venv/
-/src/handoff/.pytest_cache/
-/src/handoff/.import_linter_cache/
-/src/handoff/**/__pycache__/
-
 # Shared shell libraries for caffeine, memwatch and vox, and the memory-trace
 # recorder (docs/adr/0006)
 !/src/caffeine/

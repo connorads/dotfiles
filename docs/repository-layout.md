@@ -15,7 +15,7 @@ Hard-coupled, staying put:
 | `.local/bin/agent-guard` | Claude Code, Codex, Antigravity and Grok hooks call this launcher by absolute path |
 | `.config/opencode/plugins-v2` | `opencode.json`'s `plugins` array names this directory by `file://` absolute path. Its `index.ts` loads the local policy and notifications. `.config/opencode/tsconfig.json` checks the directory |
 
-Moving code between these trees is only safe once `mise run gate-coverage` passes. hk steps key on hard-coded path prefixes and fail **open**: a glob matching nothing exits 0, so a missed gate stops enforcing silently rather than failing the commit. A new `src/` project needs the `ts-typecheck-*` step, the `ts-tests-scoped` glob *and* `ts-tests.sh`'s `ROOTS` (Python: `py-typecheck-*`, the `py-tests-scoped` glob *and* `py-tests.sh`'s `ROOTS`), the `bats-scoped` glob *and* a `bats-tests.sh` case arm if it has a bats suite, `mise` checks, and a `.gitignore` un-ignore block.
+Moving code between these trees is only safe once `mise run gate-coverage` passes. hk steps key on hard-coded path prefixes and fail **open**: a glob matching nothing exits 0, so a missed gate stops enforcing silently rather than failing the commit. A new `src/` project needs the `ts-typecheck-*` step, the `ts-tests-scoped` glob *and* `ts-tests.sh`'s `ROOTS` (Python: `py-typecheck-*` and, with a `pytest.ini`, a `py-tests-dir.sh` step), the `bats-scoped` glob *and* a `bats-tests.sh` case arm if it has a bats suite, `mise` checks, and a `.gitignore` un-ignore block.
 
 ## Configuration Files
 
@@ -54,7 +54,6 @@ Detail lives in each file's header comment or the linked subsystem doc.
 | [~/.config/remobi/remobi.config.ts](../.config/remobi/remobi.config.ts) | remobi config ([connorads/remobi](https://github.com/connorads/remobi)) |
 | [~/src/raycast/shotpath](../src/raycast/shotpath) | Raycast extension for `shotpath`; outside dot dirs because Raycast rejects hidden source paths |
 | [.config/vox/](../.config/vox/) | `vox` merge filter and vocabulary map; docs: [src/vox/README.md](../src/vox/README.md) |
-| [~/src/handoff](../src/handoff/README.md) | `handoff` (Python). Tests: `cd ~/src/handoff && uv run --group dev pytest -c pyproject.toml` |
 | [~/src/agent-guard](../src/agent-guard/README.md) | One PreToolUse policy core for Claude Code, Codex, Antigravity, Grok CLI, OpenCode and pi. Tests: `pnpm test` there |
 | [~/src/bb-plugins](../src/bb-plugins/README.md) | BB plugins: one pnpm workspace, one dir per plugin, installed by `path:` source. Tests: `pnpm -r test` there |
 | [~/src/wa-gateway](../src/wa-gateway/README.md) | Local macOS Touch ID-gated WhatsApp Desktop SQLite broker (Go + Objective-C). Tests: `cd ~/src/wa-gateway && mise exec -- go test -count=1 -race ./...` |

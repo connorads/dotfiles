@@ -30,7 +30,6 @@ bb-deploy <sub>         # Mini BB deployment: prepare, adopt, activate, status
 ccp [-y] [<name>]      # launch Claude Code on an account (bare = picker)
 ccp ls | ccp --new <n> # list accounts | create an account (unknown names fail)
 claude-usage --all     # refresh usage for every Claude account
-handoff                # translate a session between Claude Code and Codex
 shotpath [host]        # save or upload the clipboard image, copy its path
 vox                    # record mic + system audio; `vox stop` transcribes locally
 vox grab [5m]          # the live call so far, while recording (prefix + Alt+y copies it)

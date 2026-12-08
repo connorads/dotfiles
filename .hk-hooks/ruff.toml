@@ -74,7 +74,3 @@ raises-require-match-for = ["*"]
 "tests/**" = ["S105", "S106", "S107", "ANN401", "RUF012"]
 # PT is a tests-only family: everything outside tests ignores it.
 "!**/test_*.py" = ["PT"]
-# handoff's format parsers take raw JSON as `Any` and narrow with isinstance;
-# moving them to `object` + TypeIs is a follow-up, not a lint exemption to keep.
-"src/handoff/src/handoff/formats/**" = ["ANN401"]
-"src/handoff/src/handoff/_json.py" = ["ANN401"]

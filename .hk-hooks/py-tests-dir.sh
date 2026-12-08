@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # py-tests-dir: run one flat Python script dir's pytest suite under uv.
-# The sibling of py-typecheck.sh, and the counterpart to py-tests.sh: that one
-# discovers a project from its pyproject.toml, which a script dir does not have,
-# so the dir is named instead. `--with pytest` is the same invocation
+# The sibling of py-typecheck.sh. A script dir has no pyproject.toml to
+# discover, so the dir is named. `--with pytest` is the same invocation
 # `mise run py-checks` uses for these dirs.
 # Skips gracefully (warn, exit 0) when uv is not on PATH, so fresh/offline
 # machines aren't blocked; the gate never bricks a commit it can't evaluate.

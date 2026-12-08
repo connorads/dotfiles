@@ -213,30 +213,21 @@ discovery roots are spelled in both `hk.pkl`'s glob and the script; the
 
 The `py-typecheck-*` steps are the Python analogue: `pyrefly` (`preset =
 "strict"`, invoked with `-c`) gates the script dirs (`.claude/hooks`,
-`.hk-hooks`, `.config/vox`, `src/memory-trace`) and `src/handoff`, one glob-scoped
+`.hk-hooks`, `.config/vox`, `src/memory-trace`), one glob-scoped
 step per root with a per-root `pyrefly.toml` (each root its own project so
 intra-package imports resolve). What is gated is decided by import
 resolvability, not by directory: a file importing an uninstalled third-party
 dep would be `missing-import` noise, so most skill scripts stay out. The shared `~/.hk-hooks/py-typecheck.sh` warns and
 exits 0 when `pyrefly` is absent.
 
-The `py-tests-scoped` step is the Python `ts-tests-scoped`: each staged file
-resolves to its nearest `pyproject.toml` and `~/.hk-hooks/py-tests.sh` runs that
-project's pytest under its own uv env with `-c pyproject.toml` (a stray
-`tests/pytest.ini` would otherwise become the config and silently drop every
-`strict_*` key), then `lint-imports --no-cache` and `deptry` where the
-pyproject declares them. `gate-coverage` distinguishes a packaged project
-(`pyproject.toml`) from a flat script dir (`pyrefly.toml` only): the former must
-be in this step's glob and the script's `ROOTS`, both need a `py-typecheck-*`
-step. The script dirs carry a `pytest.ini` with the plugin-free strictness
-(`strict_markers`, `strict_config`, `strict_xfail`, `empty_parameter_set_mark`,
-`filterwarnings = error`) and run from `mise run py-checks`, which also calls
-`py-tests.sh --all`. Missing `uv` warns and exits 0; the gate's own contract is
-`~/.config/zsh/tests/py-tests.bats`.
+`gate-coverage` requires a `py-typecheck-*` step for every root with a
+`pyrefly.toml` or `pyproject.toml`. The script dirs carry a `pytest.ini` with
+the plugin-free strictness (`strict_markers`, `strict_config`, `strict_xfail`,
+`empty_parameter_set_mark`, `filterwarnings = error`) and run from
+`mise run py-checks`.
 
-A flat script dir has no `pyproject.toml` for that step to discover, so its
-suite is reached by naming the dir instead: `py-tests-dir.sh <root>` runs
-`uv run --with pytest python -m pytest` there, the same invocation `py-checks`
+Each script dir's suite is reached by naming the dir: `py-tests-dir.sh <root>`
+runs `uv run --with pytest python -m pytest` there, the same invocation `py-checks`
 uses. Each flat script dir has one step wired to it. `py-tests-memory-trace`
 runs the memory-trace daemon's suite. `py-tests-hk-hooks` runs the checkers' own suites
 when a checker changes. `py-tests-claude-hooks` runs the agent guard suites when
@@ -245,7 +236,7 @@ tracked dir with a `pytest.ini` that no `py-tests-dir.sh` step names, unless
 `UNGATED` gives a reason.
 
 The `bats-scoped` step (pre-commit) gates the zsh bats suite
-(`~/.config/zsh/tests`, 97 files) via `~/.hk-hooks/bats-tests.sh`, running only
+(`~/.config/zsh/tests`, 94 files) via `~/.hk-hooks/bats-tests.sh`, running only
 the suites the staged files touch - a staged `*.bats` runs itself, a staged
 script under `.config/zsh/functions/**` or a `src/{caffeine,memwatch,vox}` lib runs the
 suite named after it plus any suite that names it. The exact
