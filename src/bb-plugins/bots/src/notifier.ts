@@ -5,7 +5,9 @@ import {
   isValidTimezone,
   isWithinActiveHours,
 } from './engine.ts';
+import type { BotStore } from './store.ts';
 import type {
+  BotDeferredPush,
   NotificationChannel,
   NotificationChannelResult,
   NotificationDispatchResult,
@@ -14,6 +16,45 @@ import type {
   NotificationSettings,
   NotificationStatus,
 } from './types.ts';
+
+function parseDeferredPush(raw: string | null): BotDeferredPush | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<BotDeferredPush>;
+    if (
+      typeof parsed.title === 'string' &&
+      typeof parsed.body === 'string' &&
+      typeof parsed.deliverAfter === 'number' &&
+      Number.isFinite(parsed.deliverAfter)
+    ) {
+      return {
+        title: parsed.title,
+        body: parsed.body,
+        urgent: Boolean(parsed.urgent),
+        deliverAfter: parsed.deliverAfter,
+      };
+    }
+  } catch {
+    // Ignore malformed JSON.
+  }
+  return null;
+}
+
+export function toDeferredPushJson(
+  outcome: NotificationDispatchResult,
+  event: Pick<NotificationEvent, 'title' | 'body' | 'urgent'>,
+): string | null {
+  if (outcome.suppressedReason !== 'quiet_hours_deferred' || !outcome.deferredUntil) {
+    return null;
+  }
+  const deferred: BotDeferredPush = {
+    title: event.title,
+    body: event.body,
+    urgent: Boolean(event.urgent),
+    deliverAfter: outcome.deferredUntil,
+  };
+  return JSON.stringify(deferred);
+}
 
 const DEDUPE_WINDOW_MS = 15 * 60_000;
 const NORMAL_DAILY_CAP = 10;
@@ -231,9 +272,55 @@ export function createNotificationDispatcher(deps: NotificationDispatcherDeps) {
     });
   };
 
+  const safeNotify = async (
+    pushEnabled: boolean,
+    event: NotificationEvent,
+    opts?: NotifyOptions,
+  ): Promise<NotificationDispatchResult | null> => {
+    try {
+      return await notify(pushEnabled, event, opts);
+    } catch (err) {
+      deps.logWarn?.(`Notification dispatch failed for bot ${event.botId}: ${String(err)}`);
+      return null;
+    }
+  };
+
+  const flushDeferredPushes = async (store: BotStore, nowMs: number): Promise<number> => {
+    let changed = 0;
+    for (const bot of store.listDeferredPushBots()) {
+      const deferred = parseDeferredPush(bot.deferredPushJson);
+      if (!deferred) {
+        store.updateBot(bot.id, { deferredPushJson: null }, nowMs);
+        changed++;
+        continue;
+      }
+      if (deferred.deliverAfter > nowMs) continue;
+
+      const outcome = await safeNotify(bot.pushEnabled, {
+        botId: bot.id,
+        botName: bot.name,
+        threadId: bot.threadId,
+        title: deferred.title,
+        body: deferred.body,
+        urgent: deferred.urgent,
+        dedupeKey: `deferred-push:${bot.id}:${deferred.deliverAfter}`,
+      });
+
+      const nextDeferredJson =
+        outcome?.suppressedReason === 'quiet_hours_deferred' && outcome.deferredUntil
+          ? JSON.stringify({ ...deferred, deliverAfter: outcome.deferredUntil } satisfies BotDeferredPush)
+          : null;
+      store.updateBot(bot.id, { deferredPushJson: nextDeferredJson }, nowMs);
+      changed++;
+    }
+    return changed;
+  };
+
   return {
     notify,
+    safeNotify,
     testNotify,
+    flushDeferredPushes,
   };
 }
 

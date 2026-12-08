@@ -1,8 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createFakePluginHost, makeThreadResponse } from '@get-bb/plugin-sdk/testing';
 import { describe, expect, it } from 'vitest';
+import { buildRotationHandoffPrompt, createBotThreads } from './bot-threads.ts';
 import { BOTS_MIGRATIONS } from './migrations.ts';
-import { buildRotationHandoffPrompt, createBotRotator } from './rotation.ts';
 import { createBotStore } from './store.ts';
 import type { Sql } from './types.ts';
 
@@ -79,8 +79,7 @@ describe('crash-safe provider rotation', () => {
     let threadStatus: 'idle' | 'active' = 'active';
     const spawnCalls: Array<Record<string, unknown>> = [];
     const archivedIds: string[] = [];
-    const retiringThreadIds = new Set<string>();
-    let archivedEventSawRetiringGuard = false;
+    let unexpectedArchiveCallback = false;
 
     const host = createFakePluginHost({
       pluginId: 'bots',
@@ -112,36 +111,42 @@ describe('crash-safe provider rotation', () => {
           },
           archive: async ({ threadId }) => {
             archivedIds.push(threadId);
-            archivedEventSawRetiringGuard = retiringThreadIds.has(threadId);
+            await host.harness.emitThreadEvent('thread.archived', {
+              thread: makeThreadResponse({ id: threadId }),
+            });
             return { ok: true as const } as never;
           },
         },
       },
     });
 
-    const rotator = createBotRotator({
+    const threads = createBotThreads({
       bb: host.bb,
       store,
-      activeRunByThreadId: new Map(),
-      runningBotIds: new Set(),
-      liveActiveBotIds: new Set(),
-      spawningBotGenerations: new Map(),
-      retiringThreadIds,
       publishChanged: () => {},
-      wakeScheduler: () => {},
       now: () => nowMs,
+    });
+    threads.registerThreadHooks({
+      onThreadIdle: async () => {},
+      onThreadFailed: async () => {},
+      onThreadArchived: () => {
+        unexpectedArchiveCallback = true;
+      },
+      onThreadDeleted: () => {},
+      onInteractionPending: async () => {},
+      onHumanRead: () => {},
     });
 
     // Busy thread is rejected clearly.
     await expect(
-      rotator.rotateBotThread(bot.id, { providerId: 'acp-gemini' }),
+      threads.rotateBotThread(bot.id, { providerId: 'acp-gemini' }),
     ).rejects.toThrow(/busy/i);
     expect(spawnCalls).toHaveLength(0);
 
     // Once idle, rotation succeeds atomically.
     threadStatus = 'idle';
     nowMs = 20_000;
-    const result = await rotator.rotateBotThread(bot.id, { providerId: 'acp-gemini' });
+    const result = await threads.rotateBotThread(bot.id, { providerId: 'acp-gemini' });
     expect(result.previousThreadId).toBe('thr_gen1');
     expect(result.threadId).toBe('thr_gen2');
     expect(result.generation).toBe(2);
@@ -159,9 +164,9 @@ describe('crash-safe provider rotation', () => {
     expect(spawnCalls[0]!['permissionMode']).toBe('full');
     expect(spawnCalls[0]!['model']).toBe('gemini-2.5-pro');
 
-    // Old thread was placed in retiringThreadIds BEFORE archive was called.
+    // Old thread was guarded before archive so thread.archived did not auto-pause.
     expect(archivedIds).toEqual(['thr_gen1']);
-    expect(archivedEventSawRetiringGuard).toBe(true);
+    expect(unexpectedArchiveCallback).toBe(false);
 
     // Lineage recorded in bot_threads.
     const lineage = store.listBotThreads(bot.id);
