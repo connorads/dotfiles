@@ -315,12 +315,3 @@ STUB
   [ "$status" -eq 0 ]
   [ "$(grep -c -- '-KILL -x chrome-headless-shell' "$PKILL_LOG")" -eq 2 ]
 }
-
-@test "CRITICAL never hibernates" {
-  export FAKE_SLOTS=820 FAKE_CHROME=1
-
-  run_zsh_function "$MEMWATCH" --once
-
-  [ "$status" -eq 0 ]
-  ! grep -q 'hibernat' "$MEMWATCH_LOG"
-}

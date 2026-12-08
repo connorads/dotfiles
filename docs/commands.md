@@ -30,8 +30,6 @@ bb-deploy <sub>         # Mini BB deployment: prepare, adopt, activate, status
 ccp [-y] [<name>]      # launch Claude Code on an account (bare = picker)
 ccp ls | ccp --new <n> # list accounts | create an account (unknown names fail)
 claude-usage --all     # refresh usage for every Claude account
-agent <sub>            # live agent panes: ls, state, wait, prompt, name, pick, goto, hibernate, thaw, recover, auto, pin
-atp                    # teleport a live Claude/Codex session to another host
 handoff                # translate a session between Claude Code and Codex
 shotpath [host]        # save or upload the clipboard image, copy its path
 vox                    # record mic + system audio; `vox stop` transcribes locally
@@ -53,10 +51,6 @@ ghcl-org <org>         # bulk-clone or re-sync an org into cwd
 ghfzf [pr|issue|run]   # fzf triage for PRs, issues and Actions runs
 lazydocker             # container TUI
 ```
-
-`agent recover on <target>` enables eight-hour Codex task recovery.
-`agent recover status [<target>]` reports workers; `agent recover off <target>`
-cancels pending recovery. See [task recovery](../src/codex-recover/README.md).
 
 ### ccp account config inheritance
 

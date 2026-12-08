@@ -144,7 +144,7 @@ nix-first rather than Homebrew-first, because bash 5 is nix-declared here.
 
 - **A zsh caller that shells out must not use bare `bash`.** `agent-teleport` did, and
   landed on 3.2. It now goes through
-  [`scripts/lib-call.sh`](../../.config/tmux/scripts/lib-call.sh), an ordinary
+  `scripts/lib-call.sh`, an ordinary
   gate-covered entry point, so the candidate list stays in exactly one place.
 
 - **`status-right.sh` and friends gain a new way to fail** - `exit 127`, visibly

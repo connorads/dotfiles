@@ -85,7 +85,7 @@ distance, and the help section reads as a procedure. Change as a set:
   on every CRITICAL tick, any cause, it SIGKILLs every `chrome-headless-shell`,
   logs `<ts>  killed=chrome-headless-shell  n=  rss=  cause=` and posts a
   "Memory CRITICAL: killed headless Chrome" banner. `MEMWATCH_KILL=0` turns it
-  off. It never hibernates a pane. Reload after edits:
+  off. Reload after edits:
   `launchctl kickstart -k "gui/$(id -u)/dev.connorads.memwatch"`; a dry run is
   `MEMWATCH_KILL=0 MEM_CRITICAL_SLOTS_PCT=1 memwatch --once`.
 

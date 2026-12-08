@@ -201,13 +201,6 @@
 /src/handoff/.import_linter_cache/
 /src/handoff/**/__pycache__/
 
-# codex-recover: opt-in recovery of one live Codex task
-!/src/codex-recover/
-!/src/codex-recover/**
-/src/codex-recover/.venv/
-/src/codex-recover/.pytest_cache/
-/src/codex-recover/**/__pycache__/
-
 # Shared shell libraries for caffeine, memwatch and vox, and the memory-trace
 # recorder (docs/adr/0006)
 !/src/caffeine/

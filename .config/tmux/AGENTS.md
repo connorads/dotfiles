@@ -1,9 +1,5 @@
 # AGENTS.md - tmux config
 
-Codex recovery commands and lifecycle are owned by
-[`src/codex-recover`](../../src/codex-recover/README.md). Read it before changing
-recovery or its pane identity checks.
-
 ## Interpreter contract: every bash script here runs under bash >= 5
 
 **Invariant: a script behaves identically whichever interpreter the caller's PATH
@@ -155,18 +151,6 @@ repros: [src/vox/README.md](../../src/vox/README.md#findings-that-break-things-i
 
 Detail: [docs/popups-vs-floats.md](./docs/popups-vs-floats.md).
 
-## Agent hibernate / thaw (custom subsystem)
-
-- No resolvable session id means no hibernation. `--continue` would resume
-  whichever conversation last touched the directory.
-- `blocked`, `working` and an empty state need `--force`; a refusal exits 6.
-- Hibernation is manual only:
-  [ADR 0017](../../docs/adr/0017-agent-hibernation-is-manual-only.md).
-- Why lifecycle adapters:
-  [ADR 0009](../../docs/adr/0009-hibernate-agent-panes-through-lifecycle-adapters.md).
-
-Detail: [docs/hibernate.md](./docs/hibernate.md).
-
 ## Touch organiser (custom subsystem)
 
 - [`scripts/organiser.sh`](./scripts/organiser.sh) addresses sessions, windows,
@@ -213,8 +197,7 @@ Detail: [docs/ai-usage.md](./docs/ai-usage.md).
 - State comes from the compressor's two ceilings, slots and segments. Swap is
   a figure, not an input, and kernel pressure 2 adds only the `▲` marker.
 - Dry-run memwatch's emergency tier with
-  `MEM_CRITICAL_SLOTS_PCT=1 memwatch --once`; in `observe` it logs
-  `would hibernate` and touches no pane.
+  `MEMWATCH_KILL=0 MEM_CRITICAL_SLOTS_PCT=1 memwatch --once`.
 
 Detail: [src/memwatch/README.md](../../src/memwatch/README.md).
 

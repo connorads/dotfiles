@@ -9,7 +9,6 @@ TB="$FUNCTIONS_DIR/transcript-backup"
 OLD=202601010000
 UUID_A=11111111-1111-4111-8111-111111111111
 UUID_B=22222222-2222-4222-8222-222222222222
-UUID_C=33333333-3333-4333-8333-333333333333
 
 link_tool() {
   local tool=$1 real
@@ -24,26 +23,23 @@ setup() {
   REAL_RCLONE_BIN=$(PATH="$ORIG_PATH" command -v rclone)
   export REAL_RCLONE_BIN
 
-  mkdir -p "$HOME/.config/transcript-backup" "$HOME/.local/state/agent-hibernate"
+  mkdir -p "$HOME/.config/transcript-backup"
   age-keygen -o "$BATS_TEST_TMPDIR/identity" 2>/dev/null
   age-keygen -y "$BATS_TEST_TMPDIR/identity" >"$HOME/.config/transcript-backup/recipients.txt"
 
   export TRANSCRIPT_BACKUP_REMOTE="$BATS_TEST_TMPDIR/remote"
-  export AGENT_HIBERNATE_DIR="$HOME/.local/state/agent-hibernate"
 
   P="$HOME/.claude/projects/-Users-me-proj"
   mkdir -p "$P/$UUID_A/subagents" "$P/memory" "$HOME/.codex/archived_sessions"
   printf 'old session a\n' >"$P/$UUID_A.jsonl"
   printf 'sidecar a\n' >"$P/$UUID_A/subagents/agent-1.jsonl"
   printf 'recent session b\n' >"$P/$UUID_B.jsonl"
-  printf 'hibernated session c\n' >"$P/$UUID_C.jsonl"
   printf 'remember this\n' >"$P/memory/MEMORY.md"
   printf 'old codex\n' >"$HOME/.codex/archived_sessions/rollout-2026-01-01T00-00-00-x.jsonl"
-  for f in "$P/$UUID_A.jsonl" "$P/$UUID_A/subagents/agent-1.jsonl" "$P/$UUID_C.jsonl" \
+  for f in "$P/$UUID_A.jsonl" "$P/$UUID_A/subagents/agent-1.jsonl" \
     "$P/memory/MEMORY.md" "$HOME/.codex/archived_sessions/rollout-2026-01-01T00-00-00-x.jsonl"; do
     touch -t "$OLD" "$f"
   done
-  printf '{"sessionId":"%s"}\n' "$UUID_C" >"$AGENT_HIBERNATE_DIR/$UUID_C.json"
 }
 
 # Replace the rclone symlink with a wrapper. Unlink first: write_executable's
@@ -85,15 +81,13 @@ restore_listing() {
   cmp "$BATS_TEST_TMPDIR/expected" "$BATS_TEST_TMPDIR/out/.claude/projects/-Users-me-proj/$UUID_A.jsonl"
 }
 
-@test "never touches recent sessions, hibernated sessions or memory" {
+@test "never touches recent sessions or memory" {
   run "$TB"
   [ "$status" -eq 0 ]
   run restore_listing
   [[ "$output" != *"$UUID_B"* ]]
-  [[ "$output" != *"$UUID_C"* ]]
   [[ "$output" != *"MEMORY.md"* ]]
   [ -e "$P/$UUID_B.jsonl" ]
-  [ -e "$P/$UUID_C.jsonl" ]
   [ -e "$P/memory/MEMORY.md" ]
 }
 
@@ -183,14 +177,6 @@ EOF
   [ "$status" -eq 0 ]
   [ -e "$P/$UUID_A.jsonl" ]
   [ ! -e "$HOME/.codex/archived_sessions/rollout-2026-01-01T00-00-00-x.jsonl" ]
-}
-
-@test "an unreadable hibernation record stops the run before anything moves" {
-  printf 'not json' >"$AGENT_HIBERNATE_DIR/broken.json"
-  run "$TB"
-  [ "$status" -ne 0 ]
-  [ -z "$(find "$TRANSCRIPT_BACKUP_REMOTE" -type f 2>/dev/null)" ]
-  [ -e "$P/$UUID_A.jsonl" ]
 }
 
 @test "a missing recipients file stops the run before anything moves" {

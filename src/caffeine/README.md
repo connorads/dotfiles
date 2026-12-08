@@ -25,9 +25,9 @@ self-clearing deadline, a pill so a keep-awake is never invisible), which is why
 the flag lives in here rather than being typed by hand.
 
 **Scope note: lid mode is the fallback, not the headline answer.** For a
-genuinely long unattended run, `atp --host dev` (agent-teleport, already built)
-moves the live session to a machine meant to be on - no root, no battery risk, no
-heat in a closed shell. Lid mode is for when the work must stay on this machine.
+genuinely long unattended run, a BB thread on a host meant to stay on avoids
+root, battery risk and heat in a closed shell. Lid mode is for when the work
+must stay on this machine.
 
 ## The two-layer safety model
 

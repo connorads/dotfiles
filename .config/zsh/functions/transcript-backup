@@ -23,7 +23,6 @@ done
 
 local cfg=${XDG_CONFIG_HOME:-$HOME/.config}/transcript-backup
 local recipients=${TRANSCRIPT_BACKUP_RECIPIENTS:-$cfg/recipients.txt}
-local hib_dir=${AGENT_HIBERNATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agent-hibernate}
 local bb_db=${TRANSCRIPT_BACKUP_BB_DB:-$HOME/.bb/bb.db}
 local state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/transcript-backup
 local uuid_re='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
@@ -41,19 +40,10 @@ done
   return 1
 }
 
-# Hibernated sessions will be resumed; fail closed if any record is unreadable.
-local -A protected
-local rec sid
-for rec in $hib_dir/*.json(N.); do
-  sid=$(jq -er '.sessionId | select(type == "string")' $rec 2>/dev/null) || {
-    print -u2 "transcript-backup: cannot read hibernation record $rec"
-    return 1
-  }
-  protected[${sid:l}]=1
-done
-
 # Unarchived BB threads may stay open indefinitely; protect their Claude and
-# Codex sessions too. Fail closed if bb.db exists but cannot be queried.
+# Codex sessions. Fail closed if bb.db exists but cannot be queried.
+local -A protected
+local sid
 if [[ -e $bb_db ]]; then
   command -v python3 >/dev/null || {
     print -u2 "transcript-backup: python3 not found (needed to read $bb_db)"

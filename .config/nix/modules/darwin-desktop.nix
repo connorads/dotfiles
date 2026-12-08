@@ -207,12 +207,10 @@
   };
 
   # -- memwatch (memory-pressure notifier) --
-  # The third memory-monitoring surface (after the tmux status gauge and the
-  # prefix+Alt+m popup): a resident watcher that notices pressure even with no
-  # terminal in view. This 16 GB Air panicked from chronic memory exhaustion;
-  # memwatch reads the compressor ceilings every 5 s, posts a notification on
-  # a transition into BUSY/CRITICAL and logs to ~/.cache/memwatch.log. It never
-  # hibernates a pane; hibernation is manual only.
+  # A resident watcher that notices pressure even with no terminal in view.
+  # This 16 GB Air panicked from chronic memory exhaustion; memwatch reads the
+  # compressor ceilings every 5 s, posts a notification on a transition into
+  # BUSY/CRITICAL and logs to ~/.cache/memwatch.log.
   #
   # A user *agent* (not a launchd.daemons system daemon): agents run inside the
   # GUI session, which is what lets osascript notifications actually appear.

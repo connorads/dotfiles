@@ -36,7 +36,7 @@
 # bannered. A starved browser may not handle TERM in time. Every tick, not
 # only transitions, so a Playwright retry that respawns Chrome dies again; no
 # cooldown, because a kill needs a process to exist. MEMWATCH_KILL=0 disables
-# it. Nothing else is killed, and panes are never hibernated (ADR 0017).
+# it. Nothing else is killed.
 #
 # No shebang: this is a daemon, not a dual-mode PATH command, so it is autoload-
 # only (run `memwatch` interactively to watch in the foreground, or `memwatch

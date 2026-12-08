@@ -24,4 +24,3 @@ alias cspy='env -u DISABLE_TELEMETRY -u DO_NOT_TRACK claude $(claude-launch-flag
 alias cdp='claude-desktop-profile'
 # claude-usage is now a function in ~/.config/zsh/functions/
 alias aiu='ai-usage'
-alias atp='agent-teleport'

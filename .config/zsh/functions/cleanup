@@ -34,7 +34,6 @@ typeset -g CLEANUP_SUBCOMMAND=""
 typeset -g CLEANUP_TMP_ROOT="${CLEANUP_TMPDIR_ROOT:-/var/tmp}"
 typeset -g CLEANUP_CLAUDE_TMP_ROOT="${CLEANUP_CLAUDE_TMP_ROOT:-/private/tmp/claude-$(id -u)}"
 typeset -g CLEANUP_CLAUDE_PROFILES_ROOT="${CLEANUP_CLAUDE_PROFILES_ROOT:-$HOME/.claude-profiles}"
-typeset -g CLEANUP_HIBERNATE_DIR="${AGENT_HIBERNATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agent-hibernate}"
 typeset -g CLEANUP_WORKTREE_ROOT="${CLEANUP_WORKTREE_ROOT:-$HOME/.trees}"
 typeset -g CLEANUP_BB_DIR="${CLEANUP_BB_DIR:-$HOME/.bb}"
 typeset -g CLEANUP_BB_THREAD_STORAGE_DAYS="${CLEANUP_BB_THREAD_STORAGE_DAYS:-7}"
@@ -132,10 +131,9 @@ Notes:
   - cargo-target scans $CLEANUP_CARGO_ROOTS and reclaims Rust build dirs;
     rebuildable, but the next build recompiles from scratch.
   - claude-temp is opt-in. It removes scratch directories older than 60 minutes
-    only after protecting every live and hibernated Claude session.
+    only after protecting every live Claude session.
   - worktree-build is opt-in. It removes exact rebuildable artefact names only
-    from managed worktrees with no live BB thread or hibernated agent working
-    inside.
+    from managed worktrees with no live BB thread working inside.
   - In non-interactive mode, execution requires --yes.
   - --dry-run reports only and never prompts.
   - Planned sizes are logical or tool-reported candidates, not promised
@@ -382,9 +380,9 @@ _cleanup_claude_temp_candidates() {
     return 1
   }
 
-  local config state record session_dir session_id
+  local config state session_dir session_id
   local uuid_re='^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'
-  local -a configs records
+  local -a configs
   local -A protected
   configs=("$HOME/.claude")
   configs+=("$CLEANUP_CLAUDE_PROFILES_ROOT"/code/*(N/))
@@ -402,19 +400,6 @@ _cleanup_claude_temp_candidates() {
     while IFS= read -r session_id; do
       [[ -n "$session_id" ]] && protected[$session_id]=1
     done < <(print -r -- "$state" | jq -r '.[].sessionId')
-  done
-
-  records=("$CLEANUP_HIBERNATE_DIR"/*.json(N.))
-  for record in "${records[@]}"; do
-    session_id=$(jq -er '.sessionId | select(type == "string")' "$record" 2>/dev/null) || {
-      print -u2 "error: cannot read hibernation record $record"
-      return 1
-    }
-    [[ "$session_id" =~ "$uuid_re" ]] || {
-      print -u2 "error: cannot read hibernation record $record"
-      return 1
-    }
-    protected[$session_id]=1
   done
 
   while IFS= read -r session_dir; do
@@ -445,8 +430,8 @@ _cleanup_worktree_build_candidates() {
     return 1
   }
 
-  local worktree_state agent_state record cwd worktree artefact relative tracked
-  local -a worktrees active_cwds records
+  local worktree_state agent_state cwd worktree artefact relative tracked
+  local -a worktrees active_cwds
   worktree_state=$(wt-status --all --json 2>/dev/null) || {
     print -u2 "error: cannot inspect managed worktrees"
     return 1
@@ -477,15 +462,6 @@ PY
     return 1
   }
   active_cwds=("${(@f)agent_state}")
-
-  records=("$CLEANUP_HIBERNATE_DIR"/*.json(N.))
-  for record in "${records[@]}"; do
-    cwd=$(jq -er '.cwd | select(type == "string")' "$record" 2>/dev/null) || {
-      print -u2 "error: cannot read hibernation record $record"
-      return 1
-    }
-    active_cwds+=("$cwd")
-  done
 
   for worktree in "${worktrees[@]}"; do
     [[ -d "$worktree" && "$worktree" == "$CLEANUP_WORKTREE_ROOT"/* ]] || {
@@ -1211,7 +1187,7 @@ _cleanup_run_target() {
     print -rN -- "${candidates[@]}" | xargs -0 rm -rf --
     ;;
   claude-temp)
-    # Refresh live and hibernated state immediately before deletion. A probe
+    # Refresh live session state immediately before deletion. A probe
     # may be followed by a prompt, during which a protected session can change.
     candidates=("${(@f)$(_cleanup_claude_temp_candidates)}") || return 1
     candidates=("${(@)candidates:#}")
@@ -1219,7 +1195,7 @@ _cleanup_run_target() {
     command rm -rf -- "${candidates[@]}"
     ;;
   worktree-build)
-    # Refresh agent and hibernation state after the plan and any prompt.
+    # Refresh agent state after the plan and any prompt.
     candidates=("${(@f)$(_cleanup_worktree_build_candidates)}") || return 1
     candidates=("${(@)candidates:#}")
     ((${#candidates[@]} > 0)) || return 0

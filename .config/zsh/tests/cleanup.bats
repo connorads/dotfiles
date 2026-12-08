@@ -41,7 +41,6 @@ setup() {
   export CLEANUP_TMPDIR_ROOT="$HOME/tmp-root"
   export CLEANUP_CLAUDE_TMP_ROOT="$HOME/claude-tmp"
   export CLEANUP_CLAUDE_PROFILES_ROOT="$HOME/claude-profiles"
-  export AGENT_HIBERNATE_DIR="$HOME/agent-hibernate"
   export CLEANUP_WORKTREE_ROOT="$HOME/trees"
   mkdir -p \
     "$HOME/.bun/install/cache/pkg" \
@@ -954,31 +953,25 @@ EOF
 setup_claude_temp_fixture() {
   local live_default="11111111-1111-4111-8111-111111111111"
   local live_profile="22222222-2222-4222-8222-222222222222"
-  local hibernated="33333333-3333-4333-8333-333333333333"
   local inactive="44444444-4444-4444-8444-444444444444"
   local recent="55555555-5555-4555-8555-555555555555"
 
   mkdir -p \
     "$HOME/.claude" \
     "$CLEANUP_CLAUDE_PROFILES_ROOT/code/work" \
-    "$AGENT_HIBERNATE_DIR" \
     "$CLEANUP_CLAUDE_TMP_ROOT/project/$live_default/scratchpad" \
     "$CLEANUP_CLAUDE_TMP_ROOT/project/$live_profile/scratchpad" \
-    "$CLEANUP_CLAUDE_TMP_ROOT/project/$hibernated/scratchpad" \
     "$CLEANUP_CLAUDE_TMP_ROOT/project/$inactive/scratchpad" \
     "$CLEANUP_CLAUDE_TMP_ROOT/project/$recent/scratchpad" \
     "$CLEANUP_CLAUDE_TMP_ROOT/project/not-a-session/scratchpad"
 
   printf '[{"sessionId":"%s"}]\n' "$live_default" >"$HOME/.claude/agents.json"
   printf '[{"sessionId":"%s"}]\n' "$live_profile" >"$CLEANUP_CLAUDE_PROFILES_ROOT/code/work/agents.json"
-  printf '{"sessionId":"%s","cwd":"%s"}\n' "$hibernated" "$HOME/project" \
-    >"$AGENT_HIBERNATE_DIR/$hibernated.json"
 
   touch "$CLEANUP_CLAUDE_TMP_ROOT/project/$inactive/scratchpad/data"
   touch -t 202001010000 \
     "$CLEANUP_CLAUDE_TMP_ROOT/project/$live_default" \
     "$CLEANUP_CLAUDE_TMP_ROOT/project/$live_profile" \
-    "$CLEANUP_CLAUDE_TMP_ROOT/project/$hibernated" \
     "$CLEANUP_CLAUDE_TMP_ROOT/project/$inactive"
 }
 
@@ -986,14 +979,12 @@ setup_claude_temp_fixture() {
   setup_claude_temp_fixture
 
   run env CLEANUP_CLAUDE_TMP_ROOT="$CLEANUP_CLAUDE_TMP_ROOT" \
-    AGENT_HIBERNATE_DIR="$AGENT_HIBERNATE_DIR" \
     zsh --no-rcs "$CLEANUP" --yes --claude-temp
 
   [ "$status" -eq 0 ]
   [ ! -e "$CLEANUP_CLAUDE_TMP_ROOT/project/44444444-4444-4444-8444-444444444444" ]
   [ -d "$CLEANUP_CLAUDE_TMP_ROOT/project/11111111-1111-4111-8111-111111111111" ]
   [ -d "$CLEANUP_CLAUDE_TMP_ROOT/project/22222222-2222-4222-8222-222222222222" ]
-  [ -d "$CLEANUP_CLAUDE_TMP_ROOT/project/33333333-3333-4333-8333-333333333333" ]
   [ -d "$CLEANUP_CLAUDE_TMP_ROOT/project/55555555-5555-4555-8555-555555555555" ]
   [ -d "$CLEANUP_CLAUDE_TMP_ROOT/project/not-a-session" ]
 }
@@ -1002,7 +993,6 @@ setup_claude_temp_fixture() {
   setup_claude_temp_fixture
 
   run env CLEANUP_CLAUDE_TMP_ROOT="$CLEANUP_CLAUDE_TMP_ROOT" \
-    AGENT_HIBERNATE_DIR="$AGENT_HIBERNATE_DIR" \
     zsh --no-rcs "$CLEANUP" --dry-run --json --claude-temp
 
   [ "$status" -eq 0 ]
@@ -1011,25 +1001,23 @@ setup_claude_temp_fixture() {
   [ -d "$CLEANUP_CLAUDE_TMP_ROOT/project/44444444-4444-4444-8444-444444444444" ]
 }
 
-@test "claude-temp fails closed when hibernation state is malformed" {
+@test "claude-temp fails closed when live Claude agents cannot be read" {
   setup_claude_temp_fixture
-  printf '{broken\n' >"$AGENT_HIBERNATE_DIR/broken.json"
 
   run env CLEANUP_CLAUDE_TMP_ROOT="$CLEANUP_CLAUDE_TMP_ROOT" \
-    AGENT_HIBERNATE_DIR="$AGENT_HIBERNATE_DIR" \
+    CLAUDE_AGENTS_FAIL_CONFIG="$CLEANUP_CLAUDE_PROFILES_ROOT/code/work" \
     zsh --no-rcs "$CLEANUP" --yes --claude-temp
 
   [ "$status" -ne 0 ]
-  grep -F 'cannot read hibernation record' <<<"$output"
+  grep -F 'cannot read live Claude agents' <<<"$output"
   [ -d "$CLEANUP_CLAUDE_TMP_ROOT/project/44444444-4444-4444-8444-444444444444" ]
 }
 
 @test "a failed probe disables its own target without cancelling the run" {
   setup_claude_temp_fixture
-  printf '{broken\n' >"$AGENT_HIBERNATE_DIR/broken.json"
 
   run env CLEANUP_CLAUDE_TMP_ROOT="$CLEANUP_CLAUDE_TMP_ROOT" \
-    AGENT_HIBERNATE_DIR="$AGENT_HIBERNATE_DIR" \
+    CLAUDE_AGENTS_FAIL_CONFIG="$CLEANUP_CLAUDE_PROFILES_ROOT/code/work" \
     BUN_PM_CACHE_FAIL=1 \
     zsh --no-rcs "$CLEANUP" --yes --claude-temp --bun
 
@@ -1043,10 +1031,9 @@ setup_claude_temp_fixture() {
 
 @test "the plan names a failed probe instead of reporting it as unavailable" {
   setup_claude_temp_fixture
-  printf '{broken\n' >"$AGENT_HIBERNATE_DIR/broken.json"
 
   run env CLEANUP_CLAUDE_TMP_ROOT="$CLEANUP_CLAUDE_TMP_ROOT" \
-    AGENT_HIBERNATE_DIR="$AGENT_HIBERNATE_DIR" \
+    CLAUDE_AGENTS_FAIL_CONFIG="$CLEANUP_CLAUDE_PROFILES_ROOT/code/work" \
     zsh --no-rcs "$CLEANUP" --dry-run --claude-temp
 
   [ "$status" -eq 1 ]
@@ -1056,11 +1043,11 @@ setup_claude_temp_fixture() {
 
 setup_worktree_build_fixture() {
   mkdir -p "$CLEANUP_WORKTREE_ROOT/active/node_modules/pkg" \
-    "$CLEANUP_WORKTREE_ROOT/parked/.next/cache" \
+    "$CLEANUP_WORKTREE_ROOT/exact/.next/cache" \
     "$CLEANUP_WORKTREE_ROOT/inactive/apps/web/node_modules/pkg" \
-    "$CLEANUP_WORKTREE_ROOT/inactive/coverage" "$AGENT_HIBERNATE_DIR"
+    "$CLEANUP_WORKTREE_ROOT/inactive/coverage"
   printf '[{"path":"%s"},{"path":"%s"},{"path":"%s"}]\n' \
-    "$CLEANUP_WORKTREE_ROOT/active" "$CLEANUP_WORKTREE_ROOT/parked" \
+    "$CLEANUP_WORKTREE_ROOT/active" "$CLEANUP_WORKTREE_ROOT/exact" \
     "$CLEANUP_WORKTREE_ROOT/inactive" >"$HOME/worktrees.json"
   mkdir -p "$HOME/.bb"
   python3 - "$HOME/.bb/bb.db" "$CLEANUP_WORKTREE_ROOT" <<'PY'
@@ -1073,16 +1060,16 @@ conn.execute(
 )
 conn.executemany("INSERT INTO environments VALUES (?, ?)", [
     ("env_live", root + "/active/apps/web"),
+    ("env_exact", root + "/exact"),
     ("env_archived", root + "/inactive"),
 ])
 conn.executemany("INSERT INTO threads VALUES (?, ?, ?, ?)", [
     ("thr_live", "env_live", None, None),
+    ("thr_exact", "env_exact", None, None),
     ("thr_archived", "env_archived", 1, None),
 ])
 conn.commit()
 PY
-  printf '{"sessionId":"33333333-3333-4333-8333-333333333333","cwd":"%s"}\n' \
-    "$CLEANUP_WORKTREE_ROOT/parked" >"$AGENT_HIBERNATE_DIR/parked.json"
 
   write_stub wt-status <<'EOF'
 #!/usr/bin/env bash
@@ -1109,7 +1096,7 @@ EOF
   [ -d "$CLEANUP_WORKTREE_ROOT/inactive/notes" ]
   [ -d "$CLEANUP_WORKTREE_ROOT/inactive/dist" ]
   [ -d "$CLEANUP_WORKTREE_ROOT/active/node_modules" ]
-  [ -d "$CLEANUP_WORKTREE_ROOT/parked/.next" ]
+  [ -d "$CLEANUP_WORKTREE_ROOT/exact/.next" ]
 }
 
 @test "worktree-build preserves artefacts containing tracked files" {

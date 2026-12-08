@@ -60,10 +60,8 @@ jobs:
   #
   # Deliberately a focused set, not `mise run zsh-tests`: the full suite has
   # pre-existing failures on Linux that have nothing to do with what is gated
-  # here, and a permanently red job gates nothing. Excluded, each with one
-  # unrelated platform-specific failure:
-  #   agent-teleport.bats  - "copy mode ships a rewritten fork" (needs a clipboard)
-  # Add a file here once it is green on Linux.
+  # here, and a permanently red job gates nothing. Add a file here once it is
+  # green on Linux.
   bats:
     runs-on: ubuntu-latest
     steps:
@@ -99,5 +97,4 @@ jobs:
             .config/zsh/tests/agent-session-lib.bats \
             .config/zsh/tests/claude-account-lib.bats \
             .config/zsh/tests/claude-branch-menu.bats \
-            .config/zsh/tests/claude-session-adopt.bats \
             .config/zsh/tests/cleanup.bats

@@ -46,7 +46,7 @@ Detail lives in each file's header comment or the linked subsystem doc.
 | [~/src/vox](../src/vox/README.md) | `vox-lib.sh`, the recording state shared by `vox` and its surfaces. Tests: `vox-lib.bats`, `vox.bats` |
 | [~/src/memory-trace](../src/memory-trace/memory_trace.py) | Root launchd daemon recording browser and graphics memory history. Tests: `uv run --with pytest python -m pytest` there |
 | [tmux/strategies/](../.config/tmux/strategies/) | Resurrect restore that resumes each Claude/Codex conversation. Already built - do not re-implement |
-| [zsh/functions/macos/memwatch](../.config/zsh/functions/macos/memwatch) | launchd memory watcher; at CRITICAL it hibernates the heaviest idle agent pane. Log `~/.cache/memwatch.log` |
+| [zsh/functions/macos/memwatch](../.config/zsh/functions/macos/memwatch) | launchd memory watcher; at CRITICAL it kills headless Chrome. Log `~/.cache/memwatch.log` |
 | [init.lua](../.config/nvim/init.lua) | Neovim config |
 | [config.json](../.config/fresh/config.json) | Fresh terminal IDE config |
 | [.fresh/config.json](../.fresh/config.json) | Fresh project config for this work-tree (shows hidden files) |
@@ -56,7 +56,6 @@ Detail lives in each file's header comment or the linked subsystem doc.
 | [~/.config/remobi/remobi.config.ts](../.config/remobi/remobi.config.ts) | remobi config ([connorads/remobi](https://github.com/connorads/remobi)) |
 | [~/src/raycast/shotpath](../src/raycast/shotpath) | Raycast extension for `shotpath`; outside dot dirs because Raycast rejects hidden source paths |
 | [.config/vox/](../.config/vox/) | `vox` merge filter and vocabulary map; docs: [src/vox/README.md](../src/vox/README.md) |
-| [~/src/codex-recover](../src/codex-recover/README.md) | `agent recover` (Python). Tests: `cd ~/src/codex-recover && uv run --group dev pytest -c pyproject.toml` |
 | [~/src/handoff](../src/handoff/README.md) | `handoff` (Python). Tests: `cd ~/src/handoff && uv run --group dev pytest -c pyproject.toml` |
 | [~/src/agent-guard](../src/agent-guard/README.md) | One PreToolUse policy core for Claude Code, Codex, Antigravity, Grok CLI, OpenCode and pi. Tests: `pnpm test` there |
 | [~/src/bb-plugins](../src/bb-plugins/README.md) | BB plugins: one pnpm workspace, one dir per plugin, installed by `path:` source. Tests: `pnpm -r test` there |
