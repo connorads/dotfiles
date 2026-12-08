@@ -46,7 +46,8 @@ for plugin_id in ${(f)"$(jq -r 'keys[]' <<<"$desired_config")"}; do
   current_config=$(jq -c --arg id "$plugin_id" --argjson values "$values" '.[$id] = $values' <<<"$current_config") || return 2
 done
 # Validate the complete plan before allowing the first mutation.
-changes=$(jq -cen --argjson desired "$desired" --argjson current "$current" '
+changes=$(jq -ce --argjson desired "$desired" '
+  . as $current |
   if ($current.plugins | type) != "array" or
      any($current.plugins[]; (.id | type) != "string" or (.enabled | type) != "boolean")
   then error("Invalid BB plugin list")
@@ -54,14 +55,15 @@ changes=$(jq -cen --argjson desired "$desired" --argjson current "$current" '
     [$current.plugins[] | select(.id == $entry.key)] as $matches |
     if ($matches | length) != 1 then error("Missing or duplicate installed plugin: " + $entry.key)
     elif $matches[0].enabled != $entry.value then $entry else empty end]
-  end') || return 2
-config_changes=$(jq -cen --argjson desired "$desired_config" --argjson current "$current_config" '
+  end' <<<"$current") || return 2
+config_changes=$(jq -ce --argjson desired "$desired_config" '
+  . as $current |
   [$desired | to_entries[] | .key as $id | .value | to_entries[] | . as $setting |
     if ($current[$id].schema | type) != "object" or ($current[$id].values | type) != "object"
     then error("Invalid BB plugin config: " + $id)
     elif ($current[$id].schema | has($setting.key)) | not then error("Unknown setting: " + $id + "." + $setting.key)
     elif $current[$id].values[$setting.key] != $setting.value then {id: $id, key: $setting.key, value: $setting.value}
-    else empty end]') || return 2
+    else empty end]' <<<"$current_config") || return 2
 if [[ $changes == '[]' && $config_changes == '[]' ]]; then
   print 'Managed BB plugins match configuration.'
   return 0
@@ -99,8 +101,12 @@ for plugin_id in ${(f)"$(jq -r 'keys[]' <<<"$desired_config")"}; do
   values=$("$bb_cli" plugin config "$plugin_id" --json) || return 2
   current_config=$(jq -c --arg id "$plugin_id" --argjson values "$values" '.[$id] = $values' <<<"$current_config") || return 2
 done
-if ! jq -en --argjson desired "$desired" --argjson current "$current" \
-  --argjson desired_config "$desired_config" --argjson current_config "$current_config" '
+if ! {
+  print -r -- "$current"
+  print -r -- "$current_config"
+} | jq -es --argjson desired "$desired" \
+  --argjson desired_config "$desired_config" '
+  .[0] as $current | .[1] as $current_config |
   all($desired | to_entries[]; . as $entry |
     [$current.plugins[] | select(.id == $entry.key and .enabled == $entry.value)] | length == 1) and
   all($desired_config | to_entries[]; .key as $id |

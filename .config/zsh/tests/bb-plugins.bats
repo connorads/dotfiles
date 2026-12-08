@@ -151,3 +151,11 @@ STUB
   [[ "$output" == *"Invalid package.json os field for plugin: bad-os"* ]]
   [ ! -s "$PLUGIN_WRITES" ]
 }
+
+@test "handles plugin lists larger than Linux 128 KiB single-arg limit" {
+  jq -n --arg pad "$(printf 'x%.0s' {1..160000})" \
+    '{plugins:[{id:"workflows",enabled:false,padding:$pad},{id:"other",enabled:true}]}' >"$PLUGIN_STATE"
+  run zsh "$FUNCTIONS_DIR/agents/bb-plugins" apply
+  [ "$status" -eq 0 ]
+  [ "$(cat "$PLUGIN_WRITES")" = 'enable workflows' ]
+}
