@@ -21,18 +21,27 @@ local -a notes=(
 )
 
 local mode=check
-while (( $# )); do
+while (($#)); do
   case $1 in
-    --check)   mode=check;   shift ;;
-    --reapply) mode=reapply; shift ;;
-    --help|-h) awk 'NR==1{next} /^emulate /{exit} {print}' "$wrapper"; return 0 ;;
-    *) break ;;
+  --check)
+    mode=check
+    shift
+    ;;
+  --reapply)
+    mode=reapply
+    shift
+    ;;
+  --help | -h)
+    awk 'NR==1{next} /^emulate /{exit} {print}' "$wrapper"
+    return 0
+    ;;
+  *) break ;;
   esac
 done
 
 # Targets: explicit paths, or the active mise claude install (shared resolver).
 local -a targets
-if (( $# )); then
+if (($#)); then
   targets=("$@")
 else
   source "${wrapper:h}/_claude-patch-targets-lib"
@@ -43,7 +52,8 @@ fi
 
 # Record which strings went missing so the marker (and next shell) name them.
 _note_check_write_marker() {
-  local target="$1"; shift
+  local target="$1"
+  shift
   local -a gone=("$@")
   local when g
   when=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)
@@ -56,10 +66,18 @@ _note_check_write_marker() {
     for g in "${gone[@]}"; do print -r -- "  - $g"; done
     print -r -- "Action: update ~/.claude/system-append.md (and the strings in"
     print -r -- "$check_name) to the new wording, or drop the override if it is gone."
-  } > "$marker" 2>/dev/null || true
+  } >"$marker" 2>/dev/null || true
 }
 
-local rc=0 stale_any=0 real note g
+local rc=0 stale_any=0 real note g grep_bin
+if [[ -x /usr/bin/grep ]]; then
+  grep_bin=/usr/bin/grep
+else
+  grep_bin=$(command -v grep) || {
+    print -u2 "$check_name: grep not found"
+    return 2
+  }
+fi
 local -a gone
 for real in "${targets[@]}"; do
   if [[ ! -f $real ]]; then
@@ -69,9 +87,9 @@ for real in "${targets[@]}"; do
   fi
   gone=()
   for note in "${notes[@]}"; do
-    LC_ALL=C /usr/bin/grep -qaF -- "$note" "$real" || gone+=("$note")
+    LC_ALL=C "$grep_bin" -qaF -- "$note" "$real" || gone+=("$note")
   done
-  if (( ${#gone} == 0 )); then
+  if ((${#gone} == 0)); then
     print "ok: $real (both built-in git-note strings present)"
   else
     stale_any=1
@@ -89,7 +107,7 @@ for real in "${targets[@]}"; do
 done
 
 if [[ $mode == reapply ]]; then
-  (( stale_any )) || rm -f "$marker" 2>/dev/null
+  ((stale_any)) || rm -f "$marker" 2>/dev/null
   return 0
 fi
 return $rc

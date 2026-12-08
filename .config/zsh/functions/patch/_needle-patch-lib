@@ -81,8 +81,18 @@ done
 #   compile        -> validate the config alone; exit 2 with a reason if bad
 #   count <path>   -> "<unpatched-matches> <patched-matches>" on stdout
 #   apply <path>   -> rewrite in place; non-zero exit if nothing matched
+local needle_py
+if [[ -x /usr/bin/python3 ]]; then
+  needle_py=/usr/bin/python3
+else
+  needle_py=$(command -v python3) || {
+    print -u2 "_needle-patch-lib: python3 not found"
+    return 2
+  }
+fi
+
 _needle_patch_py() {
-  /usr/bin/python3 - "$1" "${2:-}" "$needle" "$replace" \
+  "$needle_py" - "$1" "${2:-}" "$needle" "$replace" \
     "$needle_kind_opt" "$same_length_opt" "$expect_matches_opt" <<'PY'
 import mmap
 import os
@@ -242,7 +252,7 @@ fi
 for t in "${raw_targets[@]}"; do
   [[ -n $t ]] || continue
   [[ -e $t ]] || { targets+=("$t"); continue }
-  rp=$(/usr/bin/python3 -c "import os,sys;print(os.path.realpath(sys.argv[1]))" "$t")
+  rp=$("$needle_py" -c "import os,sys;print(os.path.realpath(sys.argv[1]))" "$t")
   if [[ -z ${seen[$rp]:-} ]]; then
     seen[$rp]=1
     targets+=("$rp")
