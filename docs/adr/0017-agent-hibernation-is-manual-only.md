@@ -1,5 +1,8 @@
 # Agent hibernation is manual only
 
+> Superseded by [0028](0028-tmux-is-a-plain-session-host.md) - agent pane
+> hibernation is deleted; BB owns agent lifecycle.
+
 ## Context
 
 [0021](0021-automatic-agent-hibernation-is-pressure-gated.md) shipped the sweep

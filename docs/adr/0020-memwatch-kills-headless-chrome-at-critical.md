@@ -1,5 +1,8 @@
 # memwatch kills headless Chrome at CRITICAL
 
+> Partly superseded by [0028](0028-tmux-is-a-plain-session-host.md) - pane
+> hibernation is deleted; the headless Chrome kill stands.
+
 Refines [0017](0017-agent-hibernation-is-manual-only.md): pane hibernation stays
 manual.
 

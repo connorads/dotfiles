@@ -1,5 +1,8 @@
 # tmux shell glue re-execs itself under bash 5
 
+> Superseded by [0028](0028-tmux-is-a-plain-session-host.md) - no script
+> re-execs under bash 5; the surviving shared libs are POSIX `sh`.
+
 Every executable bash script under [`.config/tmux/scripts`](../../.config/tmux/scripts),
 `.config/tmux/strategies` and
 `.config/tmux/save_command_strategies`

@@ -1,5 +1,8 @@
 # Hibernating agent panes uses lifecycle-specific adapters
 
+> Superseded by [0028](0028-tmux-is-a-plain-session-host.md) - agent pane
+> hibernation is deleted; BB owns agent lifecycle.
+
 ## Context
 
 Claude and Codex both persist resumable conversations, but they do not share a

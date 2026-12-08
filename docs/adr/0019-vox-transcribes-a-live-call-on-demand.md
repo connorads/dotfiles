@@ -1,5 +1,8 @@
 # vox transcribes a live call on demand
 
+> Partly superseded by [0028](0028-tmux-is-a-plain-session-host.md) - the
+> `prefix + Alt+y` binding is deleted; on-demand `vox grab` stands.
+
 `vox grab [5m]` transcribes the recording in progress when asked, and nothing
 transcribes in between. [`snapshot.py`](../../.config/vox/snapshot.py) copies
 each still-growing track into a complete WAV. The usual `fluidaudiocli`,

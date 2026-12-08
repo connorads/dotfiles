@@ -1,7 +1,8 @@
 # Claude session capture reads the pid marker
 
-> Partly superseded by [0016](0016-claude-patches-stay-only-while-a-probe-shows-an-effect.md) -
-> the reaper patch is deleted; the rest stands.
+> Superseded by [0028](0028-tmux-is-a-plain-session-host.md) - resurrect and its
+> Claude session capture are deleted. [0016](0016-claude-patches-stay-only-while-a-probe-shows-an-effect.md)
+> deletes the reaper patch.
 
 ## Context
 

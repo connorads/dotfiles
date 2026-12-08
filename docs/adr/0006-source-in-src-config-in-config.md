@@ -1,5 +1,8 @@
 # Source lives in `~/src`, config lives in `~/.config`
 
+> Known limit on `vox` resolved by [0028](0028-tmux-is-a-plain-session-host.md) -
+> the vox lib lives in `src/vox`; the rule stands.
+
 One question decides where a thing lives:
 
 > Does a consumer I don't control read that path?
