@@ -487,7 +487,7 @@ test("loopback-only gatewayUrl parser accepts loopback HTTP and rejects remote o
   assert.equal(parseLoopbackUrl("http://127.0.0.1.evil.test:47829").ok, false);
 });
 
-test("fails closed by default: unscoped thread has zero tools, zero skills, and no mutating CLI commands", async () => {
+test("fails closed by default: unscoped thread rejects tool calls, has zero skills/instructions, and no mutating CLI commands", async () => {
   const t = await setup();
 
   assert.equal(t.harness.inspection.registrations.cli, null);
@@ -495,8 +495,10 @@ test("fails closed by default: unscoped thread has zero tools, zero skills, and 
   const health = await t.rpc<GatewayHealthView>("gatewayHealth", null);
   assert.equal(health.online, true);
 
+  // Tools are always registered at session start so mid-thread Alt+M grants work without restarting the session,
+  // while skills/instructions stay empty and every tool call fails closed until granted.
   const config = await t.configured("thr_unscoped");
-  assert.deepEqual(config.tools, []);
+  assert.equal(config.tools.length, 7);
   assert.deepEqual(config.skills, []);
   assert.equal(config.instructions, null);
 
@@ -537,13 +539,11 @@ test("unlock -> mint stores token ONLY in secret vault (never KV or RPC output) 
   assert.ok(vaultDescriptor && vaultDescriptor.type === "string" && vaultDescriptor.secret === true);
   assert.equal(t.readSecretVault().includes("wa_cap_secret_1"), true);
 
-  // Read-only with allowMedia=false exposes ONLY the three read tools.
+  // Read-only grant attaches the whatsapp skill and active instructions while runtime blocks media/draft calls.
   const config = await t.configured("thr_read");
-  assert.deepEqual(
-    config.tools.map((tool) => tool.name),
-    ["whatsapp_list_chats", "whatsapp_read_messages", "whatsapp_search_messages"],
-  );
+  assert.equal(config.tools.length, 7);
   assert.deepEqual(config.skills, ["whatsapp"]);
+  assert.ok(config.instructions?.includes("read-only"));
 
   // Runtime calls to media and draft tools are blocked.
   const mediaRes = await t.harness.behavior.callAgentTool(
@@ -593,7 +593,8 @@ test("atomic dispatch handoff binds pending composer grant to new thread and lea
       },
     }),
   );
-  assert.deepEqual((await t.configured("thr_other")).tools, []);
+  assert.deepEqual((await t.configured("thr_other")).skills, []);
+  assert.equal((await t.configured("thr_other")).instructions, null);
 
   // Subthread cannot claim a pending grant (monotonic attenuation).
   await hook(
@@ -606,7 +607,8 @@ test("atomic dispatch handoff binds pending composer grant to new thread and lea
       },
     }),
   );
-  assert.deepEqual((await t.configured("thr_sub_claim", { parentThreadId: "thr_parent" })).tools, []);
+  assert.deepEqual((await t.configured("thr_sub_claim", { parentThreadId: "thr_parent" })).skills, []);
+  assert.equal((await t.configured("thr_sub_claim", { parentThreadId: "thr_parent" })).instructions, null);
 
   // Real new-thread submission claims the pending grant atomically.
   await hook(
@@ -632,9 +634,13 @@ test("atomic dispatch handoff binds pending composer grant to new thread and lea
 
   // Monotonic attenuation: child subthread & workflow worker stay Off even while parent has active grant.
   const childConfig = await t.configured("thr_child", { parentThreadId: "thr_new" });
-  assert.deepEqual(childConfig.tools, []);
+  assert.deepEqual(childConfig.skills, []);
+  assert.equal(childConfig.instructions, null);
+  const childTool = await t.harness.behavior.callAgentTool("whatsapp_list_chats", {}, { threadId: "thr_child" });
+  assert.ok(typeof childTool !== "string" && childTool.isError === true);
   const workerConfig = await t.configured("thr_worker", { originPluginId: "workflows" });
-  assert.deepEqual(workerConfig.tools, []);
+  assert.deepEqual(workerConfig.skills, []);
+  assert.equal(workerConfig.instructions, null);
 
   await t.harness.lifecycle.dispose();
 });
@@ -765,7 +771,8 @@ test("revokeGrant removes token from secret vault, calls DELETE on gateway, and 
   const state = await t.rpc<ThreadStateView>("threadState", { threadId: "thr_revoke" });
   assert.equal(state.grant, null);
 
-  assert.deepEqual((await t.configured("thr_revoke")).tools, []);
+  assert.deepEqual((await t.configured("thr_revoke")).skills, []);
+  assert.equal((await t.configured("thr_revoke")).instructions, null);
 
   const toolRes = await t.harness.behavior.callAgentTool("whatsapp_list_chats", {}, { threadId: "thr_revoke" });
   assert.ok(typeof toolRes !== "string" && toolRes.isError === true);
@@ -788,7 +795,8 @@ test("expired grant is rejected immediately and purged from secret vault", async
   // Advance clock 6 minutes past expiry.
   t.advanceMs(6 * 60_000);
 
-  assert.deepEqual((await t.configured("thr_expire")).tools, []);
+  assert.deepEqual((await t.configured("thr_expire")).skills, []);
+  assert.equal((await t.configured("thr_expire")).instructions, null);
 
   const toolRes = await t.harness.behavior.callAgentTool("whatsapp_list_chats", {}, { threadId: "thr_expire" });
   assert.ok(typeof toolRes !== "string" && toolRes.isError === true);
@@ -816,7 +824,8 @@ test("Touch ID denial surfaces touch_id_denied without mutating state", async ()
   assert.equal(minted.ok, false);
   assert.equal(minted.code, "touch_id_denied");
 
-  assert.deepEqual((await t.configured("thr_denied")).tools, []);
+  assert.deepEqual((await t.configured("thr_denied")).skills, []);
+  assert.equal((await t.configured("thr_denied")).instructions, null);
 
   await t.harness.lifecycle.dispose();
 });

@@ -143,23 +143,20 @@ export class WhatsAppService {
 
   /**
    * Synchronous selection for `bb.agents.configure`.
+   * Always exposes `ALL_TOOL_NAMES` because Codex and ACP providers lock their
+   * start-time MCP tool list for the life of a session; every tool enforces the
+   * thread's grant, tier, allowMedia, and scoped chatHandle server-side on each
+   * call so mid-thread Alt+M grants work on the very next turn.
    * Strict monotonic attenuation: grants are bound ONLY to explicit threadIds and
    * NEVER inherited by subthreads, forks, or workflow workers.
    */
   configureForThread(threadId: string): AgentSessionSelection {
     const grant = this.#liveGrantForThread(threadId);
     if (!grant) {
-      return { tools: [], skills: [], instructions: "" };
-    }
-    const tools: string[] = [...READ_TOOLS];
-    if (grant.allowMedia) {
-      tools.push(...MEDIA_TOOLS);
-    }
-    if (grant.tier === "draft-only") {
-      tools.push(...DRAFT_TOOLS);
+      return { tools: [...ALL_TOOL_NAMES], skills: [], instructions: "" };
     }
     return {
-      tools,
+      tools: [...ALL_TOOL_NAMES],
       skills: ["whatsapp"],
       instructions: buildAgentInstructions(grant),
     };
