@@ -18,14 +18,14 @@
 # .zshenv has already run, and /usr/bin is on PATH whether or not this is a
 # login shell.
 for _stale in "$HOME"/.cache/*.stale(N); do
-  _stale_reason=$(sed -n 's/^reason: //p' "$_stale" 2>/dev/null | head -1)
-  print -P "%F{yellow}${_stale:t:r}:%f ${_stale_reason:-stale} - see $_stale"
+	_stale_reason=$(sed -n 's/^reason: //p' "$_stale" 2>/dev/null | head -1)
+	print -P "%F{yellow}${_stale:t:r}:%f ${_stale_reason:-stale} - see $_stale"
 done
 unset _stale _stale_reason
 
 # Powerlevel10k instant prompt (must be at very top)
 if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
-  source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
+	source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
 fi
 
 # Optional startup profiling: ZSH_PROFILE=1 zsh -i -c exit
@@ -37,10 +37,10 @@ fi
 # client). So also self-heal on a fresh SSH login: the first new shell after a
 # reconnect repoints the symlink to the live forwarded socket, no manual fixssh.
 if [[ -n "$SSH_CONNECTION" && -S "$SSH_AUTH_SOCK" && "$SSH_AUTH_SOCK" != "$HOME/.ssh/agent.sock" ]]; then
-  ln -sf "$SSH_AUTH_SOCK" "$HOME/.ssh/agent.sock"
+	ln -sf "$SSH_AUTH_SOCK" "$HOME/.ssh/agent.sock"
 fi
 if [[ -n "$TMUX" ]]; then
-  export SSH_AUTH_SOCK="$HOME/.ssh/agent.sock"
+	export SSH_AUTH_SOCK="$HOME/.ssh/agent.sock"
 fi
 
 setopt HIST_IGNORE_SPACE
@@ -63,13 +63,13 @@ bindkey "^[[1;3C" forward-word
 # Update bundles with `antidote update -b` (pin:-annotated bundles are skipped).
 ANTIDOTE_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/antidote"
 if [[ ! -d "$ANTIDOTE_HOME" ]]; then
-  _antidote_sha=71a29af0b4a7831f60a8c1aff752901c0e2739c0
-  git init -q "$ANTIDOTE_HOME" &&
-    git -C "$ANTIDOTE_HOME" remote add origin https://github.com/mattmc3/antidote.git &&
-    git -C "$ANTIDOTE_HOME" fetch -q --depth=1 origin "$_antidote_sha" &&
-    git -C "$ANTIDOTE_HOME" checkout -q "$_antidote_sha" &&
-    git -C "$ANTIDOTE_HOME" config antidote.pin "$_antidote_sha"
-  unset _antidote_sha
+	_antidote_sha=71a29af0b4a7831f60a8c1aff752901c0e2739c0
+	git init -q "$ANTIDOTE_HOME" &&
+		git -C "$ANTIDOTE_HOME" remote add origin https://github.com/mattmc3/antidote.git &&
+		git -C "$ANTIDOTE_HOME" fetch -q --depth=1 origin "$_antidote_sha" &&
+		git -C "$ANTIDOTE_HOME" checkout -q "$_antidote_sha" &&
+		git -C "$ANTIDOTE_HOME" config antidote.pin "$_antidote_sha"
+	unset _antidote_sha
 fi
 source "$ANTIDOTE_HOME"/antidote.zsh
 
@@ -89,7 +89,7 @@ add-zsh-hook precmd _register_completions
 
 # https://github.com/jdx/mise
 if command -v mise &>/dev/null; then
-  eval "$(mise activate zsh)"
+	eval "$(mise activate zsh)"
 fi
 
 # Keep user wrappers and the agent-sandbox shadow dir ahead of mise's install
@@ -98,8 +98,8 @@ fi
 typeset -U path
 _agent_sandbox_shadow="$HOME/.local/share/shadow-bin"
 _agent_sandbox_prepend() {
-  [[ -d "$HOME/.local/bin" ]] && path=( "$HOME/.local/bin" $path )
-  [[ -d "$_agent_sandbox_shadow" ]] && path=( "$_agent_sandbox_shadow" $path )
+	[[ -d "$HOME/.local/bin" ]] && path=("$HOME/.local/bin" $path)
+	[[ -d "$_agent_sandbox_shadow" ]] && path=("$_agent_sandbox_shadow" $path)
 }
 _agent_sandbox_prepend
 autoload -Uz add-zsh-hook
@@ -116,7 +116,7 @@ add-zsh-hook precmd _register_terminal_mouse_reset
 
 # Aliases (grouped by tool)
 for alias_file in ~/.config/zsh/aliases/*.zsh(N); do
-  source "$alias_file"
+	source "$alias_file"
 done
 
 # Machine-local config + helpers
@@ -162,3 +162,5 @@ export MICRO_TRUECOLOR=1
 
 # CF CLI completions
 [[ -f "$HOME/.config/cf/completions/_cf.zsh" ]] && source "$HOME/.config/cf/completions/_cf.zsh"
+
+if command -v wt >/dev/null 2>&1; then eval "$(command wt config shell init zsh)"; fi
