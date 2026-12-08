@@ -49,7 +49,7 @@ one. Three shapes to recognise:
 - **Gate** - asserting state has *not* changed yet, relying on the racing work
   being slow. No timeout fixes this: the assertion *depends* on losing the race.
   Use a gate file the test owns and the fake blocks on, so the window is held
-  open rather than hoped for (`shotpath-copy.bats` is the reference).
+  open rather than hoped for (`vox.bats`' "an import publishes only after its merge finishes" is the reference).
 - **Handshake** - signalling a background process after a blind sleep. If startup
   overruns, the signal is missed *forever* (tmux never replays `%output` to a
   client that was not yet attached). Poll for an observable readiness signal
