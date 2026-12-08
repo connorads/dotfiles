@@ -129,9 +129,13 @@ function launchCdp() {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-function safeRelPath(pathname) {
+function safeRelPath(pathname, mime = '') {
   let clean = decodeURIComponent(pathname || '/').replace(/^\/+/, '')
-  if (!clean || clean.endsWith('/')) clean += 'index.html'
+  if (!clean || clean.endsWith('/')) {
+    clean += 'index.html'
+  } else if (mime.includes('text/html') && !/\.[a-z0-9]{1,8}$/i.test(clean.split('/').pop())) {
+    clean += '/index.html'
+  }
   const norm = normalize(clean).replace(/^(\.\.(\/|\\|$))+/, '')
   if (!norm || norm.startsWith('..') || norm.startsWith('/')) return null
   return norm
@@ -286,7 +290,7 @@ async function main() {
     let totalBytes = 0
 
     const writeAsset = (pathname, body, mime) => {
-      const rel = safeRelPath(pathname)
+      const rel = safeRelPath(pathname, mime)
       if (!rel || writtenRel.has(rel)) return false
       if (savedFiles.length >= maxFiles) {
         skipped.push({ path: pathname, reason: 'max-files' })
@@ -322,7 +326,7 @@ async function main() {
         skipped.push({ path: parsed.pathname, reason: rec.mime })
         continue
       }
-      const rel = safeRelPath(parsed.pathname)
+      const rel = safeRelPath(parsed.pathname, rec.mime)
       if (!rel || writtenRel.has(rel)) continue
       const body = await fetchBody(cdp, sid, reqId, rec.url)
       if (!body) {
