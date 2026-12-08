@@ -33,9 +33,8 @@ let
   baseCorePackages = with pkgs; [
     # Shell & terminal
     zsh
-    # The tmux shell glue re-execs itself under bash >= 5 (macOS ships 3.2 at
-    # /bin/bash and hands it to run-shell), so declare that guarantee here
-    # rather than inheriting it incidentally from the nix-darwin system profile.
+    # macOS ships bash 3.2 at /bin/bash; shell scripts that need bash >= 5
+    # (launchd jobs, bats suites) rely on this one.
     bash
     tmux
     kitty.terminfo

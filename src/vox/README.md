@@ -132,8 +132,7 @@ Change as a set:
   Both tracks are snapshotted, transcribed in parallel without diarisation and
   merged under a one-line context header into `grab.md` in a fresh temp
   directory - never the recording's own. It follows the same exit contract as
-  `stop`. [`scripts/vox-grab.sh`](../../.config/tmux/scripts/vox-grab.sh) is its clipboard
-  end: `prefix + Alt+y` copies the whole call, the pill menu the last 5 min.
+  `stop`.
 - [`../vox/snapshot.py`](../../.config/vox/snapshot.py) - copies a WAV voxtap is still
   writing into a complete one. The header says the data is empty until stop, so
   the file length is trusted instead, rounded down to whole frames; `--last`
@@ -147,79 +146,6 @@ Change as a set:
   files in, interleaved `[hh:mm:ss] Name: text` markdown out, no side effects.
   Both filters are stdlib-only so the directory stays eligible for the
   `py-typecheck-vox` pyrefly gate. Recognised words pass through unchanged.
-- [`scripts/vox-toggle.sh`](../../.config/tmux/scripts/vox-toggle.sh) - `prefix + Alt+v`, the
-  key the subsystem is actually used through: idle starts, recording stops. Two
-  orderings are the design. **The title prompt appears at once, with the capture
-  starting behind it**, and how the prompt is dismissed decides the recording's
-  fate: Enter keeps it (a title is applied with `vox rename`, an empty answer
-  leaves the timestamp), Esc discards it with `vox cancel`. Starting costs a
-  second or more of device setup with nothing to look at, so asking first is
-  what makes the key feel instant; the answer is acted on only once the start
-  has returned, so a start that fails is reported and neither renames nor
-  cancels. With no client to ask the recording is kept and said so. Every
-  outcome ends in a `display-message`. **Stopping detaches**: `vox stop` stays
-  synchronous by contract, and a key press has nowhere to put minutes of
-  transcription, so the pill carries the wait and a `display-message` plus
-  `ring_bell` reports the end. It reports the **exit code**, not merely whether
-  the command ran: a transcript with nothing in it says "no speech transcribed"
-  and names the log, and the bell rings either way - a recording that produced
-  nothing needs you more than one that worked. Pressed while TRANSCRIBING it
-  starts a new capture - transcription is per-directory and detached, so the two
-  never contend. **The title prompt is one literal question** (`command-prompt
-  -l`, see [the findings](#findings-that-break-things-if-ignored)) and the script owns it: `ask_title` raises it
-  and reads the answer back through a tmux user option, and `vox-toggle.sh
-  prompt DIR [CLIENT]` is the single door for the pill menu's Name…, where Esc
-  means "no rename" - that prompt did not start the capture, so it is not its to
-  end. **The key runs detached** (`run-shell -b`, in [`tmux.conf`](../../.config/tmux/tmux.conf)):
-  the script lives for as long as the prompt is open, and a foreground job
-  queues every key pressed while it lives.
-- [`scripts/vox-menu.sh`](../../.config/tmux/scripts/vox-menu.sh) - the menu behind a click on
-  the pill (`#[range=user|vox]`, dispatched from the `MouseDown1Status` chain in
-  [`tmux.conf`](../../.config/tmux/tmux.conf) beside `agents` and `mem`). **Its rows match the
-  state**: recording offers Stop / Name… / Discard / Recordings, everything else
-  offers Recordings alone. A Stop row with nothing to stop is exactly the drift
-  the one-lib rule exists to prevent, which is why the menu is a script reading
-  `vox_state` rather than a literal in the config. Discard is `vox cancel` and
-  the only `confirm-before` row: it throws audio away, while stopping only
-  spends time. **Name… delegates to `vox-toggle.sh prompt`** rather than
-  re-spelling a `command-prompt` inside four levels of escaping, and passes the
-  clicking client through so the question lands where it was asked for; the
-  pill-click row is `run-shell -b` because `display-menu` blocks its caller the
-  same way `command-prompt` does.
-- [`scripts/vox-popup.sh`](../../.config/tmux/scripts/vox-popup.sh) - `prefix + Alt+Shift+V` fzf
-  library over `vox ls`, previewing each transcript and carrying the derived
-  `solo`/`2-way` column - or `empty`, for a recording that transcribed to
-  nothing, which `solo` would make indistinguishable from a real monologue. The
-  preview is four-way for the same reason: a transcript that exists and is empty
-  is *finished*, so "No transcript yet" over it reads as pending forever, and one
-  whose marker is live says "Transcribing…". Enter
-  opens an **action list** - every action with its shortcut, copy first so
-  enter-enter copies, esc back to the recordings - and the shortcuts work from
-  either stage: copy (tmux buffer plus OSC52), `ctrl-y` pastes the path into the
-  calling pane, `ctrl-e` edits, `ctrl-r` renames, `ctrl-o` reveals in Finder,
-  `ctrl-p` plays (both tracks mixed when there are two, via a temp file because
-  `afplay` cannot read a pipe), `ctrl-t` retranscribes in place (unconfirmed: the
-  audio stays), `ctrl-d` deletes and `ctrl-x` reclaims audio, the last two
-  confirmed; `ctrl-t`, `ctrl-d` and `ctrl-x` act over the whole `tab` selection.
-  Retranscribing and reclaiming shell out to **`vox transcribe <path>`** and
-  **`vox prune <path>...`** rather than doing it here - which files count as
-  audio, what survives and how a track is transcribed each have one owner, and
-  that is why the CLI grew explicit paths. Opening it is what marks everything
-  looked-at, so it is the thing that clears the READY pill. Actions run
-  **after** fzf exits (`--expect`), not inside `--bind execute()`, so each owns
-  the popup's real tty; the action list is a second `--expect` stage for the
-  same reason - it only decides the key, the action still runs outside fzf.
-- [`scripts/status-right.sh`](../../.config/tmux/scripts/status-right.sh) - `vox_segment()`, a
-  **self-hiding** pill (width ≥ 80) following one capture from start to read:
-  IDLE prints nothing, then `~ 12m` recording, `≈ 40s` transcribing, `✓ 2`
-  waiting, `! 1` red for a recording that transcribed to nothing. It reads the
-  lib, so the EMPTY pill needed no change here.
-  Deliberately the *opposite* treatment to caffeine's bright peach
-  alarm - muted subtext0 on the surface1 data-pill shade - for quiet,
-  low-noise status-bar styling rather than an alarm. READY is the one
-  exception, in the agent dots' unread blue, and it can only appear once the
-  capture has stopped. Elapsed uses `human_age`, not mm:ss, which would tick in
-  15 s jumps at this `status-interval` and read as broken.
 
 ## Findings that break things if ignored
 
@@ -229,10 +155,7 @@ Change as a set:
   takes both flags literally. Without it the status line shows the truncated
   first half, and Enter opens a second prompt that swallows every keystroke: the
   "tmux is frozen" symptom, from a wording change nobody thought was a flag
-  change. The splitting is deliberate in
-  [`scripts/claude-branch-menu.sh`](../../.config/tmux/scripts/claude-branch-menu.sh) and
-  [`scripts/codex-branch-menu.sh`](../../.config/tmux/scripts/codex-branch-menu.sh), which ask for
-  several values at once - hence a rule, not a blanket `-l`.
+  change.
 - **A foreground `run-shell` queues the client's keys.** Keys pressed while the
   job is alive are delivered only once it exits (measured on 3.7b), and a job
   that raises a `command-prompt` or `display-menu` from the CLI lives until that
@@ -333,15 +256,9 @@ colour/glyph/token, and the loudness parser against captured fixtures),
 ls/last/status/rename/cancel/compact/prune, plus the voxtap argv and SIGINT stop
 via PATH-shadow fakes - the voxtap fake is Python, for the reasons in the
 [findings](#findings-that-break-things-if-ignored)),
-[`../zsh/tests/vox-toggle.bats`](../../.config/zsh/tests/vox-toggle.bats) (the binding, on a
-bare server with a real pty client answering the real prompt: prompt-before-start
-order, Esc/Enter/title outcomes, the no-client path and the detached stop),
-[`../zsh/tests/vox-menu.bats`](../../.config/zsh/tests/vox-menu.bats) (the pill menu's rows
-per state), [`../zsh/tests/vox-popup.bats`](../../.config/zsh/tests/vox-popup.bats) (the
-library's actions, driven through a stubbed fzf), [`../zsh/tests/vox-contract.bats`](../../.config/zsh/tests/vox-contract.bats)
+[`../zsh/tests/vox-contract.bats`](../../.config/zsh/tests/vox-contract.bats)
 (integration-tagged: drives the **real** `fluidaudiocli` against the JSON
 schema `segments.py` parses - the one contract here that is not ours to keep -
 and the **real** `voxtap` against the alignment invariant),
 [`../vox/test_segments.py`](../../.config/vox/test_segments.py) and
-[`../vox/test_merge.py`](../../.config/vox/test_merge.py) (the filters). Keep the pill legend
-in [`help.md`](../../.config/tmux/help.md) in sync with the lib.
+[`../vox/test_merge.py`](../../.config/vox/test_merge.py) (the filters).

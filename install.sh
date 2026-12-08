@@ -112,7 +112,7 @@ clone_dotfiles() {
 	git --git-dir="$DOTFILES_DIR/" config core.hooksPath .hk-hooks
 }
 
-# --- Install mise and tmux plugins (shared across platforms) ---
+# --- Install mise (shared across platforms) ---
 install_tools() {
 	export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
 	if ! command -v mise &>/dev/null; then
@@ -123,13 +123,6 @@ install_tools() {
 	mise install node bun 2>&1 | grep -vF 'npm may be required'
 	eval "$(mise activate bash --shims)"
 	mise install
-
-	if [ ! -d "$HOME/.config/tmux/plugins/tpm" ]; then
-		echo "Installing TPM (tmux plugin manager)..."
-		git clone --depth 1 https://github.com/connorads/tpm "$HOME/.config/tmux/plugins/tpm"
-	fi
-	echo "Installing tmux plugins via TPM..."
-	TMUX_PLUGIN_MANAGER_PATH="$HOME/.config/tmux/plugins/" "$HOME/.config/tmux/plugins/tpm/bin/install_plugins"
 }
 
 # --- macOS: install Nix + nix-darwin ---

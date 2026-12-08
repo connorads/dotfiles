@@ -27,13 +27,6 @@ setup() {
   : >"$STUB_SUDO_LOG"
   stub_pmset
   stub_sudo ok
-  # No tmux here: the nag targets attached clients of the real server, which a
-  # test must never touch. A stub that lists none keeps that path exercised but
-  # inert.
-  write_stub tmux <<'EOF'
-#!/usr/bin/env bash
-exit 0
-EOF
 }
 
 # The kernel flag stands in as a file. pmset -g prints the SleepDisabled line

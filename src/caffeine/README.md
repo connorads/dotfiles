@@ -132,44 +132,15 @@ Change as a set:
   trap, so a stop leaves no stray caffeinate. `caffeine_stop` **waits** for the
   pid to die: without it an outgoing lid trap can fire *after* a new lid session
   raised the flag, silently disarming a session the pill reports as ON-LID.
-- [`scripts/caffeine-popup.sh`](../../.config/tmux/scripts/caffeine-popup.sh) - `prefix + Alt+k`
-  key-loop popup. OFF: `i` indefinite, `t` timed
-  (30m/1h/2h/4h/8h/12h via fzf), `l` lid-closed (straight to the same picker - lid
-  mode has no indefinite path to offer), `q` close. ON / ON-LID: `+` (or `=`) add
-  time to what is left - an fzf picker whose rows name the resulting *end time*,
-  because "will it outlast the run" is the question being asked and "+1 hour"
-  does not answer it - `space`/`o` off, `q` close. The `+` row is hidden while
-  indefinite. Both running states also render the end time beside the remaining
-  figure, which is what makes the extend decision answerable before the picker is
-  even opened. A session BB holds while agents run (owner `bb-agents`) reads
-  "Held by BB while agents run" and offers no `+`: its deadline is a renewable
-  lease, not a time anyone chose. Off still works, and BB relinquishes. The lid
-  row shows the live power source, and on battery a confirm
-  names the costs in the user's terms (drained flat, hot in a closed shell with no
-  airflow) and points at `atp --host dev`. A **recovery row** renders in any
-  non-ON-LID state whenever `caffeine_sleep_disabled` is true, with `c` to clear
-  now; the key is checked *before* the per-state dispatch because a stuck flag can
-  coexist with any state. Refreshes the client after each toggle so the pill
-  updates at once. Only the *start* action is macOS-gated
-  (`command -v caffeinate`); Linux explains it is unsupported and waits for a key.
-- [`scripts/caffeine-reconcile.sh`](caffeine-reconcile.sh) - layer 2,
-  mirroring `resurrect-keepalive.sh` in shape and logging posture (capture rc and
-  stderr, never `>/dev/null`). Flag set + no live ON-LID session → clear it, log
-  it, and `display-message -c` each attached client by name (from launchd there is
-  no current client, so an untargeted message no-ops). Flag set + live ON-LID →
+- [`caffeine-reconcile.sh`](caffeine-reconcile.sh) - layer 2. It captures rc
+  and stderr, never `>/dev/null`. Flag set + no live ON-LID session → clear it
+  and log it. Flag set + live ON-LID →
   nothing, the normal case. Unreadable `pmset` → nothing, because a detective
   control must not act on no evidence. A failed clear never fails the run.
   Log at `~/.cache/tmux-caffeine-reconcile.log`. Driven by the launchd agent
   `dev.connorads.tmux-caffeine-reconcile` in
-  [`../nix/modules/darwin-shared.nix`](../../.config/nix/modules/darwin-shared.nix), beside
-  `dev.connorads.tmux-resurrect-save`: `StartInterval` 300 **and** `RunAtLoad`.
-- [`scripts/status-right.sh`](../../.config/tmux/scripts/status-right.sh) - `caffeine_segment()`,
-  a **self-hiding** bright accent pill (width ≥ 80): OFF prints nothing, ON shows
-  peach `☼ ∞` / `☼ 42m`, ON-LID maroon `✷ 4h`. No structural change was needed for
-  lid mode - it already passes state to `_colour`/`_glyph`, so the escalated
-  colour arrives through the existing path; only the self-hide guard has to test
-  for OFF specifically rather than for "not ON". Grouped with the other custom-lib
-  pills after `resurrect_segment`.
+  [`darwin-shared.nix`](../../.config/nix/modules/darwin-shared.nix):
+  `StartInterval` 300 **and** `RunAtLoad`.
 - [`~/src/bb-plugins/caffeine`](../../src/bb-plugins/caffeine/README.md) - the
   BB plugin: a self-hiding header chip and an Alt+K popover that drive this lib
   through fixed `sh` scripts, so both surfaces read one pidfile. Its "while agents
@@ -199,7 +170,7 @@ sleep → stop → process gone. For lid mode additionally assert `pmset -g | gr
 SleepDisabled` is `1` while ON-LID and gone after stop, and prove the actual bug
 end to end: start a lid session, shut the lid ~10 min, reopen, and check `pmset
 -g log | grep -i clamshell` shows **no** new `Clamshell Sleep` entry in that
-window. Keep the pill legend in [`help.md`](../../.config/tmux/help.md) in sync with the lib.
+window.
 
 ## Open questions
 

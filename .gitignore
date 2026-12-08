@@ -307,9 +307,6 @@
 !/.config/tmux/
 !/.config/tmux/**
 /.config/tmux/plugins/
-# The fzf-links path core is a Python module with a pytest suite beside it.
-/.config/tmux/__pycache__/
-/.config/tmux/.pytest_cache/
 
 !/.config/lazygit/
 !/.config/lazygit/**
@@ -380,20 +377,6 @@ __pycache__/
 !/.local/share/
 !/.local/share/shadow-bin/
 !/.local/share/shadow-bin/**
-
-# tmux agent branch menus
-!/.config/
-!/.config/tmux/
-!/.config/tmux/scripts/
-!/.config/tmux/scripts/agent-branch-menu.sh
-!/.config/tmux/scripts/codex-branch-menu.sh
-!/.config/tmux/scripts/lib/
-!/.config/tmux/scripts/lib/agent-session.sh
-!/.config/zsh/
-!/.config/zsh/tests/
-!/.config/zsh/tests/agent-branch-menu.bats
-!/.config/zsh/tests/codex-branch-menu.bats
-!/.config/zsh/tests/agent-session-lib.bats
 
 # BB file-managed keyboard preferences
 !/.config/bb/

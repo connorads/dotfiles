@@ -4,7 +4,7 @@ bats_require_minimum_version 1.5.0
 
 load test_helper
 
-# tmux-bind-lint precedent: no setup_test_home. The positive case asserts the
+# No setup_test_home. The positive case asserts the
 # REAL tracked suite is clean, so it runs against the real $HOME; the failure
 # cases scan a fixture under $BATS_TEST_TMPDIR.
 #

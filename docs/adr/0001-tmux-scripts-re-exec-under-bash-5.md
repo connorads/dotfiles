@@ -1,8 +1,8 @@
 # tmux shell glue re-execs itself under bash 5
 
 Every executable bash script under [`.config/tmux/scripts`](../../.config/tmux/scripts),
-[`.config/tmux/strategies`](../../.config/tmux/strategies) and
-[`.config/tmux/save_command_strategies`](../../.config/tmux/save_command_strategies)
+`.config/tmux/strategies` and
+`.config/tmux/save_command_strategies`
 carries an inline preamble that re-execs it under a bash >= 5 found at a known
 absolute path. The sourced libs under `scripts/lib/` cannot `exec`, so they assert
 the same requirement and fail loudly instead.
@@ -128,7 +128,7 @@ nix-first rather than Homebrew-first, because bash 5 is nix-declared here.
 
 - **27 near-identical copies of the preamble.** This is only tolerable because the
   `bash5-preamble` hk step
-  ([`.hk-hooks/bash5-preamble.py`](../../.hk-hooks/bash5-preamble.py)) polices it:
+  (`.hk-hooks/bash5-preamble.py`) polices it:
   entry points must contain the block, libs must contain the assert, `sh` files must
   contain neither. Deleting a preamble by hand fails the commit. If that gate is ever
   removed, the duplication becomes a liability rather than a policy.

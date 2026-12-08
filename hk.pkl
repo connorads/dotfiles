@@ -631,26 +631,11 @@ local fast_steps = new Mapping<String, Step> {
     // `hk check --all`. Escape hatch: HK_SKIP_STEPS=nix-eval git commit ...
     //
     // Only what can break an evaluation is in the glob. `.config/nix/**` also
-    // matched patches/README.md, main.swift, Info.plist and *.patch - a
-    // punctuation fix in that README bought a 6-configuration eval, and none of
-    // those files can make evaluation fail. Patch *content* is guarded by
-    // tmux-patches; a build that consumes a bad patch fails at build, not eval.
+    // matches main.swift, Info.plist and READMEs - none of which can make
+    // evaluation fail, and each would buy a 6-configuration eval.
     ["nix-eval"] {
         glob = List(".config/nix/**/*.nix", ".config/nix/flake.lock")
         check = "bash .hk-hooks/nix-eval.sh"
-    }
-
-    // Guard the tmux dimming patches against accidental removal. Vanilla tmux
-    // builds fine without them, so dropping a patch from the flake overlay
-    // silently loses inactive-pane dimming with no build error. Fire whenever
-    // flake.nix or a patch file is staged, and assert both are still wired up.
-    ["tmux-patches"] {
-        glob = List(
-            ".config/nix/flake.nix",
-            ".config/nix/patches/dim-inactive-panes.patch",
-            ".config/nix/patches/force-redraw-on-focus-change.patch"
-        )
-        check = "rg -q 'dim-inactive-panes.patch' .config/nix/flake.nix && rg -q 'force-redraw-on-focus-change.patch' .config/nix/flake.nix || { echo 'flake.nix no longer references both tmux dimming patches (see .config/nix/patches/README.md)' >&2; exit 1; }"
     }
 
     // Staging a patched vendored skill whose LOCAL PATCH was clobbered by a
@@ -877,35 +862,13 @@ local fast_steps = new Mapping<String, Step> {
         check = "python3 .hk-hooks/gate-coverage.py"
     }
 
-    // Static guard against self-collision in tmux.conf: a key bound twice in one
-    // key-table (tmux keeps only the last, so the earlier bind is dead) or both
-    // members of a terminal-alias pair (C-i=Tab etc.). Commit-time complement to
-    // the edit-time tmux-freekeys advisor. Self-path in the glob so editing the
-    // checker re-triggers it.
-    ["tmux-bind-lint"] {
-        glob = List(".config/tmux/tmux.conf", ".hk-hooks/tmux-bind-lint.py")
-        check = "python3 .hk-hooks/tmux-bind-lint.py"
-    }
-
-    // The tmux shell glue must not depend on which bash the caller's PATH
-    // supplies: macOS hands run-shell the 2007-era /bin/bash, which has no
-    // mapfile and no `declare -A`. Entry points carry a re-exec preamble, libs
-    // under scripts/lib/ assert instead (you cannot exec a sourced file), and
-    // sh-shebang files must carry neither. See docs/adr/0001. Self-path in the
-    // glob so editing the checker re-triggers it.
-    ["bash5-preamble"] {
-        glob = List(".config/tmux/scripts/**/*", ".config/tmux/strategies/**/*", ".config/tmux/save_command_strategies/**/*", ".hk-hooks/bash5-preamble.py")
-        check = "python3 .hk-hooks/bash5-preamble.py"
-    }
-
     // TAB is IFS whitespace, so `IFS=<tab> read` collapses runs of tabs: an
-    // empty interior field vanishes and every later one shifts left. The tmux
-    // subsystem's records are full of nullable fields (unset user options, a
-    // dead pane's cwd), so every producer/consumer pair there separates with
-    // US (0x1f). shellcheck has no rule for it. Self-path in the glob so
+    // empty interior field vanishes and every later one shifts left. The
+    // caffeine, memwatch and vox libs' records are full of nullable fields, so
+    // every producer/consumer pair there separates with US (0x1f). shellcheck has no rule for it. Self-path in the glob so
     // editing the checker re-triggers it.
     ["tsv-separator-lint"] {
-        glob = List(".config/tmux/**", "src/caffeine/**", "src/memwatch/**", "src/vox/**", ".hk-hooks/tsv-separator-lint.py")
+        glob = List("src/caffeine/**", "src/memwatch/**", "src/vox/**", ".hk-hooks/tsv-separator-lint.py")
         check = "python3 .hk-hooks/tsv-separator-lint.py {{files}}"
 
         // {{tmp}}-scoped fixtures, and the checker copied in: with a bare
@@ -952,23 +915,13 @@ local fast_steps = new Mapping<String, Step> {
         }
     }
 
-    // Sibling of tmux-bind-lint for the prefix+T launcher table: the popup
-    // parser (tools-popup.sh) runs everything after the FIRST tab, so a
-    // tab-less row lists in fzf but silently runs nothing when chosen.
-    // Embedded tabs in the command are legal (assert >= 2 fields, never == 2).
-    // Self-path in the glob so editing the checker re-triggers it.
-    ["tools-tsv-lint"] {
-        glob = List(".config/tmux/tools.tsv", ".hk-hooks/tools-tsv-lint.sh")
-        check = "bash .hk-hooks/tools-tsv-lint.sh"
-    }
-
-    // Sibling of tmux-bind-lint for fzf argument strings: an fzf call that names
+    // Guard for fzf argument strings: an fzf call that names
     // both members of a terminal-alias pair (C-i=Tab etc.) - one via --expect,
     // the other via --bind - is ambiguous; --expect accepts before --bind fires
     // (the skl picker Tab-installs bug). Self-path in the glob so editing the
     // checker re-triggers it.
     ["fzf-bind-lint"] {
-        glob = List("src/skl/bin/pick", ".config/zsh/functions/**/*", ".config/tmux/scripts/**/*", ".hk-hooks/fzf-bind-lint.py")
+        glob = List("src/skl/bin/pick", ".config/zsh/functions/**/*", ".hk-hooks/fzf-bind-lint.py")
         check = "python3 .hk-hooks/fzf-bind-lint.py"
     }
 
@@ -1193,7 +1146,7 @@ local fast_steps = new Mapping<String, Step> {
     // never-brick posture as ts-typecheck.sh; `mise run zsh-tests` runs
     // everything by hand.
     ["bats-scoped"] {
-        glob = List(".config/zsh/functions/**", ".config/tmux/scripts/**", "src/caffeine/**", "src/memwatch/**", "src/vox/**", ".config/zsh/tests/**", ".config/vale/**", ".vale.ini", "src/pin-audit/**", "src/skl/**", "src/xreview/**", ".zshenv", ".zshrc", ".hk-hooks/ts-tests.sh", ".hk-hooks/py-tests.sh", ".claude/*.sh", ".claude/hooks/*.sh", ".config/nix/modules/bb-service-launcher.nix", ".config/nix/modules/darwin-server.nix")
+        glob = List(".config/zsh/functions/**", "src/caffeine/**", "src/memwatch/**", "src/vox/**", ".config/zsh/tests/**", ".config/vale/**", ".vale.ini", "src/pin-audit/**", "src/skl/**", "src/xreview/**", ".zshenv", ".zshrc", ".hk-hooks/ts-tests.sh", ".hk-hooks/py-tests.sh", ".claude/*.sh", ".claude/hooks/*.sh", ".config/nix/modules/bb-service-launcher.nix", ".config/nix/modules/darwin-server.nix")
         check = "bash .hk-hooks/bats-tests.sh {{files}}"
     }
 
@@ -1461,15 +1414,6 @@ local fast_steps = new Mapping<String, Step> {
         glob = List(".config/vox/*.py", ".config/vox/pyrefly.toml")
         check = "bash .hk-hooks/py-typecheck.sh .config/vox"
     }
-    // The fzf-links path core, stdlib-only for the same reason vox's filter
-    // is. The core alone, not `.config/tmux/*.py`: its adapter user_schemes.py
-    // imports `tmux_fzf_links`, which resolves only beside the gitignored
-    // plugin checkout, so gating it would report missing-import noise. That
-    // split is why the path logic lives in a plugin-free file at all.
-    ["py-typecheck-tmux"] {
-        glob = List(".config/tmux/fzf_link_paths.py", ".config/tmux/pyrefly.toml")
-        check = "bash .hk-hooks/py-typecheck.sh .config/tmux"
-    }
     ["py-typecheck-memory-trace"] {
         glob = List("src/memory-trace/memory_trace.py", "src/memory-trace/pyrefly.toml")
         check = "bash .hk-hooks/py-typecheck.sh src/memory-trace"
@@ -1491,11 +1435,6 @@ local fast_steps = new Mapping<String, Step> {
         check = "bash .hk-hooks/py-tests.sh {{files}}"
     }
 
-    // A flat script dir has no pyproject.toml for py-tests.sh to discover, so
-    // its suite runs by naming the dir. The fzf-links path core is the first
-    // one gated at commit time rather than only from `mise run py-checks`: it
-    // decides which file `prefix + u` opens, and it is pure, so the suite
-    // needs nothing but uv. Missing uv warns and passes.
     ["workflows-patch"] {
         glob = List("src/bb-plugins/workflows-patch/**")
         check = "python3 -B -m unittest discover -s src/bb-plugins/workflows-patch/scripts -p 'test_*.py'"
@@ -1519,15 +1458,8 @@ local fast_steps = new Mapping<String, Step> {
         }
     }
 
-    ["py-tests-tmux"] {
-        glob = List(
-            ".config/tmux/fzf_link_paths.py",
-            ".config/tmux/test_*.py",
-            ".config/tmux/pytest.ini"
-        )
-        check = "bash .hk-hooks/py-tests-dir.sh .config/tmux"
-    }
-
+    // A flat script dir has no pyproject.toml for py-tests.sh to discover, so
+    // its suite runs by naming the dir. Missing uv warns and passes.
     ["py-tests-memory-trace"] {
         glob = List("src/memory-trace/*.py", "src/memory-trace/pytest.ini")
         check = "bash .hk-hooks/py-tests-dir.sh src/memory-trace"

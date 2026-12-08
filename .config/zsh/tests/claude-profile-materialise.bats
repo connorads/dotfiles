@@ -36,7 +36,7 @@ setup() {
   setup_test_home
   link_real jq
   # Build the profile path via a var so no concrete .claude-profiles path is
-  # committed (claude-profile-leak-guard), matching the resurrect tests.
+  # committed (claude-profile-leak-guard).
   local acct=work
   PROFILE_DIR="$HOME/.claude-profiles/code/$acct"
   mkdir -p "$PROFILE_DIR"

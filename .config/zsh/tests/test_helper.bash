@@ -12,8 +12,8 @@ REAL_HOME="$HOME"
 # Locale, reset to an interactive terminal's. An agent shell (Claude via the
 # SDK, launched from a GUI app) carries no locale at all, under which tmux
 # prints `_` for the control characters its -F output delimits fields with, and
-# tmux suites that pass from a terminal fail at commit time. Reset at source
-# time, so suites that keep the real HOME are covered too.
+# suites that pass from a terminal fail at commit time. Reset at source time,
+# so suites that keep the real HOME are covered too.
 export LANG=en_GB.UTF-8
 unset LC_ALL LC_CTYPE
 
@@ -25,10 +25,8 @@ _nix_profile_bins=(
   "/nix/var/nix/profiles/default/bin"
 )
 
-# Candidates for a bash >= 5, in the SAME order as the bash5 re-exec preamble in
-# the tmux scripts: nix profiles first, Homebrew as the last-resort fallback.
-# Kept aligned deliberately - if the two ever disagree, a test can pass under an
-# interpreter production never picks.
+# Candidates for a bash >= 5: nix profiles first, Homebrew as the last-resort
+# fallback.
 _bash5_bins=("${_nix_profile_bins[@]}" "/opt/homebrew/bin")
 
 _discover_bash5() {
@@ -52,8 +50,8 @@ _discover_bash5() {
 }
 
 # BASH5: an interpreter guaranteed to be bash >= 5. On macOS `command -v bash`
-# is Apple's 3.2, which cannot run the bash-4+ syntax the tmux scripts use, so a
-# test that invokes bash directly must use "$BASH5" rather than plain `bash`.
+# is Apple's 3.2, which cannot run bash-4+ syntax, so a test that invokes bash
+# directly for such code must use "$BASH5" rather than plain `bash`.
 BASH5="$(_discover_bash5 || true)"
 export BASH5
 
@@ -143,8 +141,7 @@ setup_test_home() {
   # XDG dirs follow HOME. They are exported in every shell (~/.zshenv sources
   # home-manager's hm-session-vars.sh), and they are absolute, so swapping HOME
   # alone leaves them pointing at the REAL user dirs - git then reads
-  # $XDG_CONFIG_HOME/git/config and tmux-resurrect writes under
-  # $XDG_DATA_HOME/tmux, both outside the isolated home. Re-point them at their
+  # $XDG_CONFIG_HOME/git/config outside the isolated home. Re-point them at their
   # spec defaults beneath TEST_HOME, which is what a consumer deriving them from
   # HOME would compute anyway.
   export XDG_CONFIG_HOME="$TEST_HOME/.config"
@@ -154,11 +151,10 @@ setup_test_home() {
   export XDG_BIN_HOME="$TEST_HOME/.local/bin"
   # An explicit PATH, not one derived from wherever the caller's zsh happened to
   # live. Order: stubs, then the native host dirs, then whichever nix profile
-  # dirs exist. Native-first mirrors production - in the tmux server's PATH /bin
-  # precedes the nix profiles - so a test sees the same Apple bash/jq/touch the
-  # scripts see. That is safe because the scripts re-exec themselves under
-  # bash >= 5; it is also what makes a macOS-only portability bug fail here
-  # rather than only in production. Existing dirs only, de-duplicated.
+  # dirs exist. Native-first mirrors a launchd or GUI caller's PATH, so a test
+  # sees the same Apple bash/jq/touch the scripts see, and a macOS-only
+  # portability bug fails here rather than only in production. Existing dirs
+  # only, de-duplicated.
   local dir new_path=""
   for dir in "$TEST_BIN" /usr/bin /bin /usr/sbin /sbin "${_nix_profile_bins[@]}"; do
     [ -d "$dir" ] || continue
@@ -246,89 +242,17 @@ sock.close()
 PY
 }
 
-# attach_pty_client [SESSION] [TYPESCRIPT] - attach a real background client over
-# a pseudo-tty to SESSION (default `s`) on the private server named by $TMUX_BIN
-# and $SOCK, so commands that need a real client (switch-client, popups, the
-# sweep's "someone is viewing" gate) have one. Sets ATTACH_PID for teardown;
-# returns non-zero if no client appears, so callers can `skip` - some CI
-# environments refuse to allocate a pty.
-#
-# TYPESCRIPT (default /dev/null) receives everything tmux draws on the client,
-# which is the only observable for client-side state tmux exposes no format
-# for - a command prompt being open, say: poll the file for the prompt's text.
-#
-# A Python pty driver, not script(1): BSD `script` runs tcgetattr on its own
-# stdin and aborts with "Operation not supported on socket" whenever bats is
-# not itself on a terminal (an agent's shell, CI), so every caller silently
-# skipped there. The driver owns the pty outright, keeps the client's stdin
-# open for as long as it lives, and takes the client down with it on SIGTERM.
-# TERM is forced: CI leaves it unset, tmux then fails to open the terminal, and
-# the test would silently skip rather than fail. 3>&- closes bats's status fd
-# so the backgrounded client cannot hang the run.
-attach_pty_client() {
-  local sess=${1:-s} typescript=${2:-/dev/null}
-
-  TERM=${TERM:-screen} python3 - "$typescript" "$TMUX_BIN" -L "$SOCK" attach -t "$sess" \
-    >/dev/null 2>&1 3>&- <<'PY' &
-import os
-import pty
-import signal
-import sys
-
-typescript, argv = sys.argv[1], sys.argv[2:]
-pid, master = pty.fork()
-if pid == 0:
-    os.execvp(argv[0], argv)
-
-
-def down(*_):
-    os.kill(pid, signal.SIGHUP)
-    sys.exit(0)
-
-
-signal.signal(signal.SIGTERM, down)
-with open(typescript, "ab", buffering=0) as out:
-    while True:
-        try:
-            data = os.read(master, 65536)
-        except OSError:
-            break
-        if not data:
-            break
-        out.write(data)
-os.waitpid(pid, 0)
-PY
-  # shellcheck disable=SC2034  # read by the calling .bats file's teardown
-  ATTACH_PID=$!
-
-  # shellcheck disable=SC2016  # a wait_until predicate expands per poll, not here
-  wait_until -d '"$TMUX_BIN" -L "$SOCK" list-clients' "_session_has_client $sess"
-}
-
 # stop_private_server - kill the suite's bare server and unlink its socket.
 #
 # tmux leaves the socket file behind when the server exits, so a teardown that
 # only kills the server leaks one file per test execution; /private/tmp/tmux-501
-# had grown to 15k that way. $TMUX_BIN and $SOCK are the same implicit contract
-# attach_pty_client takes. The socket path is recomputed from $SOCK rather than
+# had grown to 15k that way. $TMUX_BIN and $SOCK are the implicit contract. The
+# socket path is recomputed from $SOCK rather than
 # captured at setup, so this also works when the server never started.
 stop_private_server() {
   [ -n "${SOCK:-}" ] || return 0
   "${TMUX_BIN:-tmux}" -L "$SOCK" kill-server 2>/dev/null || true
   rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$SOCK"
-}
-
-# True only when SESSION really has an attached client. `[ "$(...)" != 0 ]` was
-# not that test: display-message printing nothing - a dead server, a missing
-# session, any error - also satisfies "not 0", so the poll would report a client
-# where there was not even a server.
-_session_has_client() {
-  local n
-  n=$("$TMUX_BIN" -L "$SOCK" display-message -p -t "$1" '#{session_attached}' 2>/dev/null)
-  case "$n" in
-  '' | *[!0-9]*) return 1 ;;
-  esac
-  [ "$n" -gt 0 ]
 }
 
 # read_pidfile FILE - the pid a process wrote to FILE, once it is actually there.
@@ -377,7 +301,7 @@ run_in_tty() {
 # with ANSWER, and `run` it, so $status is CMD's own exit status.
 #
 # `script(1)` cannot do this in either spelling, and neither failure says so.
-# Handed a FIFO on stdin (the `attach_pty_client` fd-9 pattern) BSD `script`
+# Handed a FIFO on stdin BSD `script`
 # calls tcgetattr on its own stdin and aborts - `script: tcgetattr/ioctl:
 # Operation not supported on socket` - so the child never runs at all. Handed a
 # heredoc it starts, but the pty reaches EOF before the child's `read` happens:

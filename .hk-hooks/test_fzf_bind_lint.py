@@ -4,7 +4,7 @@
 # ///
 """Pure-core tests for the fzf-bind-lint pre-commit guard.
 
-Manual-only (the repo runs no pytest over .hk-hooks/), like the tmux twin:
+Manual-only (the repo runs no pytest over .hk-hooks/):
 `uv run --with pytest pytest ~/.hk-hooks/test_fzf_bind_lint.py -v`.
 The bats suite (~/.config/zsh/tests/fzf-bind-lint.bats) is the automated gate.
 """

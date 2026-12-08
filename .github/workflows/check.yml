@@ -55,8 +55,7 @@ jobs:
           hk check --all
 
   # The bats suite is macOS-developed, so a Linux run is the only guard against
-  # a portability bug landing unseen - and this file set is exactly where those
-  # bugs live (interpreter pinning, PATH assumptions, GNU-vs-BSD tool flags).
+  # a portability bug landing unseen (PATH assumptions, GNU-vs-BSD tool flags).
   #
   # Deliberately a focused set, not `mise run zsh-tests`: the full suite has
   # pre-existing failures on Linux that have nothing to do with what is gated
@@ -74,27 +73,18 @@ jobs:
         env:
           MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.config/mise/config.toml
       - name: install shell deps
-        # lsof is load-bearing: the Codex session lookup needs it, and the tests
-        # that assert the "absent from PATH" fallback are only meaningful when a
-        # real lsof exists to be excluded.
-        run: sudo apt-get update && sudo apt-get install -y zsh tmux jq lsof ripgrep
+        run: sudo apt-get update && sudo apt-get install -y zsh jq ripgrep
       - name: stage the work-tree at $HOME
         # The dotfiles work-tree IS $HOME, and the tests resolve real paths
-        # through it ($HOME/.hk-hooks/..., $HOME/.config/tmux/scripts/...).
+        # through it ($HOME/.hk-hooks/..., $HOME/.config/zsh/functions/...).
         # Copying is simpler than overriding $HOME, which would move mise's own
         # data dir out from under the shims installed above.
         run: |
           shopt -s dotglob
           cp -a "$GITHUB_WORKSPACE"/. "$HOME"/
-      - name: bats (files covering the bash-5 interpreter contract)
+      - name: bats (Linux portability set)
         run: |
           cd "$HOME"
           export PATH="$HOME/.local/bin:$PATH"
           bats --print-output-on-failure \
-            .config/zsh/tests/bash5-preamble.bats \
-            .config/zsh/tests/tmux-resurrect-post-save.bats \
-            .config/zsh/tests/tmux-resurrect-sessions.bats \
-            .config/zsh/tests/agent-session-lib.bats \
-            .config/zsh/tests/claude-account-lib.bats \
-            .config/zsh/tests/claude-branch-menu.bats \
             .config/zsh/tests/cleanup.bats

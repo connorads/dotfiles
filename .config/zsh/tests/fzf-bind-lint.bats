@@ -4,7 +4,7 @@ bats_require_minimum_version 1.5.0
 
 load test_helper
 
-# tmux-bind-lint.bats precedent: no setup_test_home. The positive case asserts
+# No setup_test_home. The positive case asserts
 # the REAL tracked fzf calls are collision-free, so it runs against the real
 # $HOME; the failure cases cd into $BATS_TEST_TMPDIR and shadow a fixture file
 # under one scanned root via the checker's cwd-relative resolve.
@@ -60,8 +60,8 @@ EOF
 
 @test "ctrl-m + enter collision blocks" {
   cd "$BATS_TEST_TMPDIR"
-  mkdir -p .config/tmux/scripts
-  cat >.config/tmux/scripts/picker.sh <<'EOF'
+  mkdir -p .config/zsh/functions
+  cat >.config/zsh/functions/picker <<'EOF'
 fzf --bind 'enter:accept' --expect 'ctrl-m'
 EOF
   run python3 "$CHECK"

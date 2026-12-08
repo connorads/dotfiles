@@ -5,13 +5,13 @@ bats_require_minimum_version 1.5.0
 load test_helper
 
 # quarantine-drift precedent: no setup_test_home. The positive case asserts the
-# REAL tracked .config/tmux carries no tab-valued IFS, so it runs against the
+# REAL tracked caffeine, memwatch and vox libs carry no tab-valued IFS, so it runs against the
 # real $HOME; the failure cases plant fixtures in $BATS_TEST_TMPDIR.
 CHECK="$HOME/.hk-hooks/tsv-separator-lint.py"
 
-@test "every tracked .config/tmux shell file is free of tab-valued IFS today" {
+@test "every tracked caffeine, memwatch and vox file is free of tab-valued IFS today" {
   cd "$HOME"
-  run bash -c 'python3 "$1" $(dotfiles ls-files .config/tmux)' _ "$CHECK"
+  run bash -c 'python3 "$1" $(dotfiles ls-files src/caffeine src/memwatch src/vox)' _ "$CHECK"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
@@ -39,7 +39,7 @@ EOF
 
 @test "IFS read from a variable the file gave a tab blocks" {
   # The spelling a grep for the literal forms misses, and why the gate parses
-  # rather than greps: tmux-resurrect's save.sh hides 13 sites behind `d=\$'\t'`.
+  # rather than greps: a `d=\$'\t'` assignment hides every later site.
   cat >"$BATS_TEST_TMPDIR/probe.sh" <<'EOF'
 #!/usr/bin/env bash
 d=$'\t'

@@ -8,10 +8,8 @@ skl picker bug where Tab installed the current row instead of marking it,
 because the install key was `ctrl-i` and `--expect ctrl-i` beat
 `--bind tab:toggle`.
 
-tmux-bind-lint guards the same alias class for tmux key-tables; this is its
-sibling for fzf argument strings (a different parsing surface - flag values, not
-key-tables - so a separate checker, not an extension). The reusable nugget is
-only the four alias pairs, which the codebase re-encodes per checker by design.
+The parsing surface is flag values, not key-tables, so the only reusable part
+is the four alias pairs.
 
 Scans a fixed set of roots under $HOME for text files mentioning `fzf`, groups
 each backslash-continued invocation into one logical command, and flags a pair
@@ -37,14 +35,12 @@ from pathlib import Path
 ROOTS: tuple[str, ...] = (
     "src/skl/bin",
     ".config/zsh/functions",
-    ".config/tmux/scripts",
 )
 
 # Terminal-alias pairs: the canonical control-key and the token(s) that send the
 # same byte on the wire. Flag only when the control-key AND one of its aliases
 # both appear in a single fzf invocation. Match exact lowercased tokens so
-# `btab`/`shift-tab` never counts as `tab`. Mirrors tmux-bind-lint's four pairs;
-# not worth a shared file for four static pairs.
+# `btab`/`shift-tab` never counts as `tab`.
 ALIAS_PAIRS: tuple[tuple[str, frozenset[str]], ...] = (
     ("ctrl-i", frozenset({"tab"})),
     ("ctrl-m", frozenset({"enter", "return"})),

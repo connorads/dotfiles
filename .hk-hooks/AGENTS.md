@@ -118,11 +118,7 @@ and blocks the commit on disagreement, with warn-only staleness checks on the
 docs that cite literal values), `agy-pin-lockstep`
 (`~/.hk-hooks/agy-pin-lockstep.py`: mise's `agy` pin must equal the
 `verifiedAgyVersion` the isolated-profile launcher accepts, so a pin bump
-without an isolation check fails at commit, not at launch), and `tmux-bind-lint`
-(`~/.hk-hooks/tmux-bind-lint.py`: statically parses `.config/tmux/tmux.conf` and
-blocks a key bound twice in one key-table, or both members of a terminal-alias
-pair, i.e. a self-collision that silently kills the earlier bind - the
-commit-time complement to the edit-time `tmux-freekeys` advisor).
+without an isolation check fails at commit, not at launch).
 
 `link-check` validates local file destinations, including hidden first-party
 Markdown. It does not check external URLs, heading anchors or factual claims.
@@ -131,17 +127,6 @@ targets it already checks. Locally, unavailable lychee warns and skips.
 CI installs the pinned lychee and requires `lychee --version` to pass before
 `hk check --all`. Run `dhk test --step link-check` with lychee installed to test
 valid and broken links, hidden files, symlinked aliases, exclusions and the unavailable-tool path.
-
-The `bash5-preamble` step (`~/.hk-hooks/bash5-preamble.py`) keeps the tmux
-shell glue from depending on which bash the caller's PATH supplies - macOS
-hands `run-shell` the 2007-era `/bin/bash`, with no `mapfile` and no
-`declare -A`. Three assertions over `.config/tmux/{scripts,strategies,save_command_strategies}`:
-an executable `env bash` entry point must carry the re-exec preamble, anything
-under `scripts/lib/` must carry the `bash >= 5` assert instead (you cannot
-`exec` a sourced file), and an `sh`-shebang file must carry neither. It keys on
-the **shebang, not the `.sh` extension**. Rationale and rejected alternatives:
-[docs/adr/0001](../docs/adr/0001-tmux-scripts-re-exec-under-bash-5.md); the
-subsystem contract is in [.config/tmux/AGENTS.md](../.config/tmux/AGENTS.md).
 
 The `skill-tests` step runs colocated skill-script tests (pytest via uv /
 bats under `<skill>/tests/`) for whichever authored skills the staged files
@@ -227,17 +212,12 @@ discovery roots are spelled in both `hk.pkl`'s glob and the script; the
 `gate-coverage` step asserts the two agree.
 
 The `py-typecheck-*` steps are the Python analogue: `pyrefly` (`preset =
-"strict"`, invoked with `-c`) gates the four script dirs (`.claude/hooks`,
-`.hk-hooks`, `.config/vox`, `.config/tmux`) and `src/handoff`, one glob-scoped
+"strict"`, invoked with `-c`) gates the script dirs (`.claude/hooks`,
+`.hk-hooks`, `.config/vox`, `src/memory-trace`) and `src/handoff`, one glob-scoped
 step per root with a per-root `pyrefly.toml` (each root its own project so
 intra-package imports resolve). What is gated is decided by import
 resolvability, not by directory: a file importing an uninstalled third-party
-dep would be `missing-import` noise, so most tmux and skill scripts stay out,
-and in `.config/tmux` the `pyrefly.toml` names
-[`fzf_link_paths.py`](../.config/tmux/fzf_link_paths.py) alone - its adapter
-`user_schemes.py` imports `tmux_fzf_links`, which resolves only beside the
-gitignored plugin checkout. That split is why the path logic lives in a
-plugin-free file at all. The shared `~/.hk-hooks/py-typecheck.sh` warns and
+dep would be `missing-import` noise, so most skill scripts stay out. The shared `~/.hk-hooks/py-typecheck.sh` warns and
 exits 0 when `pyrefly` is absent.
 
 The `py-tests-scoped` step is the Python `ts-tests-scoped`: each staged file
@@ -257,18 +237,17 @@ step. The script dirs carry a `pytest.ini` with the plugin-free strictness
 A flat script dir has no `pyproject.toml` for that step to discover, so its
 suite is reached by naming the dir instead: `py-tests-dir.sh <root>` runs
 `uv run --with pytest python -m pytest` there, the same invocation `py-checks`
-uses. Each flat script dir has one step wired to it. `py-tests-tmux` covers
-the fzf-links path core, which decides which file `prefix + u` opens and, being
-pure, needs nothing but `uv`. `py-tests-hk-hooks` runs the checkers' own suites
+uses. Each flat script dir has one step wired to it. `py-tests-memory-trace`
+runs the memory-trace daemon's suite. `py-tests-hk-hooks` runs the checkers' own suites
 when a checker changes. `py-tests-claude-hooks` runs the agent guard suites when
 a guard changes, and `py-tests-vox` runs the vox suite. `gate-coverage` fails a
 tracked dir with a `pytest.ini` that no `py-tests-dir.sh` step names, unless
 `UNGATED` gives a reason.
 
 The `bats-scoped` step (pre-commit) gates the zsh bats suite
-(`~/.config/zsh/tests`, 115 files) via `~/.hk-hooks/bats-tests.sh`, running only
+(`~/.config/zsh/tests`, 97 files) via `~/.hk-hooks/bats-tests.sh`, running only
 the suites the staged files touch - a staged `*.bats` runs itself, a staged
-script under `.config/zsh/functions/**` or `.config/tmux/scripts/**` runs the
+script under `.config/zsh/functions/**` or a `src/{caffeine,memwatch,vox}` lib runs the
 suite named after it plus any suite that names it. The exact
 `.config/zsh/functions/nix/up` path selects only `up.bats`; add genuine
 dependants to that route when they appear. `bats` absent warns and exits

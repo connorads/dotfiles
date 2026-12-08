@@ -1,10 +1,9 @@
-"""Pre-commit guard: no tab-valued IFS in the tmux subsystem's record parsing.
+"""Pre-commit guard: no tab-valued IFS in shell record parsing.
 
 TAB is IFS whitespace, so `IFS=<tab> read` collapses runs of tabs: an empty
 interior field vanishes and every later field shifts one slot left, silently.
-The tmux subsystem is built on multi-field records whose fields are routinely
-empty - an unset @agent_state, an unnamed window, a dead pane's cwd - so the
-shift is the normal case, not an edge one. Every producer/consumer pair here
+The caffeine, memwatch and vox libs are built on multi-field records whose
+fields are routinely empty, so the shift is the normal case, not an edge one. Every producer/consumer pair here
 separates with US (0x1f), which is not whitespace and so holds empty fields in
 place. shellcheck has no rule for this and no linter models it.
 

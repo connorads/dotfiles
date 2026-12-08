@@ -247,7 +247,7 @@
     };
   };
 
-  # -- tmux caffeine lid mode: the root capability --
+  # -- caffeine lid mode: the root capability --
   # `caffeinate -i` cannot keep this Mac awake with the lid shut. Clamshell sleep
   # is a separate kernel path that never consults power assertions, so the whole
   # assertion family (-i/-s/-d) is structurally unable to stop it: verified here
@@ -269,51 +269,7 @@
     ${config.system.primaryUser} ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1
   '';
 
-  # -- tmux-resurrect keepalive (independent save driver) --
-  # continuum's autosave is injected into tmux's status-right and advances its
-  # save-timestamp unconditionally, so a save path that stops producing files
-  # ticks on silently — it did for 3.5 weeks until a kernel panic found no
-  # session to restore. This agent makes saving depend on launchd instead: it
-  # runs the keepalive every 5 min, which drives save.sh with its errors logged
-  # (not swallowed) and reddens the status pill / nags clients when saves go
-  # stale. Reaches both Macs because darwin-shared is imported by every darwin
-  # config; the mini is the headless dev box the incident happened on.
-  #
-  # ProgramArguments points at the TRACKED script path, not a nix-store wrapper,
-  # so edits to the keepalive take effect next tick without a rebuild. PATH
-  # carries the per-user profile (where tmux and GNU stat resolve) plus system
-  # bins, /usr/sbin among them because the session-ids hook shells out to `lsof`
-  # to find the transcript Codex holds open — same reason tailscaled needs it
-  # above, and without it every Codex pane's session id goes silently unrecorded
-  # (the hook fails open on a missing tool). LANG supplies the UTF-8 locale
-  # launchd otherwise omits entirely, without
-  # which tmux sanitises the tabs its format output delimits fields with and every
-  # tab-delimited consumer (save.sh, the session-ids hook) parses garbage. A user
-  # agent (not a system daemon): it drives the user's tmux server.
-  launchd.user.agents.tmux-resurrect-save = {
-    serviceConfig = {
-      Label = "dev.connorads.tmux-resurrect-save";
-      # A store path, not "/bin/bash": launchd needs an absolute
-      # ProgramArguments[0] anyway, and /bin/bash does not exist on NixOS. The
-      # script re-execs itself under bash >= 5 regardless (docs/adr/0001), so
-      # this is about not spreading a macOS-only path, not a live bug.
-      ProgramArguments = [
-        "${pkgs.bash}/bin/bash"
-        "/Users/connorads/.config/tmux/scripts/resurrect-keepalive.sh"
-      ];
-      StartInterval = 300; # every 5 min, independent of tmux status refresh
-      RunAtLoad = true; # save promptly after a crash-reboot / drs
-      ProcessType = "Background";
-      EnvironmentVariables = {
-        PATH = "/usr/sbin:/etc/profiles/per-user/connorads/bin:/run/current-system/sw/bin:/usr/bin:/bin";
-        # Keeps tabs intact in tmux format output (see block comment above).
-        LANG = "en_GB.UTF-8";
-      };
-      StandardErrorPath = "/Users/connorads/.cache/tmux-resurrect-save.err.log";
-    };
-  };
-
-  # -- tmux caffeine reconciler (lid mode's backstop) --
+  # -- caffeine reconciler (lid mode's backstop) --
   # Lid mode raises the SleepDisabled kernel flag, which has no process to hang
   # its lifetime on. The supervisor's trap clears it on every ordinary exit; this
   # covers the cases where no trap can run — SIGKILL, crash, kernel panic and
@@ -328,11 +284,9 @@
   # neither the interval alone (a reboot could sit wrong for 5 min) nor load
   # alone (a mid-session kill would never be seen) is sufficient.
   #
-  # Same shape as tmux-resurrect-save above: the TRACKED script path so edits
-  # take effect next tick without a rebuild, and a PATH carrying the per-user
-  # profile plus system bins — /usr/bin for pmset and sudo, which are the whole
-  # point of this job. No LANG needed: nothing here parses tab-delimited tmux
-  # format output.
+  # ProgramArguments points at the TRACKED script path so edits take effect
+  # next tick without a rebuild. PATH carries the per-user profile plus system
+  # bins: /usr/bin for pmset and sudo, which are the whole point of this job.
   launchd.user.agents.tmux-caffeine-reconcile = {
     serviceConfig = {
       Label = "dev.connorads.tmux-caffeine-reconcile";

@@ -154,7 +154,7 @@ fi
 exit 0
 EOF
 
-  for cmd in brew macup-check tmux-upstream pin-audit \
+  for cmd in brew macup-check pin-audit \
     claude-telegram-clear-patch; do
     write_stub "$cmd" <<EOF
 #!/usr/bin/env bash
@@ -175,7 +175,7 @@ fi
 if [ "$cmd" = "brew" ] && [ "\${1:-}" = "outdated" ]; then
   echo '{"formulae":[{"name":"example-tool"}],"casks":[]}'
 fi
-[ "$cmd" = "tmux-upstream" ] && [ -n "\${TMUX_UPSTREAM_FAIL:-}" ] && exit 1
+[ "$cmd" = "pin-audit" ] && [ -n "\${PIN_AUDIT_FAIL:-}" ] && exit 1
 exit 0
 EOF
   done
@@ -956,9 +956,9 @@ EOF
 }
 
 @test "up advisory failures warn without failing the run" {
-  TMUX_UPSTREAM_FAIL=1 run_zsh_function "$UP"
+  PIN_AUDIT_FAIL=1 run_zsh_function "$UP"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Advisories"*"tmux"*"exit 1"* ]] || false
+  [[ "$output" == *"Advisories"*"pins"*"exit 1"* ]] || false
   [[ "$output" == *"=> UPDATE COMPLETE"* ]]
 }
 

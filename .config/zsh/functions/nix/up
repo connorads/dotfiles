@@ -885,12 +885,6 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
   fi
 fi
 
-if command -v tmux-upstream &>/dev/null && command -v tmux &>/dev/null; then
-  _up_run advisory tmux "plugin upstream check" tmux-upstream
-else
-  _up_skip tmux "not available"
-fi
-
 if ((frozen)); then
   _up_skip pins "frozen mode"
 else

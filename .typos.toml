@@ -51,10 +51,8 @@ veru = "veru"     # VeruSAGE, a Verus benchmark paper
 fpr = "fpr"       # false-positive rate
 edn = "edn"       # "1st edn" - the edition abbreviation summon's book pointers use
 # Code identifiers and deliberate fragments in first-party sources.
-caliased = "caliased" # tmux-freekeys c-prefixed array (cfree/cused/caliased)
 temporar = "temporar" # regex stem matching temporary/temporarily
 pn = "pn"             # pnpm alias, awk counter
 nd = "nd"             # ordinal-suffix regex (st|nd|rd|th), Nd age token
 ba = "ba"             # catppuccin hex f38ba8; "a BA owns" (business analyst)
-anc = "anc"           # wt-window.bats fixture branch name
 mis = "mis"           # hyphenated prefix (mis-routed, mis-enforce)

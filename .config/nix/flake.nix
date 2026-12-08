@@ -44,37 +44,12 @@
           inherit system;
           config.allowUnfree = true;
           overlays = [
-            # Patched tmux: dims inactive pane *content* (lazygit, nvim syntax,
-            # any ANSI-coloured output). Vanilla tmux's `window-style` /
-            # `window-active-style` only retint cells that use the terminal
-            # *default* fg/bg — anything emitting explicit SGR colours bypasses
-            # them, so inactive panes stay at full saturation and focus cues
-            # get lost. The patch hooks `tty_attributes` to blend every cell
-            # toward the pane bg (Rec. 601 luma desat + target blend).
-            #
-            # Dimming needs two patches:
-            #   - dim-inactive-panes.patch — the dimming itself
-            #   - force-redraw-on-focus-change.patch — without it panes don't
-            #     re-render on focus change, so dim/undim stalls until next
-            #     keypress. The name doesn't telegraph this; do not drop it.
-            # split-status-top-bottom.patch is a separate local experiment for
-            # top window row + bottom stats row, gated by a tmux user option.
-            #
-            # See ./patches/README.md for lineage and bump procedure.
             (_final: prev: {
               redress = prev.callPackage ./packages/redress.nix { };
               footswitch = prev.callPackage ./packages/footswitch.nix { };
               mise = prev.callPackage ./packages/mise.nix { };
               cargo-fframes = prev.callPackage ./packages/cargo-fframes.nix { };
               lumina-sfx = prev.callPackage ./packages/lumina-sfx.nix { };
-
-              tmux = prev.tmux.overrideAttrs (old: {
-                patches = (old.patches or [ ]) ++ [
-                  ./patches/dim-inactive-panes.patch
-                  ./patches/force-redraw-on-focus-change.patch
-                  ./patches/split-status-top-bottom.patch
-                ];
-              });
             })
           ];
         };

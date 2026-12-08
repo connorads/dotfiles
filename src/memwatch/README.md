@@ -38,17 +38,6 @@ distance, and the help section reads as a procedure. Change as a set:
   `mem_compressor_pcts`, `mem_binding_arm` (the arm at its line binds; both or
   neither over → the higher percentage, ties to slots). Sourced, never run.
   On Linux the macOS sysctls are absent → fill 0, pressure 1 → flat `OK`.
-- [`scripts/status-right.sh`](../../.config/tmux/scripts/status-right.sh) - `mem_segment()`, the
-  quiet-when-healthy pill (width ≥ 80 only). It gathers pressure and the four
-  compressor counters in one `sysctl` fork (five keys; anything but five lines
-  back zeroes the fill), then uses the lib's pure `*_from` derivations.
-  `ram_percentage()` parses one `vm_stat` capture directly on macOS and renders
-  **alongside** it by design - RAM% is the total-used headline, mem_segment the
-  compressor/pressure signal.
-  CPU is stale-while-revalidate: a render returns cached data (or `--%`) at
-  once, while one lock-guarded, five-second-bounded sampler writes atomically in
-  the background. Fresh data appears on the next native status tick; never force
-  a refresh from the sampler.
 - [`../zsh/functions/macos/memwatch`](../../.config/zsh/functions/macos/memwatch) - launchd
   watcher (desktop-only, [`darwin-desktop.nix`](../../.config/nix/modules/darwin-desktop.nix)).
   Every 5 s (`MEMWATCH_INTERVAL`) it reads the pressure level and the four
@@ -94,10 +83,7 @@ including the gather under zsh with `no_unset`),
 [`../zsh/tests/memwatch.bats`](../../.config/zsh/tests/memwatch.bats) (the watcher: log
 grammar, banner, the top-5 rows with no leaked parameter echo, the stall
 probe against a real overrunning `sleep` stub, `--once`, the `wired` cause,
-and the headless Chrome kill against `pgrep` / `pkill` stubs),
-and the RAM/mem
-pills in [`../zsh/tests/status-right.bats`](../../.config/zsh/tests/status-right.bats).
-Keep the gauge legend in [`help.md`](../../.config/tmux/help.md) in sync with the lib.
+and the headless Chrome kill against `pgrep` / `pkill` stubs).
 
 ## Browser and graphics history
 

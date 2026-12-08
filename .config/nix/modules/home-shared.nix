@@ -4,7 +4,6 @@
 # Common settings for all users across macOS and Linux
 {
   pkgs,
-  lib,
   config,
   ...
 }:
@@ -189,60 +188,4 @@
     # The skill set is vendored and reviewed in ~/.config/skills/vendor.
     HYPERFRAMES_SKIP_SKILLS = "1";
   };
-
-  # tmux-fingers ships a compiled Crystal binary, so it can't be a pin_tmux_plugin
-  # git checkout like the siblings below — the nixpkgs derivation builds it from
-  # pinned source and a fix.patch that hardcodes the store binary (no runtime
-  # curl). Symlinked into the plugins dir so TPM sources it; not in the pin list,
-  # so no collision with the git-checkout siblings (both land at writeBoundary,
-  # before home.activation.tmuxPlugins).
-  home.file.".config/tmux/plugins/tmux-fingers".source =
-    "${pkgs.tmuxPlugins.fingers}/share/tmux-plugins/tmux-fingers";
-
-  home.activation.tmuxPlugins = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    plugins_dir="$HOME/.config/tmux/plugins"
-    mkdir -p "$plugins_dir"
-
-    # Plugins are pinned to exact commits (the tmux analogue of flake.lock).
-    # Activation converges the checkout to the pinned sha; offline it warns and
-    # keeps the existing checkout. Bump a plugin by updating its sha here.
-    pin_tmux_plugin() {
-      plugin_name="$1"
-      plugin_repo="$2"
-      plugin_rev="$3"
-      plugin_path="$plugins_dir/$plugin_name"
-
-      if [ -e "$plugin_path" ] && [ ! -d "$plugin_path/.git" ]; then
-        echo "tmux plugin path exists but is not a git repo: $plugin_path" >&2
-        return 0
-      fi
-
-      if [ ! -d "$plugin_path/.git" ]; then
-        if ! ${pkgs.git}/bin/git init -q "$plugin_path" >/dev/null 2>&1 \
-          || ! ${pkgs.git}/bin/git -C "$plugin_path" remote add origin "https://github.com/$plugin_repo.git"; then
-          echo "warning: failed to init tmux plugin $plugin_repo" >&2
-          return 0
-        fi
-      fi
-
-      if [ "$(${pkgs.git}/bin/git -C "$plugin_path" remote get-url origin 2>/dev/null)" != "https://github.com/$plugin_repo.git" ]; then
-        ${pkgs.git}/bin/git -C "$plugin_path" remote set-url origin "https://github.com/$plugin_repo.git"
-      fi
-
-      if [ "$(${pkgs.git}/bin/git -C "$plugin_path" rev-parse HEAD 2>/dev/null)" = "$plugin_rev" ]; then
-        return 0
-      fi
-
-      if ! ${pkgs.git}/bin/git -C "$plugin_path" fetch -q --depth 1 origin "$plugin_rev" >/dev/null 2>&1 \
-        || ! ${pkgs.git}/bin/git -C "$plugin_path" checkout -q --detach "$plugin_rev" >/dev/null 2>&1; then
-        echo "warning: failed to pin tmux plugin $plugin_repo to $plugin_rev" >&2
-      fi
-    }
-
-    pin_tmux_plugin "tpm" "tmux-plugins/tpm" "e261deb1b47614eed3400089ce7197dc68acc4eb"
-    pin_tmux_plugin "tmux-resurrect" "tmux-plugins/tmux-resurrect" "cff343cf9e81983d3da0c8562b01616f12e8d548"
-    pin_tmux_plugin "tmux-continuum" "tmux-plugins/tmux-continuum" "0698e8f4b17d6454c71bf5212895ec055c578da0"
-    pin_tmux_plugin "tmux-cpu" "tmux-plugins/tmux-cpu" "bcb110d754ab2417de824c464730c412a3eb2769"
-    pin_tmux_plugin "tmux-fzf-links" "alberti42/tmux-fzf-links" "2073c217b2144557d47ba5f30630fb3d8f92a748"
-  '';
 }
