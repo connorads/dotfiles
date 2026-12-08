@@ -103,7 +103,10 @@ Each tool combines read and write actions, so each starts in `ask` mode and prom
 inline on first use. Allow the connector or individual tools when you want writes to
 run without prompting.
 Use `claude_connectors_list` with this connector to read the native input schemas.
-Publish inputs use absolute local file paths. Files must exist on the BB server's machine.
+Publish inputs use local file paths on the BB server's machine. Native calls run
+in the thread's local workspace directory (falling back to a temp directory when
+no local workspace exists) so multi-file `files` and in-workspace `root` publishes
+work.
 
 ```mermaid
 flowchart LR

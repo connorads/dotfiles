@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NativeArtifacts } from './artifacts.ts';
@@ -19,8 +19,8 @@ function harness() {
         calls.push(`tools:${profile}`);
         return [{ name: 'Artifact', inputSchema: { type: 'object' } }];
       },
-      call: async ({ profile, tool, args }) => {
-        calls.push(`call:${profile}:${tool}:${String(args.action)}`);
+      call: async ({ profile, tool, args, cwd }) => {
+        calls.push(`call:${profile}:${tool}:${String(args.action)}:${cwd ?? ''}`);
         return { content: [{ type: 'text', text: 'listed' }] };
       },
     },
@@ -45,7 +45,10 @@ test('artefact calls require permission and stay within the chosen profile', asy
   assert.ok(!calls.some(c => c.startsWith('call:')));
   assert.deepEqual(await service.call({ ...request, overrides: { 'claude code artifacts/Artifact': 'allow' } }),
     { content: [{ type: 'text', text: 'listed' }] });
-  assert.ok(calls.includes('call:work:Artifact:list'));
+  assert.ok(calls.includes('call:work:Artifact:list:'));
+  const connector = await service.connector('work', 'Claude Code Artifacts');
+  await service.executeTool({ profile: 'work', connector, tool: { name: 'Artifact' }, args: { action: 'list' }, readOnly: false, cwd: '/workspace/demo' });
+  assert.ok(calls.includes('call:work:Artifact:list:/workspace/demo'));
   await assert.rejects(service.call({ ...request, tool: 'Bash', overrides: { 'claude code artifacts/Bash': 'allow' } }), /no tool/);
 });
 
@@ -64,6 +67,8 @@ rl.on('line', line => {
   if (request.method === 'tools/call' && request.params.arguments.action !== 'hang')
     console.log(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { content: [{ type: 'text', text: JSON.stringify({
       pid: process.pid,
+      cwd: process.cwd(),
+      args: request.params.arguments,
       hasConfigDir: 'CLAUDE_CONFIG_DIR' in process.env,
       configDir: process.env.CLAUDE_CONFIG_DIR ?? null,
     }) }] } }));
@@ -113,4 +118,67 @@ test('the native transport hides unrelated tools, scopes CLAUDE_CONFIG_DIR by pr
 test('cancelling an artefact call stops a native process that does not reply', async () => {
   const { client } = await nativeFixture();
   await assert.rejects(client.call({ profile: 'work', tool: 'Artifact', args: { action: 'hang' }, signal: AbortSignal.timeout(200) }), /cancelled/);
+});
+
+test('NativeArtifacts runs in the workspace cwd, folds in-workspace root into cwd without forwarding root, and blocks root escapes', async () => {
+  const { client } = await nativeFixture();
+  const base = await mkdtemp(join(tmpdir(), 'artifact-ws-'));
+  const workspace = join(base, 'repo');
+  const dist = join(workspace, 'dist');
+  const outside = join(base, 'outside');
+  await mkdir(dist, { recursive: true });
+  await mkdir(outside, { recursive: true });
+  await writeFile(join(dist, 'index.html'), '<html></html>');
+  await symlink(outside, join(workspace, 'escape-link'));
+
+  const parseMeta = (res: unknown) => JSON.parse(
+    z.object({ content: z.array(z.object({ text: z.string() })) }).parse(res).content[0]!.text,
+  ) as { cwd: string; args: Record<string, unknown> };
+
+  const realWorkspace = await realpath(workspace);
+  const realDist = await realpath(dist);
+
+  // Without root, cwd is the workspace itself.
+  const plain = parseMeta(await client.call({
+    profile: 'work',
+    tool: 'Artifact',
+    cwd: workspace,
+    args: { file_path: join(dist, 'index.html'), files: [{ path: 'dist/index.html' }] },
+  }));
+  assert.equal(plain.cwd, realWorkspace);
+
+  // With in-workspace root and relative file_path, cwd becomes realDist, root is stripped, and relative file_path resolves against workspace.
+  const withRoot = parseMeta(await client.call({
+    profile: 'work',
+    tool: 'Artifact',
+    cwd: workspace,
+    args: { root: 'dist', file_path: 'dist/index.html', files: [{ path: 'app.js' }] },
+  }));
+  assert.equal(withRoot.cwd, realDist);
+  assert.equal('root' in withRoot.args, false);
+  assert.equal(withRoot.args.file_path, join(realDist, 'index.html'));
+
+  // Absolute root inside workspace works identically.
+  const withAbsRoot = parseMeta(await client.call({
+    profile: 'work',
+    tool: 'Artifact',
+    cwd: workspace,
+    args: { root: dist, file_path: join(dist, 'index.html'), files: [{ path: 'app.js' }] },
+  }));
+  assert.equal(withAbsRoot.cwd, realDist);
+  assert.equal('root' in withAbsRoot.args, false);
+
+  // Root outside workspace (via .. or symlink) or missing directory is rejected cleanly.
+  await assert.rejects(
+    client.call({ profile: 'work', tool: 'Artifact', cwd: workspace, args: { root: '../outside', file_path: join(dist, 'index.html'), files: [] } }),
+    /inside the thread's workspace/,
+  );
+  await assert.rejects(
+    client.call({ profile: 'work', tool: 'Artifact', cwd: workspace, args: { root: 'escape-link', file_path: join(dist, 'index.html'), files: [] } }),
+    /inside the thread's workspace/,
+  );
+  await assert.rejects(
+    client.call({ profile: 'work', tool: 'Artifact', cwd: workspace, args: { root: 'does-not-exist', file_path: join(dist, 'index.html'), files: [] } }),
+    /existing directory/,
+  );
 });

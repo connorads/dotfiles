@@ -63,6 +63,30 @@ export function formatToolResult(result: unknown, maxTextChars: number): Formatt
   return { content: parts, isError: parsed.data.isError === true };
 }
 
+/**
+ * Formats a tool call result for BB. After `bb.ui.requestInput` detaches a tool call, BB only
+ * resumes an idle thread on non-error results, so MCP `isError: true` replies are unwrapped into
+ * a non-error JSON error payload.
+ */
+export function deliverToolResult(
+  result: unknown,
+  opts: { askedUser: boolean; connector: string; tool: string; maxChars: number },
+): FormattedToolResult {
+  const formatted = formatToolResult(result, opts.maxChars);
+  if (!opts.askedUser || typeof formatted === 'string' || !formatted.isError) return formatted;
+  const text = formatted.content
+    .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+    .map(part => part.text)
+    .join('\n')
+    .trim();
+  return bounded({
+    status: 'error',
+    connector: opts.connector,
+    tool: opts.tool,
+    error: text || `${opts.connector}/${opts.tool} failed.`,
+  }, opts.maxChars);
+}
+
 export type ConnectorToolListEntry = {
   name: string;
   description?: string;

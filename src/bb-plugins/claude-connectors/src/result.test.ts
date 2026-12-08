@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { formatConnectorToolList, type ConnectorToolListPayload } from './result.ts';
+import { deliverToolResult, formatConnectorToolList, type ConnectorToolListPayload } from './result.ts';
 
 function makePayload(toolCount: number, schemaPad = 1500): ConnectorToolListPayload {
   return {
@@ -46,4 +46,34 @@ test('formatConnectorToolList returns valid JSON even when schema-less list exce
   assert.equal(parsed.totalTools, 200);
   assert.equal(parsed.returnedTools, parsed.tools.length);
   assert.ok(parsed.tools.length > 0);
+});
+
+test('deliverToolResult unwraps MCP isError replies after detached approval so idle threads wake up', () => {
+  const mcpError = {
+    content: [{ type: 'text', text: 'root: could not verify the publish base' }],
+    isError: true,
+  };
+  const direct = deliverToolResult(mcpError, { askedUser: false, connector: 'Claude Code Artifacts', tool: 'Artifact', maxChars: 1000 });
+  assert.deepEqual(direct, {
+    content: [{ type: 'text', text: 'root: could not verify the publish base' }],
+    isError: true,
+  });
+
+  const detached = deliverToolResult(mcpError, { askedUser: true, connector: 'Claude Code Artifacts', tool: 'Artifact', maxChars: 1000 });
+  assert.equal(typeof detached, 'string');
+  assert.deepEqual(JSON.parse(detached as string), {
+    status: 'error',
+    connector: 'Claude Code Artifacts',
+    tool: 'Artifact',
+    error: 'root: could not verify the publish base',
+  });
+
+  const detachedOk = deliverToolResult(
+    { content: [{ type: 'text', text: 'published' }, { type: 'image', data: 'abc', mimeType: 'image/png' }], isError: false },
+    { askedUser: true, connector: 'Claude Code Artifacts', tool: 'Artifact', maxChars: 1000 },
+  );
+  assert.deepEqual(detachedOk, {
+    content: [{ type: 'text', text: 'published' }, { type: 'image', data: 'abc', mimeType: 'image/png' }],
+    isError: false,
+  });
 });

@@ -207,16 +207,17 @@ export class ConnectorService {
     return { connector, tool };
   }
 
-  async executeTool({ profile, connector, tool, args, readOnly, signal }: {
+  async executeTool({ profile, connector, tool, args, readOnly, cwd, signal }: {
     profile: string;
     connector: Connector;
     tool: Tool;
     args: Record<string, unknown>;
     readOnly: boolean;
+    cwd?: string;
     signal?: AbortSignal;
   }): Promise<unknown> {
     if (connector.id === ARTIFACT_CONNECTOR.id && this.deps.artifacts)
-      return this.deps.artifacts.call({ profile, tool: tool.name, args, signal });
+      return this.deps.artifacts.call({ profile, tool: tool.name, args, cwd, signal });
     if (connector.id === CHROME_CONNECTOR.id && this.deps.chrome) {
       if (readOnly) {
         const blocked = chromeWriteFlagReason(tool.name, args);
@@ -227,7 +228,7 @@ export class ConnectorService {
     return this.#authed(profile, () => this.#session(profile, connector).callTool(tool.name, args, signal));
   }
 
-  async call({ profile, connector: connectorName, tool: toolName, args, overrides, mode, threadGrants, readOnly, signal, onAsk }: {
+  async call({ profile, connector: connectorName, tool: toolName, args, overrides, mode, threadGrants, readOnly, cwd, signal, onAsk }: {
     profile: string;
     connector: string;
     tool: string;
@@ -236,6 +237,7 @@ export class ConnectorService {
     mode?: ConnectorMode;
     threadGrants?: ReadonlySet<string>;
     readOnly: boolean;
+    cwd?: string;
     signal?: AbortSignal;
     onAsk?: (info: { connector: Connector; tool: Tool; decision: Extract<Decision, { access: 'ask' }> }) => Promise<boolean>;
   }): Promise<unknown> {
@@ -246,6 +248,6 @@ export class ConnectorService {
       const approved = onAsk ? await onAsk({ connector, tool, decision }) : false;
       if (!approved) throw new UserFacingError(`${connector.name}/${toolName} requires user approval.`);
     }
-    return this.executeTool({ profile, connector, tool, args, readOnly, signal });
+    return this.executeTool({ profile, connector, tool, args, readOnly, cwd, signal });
   }
 }

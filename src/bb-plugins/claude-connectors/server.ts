@@ -10,7 +10,7 @@ import {
   boundApprovalArgs, describeApprovalSubmission, ThreadApprovalQueue,
   type ApprovalPayload,
 } from './src/approval.ts';
-import { NativeArtifacts } from './src/artifacts.ts';
+import { ARTIFACT_CONNECTOR, NativeArtifacts } from './src/artifacts.ts';
 import { NativeChrome } from './src/chrome.ts';
 import { CHANGED, connectorModeSchema, rpcContract, type SkillSummaryRow } from './contracts.ts';
 import { inScope, isProfileName, OFF, ownerOf, resolveChoice, type Choice, type Resolved } from './src/choice.ts';
@@ -20,7 +20,7 @@ import {
 } from './src/policy.ts';
 import { PolicyStore } from './src/policy-store.ts';
 import { resolveProfileLocation } from './src/profile.ts';
-import { bounded as boundText, formatConnectorToolList, formatToolResult } from './src/result.ts';
+import { bounded as boundText, deliverToolResult, formatConnectorToolList } from './src/result.ts';
 import { ConnectorService, UserFacingError, type Run } from './src/service.ts';
 import { formatSkillsInstruction, type SkillSummary } from './src/skill-format.ts';
 import { SKILLS_CACHE_MIGRATIONS, SqliteSkillCache } from './src/skills-cache.ts';
@@ -307,6 +307,23 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
 
+  /** Resolves the thread's local workspace path on the BB server host for native artefact calls. */
+  async function localWorkspaceDir(threadId: string, signal?: AbortSignal): Promise<string | undefined> {
+    try {
+      const [{ primaryHostId }, thread] = await Promise.all([
+        bb.sdk.system.config({ signal }),
+        bb.sdk.threads.get({ threadId, signal }),
+      ]);
+      if (!primaryHostId || !thread.environmentId) return undefined;
+      const environment = await bb.sdk.environments.get({ environmentId: thread.environmentId, signal });
+      if (environment.hostId !== primaryHostId || !environment.path) return undefined;
+      const dir = environment.path;
+      return await stat(dir).then(s => (s.isDirectory() ? dir : undefined), () => undefined);
+    } catch {
+      return undefined;
+    }
+  }
+
   bb.agents.registerTool({
     name: 'claude_connectors_call',
     description: 'Call one tool on a claude.ai connector. Check its input schema with claude_connectors_list first. Tools marked access "ask" pause for inline user approval when called; tools marked access "off" are refused.',
@@ -417,8 +434,11 @@ export default async function plugin(bb: BbPluginApi) {
           }
         }
 
-        const result = await service.executeTool({ profile, connector, tool, args, readOnly, signal: ctx.signal });
-        return formatToolResult(result, MAX_OUTPUT);
+        const cwd = connector.id === ARTIFACT_CONNECTOR.id
+          ? await localWorkspaceDir(ctx.threadId, ctx.signal)
+          : undefined;
+        const result = await service.executeTool({ profile, connector, tool, args, readOnly, cwd, signal: ctx.signal });
+        return deliverToolResult(result, { askedUser, connector: connector.name, tool: tool.name, maxChars: MAX_OUTPUT });
       } catch (error) {
         if (askedUser) {
           // After requestInput detached the tool call, return non-error JSON so an idle thread still receives the error.
