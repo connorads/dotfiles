@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createOpener, type Project } from './open.ts';
+import { createOpener, isSupportedPlatform, type Project } from './open.ts';
+
+test('accepts darwin and linux primary hosts and rejects unsupported platforms', () => {
+  assert.equal(isSupportedPlatform('darwin'), true);
+  assert.equal(isSupportedPlatform('linux'), true);
+  assert.equal(isSupportedPlatform('win32'), false);
+});
 
 function fixture() {
   const projects: Project[] = [];

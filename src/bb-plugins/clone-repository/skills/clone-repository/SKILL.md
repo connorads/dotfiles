@@ -10,7 +10,7 @@ The default shortcut is `Option+C` on macOS.
 Select a repository or paste a GitHub URL or `owner/repo`, then check the destination.
 The default destination is `~/git/<repo>`.
 
-The plugin runs on the primary Mac with its existing GitHub CLI login and SSH access.
+The plugin runs on the primary macOS or Linux host with its existing GitHub CLI login and SSH access.
 It opens a new-thread composer and preserves the current new-chat draft.
 It does not submit a prompt or install project dependencies.
 

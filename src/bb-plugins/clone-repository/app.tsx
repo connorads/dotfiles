@@ -226,7 +226,7 @@ function Picker({ request }: { request: Launch }) {
           <h3>{selected}</h3>
           <label>Destination<input ref={destinationInput} aria-label="Destination" value={destination} disabled={busy}
             onChange={event => { setDestination(event.target.value); setOperation({ kind: 'idle' }); }} /></label>
-          <p>{registered ? 'Use the existing project on this Mac.' : 'On this Mac. Choose a subfolder or edit the suggested path.'}</p>
+          <p>{registered ? 'Use the existing project on this host.' : 'On this host. Choose a subfolder or edit the suggested path.'}</p>
           <button type="button" className="clone-primary" disabled={!canOpen} onClick={() => { void open(); }}>
             {busy ? 'Opening repository…' : retryOpening ? 'Retry opening' : registered ? 'Open existing project' : 'Clone and open'}
           </button>

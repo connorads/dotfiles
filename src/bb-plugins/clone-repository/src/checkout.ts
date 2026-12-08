@@ -52,7 +52,7 @@ export function createCheckout(options: CheckoutOptions) {
       if (signal?.aborted) return { ok: false, message: 'Clone cancelled.' };
       await mkdir(dirname(path), { recursive: true });
       const cloned = await options.run('git', ['-c', 'core.hooksPath=/dev/null', 'clone', '--', `git@github.com:${identity}.git`, path], { signal, timeoutMs: 600_000, maxBytes: 262_144 });
-      if (cloned.code !== 0) return { ok: false, message: cloned.stderr.trim() || 'Clone failed. Check repository access on this Mac and retry.' };
+      if (cloned.code !== 0) return { ok: false, message: cloned.stderr.trim() || 'Clone failed. Check repository access on this host and retry.' };
       const inspected = await inspect(identity, path, signal);
       return inspected.ok ? { ...inspected, reused: false } : inspected;
     } catch (error) {

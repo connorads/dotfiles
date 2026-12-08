@@ -1,15 +1,17 @@
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
 import { hostContract, rpcContract } from './contracts.ts';
-import { createOpener } from './src/open.ts';
+import { createOpener, isSupportedPlatform } from './src/open.ts';
 import { parseRepository } from './src/repositories.ts';
 
 export default function plugin(bb: BbPluginApi) {
   const host = bb.hosts.experimental_client({ contract: hostContract });
   async function target() {
     const { primaryHostId } = await bb.sdk.system.config();
-    if (!primaryHostId) throw new Error('Connect this Mac to BB before cloning.');
+    if (!primaryHostId) throw new Error('Connect the primary host to BB before cloning.');
     const info = await host.call('info', {}, { hostId: primaryHostId });
-    if (info.platform !== 'darwin') throw new Error('Clone Repository supports the primary Mac only.');
+    if (!isSupportedPlatform(info.platform)) {
+      throw new Error(`Clone Repository supports macOS and Linux primary hosts (found "${info.platform}").`);
+    }
     return { hostId: primaryHostId, ...info };
   }
   const openers = new Map<string, ReturnType<typeof createOpener>>();
@@ -50,14 +52,14 @@ export default function plugin(bb: BbPluginApi) {
   bb.cli.register({
     name: 'clone-repository',
     summary: 'Inspect the Clone Repository plugin without cloning',
-    commands: [{ name: 'status', summary: 'Check the Mac host and project discovery', usage: 'bb clone-repository status' }],
+    commands: [{ name: 'status', summary: 'Check the primary host and project discovery', usage: 'bb clone-repository status' }],
     async run(argv) {
       if (argv.length !== 1 || argv[0] !== 'status') return { exitCode: 1, stderr: 'Usage: bb clone-repository status' };
       try {
         const { hostId } = await target();
         const result = await host.call('list', { page: 1 }, { hostId, timeoutMs: 35_000 });
         return result.ok
-          ? { exitCode: 0, stdout: `Mac host ready. GitHub discovery returned ${result.repositories.length} repositories on the first page.` }
+          ? { exitCode: 0, stdout: `Primary host ready. GitHub discovery returned ${result.repositories.length} repositories on the first page.` }
           : { exitCode: 1, stderr: result.message };
       } catch (cause) {
         return { exitCode: 1, stderr: cause instanceof Error ? cause.message : String(cause) };

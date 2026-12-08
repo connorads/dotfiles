@@ -22,8 +22,8 @@ Discovery shows the first page before loading the remaining repositories.
 Search covers loaded results; the footer reports incomplete loading.
 Pasted repository names work without waiting for discovery.
 
-The plugin uses the primary Mac host, its GitHub CLI login and SSH access.
-It resolves the Mac login-session SSH agent through launchctl without reading keys.
+The plugin uses the primary macOS or Linux host, its GitHub CLI login and SSH access.
+On macOS it resolves the login-session SSH agent through launchctl without reading keys; on Linux it inherits `SSH_AUTH_SOCK` and SSH config from the host environment.
 `gh api` supplies discovery; Git performs cloning without an interactive shell.
 SSH keeps repository access separate from the GitHub API token's permissions.
 The shared dialog serves both launchers without separate popup behaviour.
@@ -34,7 +34,7 @@ A failed project registration keeps the checkout. **Retry opening** reuses it.
 When BB's project list does not refresh in time, **Retry opening** switches the draft without opening the repository again.
 No prompt is sent, dependencies installed or project setup scripts run.
 
-Run `bb clone-repository status` to check Mac host execution and GitHub discovery.
+Run `bb clone-repository status` to check primary host execution and GitHub discovery.
 It prints a count without repository identities and does not clone anything.
 
 Build, install and verification procedures are in the [workspace guide](../README.md).

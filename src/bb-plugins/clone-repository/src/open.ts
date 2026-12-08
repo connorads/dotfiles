@@ -1,3 +1,9 @@
+const SUPPORTED_PLATFORMS = new Set(['darwin', 'linux']);
+
+export function isSupportedPlatform(platform: string): boolean {
+  return SUPPORTED_PLATFORMS.has(platform);
+}
+
 export interface Project {
   id: string;
   name: string;

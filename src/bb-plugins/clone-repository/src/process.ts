@@ -55,7 +55,7 @@ export const run: Run = async (command, args, options = {}) => {
     child.stdout.setEncoding('utf8').on('data', chunk => collect('stdout', String(chunk)));
     child.stderr.setEncoding('utf8').on('data', chunk => collect('stderr', String(chunk)));
     child.on('error', (error: NodeJS.ErrnoException) => {
-      resolve({ code: error.code === 'ENOENT' ? 127 : 128, stdout, stderr: error.code === 'ENOENT' ? `${command} not found on this Mac's PATH.` : error.message });
+      resolve({ code: error.code === 'ENOENT' ? 127 : 128, stdout, stderr: error.code === 'ENOENT' ? `${command} not found on this host's PATH.` : error.message });
     });
     child.on('close', (code, signal) => {
       resolve({ code: exceeded ? 128 : code ?? 128, stdout, stderr: exceeded ? 'Command exceeded its output limit.' : signal ? `Command stopped (${signal}). ${stderr}`.trim() : stderr });

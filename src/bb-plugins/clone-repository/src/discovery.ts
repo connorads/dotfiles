@@ -13,7 +13,7 @@ export async function listRepositories(page: number, run: Run, signal?: AbortSig
     '-f', 'sort=updated', '-f', `page=${page}`,
     '--jq', '[.[] | {fullName: .full_name, description: (.description // ""), visibility: (.visibility // "private")}]',
   ], { signal });
-  if (result.code !== 0) return { ok: false, message: result.stderr.trim() || 'GitHub discovery failed. Check gh authentication on this Mac.' };
+  if (result.code !== 0) return { ok: false, message: result.stderr.trim() || 'GitHub discovery failed. Check gh authentication on this host.' };
   try {
     const parsed = pageSchema.safeParse(JSON.parse(result.stdout));
     if (!parsed.success) return { ok: false, message: 'GitHub returned an unreadable repository page.' };
