@@ -253,6 +253,11 @@ describe('store: bots, attention, drafts, threads, and runs', () => {
     expect(cleared.deferredPushJson).toBeNull();
     expect(cleared.unreadRunCount).toBe(0);
     expect(store.listDeferredPushBots()).toHaveLength(0);
+
+    // listLatestRunStatuses returns the latest run status per bot in one batched query.
+    store.createRun({ botId: 'bot_draft_test', trigger: 'schedule', status: 'nothing_to_do', startedAt: 4_000, finishedAt: 4_100 });
+    store.createRun({ botId: 'bot_draft_test', trigger: 'schedule', status: 'failed', startedAt: 5_000, finishedAt: 5_100 });
+    expect(store.listLatestRunStatuses().get('bot_draft_test')).toBe('failed');
   });
 
   it('merges bot state, enforces 32 KiB limit, and clears nextRunAt on done', () => {

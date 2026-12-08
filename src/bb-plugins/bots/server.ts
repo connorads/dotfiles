@@ -71,6 +71,7 @@ import type {
   BotBlocker,
   BotDeferredPush,
   BotRecord,
+  BotRunStatus,
   BotWakeup,
   ExecutorThreadChoice,
   NotificationSettings,
@@ -100,6 +101,7 @@ export interface BotsPluginTestOptions {
   pollIntervalMs?: number;
   openSql?: () => Sql;
   verificationWaitTimeoutMs?: number;
+  onReady?: (controls: { sweepDueBots: () => Promise<void> }) => void;
 }
 
 function parseJsonObject(raw: string): Record<string, unknown> {
@@ -258,22 +260,17 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
       body: string;
       threadId?: string;
     }): Promise<string[]> => {
-      try {
-        const res = await bb.sdk.plugins.callRpc({
-          pluginId: 'push-notifications',
-          method: 'notifications.send',
-          input: {
-            title: args.title.slice(0, 80),
-            ...(args.body ? { body: args.body.slice(0, 180) } : {}),
-            ...(args.threadId ? { threadId: args.threadId } : {}),
-          },
-          outputSchema: sendNotificationOutputSchema,
-        });
-        return res.channels;
-      } catch (err) {
-        bb.log.warn(`push-notifications.send failed: ${String(err)}`);
-        return [];
-      }
+      const res = await bb.sdk.plugins.callRpc({
+        pluginId: 'push-notifications',
+        method: 'notifications.send',
+        input: {
+          title: args.title,
+          ...(args.body ? { body: args.body } : {}),
+          ...(args.threadId ? { threadId: args.threadId } : {}),
+        },
+        outputSchema: sendNotificationOutputSchema,
+      });
+      return res.channels;
     };
 
     const notifier = createNotificationDispatcher({
@@ -332,11 +329,16 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
       connections: readonly ExecutorConnectionView[],
     ): Map<string, string> => new Map(connections.map(conn => [conn.id, conn.name]));
 
+    const suppressAutoReadThreadIds = new Set<string>();
+
     const buildBotSummary = (
       bot: BotRecord,
       connectionNames?: ReadonlyMap<string, string>,
+      latestRunStatuses?: ReadonlyMap<string, BotRunStatus>,
     ): BotSummaryView => {
-      const latestRun = store.getLatestRun(bot.id);
+      const lastRunStatus = latestRunStatuses
+        ? (latestRunStatuses.get(bot.id) ?? null)
+        : (store.getLatestRun(bot.id)?.status ?? null);
       const executorChoice = parseExecutorChoiceJson(bot.executorChoiceJson);
       const executorConnectionName =
         executorChoice.kind === 'connection'
@@ -346,7 +348,6 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
       const blocker = parseBlockerJson(bot.blockerJson);
       const hasPendingInteraction = pendingInteractionBotIds.has(bot.id);
       const isRunning = runningBotIds.has(bot.id) || liveActiveBotIds.has(bot.id);
-      const lastRunStatus = latestRun?.status ?? null;
       const needsYou =
         bot.status !== 'archived' &&
         (bot.status === 'blocked' || bot.attentionAt !== null || hasPendingInteraction);
@@ -1323,16 +1324,6 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
               summary: params.summary,
               finishedAt: nowMs,
             });
-          } else {
-            store.createRun({
-              botId: bot.id,
-              trigger: 'schedule',
-              kind: 'llm_turn',
-              status: 'nothing_to_do',
-              summary: params.summary,
-              startedAt: nowMs,
-              finishedAt: nowMs,
-            });
           }
 
           store.updateBot(
@@ -1341,10 +1332,17 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
             nowMs,
           );
 
-          try {
-            await bb.sdk.threads.markRead({ threadId: ctx.threadId });
-          } catch (err) {
-            bb.log.debug(`threads.markRead skipped for ${ctx.threadId}: ${String(err)}`);
+          // Only silence BB's thread unread indicator when no human attention is waiting,
+          // and suppress our own read echo so automated quiet checks never clear human attention.
+          if (bot.attentionAt === null) {
+            suppressAutoReadThreadIds.add(ctx.threadId);
+            try {
+              await bb.sdk.threads.markRead({ threadId: ctx.threadId });
+            } catch (err) {
+              bb.log.debug(`threads.markRead skipped for ${ctx.threadId}: ${String(err)}`);
+            } finally {
+              suppressAutoReadThreadIds.delete(ctx.threadId);
+            }
           }
 
           publishChanged(bot.id);
@@ -2010,10 +2008,11 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
 
         const executor = await listExecutorConnections(bb);
         const nameMap = getExecutorConnectionNameMap(executor.connections);
+        const latestStatuses = store.listLatestRunStatuses();
         const bots = store
           .listBots({ includeArchived: Boolean(params.includeArchived) })
           .map(bot => {
-            const summary = buildBotSummary(bot, nameMap);
+            const summary = buildBotSummary(bot, nameMap, latestStatuses);
             return {
               id: summary.id,
               name: summary.name,
@@ -2507,16 +2506,6 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
           error: message,
           finishedAt: nowMs,
         });
-      } else {
-        store.createRun({
-          botId: bot.id,
-          trigger: 'schedule',
-          kind: 'llm_turn',
-          status: 'failed',
-          error: message,
-          startedAt: nowMs,
-          finishedAt: nowMs,
-        });
       }
 
       const checkingFailurePatch =
@@ -2614,6 +2603,9 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
     });
 
     bb.events.on('experimental_thread.read', ({ thread }) => {
+      if (suppressAutoReadThreadIds.has(thread.id)) {
+        return;
+      }
       const nowMs = nowFn();
       const bot = store.getBotByThreadId(thread.id);
       if (bot && store.clearBotAttention(bot.id, nowMs)) {
@@ -2726,9 +2718,10 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
           getNotificationSettings(),
         ]);
         const nameMap = getExecutorConnectionNameMap(executor.connections);
+        const latestStatuses = store.listLatestRunStatuses();
         const bots = store
           .listBots({ includeArchived: false })
-          .map(bot => buildBotSummary(bot, nameMap));
+          .map(bot => buildBotSummary(bot, nameMap, latestStatuses));
         const needsYouCount = bots.filter(b => b.needsYou).length;
         return {
           bots,
@@ -2762,9 +2755,10 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
       async listLinkedBots({ originThreadId }) {
         const executor = await listExecutorConnections(bb);
         const nameMap = getExecutorConnectionNameMap(executor.connections);
+        const latestStatuses = store.listLatestRunStatuses();
         const bots = store
           .listLinkedBots(originThreadId, { includeArchived: false })
-          .map(bot => buildBotSummary(bot, nameMap));
+          .map(bot => buildBotSummary(bot, nameMap, latestStatuses));
         return {
           bots,
           needsYouCount: bots.filter(b => b.needsYou).length,
@@ -3052,8 +3046,12 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
     // --- CLI Registration (`bb bots ...`) ---
 
     registerBotsCli(bb, {
-      listBots: includeAll =>
-        store.listBots({ includeArchived: includeAll }).map(bot => buildBotSummary(bot)),
+      listBots: includeAll => {
+        const latestStatuses = store.listLatestRunStatuses();
+        return store
+          .listBots({ includeArchived: includeAll })
+          .map(bot => buildBotSummary(bot, undefined, latestStatuses));
+      },
       getBot: async botId => {
         try {
           const detail = await loadBotDetailBundle(botId);
@@ -3168,12 +3166,8 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
       },
     });
 
-    bb.background.schedule('bot-tick', '* * * * *', async () => {
-      try {
-        await runner.sweepDueBots();
-      } catch (err) {
-        bb.log.warn(`Scheduled bot-tick sweep failed: ${String(err)}`);
-      }
+    options.onReady?.({
+      sweepDueBots: () => runner.sweepDueBots(),
     });
   };
 }

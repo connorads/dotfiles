@@ -61,6 +61,8 @@ function setupPlugin(options: SetupOptions = {}) {
   let failSend = false;
   let failGet = false;
   let failSpawn = false;
+  let failPush = false;
+  let sweepFn: (() => Promise<void>) | null = null;
   const threadStatuses = new Map<string, 'idle' | 'active' | 'error'>();
   const threadOverrides = new Map<string, Record<string, unknown>>();
   const threadExecDefaults = new Map<
@@ -327,6 +329,9 @@ function setupPlugin(options: SetupOptions = {}) {
             return args.outputSchema.parse(null);
           }
           if (args.pluginId === 'push-notifications' && args.method === 'notifications.send') {
+            if (failPush) {
+              throw new Error('push daemon unreachable');
+            }
             return args.outputSchema.parse({ ok: true, channels: ['mobile'] });
           }
           throw new Error(`Unexpected RPC ${args.pluginId}.${args.method}`);
@@ -338,12 +343,19 @@ function setupPlugin(options: SetupOptions = {}) {
   createBotsPlugin({
     openSql: openMemorySql,
     verificationWaitTimeoutMs: 50,
+    onReady: controls => {
+      sweepFn = controls.sweepDueBots;
+    },
     ...options,
   })(host.bb);
 
   return {
     host,
     harness: host.harness,
+    sweepDueBots: async () => {
+      if (!sweepFn) throw new Error('Plugin scheduler not initialized');
+      await sweepFn();
+    },
     threadStatuses,
     threadOverrides,
     threadExecDefaults,
@@ -362,6 +374,9 @@ function setupPlugin(options: SetupOptions = {}) {
     },
     setFailSpawn: (value: boolean) => {
       failSpawn = value;
+    },
+    setFailPush: (value: boolean) => {
+      failPush = value;
     },
   };
 }
@@ -764,7 +779,7 @@ describe('bots plugin server integration (Stage 2 + Stage 4 backend)', () => {
 
   it('fires one-shot deadline wakeups, creates watch-and-draft alerts, resolves alerts, and blocks bot_configure during unattended scheduled ticks', async () => {
     let nowMs = Date.UTC(2026, 2, 10, 9, 0, 0);
-    const { harness, sendCalls } = setupPlugin({ now: () => nowMs });
+    const { harness, sweepDueBots, sendCalls } = setupPlugin({ now: () => nowMs });
 
     const { bot } = (await harness.callRpc('createBot', {
       name: 'Follow-up Watcher',
@@ -797,7 +812,7 @@ describe('bots plugin server integration (Stage 2 + Stage 4 backend)', () => {
 
     // Advance clock to Thursday 10:00 and sweep -> wakeup fires even with no cron!
     nowMs = thuDeadline;
-    await harness.runSchedule('bot-tick');
+    await sweepDueBots();
     expect(sendCalls).toHaveLength(1);
     const tickPrompt = String((sendCalls[0]!['input'] as Array<{ text: string }>)[0]!.text);
     expect(tickPrompt).toContain('Due wakeup(s): Chase Thu');
@@ -929,7 +944,7 @@ describe('bots plugin server integration (Stage 2 + Stage 4 backend)', () => {
   it('defers quiet-hours alerts to BB push morning sweep, marks read on quiet, handles skipped_busy retries, and auto-pauses runaway bots', async () => {
     let nowMs = Date.UTC(2026, 2, 10, 23, 0, 0);
 
-    const { harness, markReadCalls, threadStatuses, pluginRpcCalls } = setupPlugin({
+    const { harness, sweepDueBots, markReadCalls, threadStatuses, pluginRpcCalls } = setupPlugin({
       now: () => nowMs,
     });
 
@@ -971,7 +986,7 @@ describe('bots plugin server integration (Stage 2 + Stage 4 backend)', () => {
 
     // Advance to 07:00 -> sweep dispatches deferred push via native BB push-notifications!
     nowMs = Date.UTC(2026, 2, 11, 7, 0, 0);
-    await harness.runSchedule('bot-tick');
+    await sweepDueBots();
     expect(countPushCalls()).toBe(pushesBefore + 1);
 
     // Finish active tick.
@@ -980,7 +995,7 @@ describe('bots plugin server integration (Stage 2 + Stage 4 backend)', () => {
       lastAssistantText: 'Done',
     });
 
-    // 2. Quiet check records nothing_to_do, updates lastCheckedAt, calls markRead, zero push!
+    // 2. Quiet check while an unread alert is waiting preserves attention and skips markRead!
     nowMs += 60_000;
     const quietRes = asToolObject(
       await harness.callAgentTool(
@@ -990,13 +1005,13 @@ describe('bots plugin server integration (Stage 2 + Stage 4 backend)', () => {
       ),
     );
     expect(quietRes.isError).toBeFalsy();
-    expect(markReadCalls).toContain(bot.threadId!);
+    expect(markReadCalls).not.toContain(bot.threadId!);
     const checkedAtBeforeBusy = nowMs;
 
     // 4. Busy thread records skipped_busy without advancing lastCheckedAt and schedules 2m retry!
     threadStatuses.set(bot.threadId!, 'active');
     nowMs = Date.UTC(2026, 2, 11, 7, 15, 0);
-    await harness.runSchedule('bot-tick');
+    await sweepDueBots();
     let detail = (await harness.callRpc('getBot', { botId: bot.id })) as {
       bot: BotDetailView;
       runs: BotRunView[];
@@ -1009,7 +1024,7 @@ describe('bots plugin server integration (Stage 2 + Stage 4 backend)', () => {
     threadStatuses.set(bot.threadId!, 'idle');
     for (let i = 0; i < RUNAWAY_UNREAD_LIMIT; i++) {
       nowMs += 15 * 60_000;
-      await harness.runSchedule('bot-tick');
+      await sweepDueBots();
       await harness.emitThreadEvent('thread.idle', {
         thread: makeThreadResponse({ id: bot.threadId! }),
         lastAssistantText: 'Still pending.',
@@ -1325,5 +1340,74 @@ describe('bots plugin server integration (Stage 2 + Stage 4 backend)', () => {
     const afterArchive = (await harness.callRpc('getBot', { botId })) as { bot: BotDetailView };
     expect(afterArchive.bot.status).toBe('paused');
     expect(afterArchive.bot.nextRunAt).toBeNull();
+  });
+
+  it('surfaces push RPC errors, preserves due wakeups across skipped_busy retries, skips synthetic runs, and keeps quiet markRead off unread bots', async () => {
+    let now = Date.UTC(2026, 6, 15, 10, 0, 0);
+    const {
+      harness,
+      sweepDueBots,
+      threadStatuses,
+      sendCalls,
+      markReadCalls,
+      setFailPush,
+    } = setupPlugin({ now: () => now });
+
+    // 1. Push RPC failures surface as failed (not skipped / no active channels).
+    setFailPush(true);
+    const notifyRes = (await harness.callRpc('testNotify', {})) as {
+      results: Array<{ status: string; detail: string }>;
+    };
+    expect(notifyRes.results[0]?.status).toBe('failed');
+    expect(notifyRes.results[0]?.detail).toContain('push daemon unreachable');
+    setFailPush(false);
+
+    // 2. Due wakeup survives a skipped_busy sweep and is delivered with its label on the retry!
+    const created = (await harness.callRpc('createBot', {
+      name: 'Deadline Bot',
+      timezone: 'UTC',
+    })) as { bot: BotSummaryView };
+    const botId = created.bot.id;
+    const threadId = created.bot.threadId!;
+    await harness.callAgentTool('bot_report', { outcome: 'ready', summary: 'Ready' }, { threadId });
+
+    const deadlineAt = now + 10 * 60_000;
+    await harness.callAgentTool(
+      'bot_remember',
+      { wakeAt: deadlineAt, wakeLabel: 'Chase invoice before noon' },
+      { threadId },
+    );
+
+    threadStatuses.set(threadId, 'active');
+    now = deadlineAt;
+    await sweepDueBots();
+    expect(sendCalls).toHaveLength(0);
+
+    // Retry 2 minutes later when thread is idle -> deadline label is STILL delivered!
+    threadStatuses.set(threadId, 'idle');
+    now += BUSY_RETRY_DELAY_MS;
+    await sweepDueBots();
+    expect(sendCalls).toHaveLength(1);
+    const retryPrompt = String((sendCalls[0]!['input'] as Array<{ text: string }>)[0]!.text);
+    expect(retryPrompt).toContain('Due wakeup(s): Chase invoice before noon');
+
+    // Once dispatched, the wakeup is consumed.
+    const afterDispatch = (await harness.callRpc('getBot', { botId })) as { bot: BotDetailView };
+    expect(afterDispatch.bot.wakeups).toEqual([]);
+
+    // 3. Quiet report on a calm bot DOES call markRead, and untracked quiet/failed does NOT insert synthetic schedule rows.
+    await harness.emitThreadEvent('thread.idle', {
+      thread: makeThreadResponse({ id: threadId, status: 'idle' }),
+      lastAssistantText: null,
+    });
+    const runCountBeforeUntracked = (
+      (await harness.callRpc('getBot', { botId })) as { runs: BotRunView[] }
+    ).runs.length;
+    await harness.callAgentTool('bot_report', { outcome: 'quiet', summary: 'All quiet' }, { threadId });
+    expect(markReadCalls).toContain(threadId);
+    const runCountAfterUntracked = (
+      (await harness.callRpc('getBot', { botId })) as { runs: BotRunView[] }
+    ).runs.length;
+    expect(runCountAfterUntracked).toBe(runCountBeforeUntracked);
   });
 });

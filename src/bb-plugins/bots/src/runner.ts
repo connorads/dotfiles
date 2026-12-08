@@ -1,6 +1,6 @@
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
 import { PROVISIONAL_BOT_NAME } from './constants.ts';
-import { evaluateBotDue, evaluateBusyRetry } from './engine.ts';
+import { evaluateBotDue, evaluateBusyRetry, parseWakeupsJson } from './engine.ts';
 import type { NotificationDispatcher } from './notifier.ts';
 import type { BotStore } from './store.ts';
 import type {
@@ -346,11 +346,20 @@ export function createBotRunner(deps: BotRunnerDeps) {
       }
 
       const sentAt = nowFn();
+      const consumedWakeupIds =
+        args.dueWakeups && args.dueWakeups.length > 0
+          ? new Set(args.dueWakeups.map(w => w.id))
+          : null;
+      const latestBot = consumedWakeupIds ? (store.getBot(bot.id) ?? bot) : bot;
+      const remainingWakeups = consumedWakeupIds
+        ? parseWakeupsJson(latestBot.wakeupsJson).filter(w => !consumedWakeupIds.has(w.id))
+        : null;
       store.updateBot(
         bot.id,
         {
           lastAttemptAt: sentAt,
           busyRetryCount: 0,
+          ...(remainingWakeups !== null ? { wakeupsJson: JSON.stringify(remainingWakeups) } : {}),
         },
         sentAt,
       );
@@ -381,14 +390,6 @@ export function createBotRunner(deps: BotRunnerDeps) {
         // CAS next_run_at before any async I/O so reloads or concurrent sweeps cannot double-fire.
         const claimed = store.advanceNextRunAt(bot.id, bot.nextRunAt, evaluation.nextRunAt, nowMs);
         if (!claimed) continue;
-
-        if (evaluation.dueWakeups.length > 0) {
-          store.updateBot(
-            bot.id,
-            { wakeupsJson: JSON.stringify(evaluation.remainingWakeups) },
-            nowMs,
-          );
-        }
 
         await executeBotTick({
           botId: bot.id,

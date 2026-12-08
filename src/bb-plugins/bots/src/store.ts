@@ -657,6 +657,20 @@ export function createBotStore(sql: Sql) {
     return row ? mapRunRow(row) : null;
   };
 
+  const listLatestRunStatuses = (): Map<string, BotRunStatus> => {
+    const rows = sql
+      .prepare(
+        `SELECT bot_id, status
+         FROM (
+           SELECT bot_id, status, ROW_NUMBER() OVER (PARTITION BY bot_id ORDER BY started_at DESC, rowid DESC) AS rn
+           FROM bot_runs
+         )
+         WHERE rn = 1`,
+      )
+      .all() as Array<{ bot_id: string; status: BotRunStatus }>;
+    return new Map(rows.map(r => [r.bot_id, r.status]));
+  };
+
   const listRunningRuns = (): BotRunRecord[] => {
     const rows = sql
       .prepare("SELECT * FROM bot_runs WHERE status = 'running' ORDER BY started_at ASC")
@@ -688,6 +702,7 @@ export function createBotStore(sql: Sql) {
     finishRun,
     listRuns,
     getLatestRun,
+    listLatestRunStatuses,
     listRunningRuns,
   };
 }
