@@ -1,7 +1,7 @@
 # Assertions
 
-Each prompt's output README passes all of these. Sources: baseline runs on
-p1 without the skill, 2026-09-29 (both runs failed 1 to 5).
+Each prompt's output README passes all of these. Sources: two baseline runs
+of a p1-style prompt without the skill, 2026-09-29 (both failed 1 to 5).
 
 1. A picture is present, or an HTML comment TODO names the exact command or
    screen to capture. Static badges do not count.

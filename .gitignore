@@ -244,12 +244,6 @@
 !/src/skl/**
 /src/skl/node_modules/
 
-# xreview: headless read-only review by another agent (bun/TS; zsh wrapper in
-# functions/agents)
-!/src/xreview/
-!/src/xreview/**
-/src/xreview/node_modules/
-
 # wa-gateway: local Touch ID-gated WhatsApp Desktop SQLite broker (Go + ObjC)
 !/src/wa-gateway/
 !/src/wa-gateway/**
