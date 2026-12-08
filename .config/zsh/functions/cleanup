@@ -412,14 +412,6 @@ _cleanup_claude_temp_candidates() {
 }
 
 _cleanup_worktree_build_candidates() {
-  command -v wt-status >/dev/null 2>&1 || {
-    print -u2 "error: cannot inspect managed worktrees"
-    return 1
-  }
-  command -v jq >/dev/null 2>&1 || {
-    print -u2 "error: jq required to inspect worktree state"
-    return 1
-  }
   local bb_db="$CLEANUP_BB_DIR/bb.db"
   [[ -e "$bb_db" ]] || {
     print -u2 "error: cannot read live agent state (missing $bb_db)"
@@ -430,18 +422,10 @@ _cleanup_worktree_build_candidates() {
     return 1
   }
 
-  local worktree_state agent_state cwd worktree artefact relative tracked
+  local agent_state cwd worktree artefact relative tracked
   local -a worktrees active_cwds
-  worktree_state=$(wt-status --all --json 2>/dev/null) || {
-    print -u2 "error: cannot inspect managed worktrees"
-    return 1
-  }
-  print -r -- "$worktree_state" | jq -e \
-    'type == "array" and all(.[]; (.path | type) == "string")' >/dev/null 2>&1 || {
-    print -u2 "error: cannot inspect managed worktrees"
-    return 1
-  }
-  worktrees=("${(@f)$(print -r -- "$worktree_state" | jq -r '.[].path')}")
+  # Managed worktrees are the linked-worktree roots (a .git file) under the root.
+  worktrees=($CLEANUP_WORKTREE_ROOT/**/.git(.N:h))
 
   # Live agents are BB threads that are neither archived nor deleted; each
   # works in its environment's path.
@@ -464,10 +448,6 @@ PY
   active_cwds=("${(@f)agent_state}")
 
   for worktree in "${worktrees[@]}"; do
-    [[ -d "$worktree" && "$worktree" == "$CLEANUP_WORKTREE_ROOT"/* ]] || {
-      print -u2 "error: unmanaged worktree path in wt-status output"
-      return 1
-    }
     local protected=0
     for cwd in "${active_cwds[@]}"; do
       if [[ "$cwd" == "$worktree" || "$cwd" == "$worktree"/* ]]; then

@@ -1046,9 +1046,11 @@ setup_worktree_build_fixture() {
     "$CLEANUP_WORKTREE_ROOT/exact/.next/cache" \
     "$CLEANUP_WORKTREE_ROOT/inactive/apps/web/node_modules/pkg" \
     "$CLEANUP_WORKTREE_ROOT/inactive/coverage"
-  printf '[{"path":"%s"},{"path":"%s"},{"path":"%s"}]\n' \
-    "$CLEANUP_WORKTREE_ROOT/active" "$CLEANUP_WORKTREE_ROOT/exact" \
-    "$CLEANUP_WORKTREE_ROOT/inactive" >"$HOME/worktrees.json"
+  # A linked worktree's root holds a .git file; that is how cleanup finds trees.
+  local tree
+  for tree in active exact inactive; do
+    printf 'gitdir: %s/.git/worktrees/%s\n' "$HOME/repo" "$tree" >"$CLEANUP_WORKTREE_ROOT/$tree/.git"
+  done
   mkdir -p "$HOME/.bb"
   python3 - "$HOME/.bb/bb.db" "$CLEANUP_WORKTREE_ROOT" <<'PY'
 import sqlite3, sys
@@ -1071,11 +1073,6 @@ conn.executemany("INSERT INTO threads VALUES (?, ?, ?, ?)", [
 conn.commit()
 PY
 
-  write_stub wt-status <<'EOF'
-#!/usr/bin/env bash
-[ "$*" = "--all --json" ] || exit 1
-cat "$HOME/worktrees.json"
-EOF
   write_stub git <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
