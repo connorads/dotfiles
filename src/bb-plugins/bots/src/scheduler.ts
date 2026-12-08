@@ -28,6 +28,7 @@ export interface BotSchedulerDeps {
   notifier: NotificationDispatcher;
   threads: BotThreads;
   onRunnerFailed: (args: RunnerFailureArgs) => Promise<string | null>;
+  onReviewDue: (args: { bot: BotRecord; nowMs: number }) => Promise<void>;
   publishChanged: (botId?: string) => void;
   pollIntervalMs?: number;
   now?: () => number;
@@ -213,6 +214,15 @@ export function createBotScheduler(deps: BotSchedulerDeps) {
     const pushesDispatched = await notifier.flushDeferredPushes(store, nowMs);
     if (pushesDispatched > 0) {
       publishChanged();
+    }
+
+    for (const bot of store.listReviewDueBots(nowMs)) {
+      if (signal?.aborted) break;
+      try {
+        await deps.onReviewDue({ bot, nowMs });
+      } catch (err) {
+        bb.log.warn(`Review check-in failed for bot ${bot.id}: ${String(err)}`);
+      }
     }
 
     const dueBots = store.listDueBots(nowMs);

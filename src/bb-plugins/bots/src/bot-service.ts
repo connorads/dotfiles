@@ -17,6 +17,8 @@ import {
 } from './bot-threads.ts';
 import { PROVISIONAL_BOT_NAME } from './constants.ts';
 import {
+  ADMISSIONS_WINDOW_MS,
+  DEFAULT_OPEN_REVIEW_MS,
   computeNextWakeAt,
   formatScheduleLabel,
   formatStatusHeadline,
@@ -53,6 +55,7 @@ import type { BotStore, UpdateBotRecordInput } from './store.ts';
 import type {
   BotBlocker,
   BotRecord,
+  BotReviewAction,
   BotRunStatus,
   BotWakeup,
   ExecutorThreadChoice,
@@ -149,7 +152,37 @@ export interface ConfigureFromChatParams {
   scheduleCron?: string | null;
   timezone?: string;
   wakeups?: Array<{ id?: string; at: number | string; label?: string }>;
+  reviewAt?: number | string | null;
+  onReview?: BotReviewAction | null;
   statusSummary?: string | null;
+}
+
+function resolveReviewPolicy(args: {
+  cron: string | null;
+  requestedReviewAt?: number | null;
+  requestedOnReview?: BotReviewAction | null;
+  currentReviewAt: number | null;
+  currentOnReview: BotReviewAction | null;
+  nowMs: number;
+}): { reviewAt: number | null; onReview: BotReviewAction | null } {
+  if (args.requestedReviewAt !== undefined) {
+    const reviewAt = args.requestedReviewAt;
+    const onReview =
+      reviewAt === null
+        ? null
+        : (args.requestedOnReview ?? args.currentOnReview ?? 'done');
+    return { reviewAt, onReview };
+  }
+  if (args.cron && args.currentReviewAt === null) {
+    return {
+      reviewAt: args.nowMs + DEFAULT_OPEN_REVIEW_MS,
+      onReview: args.requestedOnReview ?? args.currentOnReview ?? 'pause',
+    };
+  }
+  return {
+    reviewAt: args.currentReviewAt,
+    onReview: args.requestedOnReview !== undefined ? args.requestedOnReview : args.currentOnReview,
+  };
 }
 
 export interface BotServiceDeps {
@@ -180,7 +213,12 @@ export function createBotService(deps: BotServiceDeps) {
     }
   };
 
-  const assertValidSchedule = (args: { cron: string | null; timezone: string; nowMs: number }) => {
+  const assertValidSchedule = (args: {
+    cron: string | null;
+    timezone: string;
+    nowMs: number;
+    reviewAt?: number | null;
+  }) => {
     const checked = validateSchedule(args);
     if (!checked.ok) {
       throw new experimental_PluginRpcRefusal({
@@ -244,16 +282,23 @@ export function createBotService(deps: BotServiceDeps) {
 
   const buildBotSummary = (
     bot: BotRecord,
-    connectionNames?: ReadonlyMap<string, string>,
-    latestRunStatuses?: ReadonlyMap<string, BotRunStatus>,
+    opts: {
+      connectionNames?: ReadonlyMap<string, string>;
+      latestRunStatuses?: ReadonlyMap<string, BotRunStatus>;
+      admissionsByBotId?: ReadonlyMap<string, number>;
+    } = {},
   ): BotSummaryView => {
-    const lastRunStatus = latestRunStatuses
-      ? (latestRunStatuses.get(bot.id) ?? null)
+    const nowMs = nowFn();
+    const lastRunStatus = opts.latestRunStatuses
+      ? (opts.latestRunStatuses.get(bot.id) ?? null)
       : (store.getLatestRun(bot.id)?.status ?? null);
+    const admissions7d = opts.admissionsByBotId
+      ? (opts.admissionsByBotId.get(bot.id) ?? 0)
+      : (store.countAdmissionsByBotId(nowMs - ADMISSIONS_WINDOW_MS).get(bot.id) ?? 0);
     const executorChoice = parseExecutorChoiceJson(bot.executorChoiceJson);
     const executorConnectionName =
       executorChoice.kind === 'connection'
-        ? (connectionNames?.get(executorChoice.id) ?? executorChoice.id)
+        ? (opts.connectionNames?.get(executorChoice.id) ?? executorChoice.id)
         : null;
     const wakeups = parseWakeupsJson(bot.wakeupsJson);
     const blocker = parseBlockerJson(bot.blockerJson);
@@ -272,7 +317,7 @@ export function createBotService(deps: BotServiceDeps) {
         timezone: bot.timezone,
         localTimezone: defaultTimezone,
         wakeups,
-        nowMs: nowFn(),
+        nowMs,
       }),
       cron: bot.cron,
       timezone: bot.timezone,
@@ -292,6 +337,10 @@ export function createBotService(deps: BotServiceDeps) {
       lastAttemptAt: bot.lastAttemptAt,
       lastRunStatus,
       nextRunAt: bot.nextRunAt,
+      reviewAt: bot.reviewAt,
+      onReview: bot.onReview,
+      consecutiveFailures: bot.consecutiveFailures,
+      admissions7d,
       updatedAt: bot.updatedAt,
     };
   };
@@ -300,7 +349,7 @@ export function createBotService(deps: BotServiceDeps) {
     bot: BotRecord,
     connectionNames?: ReadonlyMap<string, string>,
   ): BotDetailView => ({
-    ...buildBotSummary(bot, connectionNames),
+    ...buildBotSummary(bot, { connectionNames }),
     projectId: bot.projectId,
     originThreadId: bot.originThreadId,
     originProjectId: bot.originProjectId,
@@ -314,7 +363,7 @@ export function createBotService(deps: BotServiceDeps) {
     bot: BotRecord,
     connectionNames?: ReadonlyMap<string, string>,
   ): Promise<BotCardView> => {
-    const summary = buildBotSummary(bot, connectionNames);
+    const summary = buildBotSummary(bot, { connectionNames });
     const liveExec = await getLiveThreadExecution(bb, bot.threadId);
     const readOnlyNote =
       summary.executorChoice.kind === 'connection'
@@ -401,8 +450,16 @@ export function createBotService(deps: BotServiceDeps) {
     const timezone = input.timezone?.trim() || defaultTimezone;
     const cron = input.cron?.trim() || null;
     const wakeups = input.wakeups ?? [];
+    const review = resolveReviewPolicy({
+      cron,
+      requestedReviewAt: input.reviewAt,
+      requestedOnReview: input.onReview,
+      currentReviewAt: null,
+      currentOnReview: null,
+      nowMs,
+    });
 
-    assertValidSchedule({ cron, timezone, nowMs });
+    assertValidSchedule({ cron, timezone, nowMs, reviewAt: review.reviewAt });
 
     const agreement = input.agreement ?? '';
     const pushEnabled = input.pushEnabled ?? true;
@@ -473,6 +530,8 @@ export function createBotService(deps: BotServiceDeps) {
       wakeupsJson: JSON.stringify(wakeups),
       pushEnabled,
       nextRunAt: null,
+      reviewAt: review.reviewAt,
+      onReview: review.onReview,
       nowMs,
     });
 
@@ -507,7 +566,7 @@ export function createBotService(deps: BotServiceDeps) {
       publishChanged(botId);
       scheduler.wake();
       return {
-        summary: buildBotSummary(bound, nameMap),
+        summary: buildBotSummary(bound, { connectionNames: nameMap }),
         bot: bound,
         model: execution.model ?? null,
         executorConnectionName,
@@ -640,15 +699,36 @@ export function createBotService(deps: BotServiceDeps) {
       input.wakeups !== undefined ? input.wakeups : parseWakeupsJson(existing.wakeupsJson);
     const nextStatus = input.status ?? existing.status;
 
+    const review = resolveReviewPolicy({
+      cron: nextCron,
+      requestedReviewAt: input.reviewAt,
+      requestedOnReview: input.onReview,
+      currentReviewAt: existing.reviewAt,
+      currentOnReview: existing.onReview,
+      nowMs,
+    });
+    const shouldRollReviewOnResume =
+      input.status === 'watching' &&
+      input.reviewAt === undefined &&
+      nextCron !== null &&
+      (review.onReview ?? 'pause') === 'pause' &&
+      (review.reviewAt === null || review.reviewAt <= nowMs);
+    const finalReviewAt = shouldRollReviewOnResume
+      ? nowMs + DEFAULT_OPEN_REVIEW_MS
+      : review.reviewAt;
+    const finalOnReview = shouldRollReviewOnResume ? 'pause' : review.onReview;
+
     const scheduleChanged =
       input.cron !== undefined ||
       input.timezone !== undefined ||
       input.wakeups !== undefined ||
+      input.reviewAt !== undefined ||
+      input.onReview !== undefined ||
       input.status !== undefined;
 
     let nextRunAt = existing.nextRunAt;
     if (scheduleChanged) {
-      assertValidSchedule({ cron: nextCron, timezone: nextTimezone, nowMs });
+      assertValidSchedule({ cron: nextCron, timezone: nextTimezone, nowMs, reviewAt: finalReviewAt });
       nextRunAt = computeNextWakeAt({
         status: nextStatus,
         cron: nextCron,
@@ -696,6 +776,7 @@ export function createBotService(deps: BotServiceDeps) {
                 ? {
                     unreadRunCount: 0,
                     busyRetryCount: 0,
+                    consecutiveFailures: 0,
                     blockerJson: null,
                     attentionSummary: null,
                     attentionAt: null,
@@ -704,6 +785,8 @@ export function createBotService(deps: BotServiceDeps) {
                 : {}),
             }
           : {}),
+        reviewAt: finalReviewAt,
+        onReview: finalOnReview,
         nextRunAt,
       },
       nowMs,
@@ -1000,9 +1083,16 @@ export function createBotService(deps: BotServiceDeps) {
     ]);
     const nameMap = getExecutorConnectionNameMap(executor.connections);
     const latestStatuses = store.listLatestRunStatuses();
+    const admissionsByBotId = store.countAdmissionsByBotId(nowFn() - ADMISSIONS_WINDOW_MS);
     const bots = store
       .listBots({ includeArchived: false })
-      .map(bot => buildBotSummary(bot, nameMap, latestStatuses));
+      .map(bot =>
+        buildBotSummary(bot, {
+          connectionNames: nameMap,
+          latestRunStatuses: latestStatuses,
+          admissionsByBotId,
+        }),
+      );
     return {
       bots,
       needsYouCount: bots.filter(b => b.needsYou).length,
@@ -1015,18 +1105,30 @@ export function createBotService(deps: BotServiceDeps) {
 
   const listBots = (includeArchived: boolean, connectionNames?: ReadonlyMap<string, string>) => {
     const latestStatuses = store.listLatestRunStatuses();
+    const admissionsByBotId = store.countAdmissionsByBotId(nowFn() - ADMISSIONS_WINDOW_MS);
     return store
       .listBots({ includeArchived })
-      .map(bot => buildBotSummary(bot, connectionNames, latestStatuses));
+      .map(bot =>
+        buildBotSummary(bot, {
+          connectionNames,
+          latestRunStatuses: latestStatuses,
+          admissionsByBotId,
+        }),
+      );
   };
 
   const listBotsWithMeta = async (includeArchived: boolean) => {
     const executor = await listExecutorConnections(bb);
     const nameMap = getExecutorConnectionNameMap(executor.connections);
     const latestStatuses = store.listLatestRunStatuses();
+    const admissionsByBotId = store.countAdmissionsByBotId(nowFn() - ADMISSIONS_WINDOW_MS);
     return store.listBots({ includeArchived }).map(bot => ({
       bot,
-      summary: buildBotSummary(bot, nameMap, latestStatuses),
+      summary: buildBotSummary(bot, {
+        connectionNames: nameMap,
+        latestRunStatuses: latestStatuses,
+        admissionsByBotId,
+      }),
     }));
   };
 
@@ -1078,9 +1180,16 @@ export function createBotService(deps: BotServiceDeps) {
     const executor = await listExecutorConnections(bb);
     const nameMap = getExecutorConnectionNameMap(executor.connections);
     const latestStatuses = store.listLatestRunStatuses();
+    const admissionsByBotId = store.countAdmissionsByBotId(nowFn() - ADMISSIONS_WINDOW_MS);
     const bots = store
       .listLinkedBots(originThreadId, { includeArchived: false })
-      .map(bot => buildBotSummary(bot, nameMap, latestStatuses));
+      .map(bot =>
+        buildBotSummary(bot, {
+          connectionNames: nameMap,
+          latestRunStatuses: latestStatuses,
+          admissionsByBotId,
+        }),
+      );
     return {
       bots,
       needsYouCount: bots.filter(b => b.needsYou).length,
@@ -1415,14 +1524,46 @@ export function createBotService(deps: BotServiceDeps) {
       nextWakeups = parsedWakeups.wakeups;
     }
 
+    let requestedReviewAt: number | null | undefined;
+    if (params.reviewAt !== undefined) {
+      if (params.reviewAt === null) {
+        requestedReviewAt = null;
+      } else {
+        const parsedReviewAt = parseTimestampInput(params.reviewAt);
+        if (parsedReviewAt === null) {
+          return {
+            ok: false,
+            error: `Invalid reviewAt "${String(params.reviewAt)}". Use ISO-8601 or epoch milliseconds.`,
+          };
+        }
+        requestedReviewAt = parsedReviewAt;
+      }
+    }
+
+    const review = resolveReviewPolicy({
+      cron: nextCron,
+      requestedReviewAt,
+      requestedOnReview: params.onReview,
+      currentReviewAt: bot.reviewAt,
+      currentOnReview: bot.onReview,
+      nowMs,
+    });
+
     const scheduleChanged =
       params.scheduleCron !== undefined ||
       params.timezone !== undefined ||
-      params.wakeups !== undefined;
+      params.wakeups !== undefined ||
+      params.reviewAt !== undefined ||
+      params.onReview !== undefined;
 
     let nextRunAt = bot.nextRunAt;
     if (scheduleChanged) {
-      const checked = validateSchedule({ cron: nextCron, timezone: nextTimezone, nowMs });
+      const checked = validateSchedule({
+        cron: nextCron,
+        timezone: nextTimezone,
+        nowMs,
+        reviewAt: review.reviewAt,
+      });
       if (!checked.ok) return { ok: false, error: checked.error };
       nextRunAt = computeNextWakeAt({
         status: bot.status,
@@ -1452,6 +1593,8 @@ export function createBotService(deps: BotServiceDeps) {
               cron: nextCron,
               timezone: nextTimezone,
               wakeupsJson: JSON.stringify(nextWakeups),
+              reviewAt: review.reviewAt,
+              onReview: review.onReview,
               nextRunAt,
             }
           : {}),
@@ -1541,10 +1684,14 @@ export function createBotService(deps: BotServiceDeps) {
       botId: args.bot.id,
       botName: args.bot.name,
       threadId: args.bot.threadId,
-      title: `${args.bot.name}: run failed`,
-      body: args.message.slice(0, 180),
+      title: decision.trippedFailureBreaker
+        ? `${args.bot.name}: paused after 3 failures`
+        : `${args.bot.name}: run failed`,
+      body: (decision.resolvedBlocker?.summary ?? args.message).slice(0, 180),
       urgent: true,
-      dedupeKey: `thread-failed:${args.message.slice(0, 60)}`,
+      dedupeKey: decision.trippedFailureBreaker
+        ? `consecutive-failures:${args.bot.id}`
+        : `thread-failed:${args.message.slice(0, 60)}`,
     });
   };
 
@@ -1572,12 +1719,47 @@ export function createBotService(deps: BotServiceDeps) {
       botId: args.bot.id,
       botName: args.bot.name,
       threadId: args.bot.threadId,
-      title: `${args.bot.name}: check failed`,
-      body: args.message.slice(0, 180),
+      title: decision.trippedFailureBreaker
+        ? `${args.bot.name}: paused after 3 failures`
+        : `${args.bot.name}: check failed`,
+      body: (decision.resolvedBlocker?.summary ?? args.message).slice(0, 180),
       urgent: true,
-      dedupeKey: `${args.dedupePrefix}:${args.message.slice(0, 60)}`,
+      dedupeKey: decision.trippedFailureBreaker
+        ? `consecutive-failures:${args.bot.id}`
+        : `${args.dedupePrefix}:${args.message.slice(0, 60)}`,
     });
     return applied.runId;
+  };
+
+  const handleReviewDue = async (args: { bot: BotRecord; nowMs: number }): Promise<void> => {
+    const decision = decideLifecycle(
+      args.bot,
+      { type: 'review_due' },
+      { activeRunId: null },
+      args.nowMs,
+    );
+    if (!decision.ok) return;
+
+    const isDone = decision.reviewAction === 'done';
+    const pushEvent = {
+      botId: args.bot.id,
+      botName: args.bot.name,
+      threadId: args.bot.threadId,
+      title: isDone ? `${args.bot.name}: completed` : `Still want ${args.bot.name}?`,
+      body: isDone
+        ? 'Reached its scheduled end date. Open the bot to reopen if needed.'
+        : 'Paused for its check-in. Open the bot to resume or archive.',
+      urgent: false,
+      dedupeKey: `review-due:${args.bot.id}:${args.bot.reviewAt ?? args.nowMs}`,
+    };
+    const outcome = await notifier.safeNotify(args.bot.pushEnabled, pushEvent);
+    await applyLifecycleDecision({
+      bot: args.bot,
+      decision,
+      activeRunId: null,
+      nowMs: args.nowMs,
+      ...(outcome ? { extraPatch: { deferredPushJson: toDeferredPushJson(outcome, pushEvent) } } : {}),
+    });
   };
 
   const handleThreadArchived = (args: { bot: BotRecord; nowMs: number }): void => {
@@ -1646,6 +1828,7 @@ export function createBotService(deps: BotServiceDeps) {
     handleThreadIdle,
     handleThreadFailed,
     handleRunnerFailed,
+    handleReviewDue,
     handleThreadArchived,
     handleThreadDeleted,
     handleInteractionPending,

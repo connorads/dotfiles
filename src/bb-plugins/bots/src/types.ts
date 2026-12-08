@@ -1,5 +1,7 @@
 export type BotStatus = 'checking' | 'watching' | 'blocked' | 'paused' | 'done' | 'archived';
 
+export type BotReviewAction = 'done' | 'pause';
+
 export type BotPermissionMode = 'accept-edits' | 'auto' | 'full';
 
 export type ExecutorThreadChoice =
@@ -65,6 +67,9 @@ export interface BotRecord {
   nextRunAt: number | null;
   lastCheckedAt: number | null;
   lastAttemptAt: number | null;
+  reviewAt: number | null;
+  onReview: BotReviewAction | null;
+  consecutiveFailures: number;
   createdAt: number;
   updatedAt: number;
 }

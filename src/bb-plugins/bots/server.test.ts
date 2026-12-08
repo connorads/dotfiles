@@ -959,6 +959,8 @@ describe('bots plugin server integration (Stage 2 + Stage 4 backend)', () => {
       name: 'Follow-up Watcher',
       cron: '*/15 * * * *',
       timezone: 'UTC',
+      reviewAt: nowMs + 48 * 3_600_000,
+      onReview: 'done',
     })) as { bot: BotSummaryView };
     await harness.callAgentTool('bot_report', { outcome: 'ready', summary: 'Ready.' }, { threadId: bot.threadId! });
 
@@ -1409,5 +1411,129 @@ describe('bots plugin server integration (Stage 2 + Stage 4 backend)', () => {
       (await harness.callRpc('getBot', { botId })) as { runs: BotRunView[] }
     ).runs.length;
     expect(runCountAfterUntracked).toBe(runCountBeforeUntracked);
+  });
+
+  it('enforces cadence floor, 3-strike failure breaker, Day-30 review check-in/expiry, and admissions7d counts', async () => {
+    let now = Date.UTC(2026, 6, 15, 10, 0, 0);
+    const {
+      harness,
+      sweepDueBots,
+      threadStatuses,
+      sendCalls,
+      pluginRpcCalls,
+      setFailSend,
+    } = setupPlugin({ now: () => now });
+
+    // 1. Cadence floor: <15m always rejected; unbounded 15-59m rejected; bounded <=72h accepted.
+    await expect(
+      harness.callRpc('createBot', {
+        name: 'Too Fast',
+        cron: '*/5 * * * *',
+        timezone: 'UTC',
+        reviewAt: now + 2 * 3_600_000,
+      }),
+    ).rejects.toThrow(/15m|Automations/i);
+
+    await expect(
+      harness.callRpc('createBot', {
+        name: 'Unbounded Fast',
+        cron: '*/15 * * * *',
+        timezone: 'UTC',
+      }),
+    ).rejects.toThrow(/72 hours/i);
+
+    // 2. Open-ended hourly cron defaults to 30-day pause check-in.
+    const created = (await harness.callRpc('createBot', {
+      name: 'Hourly Watcher',
+      cron: '0 * * * *',
+      timezone: 'UTC',
+    })) as { bot: BotSummaryView };
+    const botId = created.bot.id;
+    const threadId = created.bot.threadId!;
+    expect(created.bot.onReview).toBe('pause');
+    expect(created.bot.reviewAt).toBe(now + 30 * 24 * 60 * 60_000);
+
+    await harness.callAgentTool('bot_report', { outcome: 'ready', summary: 'Ready' }, { threadId });
+
+    // 3. 3-strike consecutive failure breaker trips across runner send failure + thread.failed!
+    setFailSend(true);
+    await harness.callRpc('runBotNow', { botId }); // strike 1 (runner send fail)
+    await harness.callRpc('runBotNow', { botId }); // strike 2 (runner send fail)
+    setFailSend(false);
+    await harness.callRpc('runBotNow', { botId }); // dispatches run
+    await harness.emitThreadEvent('thread.failed', {
+      thread: makeThreadResponse({ id: threadId, status: 'error' }),
+      error: 'Upstream 502',
+    }); // strike 3 -> trips breaker!
+
+    let detail = (await harness.callRpc('getBot', { botId })) as { bot: BotDetailView };
+    expect(detail.bot.status).toBe('blocked');
+    expect(detail.bot.consecutiveFailures).toBe(3);
+    expect(detail.bot.blocker?.code).toBe('consecutive_failures');
+    expect(detail.bot.nextRunAt).toBeNull();
+    expect(
+      pluginRpcCalls.some(
+        c =>
+          c.method === 'notifications.send' &&
+          String((c.input as { title?: string }).title).includes('paused after 3 failures'),
+      ),
+    ).toBe(true);
+
+    // Resuming resets consecutiveFailures to 0.
+    await harness.callRpc('setBotStatus', { botId, status: 'watching' });
+    detail = (await harness.callRpc('getBot', { botId })) as { bot: BotDetailView };
+    expect(detail.bot.consecutiveFailures).toBe(0);
+
+    // 4. admissions7d counts real runs (ready + 3 failed = 4) and excludes skipped_busy!
+    threadStatuses.set(threadId, 'active');
+    await harness.callRpc('runBotNow', { botId }); // skipped_busy
+    threadStatuses.set(threadId, 'idle');
+    detail = (await harness.callRpc('getBot', { botId })) as { bot: BotDetailView };
+    expect(detail.bot.admissions7d).toBe(4);
+
+    // 5. Day-30 review check-in pauses BEFORE firing a due cron tick and sends "Still want ...?" push.
+    const sendsBeforeReview = sendCalls.length;
+    now = created.bot.reviewAt! + 60_000;
+    await sweepDueBots();
+    expect(sendCalls.length).toBe(sendsBeforeReview); // Zero extra LLM tick burned!
+    detail = (await harness.callRpc('getBot', { botId })) as { bot: BotDetailView };
+    expect(detail.bot.status).toBe('paused');
+    expect(detail.bot.attentionSummary).toBe('Check-in: still want this?');
+    expect(detail.bot.reviewAt).toBeNull();
+    expect(
+      pluginRpcCalls.some(
+        c =>
+          c.method === 'notifications.send' &&
+          String((c.input as { title?: string }).title) === 'Still want Hourly Watcher?',
+      ),
+    ).toBe(true);
+
+    // Resuming rolls reviewAt forward another 30 days.
+    await harness.callRpc('setBotStatus', { botId, status: 'watching' });
+    detail = (await harness.callRpc('getBot', { botId })) as { bot: BotDetailView };
+    expect(detail.bot.reviewAt).toBe(now + 30 * 24 * 60 * 60_000);
+    expect(detail.bot.onReview).toBe('pause');
+
+    // 6. Finite bounded 15m bot with onReview='done' completes automatically at reviewAt.
+    const finite = (await harness.callRpc('createBot', {
+      name: 'Release Watch',
+      cron: '*/15 * * * *',
+      timezone: 'UTC',
+      reviewAt: now + 24 * 3_600_000,
+      onReview: 'done',
+    })) as { bot: BotSummaryView };
+    await harness.callAgentTool(
+      'bot_report',
+      { outcome: 'ready', summary: 'Ready' },
+      { threadId: finite.bot.threadId! },
+    );
+    now = finite.bot.reviewAt! + 60_000;
+    await sweepDueBots();
+    expect(sendCalls.filter(c => c['threadId'] === finite.bot.threadId)).toHaveLength(0);
+    const finiteDetail = (await harness.callRpc('getBot', { botId: finite.bot.id })) as {
+      bot: BotDetailView;
+    };
+    expect(finiteDetail.bot.status).toBe('done');
+    expect(finiteDetail.bot.nextRunAt).toBeNull();
   });
 });

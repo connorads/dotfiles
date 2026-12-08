@@ -132,6 +132,10 @@ function makeBotSummary(overrides: Partial<BotSummaryView> = {}): BotSummaryView
     lastAttemptAt: Date.now() - 5 * 60_000,
     lastRunStatus: 'nothing_to_do',
     nextRunAt: Date.now() + 60 * 60_000,
+    reviewAt: null,
+    onReview: null,
+    consecutiveFailures: 0,
+    admissions7d: 0,
     updatedAt: Date.now(),
     ...overrides,
   };

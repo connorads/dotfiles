@@ -7,6 +7,12 @@ const CATCHUP_THRESHOLD_MS = 120_000;
 export const BUSY_RETRY_DELAY_MS = 2 * 60_000;
 export const MAX_BUSY_RETRIES = 3;
 export const RUNAWAY_UNREAD_LIMIT = 5;
+export const CONSECUTIVE_FAILURE_LIMIT = 3;
+export const MIN_OPEN_CRON_INTERVAL_MS = 60 * 60_000;
+export const MIN_BOUNDED_CRON_INTERVAL_MS = 15 * 60_000;
+export const MAX_FAST_CRON_HORIZON_MS = 72 * 60 * 60_000;
+export const DEFAULT_OPEN_REVIEW_MS = 30 * 24 * 60 * 60_000;
+export const ADMISSIONS_WINDOW_MS = 7 * 24 * 60 * 60_000;
 
 export type CronValidationResult =
   | { ok: true; nextRunAt: number }
@@ -177,6 +183,36 @@ export function computeNextRunAt(cron: string, timezone: string, nowMs: number):
     throw new Error(result.error);
   }
   return result.nextRunAt;
+}
+
+/**
+ * Computes the minimum interval between consecutive cron firings over the next 24 slots.
+ */
+export function computeMinCronIntervalMs(
+  cron: string,
+  timezone: string,
+  nowMs: number,
+  samples = 24,
+): number | null {
+  try {
+    const expr = CronExpressionParser.parse(cron.trim(), {
+      currentDate: new Date(nowMs),
+      tz: timezone,
+    });
+    let prev = expr.next().getTime();
+    let minGap = Number.POSITIVE_INFINITY;
+    for (let i = 1; i < samples; i++) {
+      const next = expr.next().getTime();
+      const gap = next - prev;
+      if (gap > 0 && gap < minGap) {
+        minGap = gap;
+      }
+      prev = next;
+    }
+    return Number.isFinite(minGap) ? minGap : null;
+  } catch {
+    return null;
+  }
 }
 
 export function computeNextWakeAt(args: {

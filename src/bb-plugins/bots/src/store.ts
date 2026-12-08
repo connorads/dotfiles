@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   BotDraftRecord,
   BotRecord,
+  BotReviewAction,
   BotRunKind,
   BotRunRecord,
   BotRunStatus,
@@ -42,6 +43,9 @@ interface BotRow {
   last_checked_at: number | null;
   last_attempt_at: number | null;
   snoozed_until: number | null;
+  review_at: number | null;
+  on_review: BotReviewAction | null;
+  consecutive_failures: number;
   created_at: number;
   updated_at: number;
 }
@@ -97,6 +101,8 @@ export interface CreateBotRecordInput {
   blockerJson?: string | null;
   pushEnabled?: boolean;
   nextRunAt?: number | null;
+  reviewAt?: number | null;
+  onReview?: BotReviewAction | null;
   nowMs?: number;
 }
 
@@ -125,6 +131,9 @@ export interface UpdateBotRecordInput {
   nextRunAt?: number | null;
   lastCheckedAt?: number | null;
   lastAttemptAt?: number | null;
+  reviewAt?: number | null;
+  onReview?: BotReviewAction | null;
+  consecutiveFailures?: number;
 }
 
 export interface CreateDraftInput {
@@ -177,6 +186,9 @@ function mapBotRow(row: BotRow): BotRecord {
     nextRunAt: row.next_run_at,
     lastCheckedAt: row.last_checked_at,
     lastAttemptAt: row.last_attempt_at,
+    reviewAt: row.review_at ?? null,
+    onReview: row.on_review ?? null,
+    consecutiveFailures: row.consecutive_failures ?? 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -283,6 +295,27 @@ export function createBotStore(sql: Sql) {
     return rows.map(mapBotRow);
   };
 
+  const listReviewDueBots = (nowMs: number): BotRecord[] => {
+    const rows = sql
+      .prepare(
+        "SELECT * FROM bots WHERE status = 'watching' AND review_at IS NOT NULL AND review_at <= ? ORDER BY review_at ASC",
+      )
+      .all(nowMs) as BotRow[];
+    return rows.map(mapBotRow);
+  };
+
+  const countAdmissionsByBotId = (sinceMs: number): Map<string, number> => {
+    const rows = sql
+      .prepare(
+        `SELECT bot_id, COUNT(*) AS cnt
+         FROM bot_runs
+         WHERE status != 'skipped_busy' AND started_at >= ?
+         GROUP BY bot_id`,
+      )
+      .all(sinceMs) as Array<{ bot_id: string; cnt: number }>;
+    return new Map(rows.map(r => [r.bot_id, Number(r.cnt)]));
+  };
+
   const createBot = (input: CreateBotRecordInput): BotRecord => {
     const id = input.id ?? `bot_${randomUUID().slice(0, 12)}`;
     const now = input.nowMs ?? Date.now();
@@ -296,7 +329,8 @@ export function createBotStore(sql: Sql) {
           cron, timezone, active_hours_start, active_hours_end,
           wakeups_json, blocker_json, attention_summary, attention_at, deferred_push_json,
           push_enabled, unread_run_count, busy_retry_count,
-          next_run_at, last_checked_at, last_attempt_at, snoozed_until, created_at, updated_at
+          next_run_at, last_checked_at, last_attempt_at, snoozed_until,
+          review_at, on_review, consecutive_failures, created_at, updated_at
         ) VALUES (
           ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?,
@@ -304,7 +338,8 @@ export function createBotStore(sql: Sql) {
           ?, ?, NULL, NULL,
           ?, ?, NULL, NULL, NULL,
           ?, 0, 0,
-          ?, NULL, NULL, NULL, ?, ?
+          ?, NULL, NULL, NULL,
+          ?, ?, 0, ?, ?
         )`,
       )
       .run(
@@ -328,6 +363,8 @@ export function createBotStore(sql: Sql) {
         input.blockerJson ?? null,
         input.pushEnabled === false ? 0 : 1,
         input.nextRunAt ?? null,
+        input.reviewAt ?? null,
+        input.onReview ?? null,
         now,
         now,
       );
@@ -382,6 +419,11 @@ export function createBotStore(sql: Sql) {
     if (patch.nextRunAt !== undefined) push('next_run_at', patch.nextRunAt);
     if (patch.lastCheckedAt !== undefined) push('last_checked_at', patch.lastCheckedAt);
     if (patch.lastAttemptAt !== undefined) push('last_attempt_at', patch.lastAttemptAt);
+    if (patch.reviewAt !== undefined) push('review_at', patch.reviewAt);
+    if (patch.onReview !== undefined) push('on_review', patch.onReview);
+    if (patch.consecutiveFailures !== undefined) {
+      push('consecutive_failures', patch.consecutiveFailures);
+    }
 
     if (sets.length === 0) return existing;
 
@@ -685,6 +727,8 @@ export function createBotStore(sql: Sql) {
     listLinkedBots,
     listDueBots,
     listDeferredPushBots,
+    listReviewDueBots,
+    countAdmissionsByBotId,
     createBot,
     updateBot,
     clearBotAttention,

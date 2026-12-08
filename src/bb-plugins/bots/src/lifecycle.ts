@@ -1,4 +1,10 @@
 import {
+  CONSECUTIVE_FAILURE_LIMIT,
+  DEFAULT_OPEN_REVIEW_MS,
+  MAX_FAST_CRON_HORIZON_MS,
+  MIN_BOUNDED_CRON_INTERVAL_MS,
+  MIN_OPEN_CRON_INTERVAL_MS,
+  computeMinCronIntervalMs,
   computeNextWakeAt,
   formatStatusHeadline,
   isValidTimezone,
@@ -10,6 +16,7 @@ import type { UpdateBotRecordInput } from './store.ts';
 import type {
   BotBlocker,
   BotRecord,
+  BotReviewAction,
   BotRunStatus,
   BotRunTrigger,
 } from './types.ts';
@@ -63,6 +70,9 @@ export type LifecycleEvent =
       startedAt: number;
     }
   | {
+      type: 'review_due';
+    }
+  | {
       type: 'set_status';
       status: 'watching' | 'paused' | 'done' | 'archived';
     };
@@ -100,6 +110,8 @@ export interface LifecycleDecision {
   run: LifecycleRunAction;
   effects: LifecycleEffect[];
   autoPausedRunaway?: boolean;
+  trippedFailureBreaker?: boolean;
+  reviewAction?: BotReviewAction;
   resolvedBlocker?: BotBlocker;
   headline?: string;
 }
@@ -119,6 +131,7 @@ export function validateSchedule(args: {
   cron: string | null;
   timezone: string;
   nowMs: number;
+  reviewAt?: number | null;
 }): ScheduleValidationResult {
   if (!isValidTimezone(args.timezone)) {
     return {
@@ -132,6 +145,30 @@ export function validateSchedule(args: {
   const checked = validateCron(args.cron, args.timezone, args.nowMs);
   if (!checked.ok) {
     return { ok: false, error: checked.error };
+  }
+  const minIntervalMs = computeMinCronIntervalMs(args.cron, args.timezone, args.nowMs);
+  if (minIntervalMs !== null) {
+    if (minIntervalMs < MIN_BOUNDED_CRON_INTERVAL_MS) {
+      const minutes = Math.max(1, Math.round(minIntervalMs / 60_000));
+      return {
+        ok: false,
+        error: `Cron cadence is every ${minutes}m (minimum is 15m for bounded bots, 60m for open-ended bots). Use BB Automations for faster non-Executor polling.`,
+      };
+    }
+    if (minIntervalMs < MIN_OPEN_CRON_INTERVAL_MS) {
+      const hasShortHorizon =
+        args.reviewAt !== null &&
+        args.reviewAt !== undefined &&
+        args.reviewAt > args.nowMs &&
+        args.reviewAt <= args.nowMs + MAX_FAST_CRON_HORIZON_MS;
+      if (!hasShortHorizon) {
+        return {
+          ok: false,
+          error:
+            'Sub-hourly cron schedules (15-59m) require a reviewAt/expiry within 72 hours so short-lived checks cannot run silently forever.',
+        };
+      }
+    }
   }
   return { ok: true, nextRunAt: checked.nextRunAt };
 }
@@ -170,6 +207,41 @@ function applyRunawayUnreadCheck(
   };
 }
 
+function applyConsecutiveFailureBreaker(
+  bot: BotRecord,
+  patch: UpdateBotRecordInput,
+  message: string,
+): {
+  patch: UpdateBotRecordInput;
+  trippedFailureBreaker: boolean;
+  resolvedBlocker?: BotBlocker;
+} {
+  const nextFailures = bot.consecutiveFailures + 1;
+  if (nextFailures >= CONSECUTIVE_FAILURE_LIMIT) {
+    const blocker: BotBlocker = {
+      code: 'consecutive_failures',
+      summary: `Paused after ${CONSECUTIVE_FAILURE_LIMIT} consecutive check failures: ${message.slice(0, 160)}`,
+      fix: 'recheck',
+    };
+    return {
+      patch: {
+        ...patch,
+        status: 'blocked',
+        blockerJson: JSON.stringify(blocker),
+        statusSummary: `Paused after ${CONSECUTIVE_FAILURE_LIMIT} consecutive failures`,
+        consecutiveFailures: nextFailures,
+        nextRunAt: null,
+      },
+      trippedFailureBreaker: true,
+      resolvedBlocker: blocker,
+    };
+  }
+  return {
+    patch: { ...patch, consecutiveFailures: nextFailures },
+    trippedFailureBreaker: false,
+  };
+}
+
 export function decideLifecycle(
   bot: BotRecord,
   event: LifecycleEvent,
@@ -205,6 +277,7 @@ export function decideLifecycle(
           lastCheckedAt: nowMs,
           lastAttemptAt: nowMs,
           busyRetryCount: 0,
+          consecutiveFailures: 0,
           nextRunAt,
         },
         run: runCtx.activeRunId
@@ -267,6 +340,7 @@ export function decideLifecycle(
           lastCheckedAt: nowMs,
           lastAttemptAt: nowMs,
           busyRetryCount: 0,
+          consecutiveFailures: 0,
         },
         run: runCtx.activeRunId
           ? { kind: 'finish', status: 'nothing_to_do', summary: event.summary }
@@ -297,6 +371,7 @@ export function decideLifecycle(
           lastCheckedAt: nowMs,
           lastAttemptAt: nowMs,
           busyRetryCount: 0,
+          consecutiveFailures: 0,
         },
         run: runCtx.activeRunId
           ? { kind: 'finish', status: 'done', summary: event.summary }
@@ -319,6 +394,7 @@ export function decideLifecycle(
                 lastCheckedAt: nowMs,
                 lastAttemptAt: nowMs,
                 busyRetryCount: 0,
+                consecutiveFailures: 0,
               }
             : {}),
         },
@@ -361,7 +437,7 @@ export function decideLifecycle(
       }
 
       const basePatch: UpdateBotRecordInput = {
-        ...(bot.status !== 'blocked' ? { lastCheckedAt: nowMs } : {}),
+        ...(bot.status !== 'blocked' ? { lastCheckedAt: nowMs, consecutiveFailures: 0 } : {}),
         lastAttemptAt: nowMs,
         busyRetryCount: 0,
       };
@@ -388,34 +464,48 @@ export function decideLifecycle(
     }
 
     case 'thread_failed': {
-      const basePatch: UpdateBotRecordInput =
-        bot.status === 'checking'
-          ? {
-              status: 'blocked',
-              blockerJson: JSON.stringify({
-                code: 'verification_failed',
-                summary: event.message.slice(0, 240),
-                fix: 'recheck',
-              } satisfies BotBlocker),
-              statusSummary: event.message.slice(0, 120),
-              lastAttemptAt: nowMs,
-              nextRunAt: null,
-            }
-          : {
-              lastAttemptAt: nowMs,
-              attentionSummary: 'Last check failed',
-              attentionAt: nowMs,
-            };
+      if (bot.status === 'checking') {
+        const blocker: BotBlocker = {
+          code: 'verification_failed',
+          summary: event.message.slice(0, 240),
+          fix: 'recheck',
+        };
+        return {
+          ok: true,
+          patch: {
+            status: 'blocked',
+            blockerJson: JSON.stringify(blocker),
+            statusSummary: event.message.slice(0, 120),
+            lastAttemptAt: nowMs,
+            nextRunAt: null,
+          },
+          run: runCtx.activeRunId
+            ? { kind: 'finish', status: 'failed', error: event.message }
+            : { kind: 'none' },
+          effects: ['settle_verification'],
+          resolvedBlocker: blocker,
+        };
+      }
 
-      const runaway = applyRunawayUnreadCheck(bot, basePatch, true);
+      const basePatch: UpdateBotRecordInput = {
+        lastAttemptAt: nowMs,
+        attentionSummary: 'Last check failed',
+        attentionAt: nowMs,
+      };
+      const breaker = applyConsecutiveFailureBreaker(bot, basePatch, event.message);
+      const runaway = breaker.trippedFailureBreaker
+        ? { patch: breaker.patch, autoPausedRunaway: false }
+        : applyRunawayUnreadCheck(bot, breaker.patch, true);
       return {
         ok: true,
         patch: runaway.patch,
         run: runCtx.activeRunId
           ? { kind: 'finish', status: 'failed', error: event.message }
           : { kind: 'none' },
-        effects: bot.status === 'checking' ? ['settle_verification'] : [],
+        effects: [],
         autoPausedRunaway: runaway.autoPausedRunaway,
+        trippedFailureBreaker: breaker.trippedFailureBreaker,
+        ...(breaker.resolvedBlocker ? { resolvedBlocker: breaker.resolvedBlocker } : {}),
       };
     }
 
@@ -425,7 +515,10 @@ export function decideLifecycle(
         attentionSummary: 'Last check failed',
         attentionAt: nowMs,
       };
-      const runaway = applyRunawayUnreadCheck(bot, basePatch, true);
+      const breaker = applyConsecutiveFailureBreaker(bot, basePatch, event.message);
+      const runaway = breaker.trippedFailureBreaker
+        ? { patch: breaker.patch, autoPausedRunaway: false }
+        : applyRunawayUnreadCheck(bot, breaker.patch, true);
       return {
         ok: true,
         patch: runaway.patch,
@@ -440,6 +533,43 @@ export function decideLifecycle(
             },
         effects: [],
         autoPausedRunaway: runaway.autoPausedRunaway,
+        trippedFailureBreaker: breaker.trippedFailureBreaker,
+        ...(breaker.resolvedBlocker ? { resolvedBlocker: breaker.resolvedBlocker } : {}),
+      };
+    }
+
+    case 'review_due': {
+      const action: BotReviewAction = bot.onReview ?? 'pause';
+      if (action === 'done') {
+        return {
+          ok: true,
+          patch: {
+            status: 'done',
+            nextRunAt: null,
+            wakeupsJson: '[]',
+            reviewAt: null,
+            statusSummary: 'Reached scheduled end date',
+            attentionSummary: 'Completed (end date reached)',
+            attentionAt: nowMs,
+          },
+          run: { kind: 'none' },
+          effects: [],
+          reviewAction: 'done',
+        };
+      }
+      return {
+        ok: true,
+        patch: {
+          status: 'paused',
+          nextRunAt: null,
+          reviewAt: null,
+          statusSummary: 'Check-in: still want this?',
+          attentionSummary: 'Check-in: still want this?',
+          attentionAt: nowMs,
+        },
+        run: { kind: 'none' },
+        effects: [],
+        reviewAction: 'pause',
       };
     }
 
@@ -452,6 +582,11 @@ export function decideLifecycle(
         wakeups,
         nowMs,
       });
+      const shouldRollReview =
+        event.status === 'watching' &&
+        bot.cron !== null &&
+        (bot.onReview ?? 'pause') === 'pause' &&
+        (bot.reviewAt === null || bot.reviewAt <= nowMs);
       return {
         ok: true,
         patch: {
@@ -461,10 +596,17 @@ export function decideLifecycle(
             ? {
                 unreadRunCount: 0,
                 busyRetryCount: 0,
+                consecutiveFailures: 0,
                 blockerJson: null,
                 attentionSummary: null,
                 attentionAt: null,
                 deferredPushJson: null,
+                ...(shouldRollReview
+                  ? {
+                      reviewAt: nowMs + DEFAULT_OPEN_REVIEW_MS,
+                      onReview: 'pause' as const,
+                    }
+                  : {}),
               }
             : {}),
         },

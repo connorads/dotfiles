@@ -187,6 +187,16 @@ export function BotInspectorTab({ subPath }: PluginNavPanelProps) {
               ))}
             </div>
           </DetailRow>
+          {bot.reviewAt !== null && (
+            <DetailRow label={bot.onReview === 'done' ? 'Ends' : 'Check-in'} icon="Calendar">
+              <span className="bots-muted-text">
+                {new Date(bot.reviewAt).toLocaleDateString(undefined, {
+                  month: 'short',
+                  day: 'numeric',
+                })}
+              </span>
+            </DetailRow>
+          )}
         </dl>
         <div className="bots-agreement-box">
           <Markdown content={bot.agreement.trim() || '_No agreement recorded yet._'} className="bots-markdown" />
@@ -284,6 +294,11 @@ export function BotInspectorTab({ subPath }: PluginNavPanelProps) {
             >
               <span className="bots-switch-thumb" aria-hidden="true" />
             </button>
+          </DetailRow>
+          <DetailRow label="Runs (7d)" icon="Activity">
+            <span className="bots-muted-text">
+              {bot.admissions7d} {bot.admissions7d === 1 ? 'check' : 'checks'}
+            </span>
           </DetailRow>
         </dl>
 

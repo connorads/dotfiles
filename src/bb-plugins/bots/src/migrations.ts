@@ -299,4 +299,8 @@ export const BOTS_MIGRATIONS: string[] = [
   DROP TABLE IF EXISTS bot_action_tokens;
   DROP TABLE IF EXISTS bot_approvals;
   DROP TABLE IF EXISTS bot_alerts;`,
+
+  `ALTER TABLE bots ADD COLUMN review_at INTEGER;
+  ALTER TABLE bots ADD COLUMN on_review TEXT CHECK (on_review IN ('done', 'pause'));
+  ALTER TABLE bots ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0;`,
 ];

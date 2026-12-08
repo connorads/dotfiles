@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 export const botStatusSchema = z.enum(['checking', 'watching', 'blocked', 'paused', 'done', 'archived']);
 export const botMutableStatusSchema = z.enum(['watching', 'paused', 'done', 'archived']);
+export const botReviewActionSchema = z.enum(['done', 'pause']);
 export const botPermissionModeSchema = z.enum(['accept-edits', 'auto', 'full']);
 export const botRunTriggerSchema = z.enum(['schedule', 'manual', 'catchup', 'wakeup', 'retry']);
 export const botRunKindSchema = z.enum(['llm_turn']);
@@ -101,6 +102,10 @@ export const botSummaryViewSchema = z.object({
   lastAttemptAt: z.number().nullable(),
   lastRunStatus: botRunStatusSchema.nullable(),
   nextRunAt: z.number().nullable(),
+  reviewAt: z.number().nullable(),
+  onReview: botReviewActionSchema.nullable(),
+  consecutiveFailures: z.number().int().min(0),
+  admissions7d: z.number().int().min(0),
   updatedAt: z.number(),
 });
 
@@ -176,6 +181,8 @@ export const createBotInputSchema = z
     cron: z.string().trim().max(120).nullable().optional(),
     timezone: z.string().trim().min(1).max(80).optional(),
     wakeups: z.array(botWakeupSchema).optional(),
+    reviewAt: z.number().finite().nullable().optional(),
+    onReview: botReviewActionSchema.nullable().optional(),
     pushEnabled: z.boolean().optional(),
     executorChoice: executorChoiceSchema.optional(),
     projectId: z.string().min(1).optional(),
@@ -200,6 +207,8 @@ export const updateBotInputSchema = z.object({
   cron: z.string().trim().max(120).nullable().optional(),
   timezone: z.string().trim().min(1).max(80).optional(),
   wakeups: z.array(botWakeupSchema).optional(),
+  reviewAt: z.number().finite().nullable().optional(),
+  onReview: botReviewActionSchema.nullable().optional(),
   pushEnabled: z.boolean().optional(),
   status: botMutableStatusSchema.optional(),
   executorChoice: executorChoiceSchema.optional(),

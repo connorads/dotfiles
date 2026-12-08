@@ -123,6 +123,7 @@ export function createBotsPlugin(options: BotsPluginTestOptions = {}) {
       notifier,
       threads,
       onRunnerFailed: args => service.handleRunnerFailed(args),
+      onReviewDue: args => service.handleReviewDue(args),
       publishChanged,
       ...(options.pollIntervalMs !== undefined ? { pollIntervalMs: options.pollIntervalMs } : {}),
       now: nowFn,

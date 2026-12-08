@@ -224,6 +224,8 @@ export function registerBotAgentTools(deps: {
         scheduleCron: z.string().trim().max(120).nullable().optional(),
         timezone: z.string().trim().min(1).max(80).optional(),
         wakeups: z.array(wakeupInputSchema).max(MAX_WAKEUPS_PER_BOT).optional(),
+        reviewAt: z.union([z.number().finite(), z.string().trim().min(1)]).nullable().optional(),
+        onReview: z.enum(['done', 'pause']).nullable().optional(),
         statusSummary: z.string().trim().max(120).nullable().optional(),
       })
       .strict(),
@@ -253,6 +255,8 @@ export function registerBotAgentTools(deps: {
         timezone: z.string().trim().min(1).max(80).optional(),
         wakeAt: z.union([z.number().finite(), z.string().trim().min(1)]).optional(),
         wakeLabel: z.string().trim().max(120).optional(),
+        reviewAt: z.union([z.number().finite(), z.string().trim().min(1)]).nullable().optional(),
+        onReview: z.enum(['done', 'pause']).nullable().optional(),
         providerId: z.string().trim().min(1).max(120).optional(),
         model: z.string().trim().min(1).max(200).optional(),
         reasoningLevel: z.string().trim().min(1).max(60).optional(),
@@ -283,6 +287,21 @@ export function registerBotAgentTools(deps: {
         ];
       }
 
+      let reviewAt: number | null | undefined;
+      if (params.reviewAt !== undefined) {
+        if (params.reviewAt === null) {
+          reviewAt = null;
+        } else {
+          const parsed = parseTimestampInput(params.reviewAt);
+          if (parsed === null) {
+            return errorResult(
+              `Invalid reviewAt "${String(params.reviewAt)}". Use ISO-8601 or epoch milliseconds.`,
+            );
+          }
+          reviewAt = parsed;
+        }
+      }
+
       let explicitExecutorChoice: ConcreteExecutorChoice | undefined;
       if (params.executorConnectionId !== undefined) {
         const resolved = await resolveConfirmedExecutorChoice({
@@ -304,6 +323,8 @@ export function registerBotAgentTools(deps: {
           ...(params.scheduleCron !== undefined ? { cron: params.scheduleCron } : {}),
           ...(params.timezone !== undefined ? { timezone: params.timezone } : {}),
           ...(wakeups ? { wakeups } : {}),
+          ...(reviewAt !== undefined ? { reviewAt } : {}),
+          ...(params.onReview !== undefined ? { onReview: params.onReview } : {}),
           ...(params.providerId !== undefined ? { providerId: params.providerId } : {}),
           ...(params.model !== undefined ? { model: params.model } : {}),
           ...(params.reasoningLevel !== undefined ? { reasoningLevel: params.reasoningLevel } : {}),
@@ -434,6 +455,8 @@ export function registerBotAgentTools(deps: {
         scheduleCron: z.string().trim().max(120).nullable().optional(),
         timezone: z.string().trim().min(1).max(80).optional(),
         wakeups: z.array(wakeupInputSchema).max(MAX_WAKEUPS_PER_BOT).optional(),
+        reviewAt: z.union([z.number().finite(), z.string().trim().min(1)]).nullable().optional(),
+        onReview: z.enum(['done', 'pause']).nullable().optional(),
         pushEnabled: z.boolean().optional(),
         status: z.enum(['paused', 'watching', 'done', 'archived']).optional(),
         providerId: z.string().trim().min(1).max(120).optional(),
@@ -459,6 +482,21 @@ export function registerBotAgentTools(deps: {
         wakeups = parsed.wakeups;
       }
 
+      let reviewAt: number | null | undefined;
+      if (params.reviewAt !== undefined) {
+        if (params.reviewAt === null) {
+          reviewAt = null;
+        } else {
+          const parsed = parseTimestampInput(params.reviewAt);
+          if (parsed === null) {
+            return errorResult(
+              `Invalid reviewAt "${String(params.reviewAt)}". Use ISO-8601 or epoch milliseconds.`,
+            );
+          }
+          reviewAt = parsed;
+        }
+      }
+
       let executorChoice: ConcreteExecutorChoice | undefined;
       if (params.executorConnectionId !== undefined) {
         const resolved = await resolveConfirmedExecutorChoice({
@@ -482,6 +520,8 @@ export function registerBotAgentTools(deps: {
             ...(params.scheduleCron !== undefined ? { cron: params.scheduleCron } : {}),
             ...(params.timezone !== undefined ? { timezone: params.timezone } : {}),
             ...(wakeups !== undefined ? { wakeups } : {}),
+            ...(reviewAt !== undefined ? { reviewAt } : {}),
+            ...(params.onReview !== undefined ? { onReview: params.onReview } : {}),
             ...(params.pushEnabled !== undefined ? { pushEnabled: params.pushEnabled } : {}),
             ...(params.status !== undefined ? { status: params.status } : {}),
             ...(params.providerId !== undefined ? { providerId: params.providerId } : {}),
