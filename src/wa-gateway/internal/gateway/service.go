@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -44,13 +45,40 @@ type AdminChatView struct {
 	CanDirectPrefill bool            `json:"canDirectPrefill"`
 }
 
+const (
+	DefaultGrantTTLMinutes = 7 * 24 * 60  // 10080 (7 days)
+	MaxGrantTTLMinutes     = 30 * 24 * 60 // 43200 (30 days)
+)
+
 type MintGrantRequest struct {
 	ChatJIDs   []string `json:"chatJids"`
 	Tier       string   `json:"tier"`
 	AllowMedia bool     `json:"allowMedia"`
 	WindowDays int      `json:"windowDays"`
-	TTLMinutes int      `json:"ttlMinutes"`
+	TTLMinutes *int     `json:"ttlMinutes"`
 	Label      string   `json:"label"`
+
+	ttlMinutesPresent bool
+}
+
+func (r *MintGrantRequest) UnmarshalJSON(data []byte) error {
+	type alias MintGrantRequest
+	var aux alias
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	*r = MintGrantRequest(aux)
+	for k := range fields {
+		if strings.EqualFold(k, "ttlMinutes") {
+			r.ttlMinutesPresent = true
+			break
+		}
+	}
+	return nil
 }
 
 type GrantChatView struct {
@@ -66,7 +94,18 @@ type MintedGrant struct {
 	Tier       domain.GrantTier `json:"tier"`
 	AllowMedia bool             `json:"allowMedia"`
 	WindowDays int              `json:"windowDays"`
-	ExpiresAt  time.Time        `json:"expiresAt"`
+	ExpiresAt  *time.Time       `json:"expiresAt"`
+	Chats      []GrantChatView  `json:"chats"`
+}
+
+type AdminGrantSummary struct {
+	GrantID    string           `json:"grantId"`
+	Label      string           `json:"label"`
+	Tier       domain.GrantTier `json:"tier"`
+	AllowMedia bool             `json:"allowMedia"`
+	WindowDays int              `json:"windowDays"`
+	CreatedAt  time.Time        `json:"createdAt"`
+	ExpiresAt  *time.Time       `json:"expiresAt"`
 	Chats      []GrantChatView  `json:"chats"`
 }
 
@@ -156,8 +195,30 @@ type Service struct {
 	mu               sync.RWMutex
 	grantsByHash     map[string]*grantRecord
 	hashByGrantID    map[string]string
+	grantsFile       string
+	desktopStatus    ports.DesktopStatusChecker
 	presenceCooldown time.Duration
 	lastPresenceDeny time.Time
+}
+
+func (s *Service) SetDesktopStatusChecker(c ports.DesktopStatusChecker) {
+	s.mu.Lock()
+	s.desktopStatus = c
+	s.mu.Unlock()
+}
+
+func (s *Service) IsWhatsAppDesktopRunning(ctx context.Context) bool {
+	s.mu.RLock()
+	checker := s.desktopStatus
+	s.mu.RUnlock()
+	if checker == nil {
+		return false
+	}
+	return checker.IsRunning(ctx)
+}
+
+func (s *Service) AdminOpenApp(ctx context.Context) error {
+	return s.opener.OpenApp(ctx)
 }
 
 func (s *Service) SetPresenceCooldown(d time.Duration) {
@@ -205,9 +266,6 @@ func New(
 }
 
 func (s *Service) AdminListChats(ctx context.Context) ([]AdminChatView, error) {
-	if err := s.verifyPresence(ctx, "Unlock WhatsApp chat directory for wa-gateway"); err != nil {
-		return nil, err
-	}
 	chats, err := s.archive.ListAllChats(ctx)
 	if err != nil {
 		return nil, err
@@ -232,8 +290,56 @@ func (s *Service) AdminListChats(ctx context.Context) ([]AdminChatView, error) {
 	return out, nil
 }
 
+func (s *Service) AdminListGrants(_ context.Context) []AdminGrantSummary {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	now := s.clock.Now()
+	out := make([]AdminGrantSummary, 0, len(s.grantsByHash))
+	for _, rec := range s.grantsByHash {
+		if !rec.grant.ExpiresAt.IsZero() && !now.Before(rec.grant.ExpiresAt) {
+			continue
+		}
+		var exp *time.Time
+		if !rec.grant.ExpiresAt.IsZero() {
+			t := rec.grant.ExpiresAt.UTC()
+			exp = &t
+		}
+		chats := make([]GrantChatView, 0, len(rec.bindings))
+		for _, b := range rec.bindings {
+			chats = append(chats, GrantChatView{
+				Handle:           b.handle,
+				Name:             b.name,
+				Kind:             b.kind,
+				CanDirectPrefill: b.asDomainChat().CanDirectPrefill(),
+			})
+		}
+		out = append(out, AdminGrantSummary{
+			GrantID:    rec.grant.ID,
+			Label:      rec.grant.Label,
+			Tier:       rec.grant.Tier,
+			AllowMedia: rec.grant.AllowMedia,
+			WindowDays: rec.grant.WindowDays,
+			CreatedAt:  rec.grant.CreatedAt.UTC(),
+			ExpiresAt:  exp,
+			Chats:      chats,
+		})
+	}
+	slices.SortFunc(out, func(a, b AdminGrantSummary) int {
+		if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.GrantID, b.GrantID)
+	})
+	return out
+}
+
 func (s *Service) AdminMintGrant(ctx context.Context, req MintGrantRequest) (MintedGrant, error) {
 	tier, err := domain.ParseGrantTier(req.Tier)
+	if err != nil {
+		return MintedGrant{}, err
+	}
+	ttl, untilRevoked, err := resolveGrantTTL(req)
 	if err != nil {
 		return MintedGrant{}, err
 	}
@@ -267,7 +373,12 @@ func (s *Service) AdminMintGrant(ctx context.Context, req MintGrantRequest) (Min
 		}
 	}
 
-	reason := fmt.Sprintf("Grant WhatsApp %s access to: %s", tier, strings.Join(displayNames, ", "))
+	reason := fmt.Sprintf(
+		"Grant WhatsApp %s access (%s) to: %s",
+		tier,
+		formatGrantDuration(ttl, untilRevoked),
+		strings.Join(displayNames, ", "),
+	)
 	if err := s.verifyPresence(ctx, reason); err != nil {
 		return MintedGrant{}, err
 	}
@@ -327,13 +438,6 @@ func (s *Service) AdminMintGrant(ctx context.Context, req MintGrantRequest) (Min
 		})
 	}
 
-	ttl := req.TTLMinutes
-	if ttl <= 0 {
-		ttl = 60
-	}
-	if ttl > 24*60 {
-		ttl = 24 * 60
-	}
 	windowDays := req.WindowDays
 	if windowDays <= 0 {
 		windowDays = 30
@@ -353,6 +457,14 @@ func (s *Service) AdminMintGrant(ctx context.Context, req MintGrantRequest) (Min
 	}
 
 	now := s.clock.Now()
+	var expiresAt time.Time
+	var expiresAtPtr *time.Time
+	if !untilRevoked {
+		expiresAt = now.Add(time.Duration(ttl) * time.Minute).UTC()
+		t := expiresAt
+		expiresAtPtr = &t
+	}
+
 	tokenHash := hashToken(rawToken)
 	grant := domain.Grant{
 		ID:          grantID,
@@ -363,8 +475,8 @@ func (s *Service) AdminMintGrant(ctx context.Context, req MintGrantRequest) (Min
 		Tier:        tier,
 		AllowMedia:  req.AllowMedia,
 		WindowDays:  windowDays,
-		CreatedAt:   now,
-		ExpiresAt:   now.Add(time.Duration(ttl) * time.Minute),
+		CreatedAt:   now.UTC(),
+		ExpiresAt:   expiresAt,
 	}
 
 	rec := &grantRecord{
@@ -379,6 +491,12 @@ func (s *Service) AdminMintGrant(ctx context.Context, req MintGrantRequest) (Min
 	s.mu.Lock()
 	s.grantsByHash[tokenHash] = rec
 	s.hashByGrantID[grantID] = tokenHash
+	if err := s.persistGrantsLocked(); err != nil {
+		delete(s.grantsByHash, tokenHash)
+		delete(s.hashByGrantID, grantID)
+		s.mu.Unlock()
+		return MintedGrant{}, err
+	}
 	s.mu.Unlock()
 
 	return MintedGrant{
@@ -387,9 +505,52 @@ func (s *Service) AdminMintGrant(ctx context.Context, req MintGrantRequest) (Min
 		Tier:       grant.Tier,
 		AllowMedia: grant.AllowMedia,
 		WindowDays: grant.WindowDays,
-		ExpiresAt:  grant.ExpiresAt,
+		ExpiresAt:  expiresAtPtr,
 		Chats:      grantChats,
 	}, nil
+}
+
+func resolveGrantTTL(req MintGrantRequest) (ttlMinutes int, untilRevoked bool, err error) {
+	if req.TTLMinutes == nil {
+		if req.ttlMinutesPresent {
+			return 0, true, nil
+		}
+		return DefaultGrantTTLMinutes, false, nil
+	}
+	v := *req.TTLMinutes
+	if v < 0 {
+		return 0, false, fmt.Errorf("%w: ttlMinutes must be >= 0", domain.ErrInvalidTTL)
+	}
+	if v == 0 {
+		return 0, true, nil
+	}
+	if v > MaxGrantTTLMinutes {
+		v = MaxGrantTTLMinutes
+	}
+	return v, false, nil
+}
+
+func formatGrantDuration(ttlMinutes int, untilRevoked bool) string {
+	if untilRevoked {
+		return "until revoked"
+	}
+	if ttlMinutes%(24*60) == 0 {
+		days := ttlMinutes / (24 * 60)
+		if days > 1 {
+			return fmt.Sprintf("%d days", days)
+		}
+	}
+	if ttlMinutes%60 == 0 {
+		hours := ttlMinutes / 60
+		if hours == 1 {
+			return "1 hour"
+		}
+		return fmt.Sprintf("%d hours", hours)
+	}
+	if ttlMinutes == 1 {
+		return "1 minute"
+	}
+	return fmt.Sprintf("%d minutes", ttlMinutes)
 }
 
 // AdminRevokeGrant requires no Touch ID so narrowing or revoking access is always instant.
@@ -397,15 +558,17 @@ func (s *Service) AdminMintGrant(ctx context.Context, req MintGrantRequest) (Min
 func (s *Service) AdminRevokeGrant(_ context.Context, grantID string) error {
 	s.mu.Lock()
 	hash, ok := s.hashByGrantID[grantID]
+	var persistErr error
 	if ok {
 		delete(s.grantsByHash, hash)
 		delete(s.hashByGrantID, grantID)
+		persistErr = s.persistGrantsLocked()
 	}
 	s.mu.Unlock()
 	if ok && s.stageRoot != "" {
 		_ = os.RemoveAll(filepath.Join(s.stageRoot, grantID))
 	}
-	return nil
+	return persistErr
 }
 
 func (s *Service) AdminListDrafts(_ context.Context, grantID string) ([]DraftView, error) {

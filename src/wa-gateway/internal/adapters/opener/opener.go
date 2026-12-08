@@ -48,3 +48,12 @@ func (o *MacOSOpener) Open(ctx context.Context, rawURL string) error {
 	}
 	return nil
 }
+
+// OpenApp launches WhatsApp Desktop using fixed literal arguments with zero caller input.
+func (o *MacOSOpener) OpenApp(ctx context.Context) error {
+	cmd := exec.CommandContext(ctx, o.openBinary, "-a", "WhatsApp")
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("launch WhatsApp Desktop via %s: %w", o.openBinary, err)
+	}
+	return nil
+}

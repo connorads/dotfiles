@@ -35,6 +35,8 @@ cat >"$PLIST_PATH" <<EOF
     <string>127.0.0.1:47829</string>
     <string>--admin-token-file</string>
     <string>${APP_DIR}/admin.token</string>
+    <string>--grants-file</string>
+    <string>${APP_DIR}/grants.json</string>
   </array>
   <key>RunAtLoad</key>
   <true/>
@@ -57,6 +59,12 @@ EOF
 
 echo "==> Bootstrapping LaunchAgent (${LABEL})"
 launchctl bootout "gui/${UID_NUM}/${LABEL}" 2>/dev/null || true
+for _ in $(seq 1 25); do
+	if ! launchctl print "gui/${UID_NUM}/${LABEL}" >/dev/null 2>&1; then
+		break
+	fi
+	sleep 0.2
+done
 launchctl bootstrap "gui/${UID_NUM}" "$PLIST_PATH"
 launchctl kickstart -k "gui/${UID_NUM}/${LABEL}"
 

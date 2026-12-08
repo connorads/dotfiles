@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -132,10 +133,13 @@ func (a *Archive) ReadScopedMessages(ctx context.Context, chatProofs []domain.Au
 		where = append(where, "coalesce(m.ZMESSAGETYPE, 0) not in (6, 10)")
 	}
 
-	cutoff := maxTime(latestSince(chatProofs), q.After)
-	if !cutoff.IsZero() {
+	if since := latestSince(chatProofs); !since.IsZero() {
 		where = append(where, "m.ZMESSAGEDATE >= ?")
-		args = append(args, toAppleEpoch(cutoff))
+		args = append(args, toAppleEpoch(since))
+	}
+	if !q.After.IsZero() {
+		where = append(where, "m.ZMESSAGEDATE > ?")
+		args = append(args, toAppleEpoch(q.After))
 	}
 	if !q.Before.IsZero() {
 		where = append(where, "m.ZMESSAGEDATE < ?")
@@ -196,10 +200,13 @@ func (a *Archive) SearchScopedMessages(ctx context.Context, allowed []domain.Aut
 	where = append(where, "lower(coalesce(m.ZTEXT, '') || ' ' || coalesce(mi.ZTITLE, '')) like ? escape '\\'")
 	args = append(args, "%"+escapeLike(strings.ToLower(trimmed))+"%")
 
-	cutoff := maxTime(latestSince(allowed), q.After)
-	if !cutoff.IsZero() {
+	if since := latestSince(allowed); !since.IsZero() {
 		where = append(where, "m.ZMESSAGEDATE >= ?")
-		args = append(args, toAppleEpoch(cutoff))
+		args = append(args, toAppleEpoch(since))
+	}
+	if !q.After.IsZero() {
+		where = append(where, "m.ZMESSAGEDATE > ?")
+		args = append(args, toAppleEpoch(q.After))
 	}
 	if !q.Before.IsZero() {
 		where = append(where, "m.ZMESSAGEDATE < ?")
@@ -982,14 +989,17 @@ func isMissingSchemaError(err error) bool {
 }
 
 func toAppleEpoch(t time.Time) float64 {
-	return float64(t.UTC().Unix() - appleEpochOffset)
+	u := t.UTC()
+	return float64(u.Unix()-appleEpochOffset) + float64(u.Nanosecond())/1e9
 }
 
 func fromAppleNullTime(v sql.NullFloat64) time.Time {
 	if !v.Valid || v.Float64 == 0 {
 		return time.Time{}
 	}
-	return time.Unix(int64(v.Float64)+appleEpochOffset, 0).UTC()
+	sec := math.Floor(v.Float64)
+	nsec := int64(math.Round((v.Float64 - sec) * 1e9))
+	return time.Unix(int64(sec)+appleEpochOffset, nsec).UTC()
 }
 
 func clampLimit(v, def, max int) int {
@@ -1000,13 +1010,6 @@ func clampLimit(v, def, max int) int {
 		return max
 	}
 	return v
-}
-
-func maxTime(a, b time.Time) time.Time {
-	if b.After(a) {
-		return b
-	}
-	return a
 }
 
 func escapeLike(s string) string {

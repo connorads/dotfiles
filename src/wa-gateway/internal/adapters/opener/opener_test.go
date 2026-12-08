@@ -65,3 +65,25 @@ func TestMacOSOpener_InvokesBinaryWithValidatedURL(t *testing.T) {
 		t.Fatalf("expected ErrInvalidDraftURL for https URL, got %v", err)
 	}
 }
+
+func TestMacOSOpener_OpenAppInvokesFixedArgs(t *testing.T) {
+	dir := t.TempDir()
+	outFile := filepath.Join(dir, "captured-args.txt")
+	fakeOpen := filepath.Join(dir, "fake-open.sh")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + outFile + "\"\n"
+	if err := os.WriteFile(fakeOpen, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	op := opener.NewWithBinary(fakeOpen)
+	if err := op.OpenApp(context.Background()); err != nil {
+		t.Fatalf("OpenApp() failed: %v", err)
+	}
+	got, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatalf("read captured args: %v", err)
+	}
+	if string(got) != "-a\nWhatsApp\n" {
+		t.Fatalf("captured args = %q, want %q", string(got), "-a\nWhatsApp\n")
+	}
+}

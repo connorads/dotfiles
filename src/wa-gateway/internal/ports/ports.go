@@ -52,7 +52,7 @@ type ChatArchive interface {
 }
 
 // PresenceVerifier confirms physical human presence (macOS Touch ID / password)
-// before exposing the chat directory or minting access grants.
+// before minting access grants.
 type PresenceVerifier interface {
 	Verify(ctx context.Context, reason string) error
 }
@@ -62,10 +62,16 @@ type AudioTranscriber interface {
 	Transcribe(ctx context.Context, audioPath string) (Transcript, error)
 }
 
-// URLOpener launches a validated whatsapp:// draft URL locally on the host.
-// Real macOS adapter invokes /usr/bin/open; tests inject a fake that records opened URLs.
+// URLOpener launches validated whatsapp:// draft URLs or WhatsApp Desktop locally on the host.
+// Real macOS adapter invokes /usr/bin/open; tests inject a fake that records invocations.
 type URLOpener interface {
 	Open(ctx context.Context, rawURL string) error
+	OpenApp(ctx context.Context) error
+}
+
+// DesktopStatusChecker reports whether WhatsApp Desktop is running locally on the host.
+type DesktopStatusChecker interface {
+	IsRunning(ctx context.Context) bool
 }
 
 type Clock interface {

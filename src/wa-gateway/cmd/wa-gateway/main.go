@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"wa-gateway/internal/adapters/desktopstatus"
 	"wa-gateway/internal/adapters/opener"
 	"wa-gateway/internal/adapters/presence"
 	"wa-gateway/internal/adapters/sqlitedesktop"
@@ -36,6 +37,7 @@ func main() {
 	container := flag.String("container", sqlitedesktop.DefaultContainerDir(), "WhatsApp Desktop shared container directory")
 	stageDir := flag.String("stage-dir", "", "directory for scoped staged media copies (defaults to temp dir)")
 	adminTokenFile := flag.String("admin-token-file", "", "if set, writes a fresh per-boot 0600 admin token required on /admin/* via X-WA-Admin-Token")
+	grantsFile := flag.String("grants-file", "", "if set, persists grant hashes and metadata (mode 0600, never raw tokens) across restarts")
 	fakePresence := flag.Bool("allow-fake-presence-for-test", false, "bypass Touch ID ONLY when running against a non-default synthetic container")
 	flag.Parse()
 
@@ -85,6 +87,14 @@ func main() {
 		ports.SystemClock{},
 		staging,
 	)
+	svc.SetDesktopStatusChecker(desktopstatus.NewMacOS())
+	if *grantsFile != "" {
+		svc.SetGrantsFile(*grantsFile)
+		if err := svc.LoadGrants(); err != nil {
+			logger.Error("load persisted grants failed", "path", *grantsFile, "err", err)
+			os.Exit(1)
+		}
+	}
 	if !*fakePresence {
 		svc.SetPresenceCooldown(10 * time.Second)
 	}

@@ -58,19 +58,52 @@ func TestSecurityMiddlewareAndAuditRegressions(t *testing.T) {
 		t.Fatalf("non-loopback Host: got %d, want 403", rec.Code)
 	}
 
-	// 4. Missing admin token on /admin/chats -> 401 WITHOUT triggering Touch ID
-	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1:47829/admin/chats", nil)
-	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("missing admin token: got %d, want 401", rec.Code)
+	// 4. Missing admin token on /admin/* endpoints -> 401 WITHOUT triggering Touch ID
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/admin/chats", ""},
+		{http.MethodGet, "/admin/grants", ""},
+		{http.MethodPost, "/admin/open-app", ""},
+		{http.MethodPost, "/admin/grants", `{"chatJids":["447700900123@s.whatsapp.net"],"tier":"read-only"}`},
+	} {
+		req = httptest.NewRequest(tc.method, "http://127.0.0.1:47829"+tc.path, strings.NewReader(tc.body))
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("missing admin token on %s %s: got %d, want 401", tc.method, tc.path, rec.Code)
+		}
 	}
 	if pres.calls != 0 {
 		t.Fatalf("expected 0 Touch ID calls when admin token missing, got %d", pres.calls)
 	}
 
-	// 5. Touch ID cooldown blocks spam for 10s after denial
-	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1:47829/admin/chats", nil)
+	// 5. With valid admin token, /admin/chats, /admin/grants, /admin/open-app succeed with 0 Touch ID calls (Fork A)
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/admin/chats"},
+		{http.MethodGet, "/admin/grants"},
+		{http.MethodPost, "/admin/open-app"},
+	} {
+		req = httptest.NewRequest(tc.method, "http://127.0.0.1:47829"+tc.path, nil)
+		req.Header.Set(httpapi.AdminTokenHeader, adminTok)
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("authed %s %s: got %d, want 200 (%s)", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+	if pres.calls != 0 {
+		t.Fatalf("Fork A admin read/open endpoints must not trigger Touch ID, got %d calls", pres.calls)
+	}
+
+	// 6. Touch ID cooldown blocks spam on POST /admin/grants for 10s after denial
+	mintJSON := `{"chatJids":["447700900123@s.whatsapp.net"],"tier":"read-only"}`
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:47829/admin/grants", strings.NewReader(mintJSON))
 	req.Header.Set(httpapi.AdminTokenHeader, adminTok)
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -80,7 +113,7 @@ func TestSecurityMiddlewareAndAuditRegressions(t *testing.T) {
 
 	pres.allow = true
 	clk.now = now.Add(5 * time.Second)
-	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1:47829/admin/chats", nil)
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:47829/admin/grants", strings.NewReader(mintJSON))
 	req.Header.Set(httpapi.AdminTokenHeader, adminTok)
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -89,21 +122,21 @@ func TestSecurityMiddlewareAndAuditRegressions(t *testing.T) {
 	}
 
 	clk.now = now.Add(11 * time.Second)
-	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1:47829/admin/chats", nil)
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:47829/admin/grants", strings.NewReader(mintJSON))
 	req.Header.Set(httpapi.AdminTokenHeader, adminTok)
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || pres.calls != 2 {
-		t.Fatalf("after cooldown expected 200: status=%d calls=%d", rec.Code, pres.calls)
+	if rec.Code != http.StatusCreated || pres.calls != 2 {
+		t.Fatalf("after cooldown expected 201: status=%d calls=%d body=%s", rec.Code, pres.calls, rec.Body.String())
 	}
 
-	// 6. Read-only grant rejects GET /v1/chats/chat_1/draft with 403
+	// 7. Read-only grant rejects GET /v1/chats/chat_1/draft with 403
 	minted, err := svc.AdminMintGrant(context.Background(), gateway.MintGrantRequest{
 		ChatJIDs:   []string{"447700900123@s.whatsapp.net"},
 		Tier:       "read-only",
 		AllowMedia: false,
 		WindowDays: 30,
-		TTLMinutes: 30,
+		TTLMinutes: intPtr(30),
 	})
 	if err != nil {
 		t.Fatalf("AdminMintGrant: %v", err)

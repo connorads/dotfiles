@@ -430,3 +430,74 @@ func TestDesktopSqliteArchive_MissingLIDTableIsOptional(t *testing.T) {
 		t.Fatalf("expected chats when LID.sqlite lacks ZWAPHONENUMBERLIDPAIR")
 	}
 }
+
+func TestDesktopSqliteArchive_IncrementalAfterStrictGreaterThan(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	root, cleanup := buildSyntheticContainer(t, now, true)
+	defer cleanup()
+
+	archive := sqlitedesktop.New(root)
+	ctx := context.Background()
+	aliceJID, _ := domain.ParseChatJID("447700900123@s.whatsapp.net")
+
+	grant := domain.Grant{
+		ID:          "gr_alice_inc",
+		AllowedJIDs: []domain.ChatJID{aliceJID},
+		Tier:        domain.TierReadOnly,
+		WindowDays:  7,
+		ExpiresAt:   now.Add(time.Hour),
+	}
+	proof, err := domain.AuthorizeChat(grant, aliceJID, now)
+	if err != nil {
+		t.Fatalf("AuthorizeChat: %v", err)
+	}
+
+	all, err := archive.ReadScopedMessages(ctx, []domain.AuthorizedChat{proof}, ports.MessageQuery{Limit: 50})
+	if err != nil {
+		t.Fatalf("ReadScopedMessages: %v", err)
+	}
+	if len(all) != 4 {
+		t.Fatalf("got %d messages, want 4", len(all))
+	}
+
+	// Using exact timestamp of message 0 must strictly exclude message 0 (no duplicate cursor repeat).
+	afterFirst, err := archive.ReadScopedMessages(ctx, []domain.AuthorizedChat{proof}, ports.MessageQuery{
+		Limit: 50,
+		After: all[0].Timestamp,
+	})
+	if err != nil {
+		t.Fatalf("ReadScopedMessages(after first): %v", err)
+	}
+	if len(afterFirst) != 3 || afterFirst[0].ID != all[1].ID {
+		t.Fatalf("expected strictly 3 messages starting at %s, got %+v", all[1].ID, afterFirst)
+	}
+
+	// Using exact timestamp of the last message returns 0 messages.
+	afterLast, err := archive.ReadScopedMessages(ctx, []domain.AuthorizedChat{proof}, ports.MessageQuery{
+		Limit: 50,
+		After: all[len(all)-1].Timestamp,
+	})
+	if err != nil {
+		t.Fatalf("ReadScopedMessages(after last): %v", err)
+	}
+	if len(afterLast) != 0 {
+		t.Fatalf("expected 0 messages after last cursor, got %d", len(afterLast))
+	}
+
+	// An After timestamp earlier than the grant window cutoff still respects chat.Since() >= cutoff.
+	afterOld, err := archive.ReadScopedMessages(ctx, []domain.AuthorizedChat{proof}, ports.MessageQuery{
+		Limit: 50,
+		After: now.Add(-30 * 24 * time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("ReadScopedMessages(after old): %v", err)
+	}
+	for _, m := range afterOld {
+		if m.ID == "msg-alice-old" {
+			t.Fatalf("grant window cutoff failed when After was earlier than Since")
+		}
+	}
+	if len(afterOld) != 4 {
+		t.Fatalf("expected 4 in-window messages, got %d", len(afterOld))
+	}
+}

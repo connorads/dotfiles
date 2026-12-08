@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +24,8 @@ import (
 	"wa-gateway/internal/httpapi"
 	"wa-gateway/internal/ports"
 )
+
+func intPtr(v int) *int { return &v }
 
 type fakeClock struct{ now time.Time }
 
@@ -54,13 +57,23 @@ func (f *fakeTranscriber) Transcribe(_ context.Context, _ string) (ports.Transcr
 }
 
 type fakeOpener struct {
-	opened []string
+	opened       []string
+	openAppCalls int
 }
 
 func (o *fakeOpener) Open(_ context.Context, rawURL string) error {
 	o.opened = append(o.opened, rawURL)
 	return nil
 }
+
+func (o *fakeOpener) OpenApp(_ context.Context) error {
+	o.openAppCalls++
+	return nil
+}
+
+type fakeDesktopStatus struct{ running bool }
+
+func (f *fakeDesktopStatus) IsRunning(_ context.Context) bool { return f.running }
 
 func seedTestWhatsApp(t *testing.T, now time.Time) string {
 	t.Helper()
@@ -197,6 +210,7 @@ func TestGatewayHTTP_FullWireContractPrivacyAndContainment(t *testing.T) {
 	pres := &fakePresence{allow: false}
 	asr := &fakeTranscriber{text: "Hey, running five minutes late"}
 	op := &fakeOpener{}
+	ds := &fakeDesktopStatus{running: true}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	svc := gateway.New(
@@ -207,30 +221,70 @@ func TestGatewayHTTP_FullWireContractPrivacyAndContainment(t *testing.T) {
 		clk,
 		stageDir,
 	)
+	svc.SetDesktopStatusChecker(ds)
 	srv := httptest.NewServer(httpapi.NewHandler(svc, logger))
 	defer srv.Close()
 
-	// 1. Health contract
+	// 1. Health contract includes version 0.2.0 and live whatsappDesktopRunning flag
 	resp, err := http.Get(srv.URL + "/health")
 	if err != nil {
 		t.Fatal(err)
 	}
 	healthBody := readAll(t, resp)
-	if resp.StatusCode != http.StatusOK || strings.TrimSpace(healthBody) != `{"backend":"sqlite-desktop","ok":true,"version":"0.1.0"}` {
+	if resp.StatusCode != http.StatusOK || strings.TrimSpace(healthBody) != `{"backend":"sqlite-desktop","ok":true,"version":"0.2.0","whatsappDesktopRunning":true}` {
 		t.Fatalf("unexpected /health (%d): %s", resp.StatusCode, healthBody)
 	}
 
-	// 2. Denied Touch ID blocks BOTH /admin/chats and /admin/grants
+	ds.running = false
+	resp, err = http.Get(srv.URL + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	healthDownBody := readAll(t, resp)
+	if resp.StatusCode != http.StatusOK || strings.TrimSpace(healthDownBody) != `{"backend":"sqlite-desktop","ok":true,"version":"0.2.0","whatsappDesktopRunning":false}` {
+		t.Fatalf("unexpected /health when desktop stopped (%d): %s", resp.StatusCode, healthDownBody)
+	}
+	ds.running = true
+
+	// 2. Fork A Touch ID: GET /admin/chats, GET /admin/grants, and POST /admin/open-app require NO Touch ID;
+	// POST /admin/grants IS Touch ID gated.
 	resp, err = http.Get(srv.URL + "/admin/chats")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("GET /admin/chats when Touch ID denied: got %d, want 403", resp.StatusCode)
+	adminChatsBody := readAll(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /admin/chats: got %d, want 200: %s", resp.StatusCode, adminChatsBody)
 	}
-	_ = resp.Body.Close()
+	if pres.calls != 0 {
+		t.Fatalf("GET /admin/chats must not trigger Touch ID, got %d calls", pres.calls)
+	}
+	if strings.Contains(adminChatsBody, "phoneDigits") {
+		t.Fatalf("GET /admin/chats must omit raw phoneDigits: %s", adminChatsBody)
+	}
+	if !strings.Contains(adminChatsBody, `"canDirectPrefill":true`) {
+		t.Fatalf("GET /admin/chats missing canDirectPrefill: %s", adminChatsBody)
+	}
 
-	mintBody := `{"chatJids":["447700900123@s.whatsapp.net","120363012345678901@g.us"],"tier":"draft-only","allowMedia":true,"windowDays":30,"ttlMinutes":60}`
+	resp, err = http.Post(srv.URL+"/admin/open-app", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	openAppBody := readAll(t, resp)
+	if resp.StatusCode != http.StatusOK || strings.TrimSpace(openAppBody) != `{"opened":true}` || op.openAppCalls != 1 || pres.calls != 0 {
+		t.Fatalf("POST /admin/open-app: status=%d body=%s openAppCalls=%d touchIDCalls=%d", resp.StatusCode, openAppBody, op.openAppCalls, pres.calls)
+	}
+
+	resp, err = http.Get(srv.URL + "/admin/grants")
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyGrantsBody := readAll(t, resp)
+	if resp.StatusCode != http.StatusOK || strings.TrimSpace(emptyGrantsBody) != `{"grants":[]}` || pres.calls != 0 {
+		t.Fatalf("GET /admin/grants (empty): status=%d body=%s touchIDCalls=%d", resp.StatusCode, emptyGrantsBody, pres.calls)
+	}
+
+	mintBody := `{"chatJids":["447700900123@s.whatsapp.net","120363012345678901@g.us"],"tier":"draft-only","allowMedia":true,"windowDays":30,"ttlMinutes":60,"label":"primary"}`
 	resp, err = http.Post(srv.URL+"/admin/grants", "application/json", strings.NewReader(mintBody))
 	if err != nil {
 		t.Fatal(err)
@@ -240,24 +294,8 @@ func TestGatewayHTTP_FullWireContractPrivacyAndContainment(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 
-	// 3. Allowed /admin/chats omits phoneDigits and includes canDirectPrefill
+	// 3. Mint grant scoped to Alice + Team Group (NOT Bob)
 	pres.allow = true
-	resp, err = http.Get(srv.URL + "/admin/chats")
-	if err != nil {
-		t.Fatal(err)
-	}
-	adminChatsBody := readAll(t, resp)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /admin/chats: got %d: %s", resp.StatusCode, adminChatsBody)
-	}
-	if strings.Contains(adminChatsBody, "phoneDigits") {
-		t.Fatalf("GET /admin/chats must omit raw phoneDigits: %s", adminChatsBody)
-	}
-	if !strings.Contains(adminChatsBody, `"canDirectPrefill":true`) {
-		t.Fatalf("GET /admin/chats missing canDirectPrefill: %s", adminChatsBody)
-	}
-
-	// 4. Mint grant scoped to Alice + Team Group (NOT Bob)
 	resp, err = http.Post(srv.URL+"/admin/grants", "application/json", strings.NewReader(mintBody))
 	if err != nil {
 		t.Fatal(err)
@@ -278,9 +316,43 @@ func TestGatewayHTTP_FullWireContractPrivacyAndContainment(t *testing.T) {
 	if len(minted.Chats) != 2 || minted.Chats[0].Handle.String() != "chat_1" || minted.Chats[1].Handle.String() != "chat_2" {
 		t.Fatalf("unexpected grant chats: %+v", minted.Chats)
 	}
-	if !strings.Contains(pres.lastReason, "Alice Example") || !strings.Contains(pres.lastReason, "Team Group") || !strings.Contains(pres.lastReason, "draft-only") {
-		t.Fatalf("Touch ID reason must identify chats & tier, got %q", pres.lastReason)
+	if !strings.Contains(pres.lastReason, "Alice Example") || !strings.Contains(pres.lastReason, "Team Group") || !strings.Contains(pres.lastReason, "draft-only") || !strings.Contains(pres.lastReason, "(1 hour)") {
+		t.Fatalf("Touch ID reason must identify chats, tier, and duration, got %q", pres.lastReason)
 	}
+
+	// Mint until-revoked grant via explicit JSON null ttlMinutes and verify GET /admin/grants
+	untilRevokedMint := `{"chatJids":["447700900123@s.whatsapp.net"],"tier":"read-only","allowMedia":false,"windowDays":30,"ttlMinutes":null,"label":"forever"}`
+	resp, err = http.Post(srv.URL+"/admin/grants", "application/json", strings.NewReader(untilRevokedMint))
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreverRespBody := readAll(t, resp)
+	if resp.StatusCode != http.StatusCreated || !strings.Contains(foreverRespBody, `"expiresAt":null`) {
+		t.Fatalf("POST /admin/grants (ttlMinutes:null): status=%d body=%s", resp.StatusCode, foreverRespBody)
+	}
+	if !strings.Contains(pres.lastReason, "(until revoked)") {
+		t.Fatalf("expected (until revoked) in Touch ID reason, got %q", pres.lastReason)
+	}
+	var foreverGrant gateway.MintedGrant
+	if err := json.Unmarshal([]byte(foreverRespBody), &foreverGrant); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err = http.Get(srv.URL + "/admin/grants")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminGrantsBody := readAll(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /admin/grants: %d %s", resp.StatusCode, adminGrantsBody)
+	}
+	if strings.Contains(adminGrantsBody, "wa_cap_") {
+		t.Fatalf("SECURITY VIOLATION: GET /admin/grants leaked raw token: %s", adminGrantsBody)
+	}
+	if !strings.Contains(adminGrantsBody, minted.GrantID) || !strings.Contains(adminGrantsBody, foreverGrant.GrantID) || !strings.Contains(adminGrantsBody, `"expiresAt":null`) {
+		t.Fatalf("GET /admin/grants missing expected grant metadata: %s", adminGrantsBody)
+	}
+	assertNoPrivacyLeak(t, "GET /admin/grants", adminGrantsBody)
 
 	authedReq := func(token, method, path, body string) *http.Response {
 		t.Helper()
@@ -305,19 +377,40 @@ func TestGatewayHTTP_FullWireContractPrivacyAndContainment(t *testing.T) {
 		return res
 	}
 
-	// 5. GET /v1/chats -> opaque handles, zero PII
+	// 5. GET /v1/chats -> opaque handles, freshness status, zero PII
 	res := authedReq(minted.Token, "GET", "/v1/chats", "")
 	chatsBody := readAll(t, res)
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("GET /v1/chats: %d %s", res.StatusCode, chatsBody)
 	}
+	if !strings.Contains(chatsBody, `"whatsappDesktopRunning":true`) || strings.Contains(chatsBody, `"staleWarning"`) {
+		t.Fatalf("GET /v1/chats freshness when running: %s", chatsBody)
+	}
 	assertNoPrivacyLeak(t, "GET /v1/chats", chatsBody)
 
-	// 6. GET /v1/chats/chat_1/messages -> default excludes system message; includeSystem=true includes it
+	// When WhatsApp Desktop is stopped, /v1/chats, /v1/chats/{handle}/messages, and /v1/search include staleWarning.
+	ds.running = false
+	for _, ep := range []string{"/v1/chats", "/v1/chats/chat_1/messages", "/v1/search?q=coffee"} {
+		r := authedReq(minted.Token, "GET", ep, "")
+		b := readAll(t, r)
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s when desktop stopped: %d %s", ep, r.StatusCode, b)
+		}
+		if !strings.Contains(b, `"whatsappDesktopRunning":false`) || !strings.Contains(b, httpapi.StaleDesktopWarning) {
+			t.Fatalf("GET %s missing staleWarning when desktop stopped: %s", ep, b)
+		}
+		assertNoPrivacyLeak(t, "stale "+ep, b)
+	}
+	ds.running = true
+
+	// 6. GET /v1/chats/chat_1/messages -> default excludes system message; includeSystem=true includes it; ?after= filters strictly
 	res = authedReq(minted.Token, "GET", "/v1/chats/chat_1/messages", "")
 	aliceMsgsBody := readAll(t, res)
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("GET chat_1 messages: %d %s", res.StatusCode, aliceMsgsBody)
+	}
+	if !strings.Contains(aliceMsgsBody, `"whatsappDesktopRunning":true`) || strings.Contains(aliceMsgsBody, `"staleWarning"`) {
+		t.Fatalf("GET chat_1 messages freshness when running: %s", aliceMsgsBody)
 	}
 	assertNoPrivacyLeak(t, "GET /v1/chats/chat_1/messages", aliceMsgsBody)
 	var msgResp struct {
@@ -332,6 +425,30 @@ func TestGatewayHTTP_FullWireContractPrivacyAndContainment(t *testing.T) {
 	// Verify mediaKind/mediaSize always present in JSON even when hasMedia is false
 	if !strings.Contains(aliceMsgsBody, `"hasMedia":false,"mediaKind":"","mediaSize":0`) {
 		t.Fatalf("expected explicit empty mediaKind/mediaSize in JSON: %s", aliceMsgsBody)
+	}
+
+	// Incremental ?after= cursor (strict >)
+	cursor := url.QueryEscape(msgResp.Messages[0].Timestamp.Format(time.RFC3339Nano))
+	resAfter := authedReq(minted.Token, "GET", "/v1/chats/chat_1/messages?after="+cursor, "")
+	afterBody := readAll(t, resAfter)
+	if resAfter.StatusCode != http.StatusOK {
+		t.Fatalf("GET chat_1 messages?after: %d %s", resAfter.StatusCode, afterBody)
+	}
+	var afterResp struct {
+		Messages []gateway.AgentMessageView `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(afterBody), &afterResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(afterResp.Messages) != 2 || afterResp.Messages[0].ID != "a2-voice" {
+		t.Fatalf("expected strictly 2 messages after a1, got %+v", afterResp.Messages)
+	}
+
+	// Invalid ?after= -> 400
+	resBadAfter := authedReq(minted.Token, "GET", "/v1/chats/chat_1/messages?after=not-a-timestamp", "")
+	_ = resBadAfter.Body.Close()
+	if resBadAfter.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid ?after=: got %d, want 400", resBadAfter.StatusCode)
 	}
 
 	res = authedReq(minted.Token, "GET", "/v1/chats/chat_1/messages?includeSystem=true", "")
@@ -545,12 +662,25 @@ func TestGatewayHTTP_FullWireContractPrivacyAndContainment(t *testing.T) {
 		t.Fatalf("revoked token: got %d, want 401", resRevoked.StatusCode)
 	}
 
-	// 14. Expiry -> 401 on read-only grant
+	// 14. Expiry -> 401 on timed read-only grant, while until-revoked grant stays active and visible on GET /admin/grants
 	clk.now = now.Add(61 * time.Minute)
 	resExpired := authedReq(roGrant.Token, "GET", "/v1/chats", "")
 	_ = resExpired.Body.Close()
 	if resExpired.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expired token: got %d, want 401", resExpired.StatusCode)
+	}
+	resForever := authedReq(foreverGrant.Token, "GET", "/v1/chats", "")
+	_ = resForever.Body.Close()
+	if resForever.StatusCode != http.StatusOK {
+		t.Fatalf("until-revoked token after 61m: got %d, want 200", resForever.StatusCode)
+	}
+	resp, err = http.Get(srv.URL + "/admin/grants")
+	if err != nil {
+		t.Fatal(err)
+	}
+	remainingGrants := readAll(t, resp)
+	if strings.Contains(remainingGrants, roGrant.GrantID) || !strings.Contains(remainingGrants, foreverGrant.GrantID) {
+		t.Fatalf("GET /admin/grants must omit expired grants and keep until-revoked: %s", remainingGrants)
 	}
 }
 

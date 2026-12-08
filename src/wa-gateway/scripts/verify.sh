@@ -102,20 +102,31 @@ INSERT INTO ZWAMESSAGE VALUES
 SQL
 
 echo "==> 3. Start compiled bin/wa-gateway on http://$ADDR"
-"$BIN" --addr "$ADDR" --container "$FIXTURE" --allow-fake-presence-for-test >"$FIXTURE/server.log" 2>&1 &
-GW_PID=$!
+GRANTS_FILE="$FIXTURE/grants.json"
+STAGE_DIR="$FIXTURE/stage"
+mkdir -p "$STAGE_DIR"
+chmod 700 "$STAGE_DIR"
 
-for _ in $(seq 1 30); do
-	if curl -sf "http://$ADDR/health" >/dev/null; then
-		break
-	fi
-	sleep 0.1
-done
+start_gateway() {
+	"$BIN" --addr "$ADDR" --container "$FIXTURE" --stage-dir "$STAGE_DIR" --grants-file "$GRANTS_FILE" --allow-fake-presence-for-test >"$FIXTURE/server.log" 2>&1 &
+	GW_PID=$!
+	for _ in $(seq 1 30); do
+		if curl -sf "http://$ADDR/health" >/dev/null; then
+			return 0
+		fi
+		sleep 0.1
+	done
+	echo "FAIL: wa-gateway did not become healthy" >&2
+	cat "$FIXTURE/server.log" >&2
+	exit 1
+}
+
+start_gateway
 HEALTH="$(curl -sf "http://$ADDR/health")"
-echo "$HEALTH" | jq -e '.ok == true and .version == "0.1.0" and .backend == "sqlite-desktop"' >/dev/null
+echo "$HEALTH" | jq -e '.ok == true and .version == "0.2.0" and .backend == "sqlite-desktop" and (.whatsappDesktopRunning | type == "boolean")' >/dev/null
 echo "OK: /health returned $HEALTH"
 
-echo "==> 4. Check /admin/chats omits phoneDigits and mint grant for Alice + Launch Group"
+echo "==> 4. Check /admin/chats omits phoneDigits and mint timed + until-revoked grants"
 ADMIN_CHATS="$(curl -sf "http://$ADDR/admin/chats")"
 if echo "$ADMIN_CHATS" | grep -q "phoneDigits"; then
 	echo "FAIL: /admin/chats leaked phoneDigits" >&2
@@ -125,27 +136,61 @@ echo "$ADMIN_CHATS" | jq -e '.chats | map(select(.name == "Alice Example" and .c
 
 MINT_JSON="$(curl -sf -X POST "http://$ADDR/admin/grants" \
 	-H 'Content-Type: application/json' \
-	-d '{"chatJids":["447700900123@s.whatsapp.net","120363012345678901@g.us"],"tier":"draft-only","allowMedia":true,"windowDays":30,"ttlMinutes":30}')"
+	-d '{"chatJids":["447700900123@s.whatsapp.net","120363012345678901@g.us"],"tier":"draft-only","allowMedia":true,"windowDays":30,"ttlMinutes":30,"label":"verify-timed"}')"
 TOKEN="$(echo "$MINT_JSON" | jq -r '.token')"
 GRANT_ID="$(echo "$MINT_JSON" | jq -r '.grantId')"
-echo "$MINT_JSON" | jq -e '.chats[0].handle == "chat_1" and .chats[1].handle == "chat_2"' >/dev/null
-echo "OK: minted grantId=$GRANT_ID with handles chat_1, chat_2"
+echo "$MINT_JSON" | jq -e '.chats[0].handle == "chat_1" and .chats[1].handle == "chat_2" and (.expiresAt | type == "string")' >/dev/null
 
-echo "==> 5. Positive /v1/* checks: opaque handles, system filtering, mention resolution, REAL FluidAudio ASR"
+FOREVER_JSON="$(curl -sf -X POST "http://$ADDR/admin/grants" \
+	-H 'Content-Type: application/json' \
+	-d '{"chatJids":["447700900123@s.whatsapp.net"],"tier":"read-only","allowMedia":false,"windowDays":30,"ttlMinutes":null,"label":"verify-forever"}')"
+FOREVER_TOKEN="$(echo "$FOREVER_JSON" | jq -r '.token')"
+FOREVER_GRANT_ID="$(echo "$FOREVER_JSON" | jq -r '.grantId')"
+echo "$FOREVER_JSON" | jq -e '.expiresAt == null' >/dev/null
+
+ADMIN_GRANTS="$(curl -sf "http://$ADDR/admin/grants")"
+echo "$ADMIN_GRANTS" | jq -e --arg g1 "$GRANT_ID" --arg g2 "$FOREVER_GRANT_ID" '(.grants | map(select(.grantId == $g1)) | length == 1) and (.grants | map(select(.grantId == $g2 and .expiresAt == null)) | length == 1)' >/dev/null
+if echo "$ADMIN_GRANTS" | grep -Fq "wa_cap_"; then
+	echo "FAIL: /admin/grants leaked raw wa_cap_ token" >&2
+	exit 1
+fi
+
+GRANTS_MODE="$(/usr/bin/stat -f '%Lp' "$GRANTS_FILE")"
+[[ "$GRANTS_MODE" == "600" ]] || {
+	echo "FAIL: grants.json mode is $GRANTS_MODE, want 600" >&2
+	exit 1
+}
+if grep -Fq "wa_cap_" "$GRANTS_FILE"; then
+	echo "FAIL: grants.json leaked raw wa_cap_ token" >&2
+	exit 1
+fi
+echo "OK: minted timed ($GRANT_ID) and until-revoked ($FOREVER_GRANT_ID) grants; 0600 grants.json contains hashes only"
+
+echo "==> 5. Positive /v1/* checks: freshness, incremental ?after=, opaque handles, system filtering, mention resolution, REAL FluidAudio ASR"
 V1_CHATS="$(curl -sf -H "Authorization: Bearer $TOKEN" "http://$ADDR/v1/chats")"
-echo "$V1_CHATS" | jq -e '.chats | length == 2' >/dev/null
+echo "$V1_CHATS" | jq -e '(.chats | length == 2) and (.whatsappDesktopRunning | type == "boolean") and (if .whatsappDesktopRunning then (has("staleWarning") | not) else (.staleWarning | type == "string" and length > 0) end)' >/dev/null
 
 V1_MSGS_1="$(curl -sf -H "Authorization: Bearer $TOKEN" "http://$ADDR/v1/chats/chat_1/messages")"
-echo "$V1_MSGS_1" | jq -e '.messages | length == 2' >/dev/null
+echo "$V1_MSGS_1" | jq -e '(.messages | length == 2) and (.whatsappDesktopRunning | type == "boolean")' >/dev/null
 V1_MSGS_1_SYS="$(curl -sf -H "Authorization: Bearer $TOKEN" "http://$ADDR/v1/chats/chat_1/messages?includeSystem=true")"
 echo "$V1_MSGS_1_SYS" | jq -e '.messages | length == 3' >/dev/null
+
+FIRST_TS="$(echo "$V1_MSGS_1" | jq -r '.messages[0].timestamp')"
+V1_MSGS_AFTER="$(curl -sf -G -H "Authorization: Bearer $TOKEN" --data-urlencode "after=$FIRST_TS" "http://$ADDR/v1/chats/chat_1/messages")"
+echo "$V1_MSGS_AFTER" | jq -e '(.messages | length == 1) and (.messages[0].id == "voice-1")' >/dev/null
+BAD_AFTER_CODE="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "http://$ADDR/v1/chats/chat_1/messages?after=not-a-date")"
+[[ "$BAD_AFTER_CODE" == "400" ]] || {
+	echo "FAIL: invalid ?after= returned $BAD_AFTER_CODE, want 400" >&2
+	exit 1
+}
+echo "OK: incremental ?after= cursor (strict >) and 400 on invalid timestamp verified"
 
 V1_MSGS_2="$(curl -sf -H "Authorization: Bearer $TOKEN" "http://$ADDR/v1/chats/chat_2/messages")"
 echo "$V1_MSGS_2" | jq -e '(.messages | length == 2) and (.messages[0].text == "Hey @Alice Example please review the invoice") and (.messages[1].senderName == "Member")' >/dev/null
 echo "OK: includeSystem=false filtering, @<lid> mention resolution, and Member substitution verified"
 
 V1_SEARCH="$(curl -sf -H "Authorization: Bearer $TOKEN" "http://$ADDR/v1/search?q=invoice")"
-echo "$V1_SEARCH" | jq -e '.messages | length == 2' >/dev/null
+echo "$V1_SEARCH" | jq -e '(.messages | length == 2) and (.whatsappDesktopRunning | type == "boolean")' >/dev/null
 SECRET_HITS="$(curl -sf -H "Authorization: Bearer $TOKEN" "http://$ADDR/v1/search?q=SECRET_PIN_7741" | jq '.messages | length')"
 [[ "$SECRET_HITS" == "0" ]] || {
 	echo "FAIL: secret search leaked $SECRET_HITS hits" >&2
@@ -200,6 +245,7 @@ echo "==> 7. Privacy invariant scan across all /v1/* JSON responses"
 ALL_V1="$V1_CHATS
 $V1_MSGS_1
 $V1_MSGS_1_SYS
+$V1_MSGS_AFTER
 $V1_MSGS_2
 $V1_SEARCH
 $V1_MEDIA
@@ -216,7 +262,17 @@ for FORBIDDEN in "447700900123" "447700900999" "447700900555" "447700900888" "11
 done
 echo "OK: ZERO phone numbers, ZERO JIDs, ZERO whatsapp:// URLs in all /v1/* responses"
 
-echo "==> 8. Isolation (byte-identical 403) + read-only tier (403) + revoke (204 -> 401 + media cleanup)"
+echo "==> 8. Restart persistence check (--grants-file)"
+kill "$GW_PID" 2>/dev/null || true
+wait "$GW_PID" 2>/dev/null || true
+GW_PID=""
+start_gateway
+curl -sf -H "Authorization: Bearer $TOKEN" "http://$ADDR/v1/chats" | jq -e '.chats | length == 2' >/dev/null
+curl -sf -H "Authorization: Bearer $FOREVER_TOKEN" "http://$ADDR/v1/chats" | jq -e '.chats | length == 1' >/dev/null
+curl -sf "http://$ADDR/admin/grants" | jq -e --arg g1 "$GRANT_ID" --arg g2 "$FOREVER_GRANT_ID" '(.grants | map(select(.grantId == $g1)) | length == 1) and (.grants | map(select(.grantId == $g2 and .expiresAt == null)) | length == 1)' >/dev/null
+echo "OK: persisted timed and until-revoked grants survived process restart"
+
+echo "==> 9. Isolation (byte-identical 403) + read-only tier (403) + revoke (204 -> 401 + media cleanup)"
 UNK_CODE="$(curl -s -o "$FIXTURE/unk.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "http://$ADDR/v1/chats/chat_99/messages")"
 BOB_CODE="$(curl -s -o "$FIXTURE/bob.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "http://$ADDR/v1/chats/447700900999@s.whatsapp.net/messages")"
 [[ "$UNK_CODE" == "403" && "$BOB_CODE" == "403" ]] || {
