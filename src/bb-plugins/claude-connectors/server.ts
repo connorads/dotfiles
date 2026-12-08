@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -58,10 +58,13 @@ export default async function plugin(bb: BbPluginApi) {
   const homeDir = homedir();
   const profilesRoot = expandHome(initial.profileRoot || '~/.claude-profiles/code');
   const profileLocation = (profile: string) => resolveProfileLocation(profile, { profilesRoot, homeDir });
-  const chrome = new NativeChrome({ executable: () => claudePath, profileLocation });
-  bb.onDispose(() => chrome.close());
+  const hasDesktopDisplay = process.platform === 'darwin' || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
+  const chrome = hasDesktopDisplay ? new NativeChrome({ executable: () => claudePath, profileLocation }) : undefined;
+  if (chrome) bb.onDispose(() => chrome.close());
   const service = new ConnectorService({
     run, fetch, now: Date.now, user: userInfo().username,
+    platform: process.platform,
+    readFile: path => readFile(path, 'utf8'),
     artifacts: new NativeArtifacts({ executable: () => claudePath, profileLocation }),
     chrome,
     listDir: async path => (await readdir(path, { withFileTypes: true })).filter(d => d.isDirectory()).map(d => d.name),

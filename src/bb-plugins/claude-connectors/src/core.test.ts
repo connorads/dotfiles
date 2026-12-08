@@ -5,7 +5,7 @@ import { parseRpcBody } from './mcp.ts';
 import { decide } from './policy.ts';
 import { resolveProfileLocation } from './profile.ts';
 import { ConnectorService, UserFacingError, type Run } from './service.ts';
-import { keychainService, parseToken } from './token.ts';
+import { CONNECTOR_SCOPE, credentialsFilePath, keychainService, parseToken } from './token.ts';
 
 test('a chat pick beats the project default, which beats the global default', () => {
   assert.deepEqual(resolveChoice('work', 'client', 'home'), { profile: 'work', source: 'thread', readOnly: false, only: null, skills: true });
@@ -175,6 +175,7 @@ function harness(
   }) as typeof fetch;
   const service = new ConnectorService({
     run, fetch: fetchFn, now: () => 1_000_000, user: 'me', profilesRoot: '/profiles', homeDir: '/home/me',
+    platform: 'darwin',
     listDir: async () => opts.dirs ?? ['work', '.hidden'],
     hasDefaultDir: opts.hasDefaultDir,
     claudePath: () => 'claude',
@@ -253,4 +254,43 @@ test('a write tool escalates via onAsk or runs when allowed, and is refused on r
     /read-only access from the thread that started it/);
   assert.equal(calls.filter(c => c === 'fetch /v1/mcp/srv_1 tools/call').length, sent);
   assert.deepEqual(await service.profiles(), ['work']);
+});
+
+test('on Linux, credentials are read from .credentials.json for default and named profiles and refreshed via Claude Code', async () => {
+  assert.equal(credentialsFilePath(resolveProfileLocation('default', { profilesRoot: '/profiles', homeDir: '/home/me' })), '/home/me/.claude/.credentials.json');
+  assert.equal(credentialsFilePath(resolveProfileLocation('work', { profilesRoot: '/profiles', homeDir: '/home/me' })), '/profiles/work/.credentials.json');
+
+  const files = new Map<string, string>([
+    ['/home/me/.claude/.credentials.json', item(1_000_000 + 60_000, [CONNECTOR_SCOPE])],
+    ['/profiles/work/.credentials.json', item(9_000_000, [CONNECTOR_SCOPE])],
+  ]);
+  const calls: string[] = [];
+  const service = new ConnectorService({
+    platform: 'linux',
+    run: async (file, args) => {
+      calls.push([file, ...args].join(' '));
+      if (file === 'claude') {
+        files.set('/home/me/.claude/.credentials.json', item(1_000_000 + 3_600_000, [CONNECTOR_SCOPE]));
+      }
+      return '';
+    },
+    readFile: async path => {
+      const value = files.get(path);
+      if (value === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      return value;
+    },
+    fetch: (async () => Response.json({ data: [] })) as typeof fetch,
+    now: () => 1_000_000,
+    user: 'me',
+    profilesRoot: '/profiles',
+    homeDir: '/home/me',
+    listDir: async () => ['work'],
+    hasDefaultDir: async () => true,
+    claudePath: () => 'claude',
+  });
+
+  assert.equal(await service.token('work'), 'tok-9000000');
+  assert.equal(await service.token('default'), `tok-${1_000_000 + 3_600_000}`);
+  assert.deepEqual(calls, ['claude mcp list']);
+  await assert.rejects(service.token('missing'), (e: Error) => e instanceof UserFacingError && /No Claude Code login found/.test(e.message));
 });

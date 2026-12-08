@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { join } from 'node:path';
 import { z } from 'zod';
 import type { ProfileLocation } from './profile.ts';
 
@@ -9,6 +10,11 @@ export function keychainService(location: ProfileLocation): string {
   if (location.kind === 'default') return DEFAULT_KEYCHAIN_SERVICE;
   const suffix = createHash('sha256').update(location.configDir.normalize('NFC')).digest('hex').slice(0, 8);
   return `${DEFAULT_KEYCHAIN_SERVICE}-${suffix}`;
+}
+
+/** Claude Code's Linux plaintext credentials file for the default account or an isolated CLAUDE_CONFIG_DIR. */
+export function credentialsFilePath(location: ProfileLocation): string {
+  return join(location.kind === 'default' ? location.stateDir : location.configDir, '.credentials.json');
 }
 
 const stored = z.object({

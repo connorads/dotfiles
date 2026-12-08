@@ -1,3 +1,4 @@
+import { readFile as fsReadFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ARTIFACT_CONNECTOR, type Artifacts } from './artifacts.ts';
 import { CHROME_CONNECTOR, chromeWriteFlagReason, type ChromeBridge } from './chrome.ts';
@@ -7,16 +8,19 @@ import {
   type Access, type ConnectorMode, type Decision, type Overrides,
 } from './policy.ts';
 import { applyProfileEnv, DEFAULT_PROFILE, resolveProfileLocation, type ProfileLocation } from './profile.ts';
-import { CONNECTOR_SCOPE, keychainService, needsRefresh, parseToken, type Token } from './token.ts';
+import { CONNECTOR_SCOPE, credentialsFilePath, keychainService, needsRefresh, parseToken, type Token } from './token.ts';
 
 export type Run = (file: string, args: string[], options: { env?: NodeJS.ProcessEnv; timeoutMs: number }) => Promise<string>;
 export type ListDir = (path: string) => Promise<string[]>;
 export type DirExists = (path: string) => Promise<boolean>;
+export type ReadFile = (path: string) => Promise<string>;
 
 export type Deps = {
   artifacts?: Artifacts;
   chrome?: ChromeBridge;
   run: Run;
+  readFile?: ReadFile;
+  platform?: NodeJS.Platform;
   listDir: ListDir;
   hasDefaultDir?: DirExists;
   fetch: FetchLike;
@@ -72,11 +76,18 @@ export class ConnectorService {
     return hasDefault ? [DEFAULT_PROFILE, ...names] : names;
   }
 
-  async #readKeychain(profile: string): Promise<Token> {
+  async #readCredentials(profile: string): Promise<Token> {
+    const location = this.profileLocation(profile);
+    const platform = this.deps.platform ?? process.platform;
     let raw: string;
     try {
-      raw = await this.deps.run('/usr/bin/security',
-        ['find-generic-password', '-s', keychainService(this.profileLocation(profile)), '-a', this.deps.user, '-w'], { timeoutMs: 10_000 });
+      if (platform === 'darwin') {
+        raw = await this.deps.run('/usr/bin/security',
+          ['find-generic-password', '-s', keychainService(location), '-a', this.deps.user, '-w'], { timeoutMs: 10_000 });
+      } else {
+        const read = this.deps.readFile ?? (path => fsReadFile(path, 'utf8'));
+        raw = await read(credentialsFilePath(location));
+      }
     } catch {
       throw new UserFacingError(`No Claude Code login found for profile "${profile}". Sign in with Claude Code in that profile first.`);
     }
@@ -92,7 +103,7 @@ export class ConnectorService {
     for (const key of SCRUB) delete env[key];
     applyProfileEnv(env, this.profileLocation(profile));
     await this.deps.run(this.deps.claudePath(), ['mcp', 'list'], { env, timeoutMs: 120_000 }).catch(() => '');
-    return this.#readKeychain(profile);
+    return this.#readCredentials(profile);
   }
 
   async tokenInfo(profile: string, force = false): Promise<Token> {
@@ -102,7 +113,7 @@ export class ConnectorService {
     let pending = this.#refreshing.get(profile);
     if (!pending) {
       pending = (async () => {
-        let token = await this.#readKeychain(profile);
+        let token = await this.#readCredentials(profile);
         if (force || needsRefresh(token, this.deps.now())) token = await this.#refresh(profile);
         if (token.expiresAt <= this.deps.now())
           throw new UserFacingError(`The "${profile}" login has expired and Claude Code did not renew it. Open Claude Code in that profile once.`);

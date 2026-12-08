@@ -25,16 +25,18 @@ project, or turn it off.
 ```mermaid
 flowchart LR
   Thread[BB thread, any agent] --> Plugin[claude-connectors]
-  Plugin -->|token from the profile's Keychain item| Proxy[Anthropic MCP proxy]
+  Plugin -->|token from Keychain on macOS or .credentials.json on Linux| Proxy[Anthropic MCP proxy]
   Plugin -.->|claude mcp list renews the login| Claude[Claude Code binary]
   Proxy --> Connectors[Slack, Snowflake, ...]
 ```
 
 - The profile resolves from the thread's choice, then its owner, then the project
   default, then the global default. Choices live in plugin storage.
-- The token stays on this Mac. The plugin reads Claude Code's Keychain item and never
-  refreshes the token itself. When it nears expiry, the plugin runs `claude mcp list`
-  in that profile so Claude Code renews it.
+- The token stays local. On macOS the plugin reads Claude Code's Keychain item; on
+  Linux it reads `<profileDir>/.credentials.json` (`~/.claude/.credentials.json` for
+  `default`). It never refreshes the token itself. When it nears expiry, the plugin
+  runs `claude mcp list` in that profile so Claude Code renews it.
+- On headless Linux (no `DISPLAY` or `WAYLAND_DISPLAY`), `Claude in Chrome` is omitted.
 - Every thread gets `claude_connectors_list` and `claude_connectors_call`, and each
   call checks the thread's choice. A Codex thread keeps its start-time tool list for
   life, so a thread turned on later still has the tools.
