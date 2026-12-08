@@ -158,11 +158,17 @@ blockExoticSubdeps: true         # v11 default; explicit keeps the posture audit
 minimumReleaseAge = 345600   # seconds
 ```
 
-- **Verify the gate actually applies.** bun's global-config path resolution
-  is unreliable (oven-sh/bun#26408 and siblings, unfixed as of bun 1.3.14,
-  2026-07):
-  XDG-path configs are silently ignored, so prefer `$HOME/.bunfig.toml` and
-  then confirm with a test install of a fresh package.
+- **Verify the live config path.** Bun's global-config precedence shifted
+  across releases (oven-sh/bun#26408): Bun 1.3.x ignored
+  `$XDG_CONFIG_HOME/.bunfig.toml`, whereas Bun 1.4.4 (verified 2026-12-08)
+  reads `$XDG_CONFIG_HOME/.bunfig.toml` exclusively when `XDG_CONFIG_HOME` is
+  set and skips `$HOME/.bunfig.toml` (falling back to `$HOME/.bunfig.toml`
+  only when `XDG_CONFIG_HOME` is unset; `$XDG_CONFIG_HOME/bunfig.toml` without
+  a leading dot is ignored). Symlink `$XDG_CONFIG_HOME/.bunfig.toml` to
+  `$HOME/.bunfig.toml` so shells with and without `XDG_CONFIG_HOME` enforce
+  the same gate, and verify with a live `bun install --dry-run` probe (e.g. a
+  temporary invalid `minimumReleaseAge` in an isolated dir) rather than
+  trusting file presence alone.
 - A project `bunfig.toml` shallow-merges and **replaces the whole
   `[install]` table** from global config - a project file with any
   `[install]` key silently drops the global gate.

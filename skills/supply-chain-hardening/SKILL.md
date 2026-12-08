@@ -49,7 +49,9 @@ machine or global config, and an agent mid-task when a gate fires.
    `minimumReleaseAgeStrict = true`; pnpm's *built-in* default gate is
    non-strict, though explicitly configuring the gate flips strict on).
    After configuring any gate, verify it fails closed - try to install
-   something that should be refused. **When a broader control masks a
+   something that should be refused, and verify the live tool reads the config
+   path you edited (`XDG_CONFIG_HOME` and OS-native config dirs can shadow a
+   tracked file while a static drift checker stays green). **When a broader control masks a
    narrower one, that verification is unavailable**: the narrow gate has
    nothing to refuse, so it stays silent locally and fires on the first
    machine without the mask. Reproducing it means turning the broad control
