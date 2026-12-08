@@ -778,15 +778,17 @@ local fast_steps = new Mapping<String, Step> {
         }
     }
 
-    // One policy value - the 4-day quarantine - is hand-spelled in nine config
-    // files across four time units. The checker normalises each spelling to
-    // days and fails the commit on disagreement; doc citations warn only.
+    // One policy value - the 4-day quarantine - is hand-spelled across the
+    // package-manager config files and four time units. The checker normalises
+    // each spelling to days and fails the commit on disagreement; doc citations
+    // warn only.
     ["quarantine-drift"] {
         glob = List(
             ".npmrc",
             ".config/pnpm/config.yaml",
             ".config/pnpm/rc",
             ".bunfig.toml",
+            ".config/.bunfig.toml",
             ".config/uv/uv.toml",
             ".config/pip/pip.conf",
             ".yarnrc.yml",

@@ -30,3 +30,13 @@ CHECKER="$HOME/.hk-hooks/quarantine-drift.py"
   [ "$status" -eq 1 ]
   [[ "$output" == *"min-release-age not found"* ]]
 }
+
+@test "a drifted XDG bunfig fails the check and names .config/.bunfig.toml" {
+  cd "$BATS_TEST_TMPDIR"
+  mkdir -p .config
+  printf '[install]\nminimumReleaseAge = 60\n' >.config/.bunfig.toml
+  run python3 "$CHECKER"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *".config/.bunfig.toml"* ]]
+  [[ "$output" == *"minimumReleaseAge = 60"* ]]
+}

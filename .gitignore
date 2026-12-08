@@ -121,6 +121,7 @@
 
 !/.config/pip/
 !/.config/pip/pip.conf
+!/.config/.bunfig.toml
 
 # build-wrap allowlist (crates whose build.rs runs unsandboxed)
 !/.config/build-wrap/

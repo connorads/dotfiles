@@ -1,12 +1,13 @@
-"""Pre-commit guard: one quarantine policy, nine spellings, zero drift.
+"""Pre-commit guard: one quarantine policy, ten spellings, zero drift.
 
-The 4-day supply-chain cooldown is hand-encoded in nine config files across
-four time units (days, minutes, seconds, ISO-8601 duration) because every
-package manager invents its own key. Nothing else asserts they agree, so a
-single-file edit silently forks the policy. This checker parses each spelling,
-normalises to days, and fails the commit unless all nine equal EXPECTED_DAYS.
+The 4-day supply-chain cooldown is hand-encoded across package-manager config
+files and four time units (days, minutes, seconds, ISO-8601 duration) because
+every package manager invents its own key. Nothing else asserts they agree, so
+a single-file edit silently forks the policy. This checker parses each
+spelling, normalises to days, and fails the commit unless all configs equal
+EXPECTED_DAYS.
 
-To change the policy: set EXPECTED_DAYS, update all nine configs, done - the
+To change the policy: set EXPECTED_DAYS, update every config, done - the
 checker tells you which files still disagree. To add a newly gated manager:
 append a row to CHECKS (path, key, one-capture regex, unit).
 
@@ -15,7 +16,7 @@ A second, warn-only section greps the docs that cite literal values
 they no longer contain the current spellings - documentation staleness never
 blocks a commit.
 
-Exit codes: 0 = all nine agree, 1 = drift or an unparseable/missing config.
+Exit codes: 0 = all configs agree, 1 = drift or an unparseable/missing config.
 
 Tests: bats ~/.config/zsh/tests/quarantine-drift.bats
 """
@@ -36,6 +37,7 @@ CHECKS: list[tuple[str, str, str, str]] = [
     (".config/pnpm/config.yaml", "minimumReleaseAge", r"minimumReleaseAge:\s*(\d+)", "minutes"),
     (".config/pnpm/rc", "minimum-release-age", r"^minimum-release-age=(\d+)", "minutes"),
     (".bunfig.toml", "minimumReleaseAge", r"minimumReleaseAge\s*=\s*(\d+)", "seconds"),
+    (".config/.bunfig.toml", "minimumReleaseAge", r"minimumReleaseAge\s*=\s*(\d+)", "seconds"),
     (".config/uv/uv.toml", "exclude-newer", r'exclude-newer\s*=\s*"(\d+)\s*days?"', "days"),
     (".config/pip/pip.conf", "uploaded-prior-to", r"uploaded-prior-to\s*=\s*P(\d+)D", "days"),
     (".yarnrc.yml", "npmMinimalAgeGate", r"npmMinimalAgeGate:\s*(\d+)d", "days"),
