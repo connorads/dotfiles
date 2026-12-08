@@ -78,6 +78,19 @@ EOF
   [[ "$output" == *"&name=CI%20Deploy" ]]
 }
 
+@test "cf-as token-url ai builds account-level Workers AI and AI Gateway template URL" {
+  run "$CF_AS" token-url ai
+  [ "$status" -eq 0 ]
+  [[ "$output" == "https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys="* ]]
+  [[ "$output" == *"%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22"* ]]
+  [[ "$output" == *"%22key%22%3A%22a92d2450e05d4e7bb7d0a64968f83d11%22%2C%22type%22%3A%22read%22"* ]]
+  [[ "$output" == *"%22key%22%3A%22bacc64e0f6c34fc0883a1223f938a104%22%2C%22type%22%3A%22edit%22"* ]]
+  [[ "$output" == *"%22key%22%3A%229ac97d58e2634cfcbd4f2481e849f3dd%22%2C%22type%22%3A%22read%22"* ]]
+  [[ "$output" == *"%22key%22%3A%22644535f4ed854494a59cb289d634b257%22%2C%22type%22%3A%22run%22"* ]]
+  [[ "$output" != *"%22workers_scripts%22"* ]]
+  [[ "$output" == *"&name=Cloudflare%20Local%20AI" ]]
+}
+
 @test "cf-as token-url accepts ro and deploy aliases and rejects unknown presets" {
   run "$CF_AS" token-url ro
   [ "$status" -eq 0 ]
@@ -152,6 +165,17 @@ EOF
   grep -qFx 'ARGS: [-P] [cf-acme-write] [set] [-g] [CLOUDFLARE_ACCOUNT_ID] [--provider] [age]' "$TEST_LOG"
   grep -qFx 'STDIN: 0123456789abcdef0123456789abcdef' "$TEST_LOG"
   grep -qFx 'ARGS: [-P] [cf-acme-write] [--no-defaults] [reencrypt] [--provider] [age]' "$TEST_LOG"
+}
+
+@test "cf-as setup infers ai preset for -ai profiles" {
+  run "$CF_AS" setup acme-ai --account 0123456789abcdef0123456789abcdef
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Step 1/2:"*"CLOUDFLARE_API_TOKEN"* ]]
+  [[ "$output" != *'cache_ttl = "1m"'* ]]
+  grep -qE '^ARGS: \[-P\] \[cf-acme-ai\] \[set\] \[-g\] \[CLOUDFLARE_API_TOKEN\] \[--provider\] \[age\] \[--url\] \[https://dash\.cloudflare\.com/\?to=/0123456789abcdef0123456789abcdef/api-tokens&.*a92d2450e05d4e7bb7d0a64968f83d11.*\] \[--open\]$' "$TEST_LOG"
+  grep -qFx 'ARGS: [-P] [cf-acme-ai] [set] [-g] [CLOUDFLARE_ACCOUNT_ID] [--provider] [age]' "$TEST_LOG"
+  grep -qFx 'STDIN: 0123456789abcdef0123456789abcdef' "$TEST_LOG"
+  grep -qFx 'ARGS: [-P] [cf-acme-ai] [--no-defaults] [reencrypt] [--provider] [age]' "$TEST_LOG"
 }
 
 @test "cf-as setup auto-detects account ID when --account is omitted" {

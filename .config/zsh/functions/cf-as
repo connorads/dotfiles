@@ -8,9 +8,9 @@ _cf_as_usage() {
 Usage:
   cf-as <profile> [--] <command...>               Run command with global fnox profile cf-<profile>
   cf-as list                                      List configured cf-* fnox profiles
-  cf-as token-url <read|write> [--name <label>] [--account <id>]
+  cf-as token-url <read|write|ai> [--name <label>] [--account <id>]
                                                   Print pre-filled Cloudflare Account API token URL
-  cf-as setup <profile> [read|write] [--account <id>]
+  cf-as setup <profile> [read|write|ai] [--account <id>]
                                                   Open token URL, store token + account ID in fnox, reencrypt
   cf-as rotate <profile>                          Re-open saved token URL, update token in fnox, reencrypt
 
@@ -56,7 +56,7 @@ _cf_as_normalise_profile() {
 _cf_as_token_url() {
   local preset="${1:-}"
   if [[ -z "$preset" ]]; then
-    print -u2 "cf-as token-url: missing preset (use 'read' or 'write')"
+    print -u2 "cf-as token-url: missing preset (use 'read', 'write', or 'ai')"
     return 2
   fi
   shift
@@ -73,8 +73,16 @@ _cf_as_token_url() {
     default_name="Cloudflare Local Deploy"
     perms_json='[{"key":"account_settings","type":"read"},{"key":"workers_scripts","type":"edit"},{"key":"workers_kv_storage","type":"edit"},{"key":"workers_routes","type":"edit"},{"key":"workers_r2","type":"edit"},{"key":"d1","type":"edit"},{"key":"queues","type":"edit"},{"key":"page","type":"edit"},{"key":"zone","type":"read"}]'
     ;;
+  ai)
+    mode="ai"
+    default_name="Cloudflare Local AI"
+    # Workers AI and AI Gateway lack short permissionGroupKeys; account token URLs accept canonical permission group IDs:
+    # a92d2450e05d4e7bb7d0a64968f83d11 = Workers AI Read, bacc64e0f6c34fc0883a1223f938a104 = Workers AI Write,
+    # 9ac97d58e2634cfcbd4f2481e849f3dd = AI Gateway Metadata Read, 644535f4ed854494a59cb289d634b257 = AI Gateway Run.
+    perms_json='[{"key":"account_settings","type":"read"},{"key":"a92d2450e05d4e7bb7d0a64968f83d11","type":"read"},{"key":"bacc64e0f6c34fc0883a1223f938a104","type":"edit"},{"key":"9ac97d58e2634cfcbd4f2481e849f3dd","type":"read"},{"key":"644535f4ed854494a59cb289d634b257","type":"run"}]'
+    ;;
   *)
-    print -u2 "cf-as token-url: unknown preset '$preset' (expected 'read' or 'write')"
+    print -u2 "cf-as token-url: unknown preset '$preset' (expected 'read', 'write', or 'ai')"
     return 2
     ;;
   esac
@@ -128,7 +136,7 @@ _cf_as_list() {
     fi
   done <<<"$out"
   if ((! found)); then
-    print -r -- "No cf-* profiles found in fnox. Run: cf-as setup <profile> <read|write>"
+    print -r -- "No cf-* profiles found in fnox. Run: cf-as setup <profile> <read|write|ai>"
   fi
 }
 
@@ -178,7 +186,7 @@ _cf_as_setup() {
       account_id="$2"
       shift 2
       ;;
-    read | ro | write | deploy)
+    read | ro | write | deploy | ai)
       preset="$1"
       shift
       ;;
@@ -193,8 +201,9 @@ _cf_as_setup() {
     case "$short" in
     *-read | *-ro) preset="read" ;;
     *-write | *-deploy) preset="write" ;;
+    *-ai) preset="ai" ;;
     *)
-      print -u2 "cf-as setup: specify 'read' or 'write' (or end the profile name in -read/-write)"
+      print -u2 "cf-as setup: specify 'read', 'write', or 'ai' (or end the profile name in -read/-write/-ai)"
       return 2
       ;;
     esac

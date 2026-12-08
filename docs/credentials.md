@@ -87,8 +87,8 @@ an agent from files or other processes running as your user.
 
 Keep `cf` and `wrangler` logged out of their default OAuth profiles so unbound
 commands fail fast. Store account-scoped API tokens (`CLOUDFLARE_API_TOKEN` and
-`CLOUDFLARE_ACCOUNT_ID`) under named global fnox profiles (`cf-<account>-read`
-and `cf-<account>-write`), never under top-level `[secrets]`.
+`CLOUDFLARE_ACCOUNT_ID`) under named global fnox profiles (`cf-<account>-read`,
+`cf-<account>-write`, and `cf-<account>-ai`), never under top-level `[secrets]`.
 
 Use `cf-as` (dual-mode PATH command in `.config/zsh/functions/cf-as`) to run
 Cloudflare commands and manage tokens:
@@ -97,7 +97,9 @@ Cloudflare commands and manage tokens:
 cf-as list                                    # list configured cf-* profiles
 cf-as main-read cf workers list               # cached read-only execution (10m/30m TTL)
 cf-as main-write wrangler deploy              # short-cached write execution (1m/2m TTL)
+cf-as main-ai cf ai models list               # Workers AI / AI Gateway inference (10m/30m TTL)
 cf-as setup main-read                         # opens pre-filled token URL, stores token + account ID
+cf-as setup main-ai                           # opens Workers AI + AI Gateway token URL
 cf-as setup acme-read --account <account-id>  # skips the dashboard account picker
 cf-as rotate main-write                       # re-opens the saved token URL and updates the token
 cf-as token-url write --name "CI Deploy"      # prints a pre-filled Account API token URL
@@ -105,8 +107,8 @@ cf-as token-url write --name "CI Deploy"      # prints a pre-filled Account API 
 
 `cf-as` passes `--no-defaults` and `--only 'CLOUDFLARE_*'` so unrelated global
 secrets never enter Cloudflare commands. Caching and TTLs live in
-`~/.config/fnox/config.toml`: read-only profiles (`*-read`, `*-ro`) inherit the
-default 10m/30m cache TTL, while write profiles (`*-write`) set per-secret
+`~/.config/fnox/config.toml`: read-only and AI profiles (`*-read`, `*-ro`, `*-ai`)
+inherit the default 10m/30m cache TTL, while write profiles (`*-write`) set per-secret
 `cache_ttl = "1m"` and `max_cache_ttl = "2m"` so deploy bursts need one Touch ID
 prompt and expire quickly. Keep production accounts read-only locally and
 deploy them from GitHub Actions using an account-owned API token in GitHub
