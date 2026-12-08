@@ -53,13 +53,15 @@ run_alias_script() {
 
 # cyc is a function, not an alias - it also backgrounds claude-channels-check -
 # but it draws its flag set from the same shared owner, so it belongs here.
+# Its disowned `sleep 15` inherits bats' fd 3, so each run closes fd 3: an open
+# copy holds the TAP stream for 15s and fails rush with a WaitDelay error.
 @test "cyc preserves skip-permissions and channel flags after the append flag" {
   write_stub claude-channels-check <<'EOF'
 #!/usr/bin/env bash
 exit 0
 EOF
 
-  run_zsh_function "$FUNCTIONS_DIR/claude/cyc"
+  run_zsh_function "$FUNCTIONS_DIR/claude/cyc" 3>&-
 
   [ "$status" -eq 0 ]
   [[ "$output" == *"ARGS:--append-system-prompt-file $HOME/$APPEND_REL --dangerously-skip-permissions --channels plugin:telegram@claude-plugins-official"* ]]
@@ -71,7 +73,7 @@ EOF
 exit 0
 EOF
 
-  run_zsh_function "$FUNCTIONS_DIR/claude/cyc" -p hello
+  run_zsh_function "$FUNCTIONS_DIR/claude/cyc" -p hello 3>&-
 
   [ "$status" -eq 0 ]
   [[ "$output" == *"--channels plugin:telegram@claude-plugins-official -p hello"* ]]
