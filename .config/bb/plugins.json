@@ -35,6 +35,7 @@
   "skill-loader": true,
   "swarm": true,
   "terminal-tweaks": true,
+  "whatsapp": true,
   "worker-attention": true,
   "workflow-timers": true,
   "workflows": true

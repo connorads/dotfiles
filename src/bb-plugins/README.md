@@ -257,3 +257,7 @@ the compact toolbar and fills the space above the pinned composer.
 
 [Message Drafts](message-drafts/README.md) keeps an editable message beside each conversation.
 The user edits directly, asks the agent for revisions and copies the finished text.
+
+## WhatsApp
+
+[WhatsApp](whatsapp/README.md) grants a thread Touch ID-scoped read or draft access to selected WhatsApp chats through local [wa-gateway](../wa-gateway/README.md). Press `⌥M` to unlock and scope chats; agents see opaque handles only and cannot send messages.
