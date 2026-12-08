@@ -1,9 +1,8 @@
 #!/bin/sh
-# caffeine-lib.sh — shared keep-awake vocabulary for the tmux caffeinate
-# subsystem. Sourced (never executed) so the popup driver, the status pill and
-# the reconciler speak one language — ON | ON-LID | OFF, one colour/glyph/token
-# set — defined once here. Mirrors mem-lib.sh / resurrect-lib.sh's
-# one-lib-many-surfaces role.
+# caffeine-lib.sh — shared keep-awake vocabulary for the caffeinate
+# subsystem. Sourced (never executed) so the BB caffeine plugin and the
+# reconciler speak one language — ON | ON-LID | OFF, one colour/glyph/token
+# set — defined once here.
 #
 # What it drives, in two modes:
 #
@@ -30,25 +29,24 @@
 # manual start takes a session back from its owner.
 # caffeinate -i -t <secs> self-exits at the deadline, so ON-timed clears itself
 # once the process dies. No `uname` branch is needed here: on Linux the pidfile
-# never exists → OFF; only the popup's *start* action is macOS-gated
+# never exists → OFF; only a *start* is macOS-gated
 # (command -v caffeinate).
 #
 # Function-locals are _underscore-prefixed and always assigned before use so
-# `set -u` callers (status-right.sh) are neither clobbered nor tripped. Colours
+# `set -u` callers are neither clobbered nor tripped. Colours
 # are bare 6-hex (no leading #), `#`-prefixed at the call site, matching
-# mem_state_colour / resurrect_state_colour.
+# mem_state_colour.
 
 # Pidfile holding "pid deadline_epoch mode". Env-overridable so bats can redirect
 # it to an isolated HOME without spawning a real caffeinate.
 CAFFEINE_PIDFILE=${CAFFEINE_PIDFILE:-$HOME/.cache/tmux-caffeinate.pid}
 
 # Where the lid supervisor's own stdout/stderr goes — the sudo/pmset/caffeinate
-# chatter that would otherwise be swallowed, in the same never-`>/dev/null`
-# posture as resurrect-keepalive.sh.
+# chatter that would otherwise be swallowed, never `>/dev/null`.
 CAFFEINE_LOG=${CAFFEINE_LOG:-$HOME/.cache/tmux-caffeine.log}
 
-# ON accent colour — catppuccin peach, distinct from the mem/resurrect state
-# colours (green/yellow/red) so the pill reads as a different signal entirely.
+# ON accent colour — catppuccin peach, distinct from the mem state
+# colours (green/yellow/red) so the chip reads as a different signal entirely.
 CAFFEINE_COLOUR=fab387
 
 # ON-LID accent colour — catppuccin maroon. Warm-family-adjacent to peach (the
@@ -56,20 +54,18 @@ CAFFEINE_COLOUR=fab387
 CAFFEINE_LID_COLOUR=eba0ac
 
 # ON glyph — ☼ (U+263C, white sun with rays): single-width text-presentation
-# (unlike ☕ U+2615, which is emoji/double-width and would break pill alignment,
+# (unlike ☕ U+2615, which is emoji/double-width and would break alignment,
 # same trap mem-lib notes for ⚠). "Sun / stay awake / no sleep" reads for the
-# state, and it avoids every existing glyph vocabulary (mem ⬡⊟⊠, resurrect ⟳⚠,
-# agent-dots ◆◐●○·). Env-overridable so a terminal that mis-renders it can swap.
+# state, and it avoids every other glyph vocabulary (mem ⬡⊟⊠, vox ~≈✓). Env-overridable so a terminal that mis-renders it can swap.
 CAFFEINE_GLYPH=${CAFFEINE_GLYPH:-☼}
 
 # ON-LID glyph — ✷ (U+2737, eight pointed rectilinear black star): east-asian
-# width N, the same single-width class as ☼, so the pill keeps its alignment.
-# Distinct from every existing vocabulary (mem ⬡⊟⊠, resurrect ⟳⚠, agent ◆◐●○·,
-# vox ~≈✓). Env-overridable, mirroring CAFFEINE_GLYPH.
+# width N, the same single-width class as ☼, so the token keeps its alignment.
+# Distinct from every other vocabulary (mem ⬡⊟⊠, vox ~≈✓). Env-overridable, mirroring CAFFEINE_GLYPH.
 CAFFEINE_LID_GLYPH=${CAFFEINE_LID_GLYPH:-✷}
 
 # The owner BB's "while agents run" mode writes into field 4, and the token the
-# pill shows for it. Must equal AGENTS_OWNER in the caffeine BB plugin, which
+# chip shows for it. Must equal AGENTS_OWNER in the caffeine BB plugin, which
 # stops or renews a session only while this owner is still recorded.
 CAFFEINE_AGENTS_OWNER=bb-agents
 CAFFEINE_AGENTS_TOKEN=A
@@ -158,9 +154,9 @@ caffeine_state() {
 }
 
 # caffeine_sleep_disabled — true when the real `SleepDisabled` kernel flag is
-# raised. An unprivileged read of the ground truth, used by the popup's recovery
-# row and by the reconciler; deliberately NOT used by caffeine_state, which the
-# status pill calls every tick and which must not fork pmset. `pmset -g` omits
+# raised. An unprivileged read of the ground truth, used by the BB popover's
+# recovery row and by the reconciler; deliberately NOT used by caffeine_state,
+# which the BB host calls every 15 s and which must not fork pmset. `pmset -g` omits
 # the key entirely when the flag is clear, so absent reads as off.
 caffeine_sleep_disabled() {
 	command -v pmset >/dev/null 2>&1 || return 1
@@ -215,7 +211,7 @@ caffeine_extend_total() {
 }
 
 # caffeine_human_age SECS — compact human age: Nd / Nh / Nm / Ns. The shared
-# token formatter, identical to resurrect_human_age.
+# token formatter, identical to vox_human_age.
 caffeine_human_age() {
 	awk -v s="${1:-0}" 'BEGIN {
 		if (s >= 86400) printf "%dd", s / 86400
@@ -225,10 +221,10 @@ caffeine_human_age() {
 	}'
 }
 
-# caffeine_state_colour STATE — bare 6-hex accent colour for the pill. ON-LID is
+# caffeine_state_colour STATE — bare 6-hex accent colour for the chip. ON-LID is
 # maroon (the escalated signal: the Mac cannot sleep at all, lid included),
 # everything else peach. OFF self-hides, so its colour is never rendered; the
-# signature stays parallel to mem_state_colour / resurrect_state_colour.
+# signature stays parallel to mem_state_colour.
 caffeine_state_colour() {
 	case "$1" in
 	ON-LID) printf '%s' "$CAFFEINE_LID_COLOUR" ;;
@@ -236,7 +232,7 @@ caffeine_state_colour() {
 	esac
 }
 
-# caffeine_state_glyph STATE — the pill glyph: ✷ for ON-LID, ☼ otherwise.
+# caffeine_state_glyph STATE — the chip glyph: ✷ for ON-LID, ☼ otherwise.
 # Parallel signature to the other libs.
 caffeine_state_glyph() {
 	case "$1" in
@@ -267,8 +263,8 @@ caffeine_token() {
 # has genuinely completed before the caller starts anything new. Returns 0 once
 # the pid is gone (or has been reaped to a zombie), 1 on timeout.
 #
-# The zombie check is load-bearing, not defensive: the popup starts and stops a
-# lid session from the *same* shell, so the supervisor is that shell's own child
+# The zombie check is load-bearing, not defensive: a caller that starts and stops
+# a lid session from the *same* shell makes the supervisor that shell's own child
 # and `kill -0` keeps succeeding on the un-reaped zombie long after its trap has
 # run. Without it every stop would stall for the full 2s.
 _caffeine_wait_dead() {
@@ -287,8 +283,8 @@ _caffeine_wait_dead() {
 
 # caffeine_start [SECS] [OWNER] — start a single managed caffeinate in `idle`
 # mode. SECS > 0 → timed (`caffeinate -i -t SECS`, self-exits at the deadline);
-# 0/absent → indefinite (`caffeinate -i`). nohup so it survives the popup
-# closing; $! is the pid we record. Any prior managed process is stopped first so
+# 0/absent → indefinite (`caffeinate -i`). nohup so it survives its caller
+# exiting; $! is the pid we record. Any prior managed process is stopped first so
 # only one is ever tracked.
 #
 # OWNER, when it matches [a-z0-9-]+, is recorded as field 4 so an automation can
@@ -330,9 +326,9 @@ caffeine_start() {
 #   - The trap is installed BEFORE the flag is ever raised, so there is no window
 #     in which the flag is set with nothing to clear it.
 #   - The flag is read back before the pidfile is written. A minority of macOS 26
-#     reports say `disablesleep` does not stick, and a pill that lies about
+#     reports say `disablesleep` does not stick, and a chip that lies about
 #     keeping the Mac awake reproduces the original bug with extra steps, so a
-#     failed set never produces an ON-LID pill.
+#     failed set never produces an ON-LID chip.
 #
 # The supervisor keeps `caffeinate -i` inside it for defence in depth and so idle
 # sleep is held identically in both modes, and `wait`s on it rather than exec-ing
@@ -394,7 +390,7 @@ caffeine_start_lid() {
 # The wait is load-bearing rather than tidiness. caffeine_start* calls
 # caffeine_stop first; without it an outgoing lid supervisor's trap can fire
 # *after* the incoming one has raised the flag, silently disarming a session the
-# pill reports as ON-LID. Bounded, so a wedged supervisor cannot hang the popup —
+# chip reports as ON-LID. Bounded, so a wedged supervisor cannot hang a caller —
 # the reconciler is the backstop for that.
 #
 # An inactive session is never signalled, only its pidfile dropped: a stale
@@ -410,8 +406,8 @@ caffeine_stop() {
 
 # caffeine_clear_sleep_disabled — clear the kernel flag directly, without going
 # through a supervisor. The recovery path for a flag left raised by a SIGKILL,
-# crash, panic or reboot, where no trap ran: used by the popup's recovery row and
-# by caffeine-reconcile.sh. Never part of an ordinary stop, which the trap owns.
+# crash, panic or reboot, where no trap ran: used by the BB popover's recovery row
+# and by caffeine-reconcile.sh. Never part of an ordinary stop, which the trap owns.
 caffeine_clear_sleep_disabled() {
 	sudo -n /usr/bin/pmset -a disablesleep 0
 }

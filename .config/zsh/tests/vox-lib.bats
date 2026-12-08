@@ -425,7 +425,7 @@ empty() {
   [ "$output" = "~" ]
 }
 
-@test "READY is the agent-dot unread blue; the working states stay muted" {
+@test "READY is the unread blue; the working states stay muted" {
   lib 'vox_state_colour READY'
   [ "$output" = "89b4fa" ]
   lib 'vox_state_colour TRANSCRIBING'

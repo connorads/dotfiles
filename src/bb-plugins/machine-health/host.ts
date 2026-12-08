@@ -92,7 +92,7 @@ async function battery(signal: AbortSignal): Promise<Battery | null> {
 }
 
 /**
- * Agent liveness only matters once SSH is in use, as in status-right.sh. The
+ * Agent liveness only matters once SSH is in use. The
  * stable `~/.ssh/agent.sock` symlink wins over the worker's inherited socket.
  * `ssh-add -l` lists key fingerprints on stdout; only the exit code is kept.
  */

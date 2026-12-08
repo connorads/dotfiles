@@ -37,9 +37,7 @@ BB loads personal instructions from the tracked [`.bb/AGENTS.md`](.bb/AGENTS.md)
 The Mac mini runs BB independently of desktop login. [Remote access](docs/remote-access.md#bb-service-ownership) describes service ownership and verification.
 Its system daemon uses local mise deployment pins, independent of the shared tool lock.
 
-Claude, Codex and pi run in tmux panes. Each window tab shows a state dot for its agents: ◐ working, ◆ needs you, ● ready, ○ idle.
-
-<img alt="Staged demo: four agents in one tmux window move from working to ready, and one waits on a sudo prompt" src="docs/agents.gif" width="720">
+Claude, Codex and pi run as BB threads. tmux stays a plain persistent-session host; `tma` attaches to a session or creates it.
 
 ## Docs
 

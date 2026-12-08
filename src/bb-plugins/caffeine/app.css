@@ -1,6 +1,6 @@
-/* Hex on purpose: dark mode uses the tmux pill's Catppuccin Mocha peach and
-   maroon (caffeine-lib.sh CAFFEINE_COLOUR and CAFFEINE_LID_COLOUR), so both
-   surfaces read as one signal. Mocha's pastels are about 2:1 on a light
+/* Hex on purpose: dark mode uses the Catppuccin Mocha peach and maroon of
+   caffeine-lib.sh's CAFFEINE_COLOUR and CAFFEINE_LID_COLOUR, so the chip
+   speaks the lib's colour language. Mocha's pastels are about 2:1 on a light
    popover, so light mode takes the Latte pair for fills and a darker ink of
    each for text and glyphs, which clears 4.5:1. Everything else uses BB theme
    tokens. */

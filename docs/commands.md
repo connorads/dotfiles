@@ -54,8 +54,7 @@ lazydocker             # container TUI
 ### ccp account config inheritance
 
 `CLAUDE_CONFIG_DIR` fully relocates the user scope, so a `ccp` account would
-otherwise read none of the shared `~/.claude` config. Each launch (resurrect
-restore and BB [Agent Switcher](../src/bb-plugins/claude-profiles/README.md#design)
+otherwise read none of the shared `~/.claude` config. Each launch (BB [Agent Switcher](../src/bb-plugins/claude-profiles/README.md#design)
 threads too) runs [`claude-profile-materialise`](../.config/zsh/functions/claude-profile-materialise),
 which merges the shared `settings.json` (statusline, hooks, env, permissions)
 over the profile's own - base winning, `model` stripped - and symlinks

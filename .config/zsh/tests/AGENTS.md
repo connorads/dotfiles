@@ -1,6 +1,6 @@
 # AGENTS.md - zsh BATS tests
 
-Tests for shell functions (`../functions/**`), tmux scripts (`../../tmux/scripts/**`) and the shared shell libraries in `~/src/{caffeine,memwatch,vox}`.
+Tests for shell functions (`../functions/**`) and the shared shell libraries in `~/src/{caffeine,memwatch,vox}`.
 
 ## Running
 
@@ -15,9 +15,9 @@ bats --timing <file>.bats            # per-test durations (profiling)
 timeout blows on them - run with a raised timeout or in the background, and use a single
 file (or `--filter-tags`) for scoped iteration. `-j` roughly halves the fast suite
 (serial ~230s, parallel ~122s) but no further because `--no-parallelize-within-files`
-serialises each file's own tests: ~7 CPU-bound files dominate the critical path
-(`status-right` ~31s, `up` ~22s, `cleanup` ~21s, `shotpath`+`shotpath-copy` ~28s,
-`killport-pclose` ~13s, `mem-lib` ~11s, measured serially). Cutting real waits in those,
+serialises each file's own tests: a few CPU-bound files dominate the critical path
+(`up` ~22s, `cleanup` ~21s, `shotpath`, `killport-pclose` ~13s, `mem-lib` ~11s,
+measured serially). Cutting real waits in those,
 or opting the non-tmux ones into within-file parallelism, is the only lever left; adding
 cores or `-j` is not. Beware measuring per-test cost with `-T` under `-j` - contention
 inflates each figure several-fold; time files individually for true cost.
@@ -108,7 +108,7 @@ One hk gate, driving `~/.hk-hooks/bats-tests.sh`:
 
 - **At commit** (`bats-scoped`, pre-commit): only the suites the staged files touch. A
   staged `*.bats` runs itself; a staged script under `../functions/**` or
-  `../../tmux/scripts/**` runs the suite named after it, plus any suite that names it.
+  `~/src/{caffeine,memwatch,vox}` runs the suite named after it, plus any suite that names it.
   The exact `../functions/nix/up` path selects only `up.bats`; add genuine
   dependants to that route when they appear.
 
@@ -139,12 +139,11 @@ exist and dropping duplicates:
 2. The native host dirs: `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`.
 3. Whichever nix profile bin dirs exist (`_nix_profile_bins` in `test_helper.bash`).
 
-**Native-first is deliberate.** It mirrors production: in the tmux server's `PATH`,
+**Native-first is deliberate.** It mirrors production: in launchd's default `PATH`,
 `/bin` precedes the nix profiles. So a test sees the same Apple `bash`, `jq` and
 `touch` the scripts see, and a macOS-only portability bug (GNU-only `touch -d`, a
-duplicated `jq` flag) fails here rather than only in production. It is safe because
-the tmux entry points re-exec themselves under bash >= 5 - see the interpreter
-contract in [`../../tmux/AGENTS.md`](../../tmux/AGENTS.md).
+duplicated `jq` flag) fails here rather than only in production. A test that needs
+bash >= 5 uses `$BASH5`, below.
 
 Do not derive `$PATH` from where some tool happens to live (the old
 `dirname $(command -v zsh)`): that made the set of visible tools depend on the
@@ -153,20 +152,13 @@ caller's environment.
 ### `$BASH5`
 
 `test_helper.bash` exports **`BASH5`**, an absolute path to an interpreter that is
-bash >= 5. Discovery walks the same candidate list, in the same order, as the
-re-exec preamble the tmux scripts carry, falling back to the ambient `bash` on
-hosts where that is already 5.x (Linux).
+bash >= 5. Discovery walks the nix profile bin dirs, then Homebrew, falling back
+to the ambient `bash` on hosts where that is already 5.x (Linux).
 
 **A test that invokes bash directly must use `"$BASH5"`, never plain `bash` or
 `command -v bash`** - on macOS those are Apple's 3.2, which cannot run the scripts'
 `mapfile` / `declare -A`, so the test would exercise an interpreter production never
-picks. Keeping the two candidate lists aligned is the point; if they drift, a test
-can pass under a bash the scripts would never land on.
-
-The one case that wants the *old* bash on purpose is the re-exec regression test in
-`tmux-resurrect-post-save.bats`, which drives `/bin/bash` deliberately (and skips
-when `/bin/bash` is already >= 5) to prove a re-exec'd parent does not suppress its
-child's own re-exec.
+picks.
 
 ## Answering a prompt: `run_on_pty`, never `script(1)`
 
@@ -182,9 +174,7 @@ run_on_pty y zsh --no-rcs "$SOME_FN" --some-flag   # then assert $status / $outp
 on stdin - the spelling that looks right - BSD `script` calls `tcgetattr` on its
 own stdin and aborts with `tcgetattr/ioctl: Operation not supported on socket`,
 so the child never runs - and it does so whenever bats is not itself on a terminal
-(an agent's shell, CI), which is why `attach_pty_client` is a Python pty driver
-rather than `script`: under `script`, every suite needing a client silently
-skipped there.
+(an agent's shell, CI).
 Handed a heredoc it starts, but the pty reaches EOF before the child's `read`, so
 the prompt sees `^D`, the answer parses as empty, and **every answer reads as
 "no"**. An abort test then passes for entirely the wrong reason while its proceed
@@ -195,7 +185,7 @@ vacuously. `script`'s exit status is not reliably the child's either, so a
 **`run_in_tty` is the helper that looks right for this and is not.** It exists
 only to give a command a tty so output gated on one (colour, an interactive
 warning) can be asserted; it cannot answer a prompt. Its two callers
-(`agent-streams.bats`, `cleanup.bats`) assert colour and dry-run output and never
+(`cleanup.bats`, `shotpath.bats`) assert colour and dry-run output and never
 prompt, which is why nothing broke before `ghcl-org.bats` tried.
 
 The helper is cheap and does **not** earn the `integration` tag: the two pty tests
@@ -230,24 +220,19 @@ Two reasons for `-f /dev/null`:
 - **Speed.** Parsing the full interactive config costs ~2.8s per server *start*. With one
   server per test that dominates wall-clock.
 
-**Deliberate exception:** `tmux-render-smoke.bats` loads the REAL config on its private
-socket - its purpose is to drive the actual `tmux.conf` + local nix render patches through
-the tty redraw path. It pays the config parse once via a shared `setup_file` server; see
-its header comment before copying the pattern.
-
 ### The teardown is half the pattern, not an afterthought
 
 tmux does not unlink the socket file when the server exits, so a teardown that only ran
 `kill-server` left one file behind per *test execution* - `/private/tmp/tmux-501` reached
 15k entries that way, on the clean path, with no interrupted run involved.
 `stop_private_server` (`test_helper.bash`) does both, taking `$TMUX_BIN`/`$SOCK` as its
-implicit contract the same way `attach_pty_client` does. The `no-orphan-socket` rule
+implicit contract. The `no-orphan-socket` rule
 below keeps a bare `kill-server` out of `*.bats`, so the next suite cannot copy the gap.
 
 `tmux -S <path>` under `$BATS_TEST_TMPDIR` is not an alternative: the ~104-char `AF_UNIX`
 `sun_path` limit is blown by a macOS bats tmpdir path. Keep `-L`, unlink in teardown. A
-suite that instead points `TMUX_TMPDIR` at a short private dir (`resurrect-keepalive`,
-`tmux-resurrect-sessions`) owns that whole directory, and removes it in teardown.
+suite that instead points `TMUX_TMPDIR` at a short private dir owns that whole directory,
+and removes it in teardown.
 
 ### The discipline
 
@@ -262,5 +247,5 @@ suite that instead points `TMUX_TMPDIR` at a short private dir (`resurrect-keepa
 
 ## See also
 
-- `../../tmux/AGENTS.md` - tmux rules and the index of subsystem docs under `../../tmux/docs/`.
+- `../../tmux/AGENTS.md` - tmux config rules and throwaway-socket checks.
 - `~/CLAUDE.md` (project) and `~/.claude/CLAUDE.md` (Testing/Verification) - global rules.

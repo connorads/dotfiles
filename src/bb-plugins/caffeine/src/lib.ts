@@ -1,5 +1,5 @@
 // The host's only way into keep-awake: fixed sh scripts that source
-// caffeine-lib.sh, so the tmux pill and the BB chip read and write one
+// caffeine-lib.sh, so every caller reads and writes one
 // pidfile. Values travel as positional arguments, never interpolated.
 import { spawn } from 'node:child_process';
 import { access, stat } from 'node:fs/promises';

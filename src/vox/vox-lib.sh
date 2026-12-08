@@ -1,8 +1,8 @@
 #!/bin/sh
 # vox-lib.sh — shared recording vocabulary for the vox subsystem. Sourced
-# (never executed) so the `vox` command, the picker popup and the status pill
+# (never executed) so the `vox` command and the BB vox-recorder plugin's ports
 # speak one language — IDLE | RECORDING, one colour/glyph/token set — defined
-# once here. Mirrors caffeine-lib.sh / mem-lib.sh's one-lib-many-surfaces role.
+# once here.
 #
 # What it drives: `vox` runs one detached `voxtap record`, which captures the mic
 # and the system's own output through one aggregate device into two WAVs, then
@@ -18,7 +18,7 @@
 # testable without a microphone.
 #
 # Function-locals are _underscore-prefixed and always assigned before use so
-# `set -u` callers (status-right.sh) are neither clobbered nor tripped. Colours
+# `set -u` callers are neither clobbered nor tripped. Colours
 # are bare 6-hex (no leading #), `#`-prefixed at the call site, matching
 # mem_state_colour / caffeine_state_colour.
 
@@ -56,10 +56,8 @@ VOX_STORE=${VOX_STORE:-$HOME/Recordings/vox}
 # uninteresting work.
 VOX_COLOUR=a6adc8
 
-# READY pill colour — catppuccin blue, the SAME blue the agent dots use for
-# "finished, and you have not looked yet". Reusing it is the point: unread is
-# one idea across this config, so a blue pill means the same thing as a blue
-# tab dot. It appears only after a capture has stopped, never mid-recording.
+# READY pill colour — catppuccin blue, for "finished, and you have not looked
+# yet". It appears only after a capture has stopped, never mid-recording.
 VOX_READY_COLOUR=89b4fa
 
 # EMPTY pill colour — catppuccin red. The one state in this subsystem that is a
@@ -69,8 +67,7 @@ VOX_EMPTY_COLOUR=f38ba8
 
 # RECORDING glyph — plain ASCII tilde. Zero rendering risk (no emoji
 # presentation, no ambiguous-width trap of the kind caffeine-lib documents for
-# ☕), and it collides with no existing vocabulary: mem ⬡⊟⊠, resurrect ⟳⚠,
-# agent dots ◆◐●○·, caffeine ☼. Quoted so the assignment does not tilde-expand.
+# ☕), and it collides with no other vocabulary: mem ⬡⊟⊠, caffeine ☼. Quoted so the assignment does not tilde-expand.
 VOX_GLYPH="${VOX_GLYPH:-~}"
 
 # TRANSCRIBING / READY glyphs — narrow, non-emoji, and shaped so the states read
@@ -237,7 +234,7 @@ vox_empty_count() {
 }
 
 # vox_state — RECORDING > TRANSCRIBING > EMPTY > READY > IDLE, in that
-# precedence: the same "worst first" shape as the agent dots' rank. Each state is
+# precedence, worst first. Each state is
 # derived from a file whose staleness cannot lie (a pid's liveness, an mtime
 # comparison), so nothing here needs a reaper.
 #
@@ -293,8 +290,8 @@ vox_elapsed_secs() {
 }
 
 # vox_human_age SECS — compact human age: Nd / Nh / Nm / Ns. The shared token
-# formatter, identical to caffeine_human_age / resurrect_human_age. Elapsed is
-# rendered this way (not mm:ss) because status-interval is 15 s, so a seconds
+# formatter, identical to caffeine_human_age. Elapsed is
+# rendered this way (not mm:ss) because surfaces refresh every 15 s, so a seconds
 # clock would tick in 15 s jumps and read as broken.
 vox_human_age() {
 	awk -v s="${1:-0}" 'BEGIN {

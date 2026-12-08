@@ -1,7 +1,6 @@
 // CPU% from cumulative per-core tick counters (`os.cpus()[].times`), the
 // counters iostat itself reads. A warm worker diffs against its last call, so
 // a reading costs no wait; only a cold or stale baseline pays a short window.
-// This replaces status-right.sh's lock + background sampler + cache file.
 
 export type CpuTimes = { user: number; nice: number; sys: number; idle: number; irq: number };
 export type CpuSnapshot = { busy: number; total: number };

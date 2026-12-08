@@ -76,7 +76,7 @@ export interface Pill { glyph: '~' | '≈' | '!' | '✓'; text: string; tone: 'm
 
 const elapsed = (startedAt: number | null, nowS: number) => startedAt === null ? 0 : Math.max(0, nowS - startedAt);
 
-/** The header pill: null while idle, so it self-hides like the tmux segment. */
+/** The header pill: null while idle, so it self-hides. */
 export function pill(status: VoxStatus, nowS: number): Pill | null {
   switch (status.state) {
     case 'recording': {

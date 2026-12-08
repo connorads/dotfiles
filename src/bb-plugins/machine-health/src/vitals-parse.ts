@@ -12,7 +12,7 @@ export type Reboot = 'debian' | 'nixos' | null;
 const pct = (part: number, whole: number) => whole > 0 ? Math.round((100 * part) / whole) : 0;
 
 /**
- * macOS `vm_stat`, with status-right.sh's formula: used excludes purgeable and
+ * macOS `vm_stat`: used excludes purgeable and
  * file-backed pages, so the figure tracks app memory rather than file cache.
  * It still over-reads against real pressure, so macOS shows the compressor gauge instead.
  */

@@ -125,7 +125,7 @@ for inspection and creates no replacement automatically.
 
 ### Header pill
 
-The pill is hidden while idle, like the tmux status segment.
+The pill is hidden while idle.
 
 | Pill | State |
 | --- | --- |
@@ -224,7 +224,7 @@ library, `@vox` and the agent tool work on a capture started from a terminal.
 The process chain is launchd → BB.app (`dev.bb.desktop`) → host daemon → host
 worker → `vox` → `voxtap`. macOS attributes the request to the responsible
 app, so the grants should belong to BB rather than the terminal that holds
-them for tmux. BB.app has the `audio-input` entitlement and both the
+them for a shell `vox`. BB.app has the `audio-input` entitlement and both the
 `NSMicrophoneUsageDescription` and `NSAudioCaptureUsageDescription` strings.
 `voxtap` needs two grants: Microphone, and System Audio Recording for the
 process tap. A first detached start waits behind the prompt, and `vox` gives
@@ -250,7 +250,7 @@ up after 10 s with "the capture did not start".
    or run `tccutil reset Microphone dev.bb.desktop`, and repeat from step 3.
 
 If BB cannot hold the grants, keep starting captures from a terminal
-(`prefix + Alt+v` in tmux, or `vox`). A launchd-owned `vox` helper is the
+(`vox`). A launchd-owned `vox` helper is the
 other option.
 
 ## Known limits
@@ -260,7 +260,7 @@ other option.
 - BB has no plugin toast or notification API, so the plugin draws its own
   notice stack. It is a manual popover, so it shows above an open dialog. A
   modal dialog makes the stack inert, so a click on a notice's dismiss button
-  closes the library instead. Nothing replaces the tmux bell.
+  closes the library instead. There is no audible bell.
 - BB refuses a file preview from the app overlay that holds the library. So
   `e` borrows the opener of a header pill's pane. It needs a thread on screen,
   and with a split it opens in the newest pane.
@@ -272,7 +272,7 @@ other option.
   days, so a safe age needs a decision.
 - `@` search reads every recording's `sys.json`, up to 1.6 MB each, on each
   keystroke. A cold worker can miss the 2 s search budget and show no rows.
-- The tmux picker's multi-select, play and paste-path are not ported.
+- The library has no multi-select, play or paste-path.
 - Seen in a running BB (0.46.0): the pill and its realtime updates across two
   windows, the library in light and dark, `Ctrl+Alt+V`, `Alt+Y` refusing
   when idle, the palette entries with their shortcuts, a `@vox` pill
@@ -295,7 +295,7 @@ bb plugin reload vox-recorder
 Use `pnpm dev` to rebuild and reload on save. Install with
 `bb plugin install path:~/src/bb-plugins/vox-recorder`.
 
-The tests cover the pure ports against the tmux behaviour: statefile parsing,
+The tests cover the pure ports against the `vox` and `vox-lib.sh` behaviour: statefile parsing,
 state precedence, strict seen-marker semantics, the age formatter, the
 empty-versus-solo kind, the grab word count, the exit-code contract, the
 title-prompt decision, the library keys and the delete and reclaim guards.

@@ -40,7 +40,7 @@ Detail lives in each file's header comment or the linked subsystem doc.
 | [kitty.conf](../.config/kitty/kitty.conf) | Terminal emulator config |
 | [tmux.conf](../.config/tmux/tmux.conf) | tmux config; maintenance: [.config/tmux/AGENTS.md](../.config/tmux/AGENTS.md) |
 | [.claude/subagent-statusline.sh](../.claude/subagent-statusline.sh) | Model and context gauge on each row of Claude Code's agent panel; tests: [subagent-statusline.bats](../.config/zsh/tests/subagent-statusline.bats) |
-| [src/memwatch/mem-lib.sh](../src/memwatch/mem-lib.sh) | Memory-pressure states (OK/BUSY/CRITICAL) shared by the status gauge, popup and `memwatch` |
+| [src/memwatch/mem-lib.sh](../src/memwatch/mem-lib.sh) | Memory-pressure states (OK/BUSY/CRITICAL) read by `memwatch`; the BB machine-health gauge ports the same vocabulary |
 | [~/src/caffeine](../src/caffeine/README.md) | Keep-awake lib and the lid-mode `caffeine-reconcile.sh` launchd backstop. Tests: `caffeine-lib.bats`, `caffeine-reconcile.bats` |
 | [~/src/vox](../src/vox/README.md) | `vox-lib.sh`, the recording state shared by `vox` and its surfaces. Tests: `vox-lib.bats`, `vox.bats` |
 | [~/src/memory-trace](../src/memory-trace/memory_trace.py) | Root launchd daemon recording browser and graphics memory history. Tests: `uv run --with pytest python -m pytest` there |

@@ -10,7 +10,7 @@ const lines = (text: string) => text.split('\n').map(line => line.trimEnd()).fil
 /**
  * The last stdout line is the path (stop and grab print it even on failure);
  * the reason is the last stderr line that is not a progress line ending in an
- * ellipsis, which is how vox-grab.sh picks it.
+ * ellipsis.
  */
 export function interpret(run: Run, fallback: string): Outcome {
   const path = lines(run.stdout).at(-1) ?? null;

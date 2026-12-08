@@ -14,7 +14,7 @@ const pollMs = 10_000;
 const chipTone: Record<Tone, ChipTone | undefined> = { ok: undefined, off: undefined, warn: 'warn', critical: 'danger' };
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
-// Window-local store: the label mode (prefix + H in tmux) and the open dialog.
+// Window-local store: the label mode and the open dialog.
 const labelKey = 'bb-plugin-machine-health:label';
 type Open = { threadId: string; anchor: Anchor } | null;
 let labelMode: LabelMode = localStorage.getItem(labelKey) === 'full' ? 'full' : 'short';
@@ -111,7 +111,7 @@ function Overlay() {
   return current ? <Dialog key={current.threadId} {...current} /> : null;
 }
 
-/** Every machine at once: the view tmux could not give, since each status bar saw only its own host. */
+/** Every machine at once, not only the thread's own host. */
 function Machines(_props: ExperimentalSidebarFooterDisclosureProps) {
   const rpc = useRpc<typeof rpcContract>();
   const read = useCallback(async () => (await rpc.call('machines', {})).machines, [rpc]);

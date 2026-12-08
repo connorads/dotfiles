@@ -1,6 +1,6 @@
 // Pure presentation: tones, chip segments per width tier, the host label and
-// the detail rows. The tmux pills carried state in fixed colours only; here
-// each metric gets a tone so a bad reading surfaces even in the compact tier.
+// the detail rows. Each metric gets a tone so a bad reading surfaces even in
+// the compact tier.
 import { gaugeLabel } from './format.ts';
 import type { Gauge, State } from './gauge.ts';
 import type { Battery, Disk, Memory, Reboot, Ssh } from './vitals-parse.ts';
@@ -55,7 +55,7 @@ export const batteryTone = (battery: Battery): Tone =>
 export type LabelMode = 'short' | 'full';
 
 /**
- * Short keeps the tail, as status-right.sh's host_label does: machine names
+ * Short keeps the tail: machine names
  * share a prefix and differ at the end. Full adds the OS hostname, which can
  * differ from the name the machine was enrolled under.
  */

@@ -3,12 +3,12 @@ import { chipFace } from './src/format.ts';
 import { toggle, useCaffeine, useNow } from './store.ts';
 
 /**
- * Self-hiding, like the tmux pill: off renders nothing. ⌥K opens the popover either way.
+ * Self-hiding: off renders nothing. ⌥K opens the popover either way.
  * Lid mode takes the warn border, which still shows when a narrow header hides the value.
  */
 export function CaffeineChip() {
   const { view, open } = useCaffeine();
-  // 15 s matches the tmux status-interval, so both surfaces tick together.
+  // 15 s matches the host rescan, so the chip and the state tick together.
   const now = useNow(15_000, view !== null && view.kind !== 'off' && view.kind !== 'unsupported');
   const face = view && chipFace(view, now);
   if (!face) return null;

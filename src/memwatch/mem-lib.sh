@@ -1,14 +1,13 @@
 #!/bin/sh
-# mem-lib.sh — shared memory-pressure vocabulary for the monitoring surfaces
-# (status segment, memwatch notifier). Sourced (never executed) so every surface
-# speaks one vocabulary — OK/BUSY/CRITICAL — with one colour/glyph language and
-# one set of thresholds, defined once here so the surfaces never drift.
+# mem-lib.sh — shared memory-pressure vocabulary for the memwatch notifier.
+# Sourced (never executed), it defines one vocabulary — OK/BUSY/CRITICAL — with
+# one colour/glyph language and one set of thresholds. The BB machine-health
+# gauge ports the same vocabulary; keep the two in step.
 #
 # Metric note: the jetsam killer (and Activity Monitor's "Memory" column) judge
 # on phys_footprint, NOT RSS — RSS over-counts shared pages. The cheap signals
-# (sysctl pressure level, compressor fill) drive the status segment every
-# repaint; the expensive per-process footprint is only sampled by the popup and
-# the watcher.
+# (sysctl pressure level, compressor fill) drive the state every tick; the
+# expensive per-process footprint is only sampled by the watcher.
 #
 # State comes from three kernel readings: the pressure level and the fill of the
 # compressor's two ceilings. Each ceiling is a hard limit the kernel panics at
@@ -16,13 +15,13 @@
 # stall userspace for minutes before that line is reached, so the fill is the
 # early signal and the pressure level the instant one. Swap tracks the segments
 # arm only (a swapout releases a segment but never a slot), so swap is a figure
-# for the popup and the log, not an input to the state. Pressure 4 (critical)
+# for the log, not an input to the state. Pressure 4 (critical)
 # makes the state CRITICAL on its own and names the cause; pressure 2 (warn) is
 # this machine's resting level under ordinary load, so it changes no state and
-# only marks the figure: the pill shows ▲ before the fill (mem_token below).
+# only marks the figure: the token shows ▲ before the fill (mem_token below).
 #
 # Function-locals are _underscore-prefixed and always assigned before use so
-# `set -u` callers (status-right.sh) are neither clobbered nor tripped. Colours
+# `set -u` callers are neither clobbered nor tripped. Colours
 # are bare 6-hex (no leading #), `#`-prefixed at the call site.
 
 # Record separator. Every multi-field row this lib emits or parses is split on
@@ -50,9 +49,8 @@ MEM_CRITICAL_SEGS_PCT=${MEM_CRITICAL_SEGS_PCT:-85}
 # Pressure marker, printed before the fill figure whenever the kernel pressure
 # level is 2 (warn) or 4 (critical): ▲ (U+25B2) is single-width
 # text-presentation in kitty (unlike ⚠ U+26A0, which renders emoji/double-width
-# and would break pill alignment); the filled triangle contrasts the hollow
-# state glyphs ⬡ ⊟ ⊠ and avoids ◆ (the blocked agent-dot, a cross-vocabulary
-# collision).
+# and would break alignment); the filled triangle contrasts the hollow
+# state glyphs ⬡ ⊟ ⊠.
 MEM_CAUSE_GLYPH="▲"
 
 # mem_pressure_level — kern.memorystatus_vm_pressure_level normalised to the

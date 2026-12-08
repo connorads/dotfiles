@@ -106,8 +106,8 @@ fail=0
 for project in $projects; do
 	[ -f "$project/package.json" ] || continue
 
-	# A project with no test script is skipped silently: agent-state and the
-	# typecheck-only tooling packages are legitimately test-free.
+	# A project with no test script is skipped silently: typecheck-only tooling
+	# packages are legitimately test-free.
 	if [ -z "$(jq -r '.scripts.test // empty' "$project/package.json" 2>/dev/null)" ]; then
 		continue
 	fi

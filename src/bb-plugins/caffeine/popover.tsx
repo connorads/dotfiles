@@ -10,7 +10,7 @@ import { act, dismissError, message, rpc, useNow, visibleChip, type ActionError,
 const UNSUPPORTED: Record<Extract<CaffeineView, { kind: 'unsupported' }>['reason'], string> = {
   'not-macos': 'Keep awake works only on macOS.',
   'no-caffeinate': 'This Mac has no caffeinate binary, so there is nothing to toggle.',
-  'no-lib': 'Keep awake drives the tmux caffeine subsystem, and ~/src/caffeine/caffeine-lib.sh is missing.',
+  'no-lib': 'Keep awake drives the caffeine shell lib, and ~/src/caffeine/caffeine-lib.sh is missing.',
   'no-host': 'BB has no primary host.',
 };
 
@@ -137,7 +137,7 @@ export function CaffeinePopover({ view, readError, pending, actionError, anchor,
     setDetailsError(null);
     loadDetails();
   }, [kind, loadDetails]);
-  // Leaving OFF (a start from tmux, say) closes the lid picker with it.
+  // Leaving OFF (a start from outside BB, say) closes the lid picker with it.
   useEffect(() => { if (view?.kind !== 'off') setPicker(false); }, [view?.kind]);
   useEffect(() => {
     if (!armed) return;

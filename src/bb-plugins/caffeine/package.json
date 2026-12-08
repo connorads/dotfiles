@@ -6,7 +6,7 @@
   "engines": { "bb": ">=0.46", "bbPluginSdk": ">=0.6.37" },
   "bb": {
     "name": "Caffeine",
-    "description": "Keep this Mac awake from BB: indefinitely, for a set time, with the lid closed, or while agents run. Shares state with the tmux caffeine pill.",
+    "description": "Keep this Mac awake from BB: indefinitely, for a set time, with the lid closed, or while agents run. Drives the caffeine shell lib.",
     "branding": { "icon": "Coffee" },
     "server": "./server.ts",
     "host": "./host.ts",

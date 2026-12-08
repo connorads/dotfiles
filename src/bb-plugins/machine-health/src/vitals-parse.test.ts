@@ -17,7 +17,7 @@ File-backed pages:                             18000.
 Pages occupied by compressor:                  10000.
 `;
 
-test('vm_stat: used excludes purgeable and file-backed pages, as status-right.sh does', () => {
+test('vm_stat: used excludes purgeable and file-backed pages', () => {
   // used_cached = 40k+30k+5k+15k+10k = 100k; used = 100k-2k-18k = 80k; total = 110k
   const memory = parseVmStat(vmStat);
   assert.deepEqual(memory, { usedPct: 73, usedBytes: 80_000 * 16384, totalBytes: 110_000 * 16384 });

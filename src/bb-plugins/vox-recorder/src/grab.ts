@@ -5,7 +5,7 @@ export const isWindow = (window: string) => /^\d+[smh]?$/.test(window);
 
 /**
  * Spoken words only: past the one-line context header and its blank line,
- * without each line's `[hh:mm:ss] Speaker:` prefix (as vox-grab.sh counts).
+ * without each line's `[hh:mm:ss] Speaker:` prefix.
  */
 export function countWords(markdown: string): number {
   return markdown.split('\n').slice(2)

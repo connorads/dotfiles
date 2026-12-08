@@ -1,15 +1,15 @@
 # Memory-pressure monitoring (custom subsystem)
 
-macOS-only memory gauge: one shared lib and
-its surfaces speaking one vocabulary - `OK | BUSY | CRITICAL`, encoded as
-colour plus glyph plus a compressor-fill percentage, with a `▲` pressure marker
-before the figure under kernel warn or critical pressure. Every surface is
-built to answer three questions at a glance - what the number is, how far it
-is from the line that changes the colour, and what lowers it - because a figure
-without its line and its lever is not actionable: the banner carries the
-distance, and the help section reads as a procedure. Change as a set:
+macOS-only memory gauge: one shared lib and the `memwatch` notifier speaking
+one vocabulary - `OK | BUSY | CRITICAL`, encoded as colour plus glyph plus a
+compressor-fill percentage, with a `▲` pressure marker before the figure under
+kernel warn or critical pressure. The BB machine-health plugin ports the same
+vocabulary. A banner answers three questions at a glance - what the number is,
+how far it is from the line that changes the colour, and what lowers it -
+because a figure without its line and its lever is not actionable. Change as a
+set:
 
-- [`scripts/mem-lib.sh`](mem-lib.sh) - **canonical** thresholds
+- [`mem-lib.sh`](mem-lib.sh) - **canonical** thresholds
   (`MEM_BUSY_SLOTS_PCT` 60 / `MEM_CRITICAL_SLOTS_PCT` 80 / `MEM_BUSY_SEGS_PCT`
   70 / `MEM_CRITICAL_SEGS_PCT` 85), state mapping (`mem_state` /
   `mem_state_from PRESSURE SLOTS SEGS`), the colour/glyph language
@@ -23,12 +23,12 @@ distance, and the help section reads as a procedure. Change as a set:
   or exit does; a kernel panic has been observed with this arm at 100%) and segments
   (`vm.compressor.segment.total` over `.segment.limit`; relieved by swapout and
   compaction). Swap tracks the segments arm only, so `mem_swap_*` stays a figure
-  for the popup and the log and is not an input to the state. Pressure 4
+  for the log and is not an input to the state. Pressure 4
   (critical) makes the state CRITICAL on its own and is then the cause;
   pressure 2 (warn) is this machine's resting level under ordinary load
   (measured: on all day at 30% fill), so it changes no state and only adds the
-  marker - `pressure` is impossible as a BUSY cause. Per-arm helpers for the
-  popup: `mem_arm_state PCT BUSY CRIT`, `mem_arm_gap PCT BUSY CRIT` (`NN to
+  marker - `pressure` is impossible as a BUSY cause. Per-arm helpers:
+  `mem_arm_state PCT BUSY CRIT`, `mem_arm_gap PCT BUSY CRIT` (`NN to
   amber` / `NN to red` / `NN over red`), `mem_bar_marked PCT WIDTH BUSY CRIT`
   (a `│` tick between cells at each line, so a bar is WIDTH+2 wide and the
   fill is lossless). Helpers: `mem_compressor_raw` (four counters, one fork, a

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chipFace, clockAt, durationLabel, humanAge, longDuration, remainingFraction, untilLabel } from './format.ts';
 
 test('humanAge matches caffeine_human_age, flooring each unit', () => {
-  // The matrix from caffeine-lib.bats, so the chip and the tmux pill never disagree.
+  // The matrix from caffeine-lib.bats, so the chip and the lib never disagree.
   const cases: [number, string][] = [[0, '0s'], [59, '59s'], [60, '1m'], [3599, '59m'], [3600, '1h'], [86400, '1d'], [-5, '0s']];
   for (const [secs, text] of cases) assert.equal(humanAge(secs), text, `${secs}s`);
 });
@@ -28,7 +28,7 @@ test('clockAt names the weekday when the time falls on another day', () => {
   assert.equal(untilLabel(new Date(2026, 9, 13, 7, 50).getTime(), lateMon), 'until Tue 07:50');
 });
 
-test('durationLabel reads like the tmux picker', () => {
+test('durationLabel spells out whole units', () => {
   assert.deepEqual([1800, 3600, 7200, 28800].map(durationLabel), ['30 minutes', '1 hour', '2 hours', '8 hours']);
 });
 
@@ -46,7 +46,7 @@ test('chip hides when off or unsupported', () => {
   assert.equal(chipFace({ kind: 'unsupported', reason: 'no-lib' }, now), null);
 });
 
-test('chip faces follow the tmux pill', () => {
+test('chip faces follow the caffeine-lib.sh glyphs and tokens', () => {
   assert.deepEqual(chipFace({ kind: 'on', deadline: null, startedAt: now }, now),
     { tone: 'on', glyph: '☼', token: '∞', title: 'Keeping this Mac awake indefinitely' });
   assert.deepEqual(chipFace({ kind: 'on', deadline: now + 42 * min, startedAt: now }, now),

@@ -169,7 +169,7 @@ offer the same placements.
 
 [Caffeine](caffeine/README.md) keeps this Mac awake from BB: indefinitely, for a
 set time, with the lid closed, or while agents run. Alt+K opens it. It drives the
-tmux caffeine lib, so the BB chip and the tmux pill always agree.
+[caffeine shell lib](../caffeine/README.md), so every surface reads one pidfile.
 
 ## Focus view
 

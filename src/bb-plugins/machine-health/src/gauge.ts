@@ -121,7 +121,7 @@ function arm(arm: Arm, lines: Lines, { used, limit, bytesEach }: { used: number;
 
 /**
  * Whether the compressor ceilings were read at all. mem-lib reads absent
- * sysctls as a flat OK for the tmux pill; a chip that says `OK 0%` for a Linux
+ * sysctls as a flat OK; a chip that says `OK 0%` for a Linux
  * host or a blocked `sysctl` would be a false all-clear, so the plugin hides it.
  */
 export function readable(raw: RawGauge): boolean {

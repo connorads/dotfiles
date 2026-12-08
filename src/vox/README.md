@@ -1,7 +1,6 @@
 # vox (recording + transcription, custom subsystem)
 
-Local audio capture and on-device transcription, in the same
-one-lib-many-surfaces shape as the caffeine toggle. One detached
+Local audio capture and on-device transcription. One detached
 [`voxtap record`](../../.config/nix/voxtap/main.swift) captures the mic and the system's own
 output (a Core Audio process tap) through one aggregate device to two mono
 16 kHz WAVs; `vox stop` finalises them, transcribes each with FluidAudio's CLI
@@ -42,7 +41,7 @@ recording under `${VOX_STORE:-~/Recordings/vox}`:
 ```
 
 The directory name **is** the title - no metadata file holding a duplicate that
-can drift - so renaming is `mv`, and Finder, hand and the picker are one
+can drift - so renaming is `mv`, and Finder, hand and BB are one
 operation. Only the timestamp prefix is ever parsed, never the slug. Colons are
 hostile in filenames, hence `YYYY-MM-DD-HHMMSS` rather than strict ISO 8601.
 
@@ -55,9 +54,9 @@ mode at start.
 
 Change as a set:
 
-- [`scripts/vox-lib.sh`](vox-lib.sh) - **canonical** state
+- [`vox-lib.sh`](vox-lib.sh) - **canonical** state
   (`vox_state`: `RECORDING > TRANSCRIBING > EMPTY > READY > IDLE`, in that
-  precedence, the same worst-first shape as the agent dots' `rank`) and the
+  precedence, worst first) and the
   colour/glyph/token language (`vox_state_colour` subtext0 `a6adc8`, blue
   `89b4fa` for READY, red `f38ba8` for EMPTY, `vox_state_glyph` `~` `≈` `!` `✓`,
   `vox_token` elapsed via the
@@ -65,9 +64,8 @@ Change as a set:
   whose staleness cannot lie, so none of them needs a reaper:
   **`<dir>/transcribing.pid`** holds `pid start_epoch` for the transcription
   `vox stop` or `vox transcribe` is spending minutes on, inside the recording it
-  is working on - written and removed by those commands themselves, so the pill
-  says TRANSCRIBING whether the stop was typed in a pane or detached by the
-  toggle, and a crashed transcriber reads as finished by pid liveness alone. Per
+  is working on - written and removed by those commands themselves, so the BB pill
+  says TRANSCRIBING whether the stop came from a shell or from BB, and a crashed transcriber reads as finished by pid liveness alone. Per
   recording, not one global file, because two transcriptions overlap whenever a
   stop lands while an earlier one is still running: a shared file let each
   overwrite the other's record and the first to finish delete it for both, so
@@ -78,13 +76,13 @@ Change as a set:
   last time you looked: READY is "a non-empty `transcript.md` is newer than
   this", which covers any number of finished recordings without tracking one of
   them, and makes touching the marker the only write. Cleared by opening the
-  picker and by starting a new capture. `-size +0` in the count matters:
+  BB library and by starting a new capture. `-size +0` in the count matters:
   a transcript with nothing in it is not something to go and read. It is instead
   counted by **`vox_empty_count`**, that count's mirror (`-size 0c`, same
   no-marker branch), so every finished transcript lands in exactly one of the two
   and the one marker clears both. EMPTY outranks READY: a recording that produced
   nothing is the one that needs you, and it masks an unread good one only until
-  the picker is opened. **Statefile contract**:
+  the library is opened. **Statefile contract**:
   `${VOX_STATEFILE:-$HOME/.cache/tmux-vox.state}` holds one line
   `pid start_epoch dir` - the capture process, whose liveness means RECORDING
   (`read` puts the remainder in the last field, so a directory with spaces
@@ -149,41 +147,6 @@ Change as a set:
 
 ## Findings that break things if ignored
 
-- **`command-prompt` splits `-p` and `-I` on commas**, into a *sequence* of
-  prompts with one answer each (`%%`, `%1`, `%2`, …). So any prompt holding
-  **text** - a title, a window label, a path - needs **`-l`** (tmux 3.6+), which
-  takes both flags literally. Without it the status line shows the truncated
-  first half, and Enter opens a second prompt that swallows every keystroke: the
-  "tmux is frozen" symptom, from a wording change nobody thought was a flag
-  change.
-- **A foreground `run-shell` queues the client's keys.** Keys pressed while the
-  job is alive are delivered only once it exits (measured on 3.7b), and a job
-  that raises a `command-prompt` or `display-menu` from the CLI lives until that
-  prompt or menu closes. A binding whose script prompts therefore needs
-  `run-shell -b`, unless something genuinely needs the exit status.
-- **`run-shell -b` prints `'<cmd>' returned N` for a non-zero exit**, after
-  and over any `display-message` the script made, so the script's own reason
-  is the message that gets replaced. A binding script reports with
-  `display-message` and exits 0 on every path.
-- **`command-prompt` without `-b` blocks the CLI until the prompt is dismissed,
-  and its template has run by the time the CLI returns** (measured on 3.7c:
-  five of five). `-b` makes the CLI return at once - the man page's "the
-  invoking client does not exit until it is dismissed" reads as the opposite,
-  and is not what happens - so a script that needs the answer must not pass it.
-  The CLI exits 0 for Esc and Enter alike; only the template's side effect
-  tells them apart.
-- **A prompt's answer must never be spliced into a shell command line.** `%%`
-  and `%%%` substitute the typed text into the template, tmux parses the result,
-  and `run-shell` hands it to `sh -c`: measured, a backtick in a title ran `id`
-  and `$HOME` expanded, and every shell-quoted form loses a title holding a
-  single quote - the callback never runs, which under Esc-discards reads as Esc
-  and deletes the recording. `set-option -g @name "x%%%"` is parsed by tmux
-  alone and survived every title tried (quotes of both kinds, `$`, backticks,
-  `;`, `#`, `\`, `%%`, UTF-8); the script reads the option back and unsets it.
-  The `x` prefix is what makes an empty answer distinguishable from no answer.
-  Note that `source-file` *does* expand `$VAR` inside such a string where the
-  prompt's own path does not, so a test must drive the real prompt rather than
-  replay its template.
 - **Stop is SIGINT, and the wait for the pid is the wait for the files.**
   voxtap answers INT (and TERM) by flushing both tracks and writing their RIFF
   sizes before it exits; transcribing before that would read a WAV that claims

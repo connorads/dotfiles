@@ -84,7 +84,7 @@ function Notices({ notices, dialog }: { notices: readonly Notice[]; dialog: Dial
   </div>;
 }
 
-/** The pill: hidden while idle, like the tmux segment; a click opens the library. */
+/** The pill: hidden while idle; a click opens the library. */
 function Chip({ isCompactViewport }: PluginThreadHeaderActionProps) {
   const { status, dialog } = useVox();
   // Mounted even while hidden, so the library can open a transcript in this pane.

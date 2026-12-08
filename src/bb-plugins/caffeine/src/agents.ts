@@ -60,7 +60,7 @@ export function step(machine: Machine, input: Input, now: number): Step {
   switch (input.kind) {
     case 'observe': {
       const { lib } = input;
-      // A start, extend or off from tmux or BB rewrites the pidfile without the
+      // Any manual start, extend or off rewrites the pidfile without the
       // owner, and a lease that ran out reads OFF: either way the session is no
       // longer ours, so let go without touching it.
       if (!ownedBy(lib)) return armed ? toIdle() : none(machine);

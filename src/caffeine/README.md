@@ -1,7 +1,7 @@
 # Caffeine (keep-awake, custom subsystem)
 
-macOS-only keep-awake toggle in the same one-lib-many-surfaces shape as the mem
-gauge, with **two modes**. `idle` runs `caffeinate -i`, holding *system* sleep
+macOS-only keep-awake toggle: one shell lib, driven by the BB caffeine plugin,
+with **two modes**. `idle` runs `caffeinate -i`, holding *system* sleep
 while, by omitting `-d`, letting the displays sleep normally. `lid` additionally
 raises the `SleepDisabled` kernel flag. State is a single managed process so an
 active keep-awake is never silently left running in a forgotten shell.
@@ -21,7 +21,7 @@ mode is being silently left on forever - the Mac then never sleeps, in a bag or
 on a flight, until the battery dies.
 
 That failure is exactly what this subsystem was built to prevent (managed pid,
-self-clearing deadline, a pill so a keep-awake is never invisible), which is why
+self-clearing deadline, a chip so a keep-awake is never invisible), which is why
 the flag lives in here rather than being typed by hand.
 
 **Scope note: lid mode is the fallback, not the headline answer.** For a
@@ -32,9 +32,8 @@ must stay on this machine.
 ## The two-layer safety model
 
 `disablesleep` has no process to hang a lifetime on, which breaks the subsystem's
-core invariant (`pid liveness == state`). It is restored with the same
-hooks-plus-backstop shape used already here (continuum +
-`resurrect-keepalive.sh`):
+core invariant (`pid liveness == state`). It is restored with a
+hooks-plus-backstop shape:
 
 1. **A supervisor owns the flag.** The recorded pid is a wrapper whose trap
    clears the flag on every *ordinary* exit - manual stop, deadline expiry,
@@ -46,25 +45,25 @@ hooks-plus-backstop shape used already here (continuum +
 **Neither layer alone is sufficient** - this is the part a future reader needs,
 because "just use the supervisor" is the obvious simplification and it is wrong.
 Layer 1 misses a kernel panic, which leaves no trap to run. Layer 2 alone would leave up to 5 minutes of wrong
-state on every normal stop, and would give the pill nothing to report meanwhile.
+state on every normal stop, and would give the chip nothing to report meanwhile.
 
 Two constraints remove failure states by construction rather than by discipline:
 
 - **Lid mode is always timed.** No indefinite variant is offered, at any layer:
   `caffeine_start_lid` returns 2 for a zero/absent/non-numeric duration, and the
-  popup's `l` goes straight to the timed picker. An indefinite lid session is the
+  BB popover's lid row goes straight to the timed picker. An indefinite lid session is the
   exact artefact this subsystem exists to prevent.
 - **Lid mode verifies the flag took.** A minority of macOS 26 reports say
   `disablesleep` does not stick. After setting it, `SleepDisabled` is read back;
   if it is not `1` the start aborts, says so plainly, and writes no pidfile - so
-  a failed set never produces an ON-LID pill. A pill that lies about keeping the
+  a failed set never produces an ON-LID chip. A chip that lies about keeping the
   Mac awake reproduces the original bug with extra steps.
 
 ## Extending a running session
 
 A session that is nearly up and a run that is not finished is the ordinary case,
-and before `[+]` the only route to more time was off → `t` → re-pick, which drops
-the hold. Three things about the extension must hold:
+and without an extend row the only route to more time is off, then a fresh
+start, which drops the hold. Three things about the extension must hold:
 
 - **It adds to the remainder, never sets a fresh total.** `caffeine_extend_total`
   is remaining + picked. Setting would silently *shorten* a session with more
@@ -76,12 +75,12 @@ the hold. Three things about the extension must hold:
   a hand on the keyboard and an open lid, so the clamshell path the flag guards
   cannot fire in the gap.
 - **A failed lid extension has already stopped what it was extending**, so the
-  popup's failure screen says so. The rc-4 text's "nothing was started" is true
+  popover's failure notice says so. The rc-4 text's "nothing was started" is true
   and, on its own, would read as "nothing changed". The battery confirm runs
   *before* anything is stopped, so declining one costs the running session
   nothing.
 
-Indefinite sessions offer no `[+]` - there is no bounded thing to add to - and
+Indefinite sessions offer no extend row - there is no bounded thing to add to - and
 `caffeine_extend_total` returns 3 rather than inventing a total. Lid sessions
 extend like any other, and each extension is itself timed, so the always-timed
 invariant survives any number of them.
@@ -98,11 +97,11 @@ and leave the Mac unable to sleep. It adds a rule, so the desktop's
 
 Change as a set:
 
-- [`scripts/caffeine-lib.sh`](caffeine-lib.sh) - **canonical** state
+- [`caffeine-lib.sh`](caffeine-lib.sh) - **canonical** state
   (`caffeine_state` ON / ON-LID / OFF from pidfile-pid liveness plus the mode
   field), the colour/glyph/token language (`caffeine_state_colour` peach `fab387`
   / maroon `eba0ac`, `caffeine_state_glyph` ☼ / ✷ - both single-width, not the
-  double-width ☕ emoji that would break the pill, `caffeine_token` ∞ /
+  double-width ☕ emoji, `caffeine_token` ∞ /
   remaining), and the **drive layer** (`caffeine_start [secs]` /
   `caffeine_start_lid secs` / `caffeine_stop` / `caffeine_toggle` /
   `caffeine_clear_sleep_disabled`), plus `caffeine_clock_at epoch` (wall-clock
@@ -117,7 +116,7 @@ Change as a set:
   `caffeine_start SECS OWNER` writes an automated owner (`[a-z0-9-]+`, anything
   else is dropped), `caffeine_owner` reads it back, and readers of fields 1-3
   ignore it. Every un-owned start rewrites the file without it, so a manual start
-  from tmux or BB takes the session back from its owner by construction. The only
+  from the shell or BB takes the session back from its owner by construction. The only
   owner today is `bb-agents` (`CAFFEINE_AGENTS_OWNER`), for which
   `caffeine_token` prints `A` rather than the lease's remaining time. Owned starts
   are always `idle`, so no owner can claim lid mode. `caffeinate -t` self-exits at
@@ -126,12 +125,12 @@ Change as a set:
   live pid or not, and `caffeine_stop` never signals an inactive pid: only stop
   removes the file, so a wrapped pid can belong to an unrelated process. No `uname` branch: on Linux the pidfile never exists → OFF.
   `caffeine_sleep_disabled` reads the *real* kernel flag and is deliberately kept
-  out of `caffeine_state` - the pill renders every tick and must not fork `pmset`.
+  out of `caffeine_state` - the BB host reads state every 15 s and must not fork `pmset`.
   The supervisor `wait`s on its `caffeinate` child rather than `exec`ing it (an
   exec would replace the shell and take the trap with it) and kills it from the
   trap, so a stop leaves no stray caffeinate. `caffeine_stop` **waits** for the
   pid to die: without it an outgoing lid trap can fire *after* a new lid session
-  raised the flag, silently disarming a session the pill reports as ON-LID.
+  raised the flag, silently disarming a session the chip reports as ON-LID.
 - [`caffeine-reconcile.sh`](caffeine-reconcile.sh) - layer 2. It captures rc
   and stderr, never `>/dev/null`. Flag set + no live ON-LID session → clear it
   and log it. Flag set + live ON-LID →
@@ -143,7 +142,7 @@ Change as a set:
   `StartInterval` 300 **and** `RunAtLoad`.
 - [`~/src/bb-plugins/caffeine`](../../src/bb-plugins/caffeine/README.md) - the
   BB plugin: a self-hiding header chip and an Alt+K popover that drive this lib
-  through fixed `sh` scripts, so both surfaces read one pidfile. Its "while agents
+  through fixed `sh` scripts, so the chip and the popover read one pidfile. Its "while agents
   run" mode holds an owned, renewable 1 h lease (`caffeine_start 3600 bb-agents`)
   while any BB thread on this Mac runs, then stops it 5 minutes after the last
   one goes idle. It renews or stops only while `caffeine_owner` still reads

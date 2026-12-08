@@ -1,5 +1,4 @@
-// The flows behind the commands and buttons. Each ends in a notice, as each
-// tmux path ended in a display-message.
+// The flows behind the commands and buttons. Each ends in a notice.
 import type { PluginComposerApi } from '@get-bb/plugin-sdk';
 import { afterStart, baseName, type Outcome } from './src/outcome.ts';
 import { titleOf, when } from './src/library.ts';

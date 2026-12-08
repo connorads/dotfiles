@@ -4,7 +4,7 @@ import type { CaffeineView } from './domain.ts';
 export const START_OPTIONS = [1800, 3600, 7200, 14400, 28800] as const;
 export const EXTEND_OPTIONS = [1800, 3600, 7200, 14400] as const;
 
-/** Compact age, floored: identical to caffeine_human_age so the chip and the tmux pill read the same. */
+/** Compact age, floored: identical to caffeine_human_age so the chip and the lib read the same. */
 export function humanAge(secs: number): string {
   const s = Math.max(0, Math.floor(secs));
   if (s >= 86400) return `${Math.floor(s / 86400)}d`;
@@ -53,7 +53,7 @@ const secsUntil = (ms: number, now: number) => (ms - now) / 1000;
 export type ChipTone = 'on' | 'lid';
 export interface ChipFace { tone: ChipTone; glyph: string; token: string; title: string }
 
-/** The header chip's face; null renders nothing, as the tmux pill self-hides when off. */
+/** The header chip's face; null renders nothing, so the chip self-hides when off. */
 export function chipFace(view: CaffeineView, now: number): ChipFace | null {
   switch (view.kind) {
     case 'off':

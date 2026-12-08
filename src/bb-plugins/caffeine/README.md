@@ -1,7 +1,8 @@
 # Caffeine
 
-Keep this Mac awake from BB. The plugin drives the tmux caffeine subsystem, so
-the BB chip and the tmux pill read one pidfile and always agree.
+Keep this Mac awake from BB. The plugin drives the
+[caffeine shell lib](../../caffeine/README.md), so every surface reads one
+pidfile and agrees.
 
 ## Use
 
@@ -32,7 +33,7 @@ popover open and says so. Until the flag is read, the header does not claim the
 Mac sleeps. A session that starts or ends while the popover is open makes it
 read the flag again.
 
-The chip hides while keep-awake is off, like the tmux pill:
+The chip hides while keep-awake is off:
 
 | Chip | Meaning |
 | --- | --- |
@@ -41,8 +42,6 @@ The chip hides while keep-awake is off, like the tmux pill:
 | maroon `✷ 42m`, warning border | lid mode: the Mac cannot sleep at all, lid included, for 42 minutes |
 | peach `☼ A2` | held while 2 agents run |
 | peach `☼ A·4m` | no agents running; stops in 4 minutes |
-
-The tmux pill shows `☼ A` for an agents session.
 
 ## While agents run
 
@@ -58,7 +57,7 @@ after that stop it is off until you choose it again.
 - **The hold is a lease.** BB starts `caffeine_start 3600 bb-agents` and renews it
   to an hour whenever less than 30 minutes are left. If BB quits for good, the
   lease ends within the hour.
-- **Manual changes win.** A start, extend or off from tmux or BB rewrites the
+- **Manual changes win.** Any manual start, extend or off rewrites the
   pidfile without the `bb-agents` owner. BB then lets go and never stops a
   session it does not own. To change an agents session, turn it off first.
 - **Restarts adopt.** A new BB server, or a plugin reload, finds the owned
@@ -74,7 +73,6 @@ flowchart LR
   host -- signal 'status' --> server
   host -- fixed sh scripts --> lib[caffeine-lib.sh]
   lib --> pidfile[(~/.cache/tmux-caffeinate.pid)]
-  tmux[tmux pill + popup] --> lib
 ```
 
 - **The lib is the only source of truth.** The host runs fixed `sh` scripts that
@@ -92,7 +90,7 @@ flowchart LR
   pidfile write would also orphan one, so only reads time out.
 - **Checked starts.** The lib returns 0 even when caffeinate died at once, so a
   start reads the state back after 250 ms.
-- **Live updates.** The host rescans every 15 s, the tmux status interval, and
+- **Live updates.** The host rescans every 15 s and
   signals only on a change. Each action signals at once. The app re-reads on
   reconnect and window focus, because realtime messages are not replayed.
 
@@ -108,7 +106,6 @@ pidfile contract and the lid-mode safety model.
 ## Known limits
 
 - Each split pane mounts its own chip; they share one store.
-- The tmux pill lags a BB action by up to 15 s, its status interval.
 - Threads on remote hosts are not counted, by design.
 - A pending prompt counts as idle.
 - Grace restarts from zero after a BB restart or plugin reload, so the worst

@@ -11,7 +11,7 @@ for sock in /tmp/ssh-*/agent.* "$HOME"/.ssh/agent/s.* "$HOME"/.bitwarden-ssh-age
 	# skip the stable symlink itself
 	[ "$sock" = "$STABLE" ] && continue
 	# check the socket is actually alive; a dead forwarded socket can hang
-	# ssh-add indefinitely, so bound the probe (status-right.sh does the same)
+	# ssh-add indefinitely, so bound the probe
 	if command -v timeout >/dev/null 2>&1; then
 		SSH_AUTH_SOCK="$sock" timeout 1 ssh-add -l >/dev/null 2>&1 || continue
 	else

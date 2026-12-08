@@ -21,7 +21,7 @@ const paths = voxPaths(process.env, homedir());
 const quick = { timeoutMs: 20_000 };
 /** A long call can take minutes to transcribe on demand. */
 const grabTimeoutMs = 10 * 60_000;
-/** Pid deaths and seen-marker touches are not store events; re-read at the tmux status-interval. */
+/** Pid deaths and seen-marker touches are not store events; re-read every 15 s. */
 const rescanMs = 15_000;
 
 let watching: Promise<void> | null = null;
@@ -84,7 +84,7 @@ function detachAll(context: Context, action: 'stop' | 'transcribe', jobs: readon
     }).catch(() => {});
     await publish(context).catch(() => {});
   };
-  // One at a time, as the tmux picker did: each transcription saturates the Neural Engine.
+  // One at a time: each transcription saturates the Neural Engine.
   return jobs.reduce<Promise<void>>((previous, job) => previous.then(() => one(job)), Promise.resolve())
     .finally(() => lease.dispose());
 }

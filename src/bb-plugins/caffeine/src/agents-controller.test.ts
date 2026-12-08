@@ -48,7 +48,7 @@ function fakes() {
   return {
     controller, calls, logs,
     get lib() { return lib; },
-    /** Someone else rewrote the pidfile, as a tmux start does. */
+    /** Someone else rewrote the pidfile, as a manual start does. */
     set lib(next: LibStatus) { lib = next; },
     setBusy: (n: number) => { busy = n; },
     failStops: () => { stopFails = true; },
@@ -113,7 +113,7 @@ test('a long run renews the lease before it runs out', async () => {
   assert.ok(lib.deadline! - (1_000_000 + 31 * 60_000) > 30 * 60_000);
 });
 
-test('a manual tmux start during grace is never stopped', async () => {
+test('a manual start during grace is never stopped', async () => {
   const f = fakes();
   await f.controller.arm();
   const manual: LibStatus = { kind: 'on', lid: false, pid: 200, deadline: null, startedAt: 0, owner: null };

@@ -50,7 +50,7 @@ test('transcribing tracks the oldest live job and the newest directory', () => {
   assert.deepEqual(status.jobs, { count: 2, oldestStartedAt: 200, newestDir: '/r/2026-01-02-000000' });
 });
 
-test('human age matches the tmux token formatter', () => {
+test('human age matches vox-lib.sh vox_human_age', () => {
   assert.deepEqual([0, 59, 60, 3599, 3600, 86_400, -5].map(humanAge), ['0s', '59s', '1m', '59m', '1h', '1d', '0s']);
 });
 

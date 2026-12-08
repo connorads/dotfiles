@@ -6,7 +6,7 @@ import { createCaffeineHost } from './src/lib.ts';
 
 type Context = ExperimentalHostRpcContext<typeof hostSignals>;
 
-/** Matches the tmux status-interval, so the chip and the pill agree within one tick. */
+/** A pidfile change made outside BB shows within one rescan. */
 const rescanMs = 15_000;
 
 const lib = createCaffeineHost();
@@ -14,7 +14,7 @@ let rescan: ReturnType<typeof setInterval> | null = null;
 let lastSent = '';
 
 /**
- * Emit only on a change. A tmux start or a caffeinate that hit its deadline is
+ * Emit only on a change. A start outside BB or a caffeinate that hit its deadline is
  * seen within one rescan; the pidfile sits in ~/.cache, a busy shared tree,
  * so it is not watched.
  */
