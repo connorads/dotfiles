@@ -1,0 +1,182 @@
+import { afterEach, expect, test, vi } from 'vitest';
+import {
+  createWorkflowActivityTracker,
+  originThreadIdFromEvent,
+  type WorkflowActivityPort,
+} from './activity-tracker';
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+function createFakePort(initialActive: Record<string, boolean> = {}) {
+  const active = new Map(Object.entries(initialActive));
+  const published: string[][] = [];
+  const checked: string[] = [];
+  let candidates: string[] = [];
+  let failIds = new Set<string>();
+
+  const port: WorkflowActivityPort = {
+    async hasActiveRuns(threadId) {
+      checked.push(threadId);
+      if (failIds.has(threadId)) throw new Error('rpc offline');
+      return active.get(threadId) ?? false;
+    },
+    async listInitialCandidateThreadIds() {
+      return [...candidates];
+    },
+    publishActiveThreads(threadIds) {
+      published.push([...threadIds]);
+    },
+  };
+
+  return {
+    port,
+    active,
+    published,
+    checked,
+    setCandidates(ids: string[]) {
+      candidates = ids;
+    },
+    setFailIds(ids: string[]) {
+      failIds = new Set(ids);
+    },
+  };
+}
+
+test('resolves origin thread id for workflow workers and visible threads only', () => {
+  expect(
+    originThreadIdFromEvent({
+      id: 'thr_worker',
+      visibility: 'hidden',
+      originPluginId: 'workflows',
+      lifecycleOwnerThreadId: 'thr_origin',
+    }),
+  ).toBe('thr_origin');
+
+  expect(
+    originThreadIdFromEvent({
+      id: 'thr_origin',
+      visibility: 'visible',
+      originPluginId: null,
+      lifecycleOwnerThreadId: null,
+    }),
+  ).toBe('thr_origin');
+
+  expect(
+    originThreadIdFromEvent({
+      id: 'thr_other_hidden',
+      visibility: 'hidden',
+      originPluginId: 'other-plugin',
+      lifecycleOwnerThreadId: 'thr_parent',
+    }),
+  ).toBeNull();
+});
+
+test('publishes active origin threads on transitions and stays silent when unchanged', async () => {
+  const fake = createFakePort({ thr_b: true, thr_a: true });
+  const tracker = createWorkflowActivityTracker(fake.port, { pollIntervalMs: 60_000 });
+
+  await tracker.checkThread('thr_b');
+  await tracker.checkThread('thr_a');
+  await tracker.checkThread('thr_a');
+  expect(tracker.listActiveThreadIds()).toEqual(['thr_a', 'thr_b']);
+  expect(fake.published).toEqual([['thr_b'], ['thr_a', 'thr_b']]);
+
+  fake.active.set('thr_a', false);
+  await tracker.checkThread('thr_a');
+  expect(tracker.listActiveThreadIds()).toEqual(['thr_b']);
+  expect(fake.published).toEqual([['thr_b'], ['thr_a', 'thr_b'], ['thr_b']]);
+
+  tracker.dispose();
+});
+
+test('coalesces concurrent checks for the same thread without dropping the later transition', async () => {
+  let resolveFirst!: (value: boolean) => void;
+  let callCount = 0;
+  const published: string[][] = [];
+  const port: WorkflowActivityPort = {
+    hasActiveRuns: () => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise<boolean>(resolve => {
+          resolveFirst = resolve;
+        });
+      }
+      return Promise.resolve(false);
+    },
+    listInitialCandidateThreadIds: async () => [],
+    publishActiveThreads: ids => published.push([...ids]),
+  };
+
+  const tracker = createWorkflowActivityTracker(port, { pollIntervalMs: 60_000 });
+  const first = tracker.checkThread('thr_origin');
+  const second = tracker.checkThread('thr_origin');
+  resolveFirst(true);
+  await Promise.all([first, second]);
+
+  expect(callCount).toBe(2);
+  expect(tracker.listActiveThreadIds()).toEqual([]);
+  expect(published).toEqual([['thr_origin'], []]);
+  tracker.dispose();
+});
+
+test('preserves active state across transient RPC failures and clears on recovery poll', async () => {
+  vi.useFakeTimers();
+  const fake = createFakePort({ thr_origin: true });
+  const tracker = createWorkflowActivityTracker(fake.port, { pollIntervalMs: 5_000 });
+
+  await tracker.checkThread('thr_origin');
+  expect(tracker.listActiveThreadIds()).toEqual(['thr_origin']);
+
+  fake.setFailIds(['thr_origin']);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(tracker.listActiveThreadIds()).toEqual(['thr_origin']);
+
+  fake.setFailIds([]);
+  fake.active.set('thr_origin', false);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(tracker.listActiveThreadIds()).toEqual([]);
+  expect(fake.published).toEqual([['thr_origin'], []]);
+
+  const checksAfterClear = fake.checked.length;
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(fake.checked.length).toBe(checksAfterClear);
+
+  tracker.dispose();
+});
+
+test('seeds active workflow threads on startup with deduplication', async () => {
+  const fake = createFakePort({ thr_1: true, thr_2: false, thr_3: true });
+  fake.setCandidates(['thr_3', 'thr_1', 'thr_2', 'thr_1']);
+  const tracker = createWorkflowActivityTracker(fake.port, { pollIntervalMs: 60_000 });
+
+  await tracker.seed();
+  expect(tracker.listActiveThreadIds()).toEqual(['thr_1', 'thr_3']);
+  expect(fake.checked).toEqual(['thr_3', 'thr_1', 'thr_2']);
+  expect(fake.published).toEqual([['thr_1', 'thr_3']]);
+  tracker.dispose();
+});
+
+test('stops polling and ignores late in-flight probes after disposal', async () => {
+  vi.useFakeTimers();
+  let resolveProbe!: (value: boolean) => void;
+  const published: string[][] = [];
+  const port: WorkflowActivityPort = {
+    hasActiveRuns: () =>
+      new Promise<boolean>(resolve => {
+        resolveProbe = resolve;
+      }),
+    listInitialCandidateThreadIds: async () => [],
+    publishActiveThreads: ids => published.push([...ids]),
+  };
+
+  const tracker = createWorkflowActivityTracker(port, { pollIntervalMs: 5_000 });
+  const pending = tracker.checkThread('thr_origin');
+  tracker.dispose();
+  resolveProbe(true);
+  await pending;
+
+  expect(tracker.listActiveThreadIds()).toEqual([]);
+  expect(published).toEqual([]);
+});

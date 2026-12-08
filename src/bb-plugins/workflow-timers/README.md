@@ -1,8 +1,12 @@
 # Workflow Timers
 
-Show how long each running workflow agent has been working, and how long since
-it last did anything. The stock inline workflow preview shows durations only for
-finished agents, so a stalled agent looks the same as a slow one.
+Show how long each running workflow agent has been working, how long since it
+last did anything, and mark origin threads with a running workflow glyph in the
+sidebar on stock BB. The stock inline workflow preview shows durations only for
+finished agents, and stock BB's sidebar activity counter omits plugin-owned
+workflow runs (`get-bb/bb#3321`).
+
+## Inline worker timers
 
 Each running row gets a live elapsed timer in the slot where the finished
 duration appears. When the worker thread records no event for two minutes, an
@@ -19,7 +23,24 @@ flowchart LR
   Bridge --> Script[Content script]
   Rows[Rendered preview rows] --> Script
   Script --> Timer[Live timer and quiet label]
+  Srv[Server tracker + workflowActiveRuns RPC] -->|RPC & realtime| Bridge
+  Bridge --> RowStore[Active-thread store]
+  RowStore --> Script
+  Script -->|experimental_setThreadRowStatus| Sidebar[Sidebar workflow glyph]
 ```
+
+## Sidebar workflow status
+
+The server listens for thread lifecycle events and checks the Workflows
+plugin's `workflowActiveRuns` RPC for each affected origin thread. While any
+origin thread has an active run, a 5-second safety-net poll reconciles those
+active threads so stopped or script-only runs always clear. The server exposes
+the current set through the `activeWorkflowThreads` RPC and pushes changes over
+the `active-workflow-threads` realtime channel.
+
+The content script calls `ctx.experimental_setThreadRowStatus(threadId, { icon: 'Workflow', label: 'Workflow running', tone: 'running' })` for each active origin thread and clears it when the run ends. On older BB clients without `experimental_setThreadRowStatus`, the sidebar indicator degrades to a no-op.
+
+## Inline timer details
 
 The bridge reads each run's calls through the Workflows plugin's
 `workflowRunView` RPC. That view has no live activity time. The call's stored
