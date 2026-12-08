@@ -68,7 +68,7 @@ _bb_deploy_idle() {
 }
 
 _bb_deploy_resolve() {
-  local directory=$1 configured_package
+  local directory=$1
   [[ -f "$directory/mise.toml" ]] || return 1
   node_dir=$(mise -C "$directory" where node) || return 1
   bb_dir=$(mise -C "$directory" where npm:bb-app) || return 1
@@ -76,16 +76,7 @@ _bb_deploy_resolve() {
   deployment_service=$(mise config get --file "$directory/mise.toml" env.BB_DEPLOY_SERVICE 2>/dev/null) || deployment_service=system
   package_root="$bb_dir/node_modules/bb-app"
   case $deployment_service in
-  user)
-    package_root=$(mise config get --file "$directory/mise.toml" env.BB_DEPLOY_PACKAGE) || return 1
-    [[ $package_root == /* && -f "$package_root/dist/bb-app.js" ]] || return 1
-    ;;
-  system)
-    if configured_package=$(mise config get --file "$directory/mise.toml" env.BB_DEPLOY_PACKAGE 2>/dev/null); then
-      [[ $configured_package == /* && -f "$configured_package/dist/bb-app.js" ]] || return 1
-      package_root=$configured_package
-    fi
-    ;;
+  user | system) ;;
   *)
     print -u2 'bb-deploy: invalid deployed service'
     return 1
@@ -170,24 +161,12 @@ if [[ $action == prepare ]]; then
     return 1
     ;;
   esac
-  local report patch_status package_value
-  report=$(bb-patch prepare-package --package "${package_root:A}" \
-    --output "$HOME/.local/share/bb-deploy/releases" --node "$node_dir/bin/node" \
-    --set session-options-plus-activity) || return 1
-  package_root=$(print -r -- "$report" | jq -er --arg version "$bb_version" \
-    'select(.version == $version and (.status == "patched" or .status == "partial" or .status == "stock")) | .package | select(startswith("/"))') || return 1
-  patch_status=$(print -r -- "$report" | jq -r .status) || return 1
-  print -r -- "bb-deploy: package patches $patch_status"
-  print -r -- "$report" | jq -r '.warning // empty' >&2
-  _bb_deploy_smoke || return 1
-  package_value=$(jq -Rn --arg value "$package_root" '$value') || return 1
   mkdir -p "$root/candidate" || return 1
   {
-    printf '[tools]\nnode = "%s"\n"npm:bb-app" = "%s"\n\n[env]\n' "$node_version" "$bb_version"
+    printf '[tools]\nnode = "%s"\n"npm:bb-app" = "%s"\n' "$node_version" "$bb_version"
     if [[ $deployment_service == user ]]; then
-      printf 'BB_DEPLOY_SERVICE = "user"\n'
+      printf '\n[env]\nBB_DEPLOY_SERVICE = "user"\n'
     fi
-    printf 'BB_DEPLOY_PACKAGE = %s\n' "$package_value"
   } >"$root/candidate/.mise.toml.next" || return 1
   mv -f "$root/candidate/.mise.toml.next" "$root/candidate/mise.toml" || return 1
   mise trust "$root/candidate/mise.toml" || return 1

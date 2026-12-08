@@ -126,21 +126,11 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 - Wanted: Run a workflow worker with Daybreak and see that choice beside its model.
 - Gap: `agent()` accepts provider, model and reasoning level but no session options.
   Its worker spawn omits `sessionOptions`; its call view carries no effective option values.
-- Workaround: The [pinned Workflows bundle patch](../workflows-patch/README.md) accepts
-  provider session options, passes them to a direct worker, and shows their labels.
-  Session options are independent of activity. The registry pins independent and combined sets and refuses unknown bundle tuples.
+- Workaround: Use `bb thread spawn --parent-self --option daybreak=true` when a delegated task needs Daybreak, or select `opencode`'s `openai/gpt-daybreak-red-latest` / `-blue-latest` models (which need no session option).
 - Also (2026-11-06): a worker cannot run on a named Claude account. Workers start on the
   Default account even when the composer's remembered account differs, so a run cannot
   spread quota across accounts. No workaround; run on Default.
-- Also (2026-11-06, BB 0.48.1): a native update replaces the patched files with stock
-  bytes, and each release renames minified bindings. Each release needs its own adapter
-  and harness; 0.48.1 has a draft desktop session-options recipe. Until it is installed,
-  select opencode's `openai/gpt-daybreak-red-latest` or `-blue-latest` models, which need
-  no session option.
-- Also (2026-11-23, BB 0.50.1): stock 0.50.1 still rejects `sessionOptions` in `agent()`
-  and still omits plugin workflow runs from thread activity. The registry has 0.50.1
-  session-options and activity recipes for the desktop app and the npm `bb-app` package.
-  A deployed user server runs the patched package, so desktop updates do not replace it.
+- Also (2026-12-08, BB 0.51.0 & nightly 0.51.1): stock `workflows` still rejects `sessionOptions` in `agent()`. Tracked upstream in `get-bb/bb#3452`.
 - Also (2026-11-06): `agent()` has no permission-mode option. Workers inherit the origin's
   mode, so an `auto` origin fails every `acp-opencode` worker with
   `Permission mode "auto" is not supported`. The failure happens before a call record
@@ -268,10 +258,7 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 - Found: 2026-10-21, built-in Workflows plugin
 - Wanted: Show outstanding workflow activity when its origin agent is idle, across providers.
 - Gap: Core counts native background-task events. Workflows stores runs in plugin-owned SQLite, outside that counting path.
-- Workaround: The [bundle patcher](../workflows-patch/README.md) registers queued/running run IDs and invalidates sidebar activity.
-  Private server-package preparation tries each feature independently and verifies copied behaviour before retaining its changes.
-  Deployed user servers prepare candidates through `up`; activation remains explicit.
-  Historical live testing observed the icon appear and disappear during normal execution. Cancellation and active reload remain unverified live.
+- Workaround: [Workflow Timers](../workflow-timers/README.md) tracks active workflow runs and sets each origin thread's sidebar row status through `experimental_setThreadRowStatus` (`tone: "running"`). Tracked upstream in `get-bb/bb#3321` (still open in BB 0.51.0 and nightly 0.51.1).
 - Ask: Add a core-owned cached activity summary fed by plugin snapshots, with activation fencing, explicit uncertainty and refresh repair.
   Preserve native counters. Keep execution, cancellation and recovery inside the workflow engine.
   A successful stop request must not establish settlement because core can suppress interrupt errors.

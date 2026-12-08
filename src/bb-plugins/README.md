@@ -213,18 +213,14 @@ UI decorations use [plugin content scripts](docs/dom-decorations.md) with stock 
 ## Workflow timers
 
 [Workflow Timers](workflow-timers/README.md) shows live elapsed time on running
-workflow agents. A `quiet Nm` label warns when an agent's thread records no
+workflow agents and marks origin threads with a running workflow glyph in the
+sidebar on stock BB. A `quiet Nm` label warns when an agent's thread records no
 event for two minutes, and turns red at ten.
 
 ## Run commands from chat
 
 [Run in Terminal](run-in-terminal/README.md) pastes shell commands from a chat
 message into the thread's terminal. You press Enter to run them.
-
-## Patch inspection
-
-[Patches](patch-health/README.md) inspects desktop patch files from the command palette.
-It separates file evidence from unchecked live behaviour and changes no installation.
 
 ## Context inspection
 

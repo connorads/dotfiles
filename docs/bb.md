@@ -160,30 +160,19 @@ Its enabled state is managed by [plugins.json](../.config/bb/plugins.json).
 Use the supplied `workflows` skill for authoring, validation, execution and inspection.
 For source saved outside the origin workspace, pass its text through CLI `--script` or tool `script`.
 `--file` and `scriptPath` require a path inside that workspace.
-Open **Patches** from the command palette for read-only desktop file status.
-The [Patches guide](../src/bb-plugins/patch-health/README.md) explains its evidence limits.
-For local bundle changes, use the [patch registry and manager](../src/bb-plugins/workflows-patch/README.md).
-For desktop-owned servers, inspect the explicit installation after native updates.
-`up` performs read-only desktop reconciliation after Homebrew and macOS activation.
-For a deployed user server, `up` prepares a private patched or stock package and leaves the desktop client untouched.
+For a deployed user server, `up` prepares a stock `npm:bb-app` candidate and leaves the desktop client untouched.
 Follow [user-server deployments](remote-access.md#bb-user-server-deployments) for preparation and handover.
-Desktop manager transactions admit disposable copies only. Server activation remains explicit.
 
 ## Local plugins
 
 Use stock BB and local plugins by default. For a missing SDK capability, check
-the installed implementation, [SDK frictions](../src/bb-plugins/docs/sdk-frictions.md)
-and existing local patch records before choosing a delivery method.
-The [bundle registry](../src/bb-plugins/workflows-patch/README.md) owns exact patch sets,
-copied-candidate verification and disposable transaction recovery.
-The earlier workflow activity prototype is historical evidence at
-`~/.local/share/bb-bundle-patches/work-activity-0.46.1`, outside recipe discovery.
+the installed implementation and [SDK frictions](../src/bb-plugins/docs/sdk-frictions.md)
+before choosing a delivery method.
 
 Do not build BB from source, recompile a bundled plugin, replace its server,
 or maintain a BB fork without a new, explicit user decision. A request to fix
 a BB bug does not authorise those routes. Build independent local plugins as
-their guides require; patch bundled code by pinned bytes when that is the
-chosen delivery route.
+their guides require.
 The discarded account-routing spike at `src/bb-plugins/spikes/bb-patched/` is
 ignored historical research, not the running installation or an approved route.
 Plugin content scripts may decorate BB's DOM without modifying its core.

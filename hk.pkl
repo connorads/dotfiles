@@ -1416,29 +1416,6 @@ local fast_steps = new Mapping<String, Step> {
         check = "bash .hk-hooks/py-typecheck.sh src/memory-trace"
     }
 
-    ["workflows-patch"] {
-        glob = List("src/bb-plugins/workflows-patch/**")
-        check = "python3 -B -m unittest discover -s src/bb-plugins/workflows-patch/scripts -p 'test_*.py'"
-        tests {
-            ["bundle changes select the offline suite"] {
-                tmpdir = true
-                run = "check"
-                env { ["BB_PATCH_RELEASE_APP"] = "" }
-                before = "mkdir -p src/bb-plugins && cp -R {{root}}/src/bb-plugins/workflows-patch src/bb-plugins/"
-                files = List("src/bb-plugins/workflows-patch/scripts/bb_patch.py", "src/bb-plugins/workflows-patch/scripts/adapters/bb_0_47_1.py", "src/bb-plugins/workflows-patch/manifests/desktop-0.47.1-activity.json")
-                expect { code = 0 }
-            }
-            ["a changed manifest fingerprint fails the offline suite"] {
-                tmpdir = true
-                run = "check"
-                env { ["BB_PATCH_RELEASE_APP"] = "" }
-                before = "mkdir -p src/bb-plugins && cp -R {{root}}/src/bb-plugins/workflows-patch src/bb-plugins/ && printf '{}' > src/bb-plugins/workflows-patch/manifests/desktop-0.47.1-activity.json"
-                files = List("src/bb-plugins/workflows-patch/manifests/desktop-0.47.1-activity.json")
-                expect { code = 1 }
-            }
-        }
-    }
-
     // Each flat script dir's pytest suite runs by naming the dir. Missing uv
     // warns and passes.
     ["py-tests-memory-trace"] {

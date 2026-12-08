@@ -44,16 +44,6 @@ EOF
 echo "bb-app $*" >>"$TEST_LOG"
 EOF
   chmod +x "$BB_DIR/node_modules/.bin/bb-app"
-  write_stub bb-patch <<'EOF'
-#!/usr/bin/env bash
-echo "bb-patch $*" >>"$TEST_LOG"
-[ "${PATCH_PREPARE_EXIT:-0}" = 0 ] || exit "$PATCH_PREPARE_EXIT"
-package="$HOME/.local/share/bb-deploy/releases/${PATCH_ID:-example}/package"
-mkdir -p "$package/dist"
-cp "$BB_DIR/node_modules/bb-app/package.json" "$package/package.json"
-: >"$package/dist/bb-app.js"
-printf '{"package":"%s","version":"0.46.1","status":"%s","warning":"example missing patch"}\n' "$package" "${PATCH_STATUS:-patched}"
-EOF
   write_stub launchctl <<'EOF'
 #!/usr/bin/env bash
 echo "launchctl $*" >>"$TEST_LOG"
@@ -143,77 +133,33 @@ render_launcher() {
   [ "$status" -eq 0 ]
   grep -q "mise -C $DEPLOY_ROOT/current where node" "$TEST_LOG"
   grep -q "mise -C $DEPLOY_ROOT/current where npm:bb-app" "$TEST_LOG"
-  grep -q 'node .*/releases/example/package/dist/bb-app.js --server-bind-host 127.0.0.1 --no-in-app-updates' "$TEST_LOG"
-  ! grep -q '^bb-app ' "$TEST_LOG"
-}
-
-@test "system launcher falls back to stock bb-app when an older system pin omits BB_DEPLOY_PACKAGE" {
-  mkdir -p "$DEPLOY_ROOT/current"
-  printf '[tools]\nnode = "24.22.0"\n"npm:bb-app" = "0.46.1"\n' >"$DEPLOY_ROOT/current/mise.toml"
-  render_launcher
-  : >"$TEST_LOG"
-  run "$BASH5" "$HOME/launcher" server
-  [ "$status" -eq 0 ]
-  grep -q "mise -C $DEPLOY_ROOT/current where node" "$TEST_LOG"
-  grep -q "mise -C $DEPLOY_ROOT/current where npm:bb-app" "$TEST_LOG"
   grep -q 'bb-app --server-bind-host 127.0.0.1 --no-in-app-updates' "$TEST_LOG"
   ! grep -q '^node ' "$TEST_LOG"
 }
 
-@test "prepare pins installed BB, Node, and prepared package without restarting" {
+@test "prepare pins installed BB and Node without restarting" {
   run prepare
   [ "$status" -eq 0 ]
   [ -f "$DEPLOY_ROOT/candidate/mise.toml" ]
   grep -q '24.22.0' "$DEPLOY_ROOT/candidate/mise.toml"
   grep -q '0.46.1' "$DEPLOY_ROOT/candidate/mise.toml"
-  grep -q '^BB_DEPLOY_PACKAGE = "/' "$DEPLOY_ROOT/candidate/mise.toml"
   ! grep -q '^BB_DEPLOY_SERVICE = ' "$DEPLOY_ROOT/candidate/mise.toml"
-  grep -q '^bb-patch prepare-package ' "$TEST_LOG"
-  grep -q 'node - .*/releases/example/package$' "$TEST_LOG"
+  grep -q "node - $BB_DIR/node_modules/bb-app$" "$TEST_LOG"
   [ ! -e "$DEPLOY_ROOT/current/mise.toml" ]
   ! grep -q '^sudo ' "$TEST_LOG"
-}
-
-@test "patch failure on system prepare warns and still produces a stock candidate" {
-  export PATCH_STATUS=stock
-  run prepare
-  [ "$status" -eq 0 ]
-  [[ "$output" == *'example missing patch'* ]]
-  [ -f "$DEPLOY_ROOT/candidate/mise.toml" ]
-  grep -q '^BB_DEPLOY_PACKAGE = "/' "$DEPLOY_ROOT/candidate/mise.toml"
-  ! grep -q '^BB_DEPLOY_SERVICE = ' "$DEPLOY_ROOT/candidate/mise.toml"
 }
 
 @test "user preparation pins the checked package and service without restarting" {
   run zsh --no-rcs "$DEPLOY" prepare --user
   [ "$status" -eq 0 ]
   grep -q '^BB_DEPLOY_SERVICE = "user"' "$DEPLOY_ROOT/candidate/mise.toml"
-  grep -q '^BB_DEPLOY_PACKAGE = "/' "$DEPLOY_ROOT/candidate/mise.toml"
-  grep -q '^bb-patch prepare-package ' "$TEST_LOG"
   ! grep -q '^launchctl\|^sudo ' "$TEST_LOG"
-}
-
-@test "patch failure still prepares a stock user candidate" {
-  export PATCH_STATUS=stock
-  run zsh --no-rcs "$DEPLOY" prepare --user
-  [ "$status" -eq 0 ]
-  [[ "$output" == *'example missing patch'* ]]
-  [ -f "$DEPLOY_ROOT/candidate/mise.toml" ]
-}
-
-@test "failed package preparation preserves the previous candidate" {
-  prepare
-  cp "$DEPLOY_ROOT/candidate/mise.toml" "$HOME/expected-candidate"
-  export PATCH_PREPARE_EXIT=2
-  run zsh --no-rcs "$DEPLOY" prepare --user
-  [ "$status" -ne 0 ]
-  cmp "$HOME/expected-candidate" "$DEPLOY_ROOT/candidate/mise.toml"
 }
 
 @test "user activation restarts the user service and keeps its mode on later prepares" {
   zsh --no-rcs "$DEPLOY" prepare --user
   zsh --no-rcs "$DEPLOY" adopt
-  export PATCH_ID=updated
+  printf '[tools]\nnode = "24.22.0"\n"npm:bb-app" = "0.46.0"\n\n[env]\nBB_DEPLOY_SERVICE = "user"\n' >"$DEPLOY_ROOT/current/mise.toml"
   run prepare
   [ "$status" -eq 0 ]
   grep -q '^BB_DEPLOY_SERVICE = "user"' "$DEPLOY_ROOT/candidate/mise.toml"
@@ -224,15 +170,15 @@ render_launcher() {
   ! grep -q '^sudo ' "$TEST_LOG"
 }
 
-@test "user launcher runs only the package named by the deployed pins" {
+@test "user launcher runs the stock package named by the deployed pins" {
   zsh --no-rcs "$DEPLOY" prepare --user
   zsh --no-rcs "$DEPLOY" adopt
   render_launcher
   : >"$TEST_LOG"
   run "$BASH5" "$HOME/launcher" server
   [ "$status" -eq 0 ]
-  grep -q 'node .*/releases/example/package/dist/bb-app.js --server-bind-host 127.0.0.1 --no-in-app-updates' "$TEST_LOG"
-  ! grep -q '^bb-app ' "$TEST_LOG"
+  grep -q 'bb-app --server-bind-host 127.0.0.1 --no-in-app-updates' "$TEST_LOG"
+  ! grep -q '^node ' "$TEST_LOG"
 }
 
 @test "activation refuses a service migration before changing pins or restarting" {
@@ -249,8 +195,9 @@ render_launcher() {
 @test "user activation refuses older candidates against newer running data" {
   zsh --no-rcs "$DEPLOY" prepare --user
   zsh --no-rcs "$DEPLOY" adopt
+  printf '[tools]\nnode = "24.22.0"\n"npm:bb-app" = "0.48.0"\n\n[env]\nBB_DEPLOY_SERVICE = "user"\n' >"$DEPLOY_ROOT/current/mise.toml"
   cp "$DEPLOY_ROOT/current/mise.toml" "$HOME/expected"
-  export PATCH_ID=updated LIVE_VERSION=0.48.0
+  export LIVE_VERSION=0.48.0
   prepare
   run zsh --no-rcs "$DEPLOY" activate
   [ "$status" -ne 0 ]
@@ -362,23 +309,6 @@ render_launcher() {
   stop_line=$(grep -n 'launchctl bootout system/org.nixos.bb-server$' "$TEST_LOG" | head -1 | cut -d: -f1)
   start_line=$(grep -n 'launchctl bootstrap system /Library/LaunchDaemons/org.nixos.bb-server.plist$' "$TEST_LOG" | tail -1 | cut -d: -f1)
   [ "$stop_line" -lt "$start_line" ]
-}
-
-@test "system activation upgrades smoothly from an older stock pin to a patched candidate" {
-  mkdir -p "$DEPLOY_ROOT/current"
-  printf '[tools]\nnode = "24.22.0"\n"npm:bb-app" = "0.46.1"\n' >"$DEPLOY_ROOT/current/mise.toml"
-  cp "$DEPLOY_ROOT/current/mise.toml" "$HOME/expected-previous"
-  run prepare
-  [ "$status" -eq 0 ]
-  grep -q '^BB_DEPLOY_PACKAGE = "/' "$DEPLOY_ROOT/candidate/mise.toml"
-  ! grep -q '^BB_DEPLOY_SERVICE = ' "$DEPLOY_ROOT/candidate/mise.toml"
-  run zsh --no-rcs "$DEPLOY" activate
-  [ "$status" -eq 0 ]
-  [[ "$output" != *'service migration'* ]]
-  cmp "$HOME/expected-previous" "$DEPLOY_ROOT/previous/mise.toml"
-  cmp "$DEPLOY_ROOT/candidate/mise.toml" "$DEPLOY_ROOT/current/mise.toml"
-  grep -q '^sudo -n launchctl bootout system/org.nixos.bb-server$' "$TEST_LOG"
-  grep -q '^sudo -n launchctl bootstrap system /Library/LaunchDaemons/org.nixos.bb-server.plist$' "$TEST_LOG"
 }
 
 @test "unchanged deployment never restarts BB" {
