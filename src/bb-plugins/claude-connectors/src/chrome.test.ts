@@ -11,8 +11,10 @@ import { ConnectorService, UserFacingError } from './service.ts';
 
 function harness() {
   const calls: string[] = [];
+  const rawToken = JSON.stringify({ claudeAiOauth: { accessToken: 'synthetic', expiresAt: Date.now() + 3_600_000, scopes: ['user:mcp_servers'] } });
   const service = new ConnectorService({
-    run: async () => JSON.stringify({ claudeAiOauth: { accessToken: 'synthetic', expiresAt: Date.now() + 3_600_000, scopes: ['user:mcp_servers'] } }),
+    run: async () => rawToken,
+    readFile: async () => rawToken,
     fetch: async () => Response.json({ data: [] }),
     listDir: async () => ['work'], now: Date.now, user: 'user', profilesRoot: '/profiles', homeDir: '/home/user', claudePath: () => 'claude',
     chrome: {
