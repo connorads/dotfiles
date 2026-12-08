@@ -59,15 +59,17 @@ def pick_movie(movies: list[dict], index: int | None) -> dict | None:
     return movies[0]
 
 
-def pick_stream_url(movie: dict) -> str | None:
+def pick_stream_url(movie: dict) -> tuple[str, str] | None:
     mp4 = (movie.get("mp4") or {}).get("max") or (movie.get("mp4") or {}).get("480")
     if mp4:
-        return mp4
+        return mp4, "mp4"
     if movie.get("hls_h264"):
-        return movie["hls_h264"]
+        return movie["hls_h264"], "mp4"
+    if movie.get("dash_h264"):
+        return movie["dash_h264"], "mp4"
     webm = (movie.get("webm") or {}).get("max")
     if webm:
-        return webm
+        return webm, "webm"
     return None
 
 
@@ -86,6 +88,18 @@ def main() -> None:
         type=int,
         default=None,
         help="Explicit movie index (default: gameplay trailer)",
+    )
+    parser.add_argument(
+        "--max-sheets",
+        type=int,
+        default=2,
+        help="Max 20-tile inspection sheets (default 2)",
+    )
+    parser.add_argument(
+        "--interval",
+        type=float,
+        default=None,
+        help="Override inspection sheet interval in seconds",
     )
     parser.add_argument(
         "--skip-video", action="store_true", help="Only fetch metadata and screenshots"
@@ -119,15 +133,26 @@ def main() -> None:
     movies = data.get("movies", [])
     chosen = pick_movie(movies, args.movie_index)
     trailer_path: str | None = None
-    sheet_path: str | None = None
+    sheet_paths: list[str] = []
     duration: float | None = None
 
     if chosen and not args.skip_video:
-        stream_url = pick_stream_url(chosen)
-        if stream_url:
-            dest_mp4 = out_dir / "trailer.mp4"
+        picked = pick_stream_url(chosen)
+        if picked:
+            stream_url, ext = picked
+            dest_vid = out_dir / f"trailer.{ext}"
             proc = subprocess.run(
-                ["ffmpeg", "-v", "error", "-y", "-i", stream_url, "-c", "copy", str(dest_mp4)],
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-y",
+                    "-i",
+                    stream_url,
+                    "-c",
+                    "copy",
+                    str(dest_vid),
+                ],
                 capture_output=True,
                 check=False,
             )
@@ -135,7 +160,7 @@ def main() -> None:
                 err = proc.stderr.decode("utf-8", errors="replace")[:300]
                 sys.stderr.write(f"error downloading trailer stream: {err}\n")
                 sys.exit(1)
-            trailer_path = str(dest_mp4)
+            trailer_path = str(dest_vid)
 
             p_dur = subprocess.run(
                 [
@@ -146,7 +171,7 @@ def main() -> None:
                     "format=duration",
                     "-of",
                     "default=noprint_wrappers=1:nokey=1",
-                    str(dest_mp4),
+                    str(dest_vid),
                 ],
                 capture_output=True,
                 check=False,
@@ -154,8 +179,13 @@ def main() -> None:
             if p_dur.returncode == 0 and p_dur.stdout.strip():
                 duration = round(float(p_dur.stdout.decode().strip()), 2)
 
-            interval = max(1.5, (duration or 60.0) / 20.0)
-            dest_sheet = out_dir / "trailer-sheet.jpg"
+            tiles_total = max(1, args.max_sheets) * 20
+            interval = (
+                args.interval
+                if (args.interval and args.interval > 0)
+                else max(1.0, (duration or 60.0) / tiles_total)
+            )
+            dest_sheet_pat = out_dir / "trailer-sheet-%02d.jpg"
             subprocess.run(
                 [
                     "ffmpeg",
@@ -163,7 +193,7 @@ def main() -> None:
                     "error",
                     "-y",
                     "-i",
-                    str(dest_mp4),
+                    str(dest_vid),
                     "-vf",
                     (
                         f"fps=1/{interval:.3f},scale=480:-2,"
@@ -171,13 +201,13 @@ def main() -> None:
                         "box=1:boxcolor=black@0.7,tile=5x4:margin=3:padding=3"
                     ),
                     "-frames:v",
-                    "1",
-                    str(dest_sheet),
+                    str(max(1, args.max_sheets)),
+                    str(dest_sheet_pat),
                 ],
+                capture_output=True,
                 check=False,
             )
-            if dest_sheet.is_file():
-                sheet_path = str(dest_sheet)
+            sheet_paths = sorted(str(p) for p in out_dir.glob("trailer-sheet-*.jpg"))
 
     result = {
         "appid": appid,
@@ -187,7 +217,7 @@ def main() -> None:
         "availableMovies": [m.get("name") for m in movies[:6]],
         "trailerPath": trailer_path,
         "trailerDuration": duration,
-        "inspectSheet": sheet_path,
+        "inspectSheets": sheet_paths,
         "screenshots": saved_shots,
     }
     meta_path = out_dir / "steam-meta.json"

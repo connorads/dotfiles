@@ -89,6 +89,8 @@ Avoid:    concrete defaults that ruin this style
 Layout rules that prevent broken `canvas.js` boards:
 
 - Give every `<video>` and landscape `<img>` an explicit `aspect-ratio: 16/9; object-fit: cover;` (or match the clip's real aspect ratio) in CSS so `canvas.js` measures final card heights on frame 0 without overlapping cards after metadata loads.
+- Place `<script src="../canvas.js"></script>` (without `defer`) before any inline `taste.setup(...)` script so `window.taste` is defined.
+- When 5-7 mixed-height cards auto-pack unevenly, assign explicit `data-x` and `data-y` coordinates to form a balanced 2x3 or 3x2 studio wall.
 - Keep text tight: captions stay under one line; never dump raw JSON blobs or multi-paragraph essays onto the canvas.
 - Respect `prefers-reduced-motion: reduce` on any auto-playing muted loop and provide a Pause/Play button.
 
@@ -98,7 +100,7 @@ Never commit `.mp4`, `.webm`, `.m4a`, `.mp3`, or files over 5 MiB into a Git rep
 
 ## 5. Verify over local HTTP before finishing
 
-Serve the board over `http://127.0.0.1` and inspect it in headless Chromium:
+Serve the board over `http://127.0.0.1` (use a Range-capable server when testing `<video>` timestamp jump buttons; `python3 -m http.server` lacks HTTP `206` Range support and snaps seeks back to `0s`) and inspect it in headless Chromium:
 
 1. Zero `console.error` or uncaught `pageerror`.
 2. Every `<img>` in every shadow root has `complete && naturalWidth > 0`.

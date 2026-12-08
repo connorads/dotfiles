@@ -50,8 +50,11 @@ def ffprobe_meta(video: Path) -> dict:
     fmt = data.get("format", {})
     vstream = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), {})
     astream = next((s for s in data.get("streams", []) if s.get("codec_type") == "audio"), None)
-    fps_raw = vstream.get("r_frame_rate", "0/1")
+    fps_raw = vstream.get("avg_frame_rate") or vstream.get("r_frame_rate", "0/1")
     num, _, den = fps_raw.partition("/")
+    if float(num or 0.0) <= 0.0:
+        fps_raw = vstream.get("r_frame_rate", "0/1")
+        num, _, den = fps_raw.partition("/")
     fps = round(float(num) / max(1.0, float(den or 1.0)), 3)
     return {
         "duration": round(float(fmt.get("duration", 0.0)), 3),
@@ -157,10 +160,21 @@ def rms_waveform(video: Path, buckets: int = 96) -> list[float]:
     return [round(v / peak, 3) for v in vals]
 
 
-def generate_sheets(video: Path, duration: float, out_dir: Path, max_sheets: int) -> list[str]:
+def generate_sheets(
+    video: Path,
+    duration: float,
+    out_dir: Path,
+    max_sheets: int,
+    interval_override: float | None = None,
+) -> list[str]:
     tiles_per_sheet = 20  # 5x4
-    target_frames = min(max_sheets * tiles_per_sheet, max(12, round(duration / 2.5)))
-    interval = max(0.5, duration / max(1, target_frames))
+    if interval_override is not None and interval_override > 0:
+        interval = interval_override
+    elif duration <= 30.0:
+        interval = max(0.25, duration / tiles_per_sheet)
+    else:
+        target_frames = min(max_sheets * tiles_per_sheet, max(20, round(duration / 2.5)))
+        interval = max(0.5, duration / max(1, target_frames))
     sheet_pattern = out_dir / "inspect-sheet-%02d.jpg"
     run(
         [
@@ -196,7 +210,7 @@ def cmd_probe(args: argparse.Namespace) -> None:
     silences = detect_silences(video, args.silence_db, args.silence_min) if meta["hasAudio"] else []
     cuts = detect_scene_cuts(video, args.scene_threshold)
     waveform = rms_waveform(video, args.buckets) if meta["hasAudio"] else []
-    sheets = generate_sheets(video, meta["duration"], out_dir, args.max_sheets)
+    sheets = generate_sheets(video, meta["duration"], out_dir, args.max_sheets, args.interval)
 
     payload = {
         "source": str(video),
@@ -249,6 +263,8 @@ def cmd_slice(args: argparse.Namespace) -> None:
                 str(video),
                 "-vf",
                 f"scale={args.full_width}:-2",
+                "-pix_fmt",
+                "yuv420p",
                 "-c:v",
                 "libx264",
                 "-preset",
@@ -309,7 +325,9 @@ def cmd_slice(args: argparse.Namespace) -> None:
                 "-i",
                 str(video),
                 "-vf",
-                "scale=720:-2",
+                f"scale={args.clip_width}:-2",
+                "-pix_fmt",
+                "yuv420p",
                 "-c:v",
                 "libx264",
                 "-preset",
@@ -349,6 +367,8 @@ def cmd_slice(args: argparse.Namespace) -> None:
                 "aac",
                 "-b:a",
                 "128k",
+                "-movflags",
+                "+faststart",
                 str(dest),
             ]
         )
@@ -370,6 +390,12 @@ def main() -> None:
     p_probe.add_argument("--scene-threshold", type=float, default=0.30)
     p_probe.add_argument("--buckets", type=int, default=96)
     p_probe.add_argument("--max-sheets", type=int, default=2)
+    p_probe.add_argument(
+        "--interval",
+        type=float,
+        default=None,
+        help="Override contact-sheet frame interval in seconds",
+    )
     p_probe.set_defaults(func=cmd_probe)
 
     p_slice = sub.add_parser("slice", help="Export full clip, WebP beat stills, clips, and audio")
@@ -379,6 +405,12 @@ def main() -> None:
         "--full", action="store_true", help="Also write compressed faststart full.mp4"
     )
     p_slice.add_argument("--full-width", type=int, default=960)
+    p_slice.add_argument(
+        "--clip-width",
+        type=int,
+        default=768,
+        help="Target width for clip MP4s (768 keeps exact 16:9 SAR)",
+    )
     p_slice.add_argument("--crf", type=int, default=26)
     p_slice.add_argument("--beats", help="Comma-separated timestamps in seconds for WebP stills")
     p_slice.add_argument(

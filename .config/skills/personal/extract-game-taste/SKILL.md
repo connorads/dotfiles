@@ -16,7 +16,7 @@ description: >-
 
 **Play the real game (or pull real gameplay footage) - never draw fake 2D toys or write essays.**
 
-A game reference board is useful to humans and agents when it shows the real rendered world, real motion loops of actions, real 3D model/shader/VFX close-ups, and real HUD chrome on a clean `canvas.js` mood board. Never substitute synthetic Canvas rectangles or sliders for real captured gameplay.
+A game reference board is useful to humans and agents when it shows the real rendered world, real motion loops of actions, real model/shader/VFX close-ups, and real HUD chrome on a clean `canvas.js` mood board. Never substitute synthetic Canvas toys or sliders for real captured gameplay, and never add website-style hex palette strips or colour barcodes (the real captured world stills carry the lighting and palette).
 
 ```text
 <out-dir>/<slug>/index.html          GAME header comment + 5-7 <template> cards
@@ -57,7 +57,7 @@ Check required binaries first: `command -v ffmpeg ffprobe python3` (and `command
 
 5. Stop recording and close the disposable session (`playwright-cli -s=game-cap video-stop && playwright-cli -s=game-cap close`).
 
-6. Inspect a 1 fps contact sheet of `play.webm` to choose exact timestamps for 2-4 looping action MP4s (`-c:v libx264 -crf 24 -an -movflags +faststart`) and an 8-frame sequential action contact sheet (`media/frames/f01..f08.webp`).
+6. Inspect a 1 fps contact sheet of `play.webm` to choose exact timestamps for 2-4 looping action MP4s (`-c:v libx264 -pix_fmt yuv420p -crf 24 -an -movflags +faststart`) and an 8-frame sequential action contact sheet (`media/frames/f01..f08.webp`). Note that `playwright-cli video-start` records at `800x450`, so cut full-frame world stills and zoomed crops from the `1280x720` PNG screenshots instead of video frames.
 
 7. Note that Playwright `video-start` writes silent WebM; omit audio-only cards on Lane A unless audio was captured separately.
 
@@ -69,22 +69,22 @@ Run `scripts/fetch_steam_game.py` (EXECUTE) with a Steam AppID or Store URL:
 python3 scripts/fetch_steam_game.py <appid-or-steam-url> --out /tmp/game-cap-<slug>
 ```
 
-It queries the public `store.steampowered.com/api/appdetails` endpoint (no login or scraping), downloads the best official gameplay trailer stream + up to 4 official 1080p screenshots, and writes a timestamped `trailer-sheet.jpg` for visual inspection.
+It queries the public `store.steampowered.com/api/appdetails` endpoint (no login or scraping), downloads the best official gameplay trailer stream + up to 4 official 1080p screenshots, and writes timestamped `trailer-sheet-*.jpg` sheets for visual inspection.
 
-Inspect `trailer-sheet.jpg` and the screenshots, then slice:
+Inspect the sheets and screenshots, then slice:
 
-- 2-3 looping gameplay MP4 clips **with full sound** (`-c:v libx264 -crf 25 -c:a aac -b:a 112k -movflags +faststart`).
-- Optional **Audio only** card: 2 isolated `4-7 s` `.m4a` clips (`-vn -c:a aac -b:a 128k`) when hit-crunch, SFX, or score strongly defines the feel.
-- 8 real trailer beat stills + 3-4 zoomed WebP crops isolating character rigs, VFX arcs, lighting/materials, and HUD chrome.
+- 2-3 looping gameplay MP4 clips **with full sound** (`-vf scale=960:-2 -c:v libx264 -pix_fmt yuv420p -crf 25 -c:a aac -b:a 112k -movflags +faststart` so every clip stays well under 5 MiB).
+- Optional **Audio only** card: 2 isolated `4-7 s` `.m4a` clips (`-vn -c:a aac -b:a 128k -movflags +faststart`) when hit-crunch, SFX, or score strongly defines the feel.
+- 8 real trailer beat stills + 3-4 zoomed WebP crops isolating character rigs/sprites, VFX arcs, lighting/materials, and HUD chrome. For pixel-art games, scale crops with `ffmpeg` `flags=neighbor` and render with `image-rendering: pixelated` in CSS.
 
 ## Build the `canvas.js` mood board
 
 Keep boards to **5-7 visual cards** so they stay scannable like a studio reference wall:
 
 1. **`Look · Hero & world still`** - full-frame lighting, camera angle, and atmosphere.
-2. **`Action · 2-3 real gameplay loops`** - auto-playing muted loops on Lane A (with Pause button and `prefers-reduced-motion: reduce`), or user-controlled full-audio clips with `poster` stills on Lane B.
+2. **`Action · 2-3 real gameplay loops`** - auto-playing muted loops on Lane A (with Pause button and `prefers-reduced-motion: reduce`), or user-controlled `<video controls playsinline poster="...">` full-audio clips on Lane B.
 3. **`Contact sheet · 8-frame action sequence`** - windup -> hit/trick -> VFX/debris -> recovery (or biome/UI loop for trailers).
-4. **`3D Assets, Shaders & VFX · Real close-up crops`** - 3-4 cropped zooms of actual models, shading, reflections, or particles plus a compact 4-tag asset/pipeline strip (art style, asset pipeline, lighting trick, camera).
+4. **`Assets, Shaders & VFX · Real close-up crops`** - 3-4 cropped zooms of actual models/sprites, shading, reflections, or particles plus a compact 4-tag pipeline strip (art style, asset pipeline, lighting trick, camera).
 5. **`UI & HUD`** (when distinct) or **`Audio only`** (when trailer sound carries the feel).
 6. **`Reference card`** - one tight card (`Why it works` + 4 reusable look-dev/feel bullets).
 
@@ -96,7 +96,7 @@ GAME · SHORT DESCRIPTIVE TITLE
 Source:    <url or Steam AppID> · captured YYYY-MM-DD
 Genre:     <genre & core loop>
 Look:      one line on camera, lighting, and visual identity
-3D Assets: model/voxel/sprite pipeline, shader tricks, asset sourcing style
+Assets:    model/voxel/sprite pipeline, shader tricks, asset sourcing style
 Feels:     one line on movement, impact, and pacing feel
 Rules:     - 3-4 concrete reusable rules
 Avoid:     concrete defaults that break this aesthetic
@@ -107,7 +107,8 @@ Layout rules that prevent broken `canvas.js` boards:
 
 - Put explicit `aspect-ratio: 16/9; object-fit: cover;` on every `<video>` and landscape `<img>` so `canvas.js` computes final heights before media metadata arrives (zero overlapping cards).
 - Set `poster="..."` on every non-autoplay `<video>` so title cards or black fade-ins never hide the gameplay frame.
-- Never commit `.mp4`, `.webm`, `.m4a`, or files over 5 MiB into a Git repo with binary guards; keep HTML + WebP stills/crops in Git and video/audio loops in object storage (R2) or local cache.
+- When 5-7 mixed-height cards auto-pack into an unbalanced low-zoom column, set explicit `data-x` and `data-y` coordinates for a balanced 2x3 or 3x2 studio wall.
+- Keep total Git-safe WebP stills/crops under `~1 MiB` per board (scale full stills to `960px` at `-q:v 80-84`). Never commit `.mp4`, `.webm`, `.m4a`, or files over 5 MiB into a Git repo with binary guards; store video/audio loops in object storage (R2) or local cache.
 
 ## Verify over local HTTP before finishing
 
