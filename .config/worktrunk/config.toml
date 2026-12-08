@@ -1,0 +1,6 @@
+worktree-path = "~/.trees/{{ repo }}/{{ branch | sanitize }}"
+
+pre-start = "rs"
+
+[aliases]
+new = "git fetch --quiet {{ remote }} && wt switch --create {{ args }} --base {{ remote }}/{{ default_branch }} --no-cd --yes"

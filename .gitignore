@@ -305,6 +305,8 @@
 !/.config/micro/colorschemes/
 !/.config/micro/colorschemes/**
 
+!/.config/worktrunk/
+!/.config/worktrunk/config.toml
 !/.config/mise/
 !/.config/mise/**
 
