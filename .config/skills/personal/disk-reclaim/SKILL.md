@@ -6,7 +6,6 @@ description: >-
   what's eating space, free up space, or clean up their Mac - including
   mentions of ncdu, du, dust, or "startup disk full". Not for pruning a single
   project's build output, or for disk on a remote server.
-disable-model-invocation: true
 ---
 
 # Disk reclaim
@@ -135,8 +134,9 @@ installs in the cache eviction proposal.
 For checkout removal, inspect clean status, ignored files, ownership and branch
 tips. A clean checkout or idle thread does not establish completed work.
 `git worktree remove` retains branches, but local deletion rules still apply.
-`wt-status --all --pr --json` and `wt-clean --dry-run` classify managed trees.
-`wt-clean` also deletes branches; `--force` can destroy unmerged commits.
+`wt-sweep --dry-run` lists managed trees under `~/.trees` that are provably safe
+to remove; `wt list --format=json` (worktrunk) classifies the rest per repo.
+`wt-sweep` also deletes branches, but only merged or fully pushed ones.
 Use branch-preserving removal where appropriate and verify retained tips.
 Missing checkout registrations offer metadata cleanup, not checkout-sized savings.
 
@@ -162,7 +162,7 @@ Sparse inputs can occupy few blocks while their copies consume gigabytes.
 
 `cleanup --target claude-temp --dry-run --json` covers inactive UUID session
 scratch, not every ad-hoc directory beneath `/private/tmp/claude-<uid>`.
-Size that root separately. Live and hibernated sessions retain ownership;
+Size that root separately. Live sessions retain ownership;
 unreadable ownership records leave protection unknown. For ad-hoc temporary
 work, propose named targets rather than sweeping the root. A reboot can clear
 temporary work but ends running jobs and needs approval.
@@ -179,7 +179,7 @@ Preserve keys and the only surviving copy.
 
 `transcript-backup` owns Claude and Codex transcript pruning (run daily by
 `disk-janitor`, logging to `~/.cache/disk-janitor.log`, with live BB threads
-and hibernated sessions protected). Check `~/.cache/disk-janitor.log` and
+protected). Check `~/.cache/disk-janitor.log` and
 redirect `transcript-backup --dry-run` file listing to private storage; report
 the summary. It archives idle sessions, verifies remote storage and prunes
 unchanged originals. Do not add manual transcript deletion or silently lower
@@ -286,7 +286,7 @@ schema migration. Keep private transcript text out of tool output.
 
 Reusability and current ownership are separate questions. Age, PPID 1, clean
 Git status and absence of open files do not prove abandonment. Check running
-processes, owning tasks, hibernation records, shared consumers and dependency
+processes, owning tasks, shared consumers and dependency
 references as relevant. Use `lsof -nP -Fpcn` with filtered private results;
 recursive `lsof +D` on huge trees can stall. Defer candidates with unknown ownership.
 
