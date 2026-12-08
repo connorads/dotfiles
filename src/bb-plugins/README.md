@@ -11,6 +11,7 @@ pnpm quarantine settings. Decisions that span plugins are recorded in
 Enabled entries with a local `package.json` select plugins for installation from this workspace.
 Other entries refer to installed plugins, including BB's built-in plugins.
 [plugin-config.json](../../.config/bb/plugin-config.json) declares managed plugin settings; `bb-plugins apply` applies both files.
+Local plugins that require a specific OS declare `"os": ["darwin"]` in their `package.json`; `bb-plugins` and the setup recipe below automatically skip plugins whose `os` excludes the current platform, so one `plugins.json` works on both macOS and Linux.
 Unlisted plugins keep their current state. Focus, Vox Recorder, Automation Backup and prototypes require separate selection and setup.
 
 ```mermaid
@@ -41,9 +42,10 @@ flowchart LR
    (
      set -e
      cd "$HOME/src/bb-plugins"
+     platform=$(uname -s | tr '[:upper:]' '[:lower:]')
      pnpm install --frozen-lockfile
      while IFS= read -r plugin; do
-       if [[ -f "$plugin/package.json" ]]; then
+       if [[ -f "$plugin/package.json" ]] && jq -e --arg os "$platform" '(has("os") | not) or (.os | index($os) != null)' "$plugin/package.json" >/dev/null; then
          pnpm --dir "$plugin" build
          "$BB_CLI" plugin install "path:$PWD/$plugin" --yes
        fi

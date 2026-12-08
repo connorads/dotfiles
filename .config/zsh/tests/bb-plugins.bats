@@ -124,3 +124,30 @@ STUB
   [ "$status" -ne 0 ]
   [[ "$output" == *"Verification failed"* ]]
 }
+
+@test "skips local plugins whose package.json os excludes the current platform" {
+  mkdir -p "$HOME/src/bb-plugins/mac-only"
+  printf '%s\n' '{"name":"bb-plugin-mac-only","os":["darwin"]}' >"$HOME/src/bb-plugins/mac-only/package.json"
+  printf '%s\n' '{"workflows":true,"mac-only":true}' >"$HOME/.config/bb/plugins.json"
+  printf '%s\n' '{"mac-only":{"memoryEnabled":false}}' >"$HOME/.config/bb/plugin-config.json"
+
+  BB_PLUGINS_PLATFORM=linux run zsh "$FUNCTIONS_DIR/agents/bb-plugins" apply
+  [ "$status" -eq 0 ]
+  [ "$(cat "$PLUGIN_WRITES")" = 'enable workflows' ]
+
+  printf '%s\n' '{}' >"$HOME/.config/bb/plugin-config.json"
+  BB_PLUGINS_PLATFORM=darwin run zsh "$FUNCTIONS_DIR/agents/bb-plugins" check
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"Missing or duplicate installed plugin: mac-only"* ]]
+}
+
+@test "rejects malformed package.json os metadata before making changes" {
+  mkdir -p "$HOME/src/bb-plugins/bad-os"
+  printf '%s\n' '{"name":"bb-plugin-bad-os","os":"darwin"}' >"$HOME/src/bb-plugins/bad-os/package.json"
+  printf '%s\n' '{"workflows":true,"bad-os":true}' >"$HOME/.config/bb/plugins.json"
+
+  BB_PLUGINS_PLATFORM=linux run zsh "$FUNCTIONS_DIR/agents/bb-plugins" apply
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"Invalid package.json os field for plugin: bad-os"* ]]
+  [ ! -s "$PLUGIN_WRITES" ]
+}
