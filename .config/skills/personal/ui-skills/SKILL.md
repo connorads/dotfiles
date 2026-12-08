@@ -78,3 +78,21 @@ fails, tell the user the skill is unavailable and continue with the rest.
   review, where that suite owns motion.
 - **Project rules win:** an existing design system, `DESIGN.md` or brand guide
   outranks every catalogue skill.
+
+## Anti-slop gate (new screens, pages and visual surfaces)
+
+Apply to any new or redesigned screen, page, dashboard, modal or visual
+HTML/video surface. Skip for narrow component edits or review-only requests.
+
+1. **Pre-code anchor:** Before writing markup or CSS, inspect one concrete
+   visual reference (an existing screen in the app, a supplied reference, or a
+   `hero.webp` from the KB `notes/design-specimens.md`) and state three
+   explicit bans for the task (for example: no nested cards, no eyebrow
+   kickers, no glowing borders).
+2. **Post-render blind critic:** Before handing back, capture desktop
+   (`1440x900`) and mobile (`390x844`) PNGs via `playwright-cli` into
+   `mktemp -d` (or a contact sheet for video) and launch one fresh,
+   zero-context read-only subagent with only those screenshots, the anchor
+   image and `audit-ai-design-slop`. Give it no source code or prior context.
+   Fix substantiated P0/P1 findings (and clear P2 removals), recapture once,
+   and close the disposable browser session.
