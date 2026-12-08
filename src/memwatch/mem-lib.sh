@@ -276,19 +276,6 @@ mem_token_from() {
 	esac
 }
 
-# mem_arm_state PCT BUSY CRIT — OK | BUSY | CRITICAL for one arm alone, by the
-# same at-or-over rule as mem_state_from, so the popup can colour each arm by
-# its own standing rather than the overall state.
-mem_arm_state() {
-	if [ "${1:-0}" -ge "${3:-0}" ]; then
-		echo CRITICAL
-	elif [ "${1:-0}" -ge "${2:-0}" ]; then
-		echo BUSY
-	else
-		echo OK
-	fi
-}
-
 # mem_arm_gap PCT BUSY CRIT — the distance to the next line that changes the
 # colour, in points of fill: `NN to amber` | `NN to red` | `NN over red`
 # (exactly at the red line reads `0 over red`). Answers "how far from
@@ -422,40 +409,4 @@ mem_group_apps() {
 	awk -F '\037' '$2 != "" { mb[$2] += $1; cnt[$2]++ }
 		END { for (a in mb) printf "%d\037%d\037%s\n", mb[a], cnt[a], a }' |
 		sort -t "$_US" -k1,1 -nr
-}
-
-# mem_bar VALUE MAX [WIDTH] — a WIDTH-wide ▓░ bar (default 12) giving non-colour
-# magnitude, so the popup reads without relying on colour alone.
-mem_bar() {
-	awk -v v="${1:-0}" -v m="${2:-1}" -v w="${3:-12}" 'BEGIN {
-		if (m <= 0) m = 1
-		f = int(v / m * w + 0.5)
-		if (f > w) f = w
-		if (f < 0) f = 0
-		s = ""
-		for (i = 0; i < f; i++) s = s "▓"
-		for (i = f; i < w; i++) s = s "░"
-		printf "%s", s
-	}'
-}
-
-# mem_bar_marked PCT WIDTH BUSY CRIT — mem_bar over 0-100 with a │ (U+2502)
-# tick inserted *between* cells at the amber and red lines (cell index
-# int(line × WIDTH / 100)), so the fill is lossless and the bar is WIDTH+2
-# wide. At 20 wide the lines 60/80 and 70/85 land on whole cells, so a fill at
-# the line touches its tick and the next cell past it shows past the tick.
-mem_bar_marked() {
-	awk -v v="${1:-0}" -v w="${2:-20}" -v a="${3:-0}" -v r="${4:-0}" 'BEGIN {
-		f = int(v / 100 * w + 0.5)
-		if (f > w) f = w
-		if (f < 0) f = 0
-		ai = int(a * w / 100)
-		ri = int(r * w / 100)
-		s = ""
-		for (i = 0; i <= w; i++) {
-			if (i == ai || i == ri) s = s "│"
-			if (i < w) s = s (i < f ? "▓" : "░")
-		}
-		printf "%s", s
-	}'
 }

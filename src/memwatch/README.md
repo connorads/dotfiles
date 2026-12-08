@@ -27,11 +27,9 @@ set:
   (critical) makes the state CRITICAL on its own and is then the cause;
   pressure 2 (warn) is this machine's resting level under ordinary load
   (measured: on all day at 30% fill), so it changes no state and only adds the
-  marker - `pressure` is impossible as a BUSY cause. Per-arm helpers:
-  `mem_arm_state PCT BUSY CRIT`, `mem_arm_gap PCT BUSY CRIT` (`NN to
-  amber` / `NN to red` / `NN over red`), `mem_bar_marked PCT WIDTH BUSY CRIT`
-  (a `│` tick between cells at each line, so a bar is WIDTH+2 wide and the
-  fill is lossless). Helpers: `mem_compressor_raw` (four counters, one fork, a
+  marker - `pressure` is impossible as a BUSY cause. Per-arm helper:
+  `mem_arm_gap PCT BUSY CRIT` (`NN to amber` / `NN to red` / `NN over
+  red`). Helpers: `mem_compressor_raw` (four counters, one fork, a
   short answer collapses to `0 0 0 0` because `sysctl -n` drops a missing key's
   line rather than printing a placeholder), `mem_pct_from VALUE LIMIT`,
   `mem_ratio_from PAGES SEGS` (pages per segment; above ~8 slots fill first),

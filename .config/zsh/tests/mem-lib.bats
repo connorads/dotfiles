@@ -223,21 +223,6 @@ lib() {
 
 # --- per-arm state, distance to the line, marked bar ------------------------
 
-@test "arm state judges one arm by its own lines" {
-  lib 'mem_arm_state 59 60 80'
-  [ "$output" = "OK" ]
-  lib 'mem_arm_state 60 60 80'
-  [ "$output" = "BUSY" ]
-  lib 'mem_arm_state 79 60 80'
-  [ "$output" = "BUSY" ]
-  lib 'mem_arm_state 80 60 80'
-  [ "$output" = "CRITICAL" ]
-  lib 'mem_arm_state 69 70 85'
-  [ "$output" = "OK" ]
-  lib 'mem_arm_state 85 70 85'
-  [ "$output" = "CRITICAL" ]
-}
-
 @test "arm gap names the distance to the next line, or the overshoot past red" {
   lib 'mem_arm_gap 59 60 80'
   [ "$output" = "1 to amber" ]
@@ -255,29 +240,10 @@ lib() {
   [ "$output" = "0 over red" ]
 }
 
-@test "marked bar inserts the amber and red ticks between cells, fill lossless" {
-  lib 'mem_bar_marked 0 20 60 80'
-  [ "$output" = "░░░░░░░░░░░░│░░░░│░░░░" ]
-  lib 'mem_bar_marked 60 20 60 80'
-  [ "$output" = "▓▓▓▓▓▓▓▓▓▓▓▓│░░░░│░░░░" ]
-  lib 'mem_bar_marked 63 20 60 80'
-  [ "$output" = "▓▓▓▓▓▓▓▓▓▓▓▓│▓░░░│░░░░" ]
-  lib 'mem_bar_marked 77 20 60 80'
-  [ "$output" = "▓▓▓▓▓▓▓▓▓▓▓▓│▓▓▓░│░░░░" ]
-  lib 'mem_bar_marked 100 20 60 80'
-  [ "$output" = "▓▓▓▓▓▓▓▓▓▓▓▓│▓▓▓▓│▓▓▓▓" ]
-  lib 'mem_bar_marked 10 20 70 85'
-  [ "$output" = "▓▓░░░░░░░░░░░░│░░░│░░░" ]
-  lib 'mem_bar_marked 70 20 70 85'
-  [ "$output" = "▓▓▓▓▓▓▓▓▓▓▓▓▓▓│░░░│░░░" ]
-  lib 'mem_bar_marked 85 20 70 85'
-  [ "$output" = "▓▓▓▓▓▓▓▓▓▓▓▓▓▓│▓▓▓│░░░" ]
-}
-
 @test "arm helpers hold under zsh with no_unset" {
-  run zsh --no-rcs -c "emulate -L zsh; setopt no_unset; source '$MEM_LIB'; mem_arm_state 33 60 80; mem_arm_gap 33 60 80; mem_bar_marked 33 20 60 80; echo; mem_token_from 2 33 35"
+  run zsh --no-rcs -c "emulate -L zsh; setopt no_unset; source '$MEM_LIB'; mem_arm_gap 33 60 80; mem_token_from 2 33 35"
   [ "$status" -eq 0 ]
-  [ "$output" = $'OK\n27 to amber\n▓▓▓▓▓▓▓░░░░░│░░░░│░░░░\n▲35%' ]
+  [ "$output" = $'27 to amber\n▲35%' ]
 }
 
 @test "a short sysctl answer collapses to zeros rather than shifting fields" {
@@ -408,15 +374,6 @@ EOF
 }
 
 # --- magnitude bar ----------------------------------------------------------
-
-@test "bar fills proportionally and clamps to width" {
-  lib 'mem_bar 5 10 10'
-  [ "$output" = "▓▓▓▓▓░░░░░" ]
-  lib 'mem_bar 20 10 6'
-  [ "$output" = "▓▓▓▓▓▓" ]
-}
-
-# --- wired memory and per-name RSS -----------------------------------------
 
 @test "wired reads the vm_stat wired line in MB at the reported page size" {
   write_stub vm_stat <<'STUB'
