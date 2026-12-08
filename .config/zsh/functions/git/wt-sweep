@@ -1,0 +1,138 @@
+#!/usr/bin/env zsh
+# wt-sweep: remove worktrees under ~/.trees that are provably safe to drop
+# usage: wt-sweep [--dry-run] [--min-age <age>]   (age: 30m, 12h, 1d; default 1d)
+#
+# A worktree goes when it is clean, unlocked, older than --min-age, and either:
+#   - worktrunk proves its branch is integrated into the default branch
+#     (`wt step prune` criteria, so squash merges count), or
+#   - every commit is on a remote and its GitHub PR is closed or merged.
+# Merged local branches with no worktree go too, in every repo that owns a
+# tree under the root or sits under WT_SWEEP_REPOS (default ~/git, two levels).
+# Only worktrees under the root (WT_SWEEP_ROOT, default ~/.trees) are removed,
+# so BB- and Claude-managed worktrees elsewhere are left to their owners. One line per action; silent
+# when there is nothing to do.
+emulate -L zsh
+setopt pipefail
+
+local dry=0 min_age=1d root=${WT_SWEEP_ROOT:-$HOME/.trees} repos_root=${WT_SWEEP_REPOS:-$HOME/git}
+while (($#)); do
+  case $1 in
+  --dry-run)
+    dry=1
+    shift
+    ;;
+  --min-age)
+    min_age=$2
+    shift 2
+    ;;
+  -h | --help)
+    sed -n '2,3p' "$0" | sed 's/^# //'
+    return 0
+    ;;
+  *)
+    print -u2 "wt-sweep: unknown argument $1"
+    return 2
+    ;;
+  esac
+done
+
+local -i min_secs
+case $min_age in
+<->s) min_secs=${min_age%s} ;;
+<->m) min_secs=$((${min_age%m} * 60)) ;;
+<->h) min_secs=$((${min_age%h} * 3600)) ;;
+<->d) min_secs=$((${min_age%d} * 86400)) ;;
+*)
+  print -u2 "wt-sweep: --min-age takes Ns, Nm, Nh or Nd"
+  return 2
+  ;;
+esac
+
+root=${root:A}
+
+# Main repos: owners of a worktree under the root, plus clones under repos_root.
+local -A repos
+local gitfile common gitdir
+for gitdir in $repos_root/.git(/N) $repos_root/*/.git(/N) $repos_root/*/*/.git(/N); do
+  repos[${gitdir:h:A}]=1
+done
+for gitfile in $root/**/.git(.N); do
+  common=$(git -C ${gitfile:h} rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || continue
+  repos[${common:h:A}]=1
+done
+
+local -A gone
+# act DESCRIPTION CMD... - run CMD (or report it under --dry-run).
+act() {
+  local what=$1
+  shift
+  if ((dry)); then
+    print -r -- "would remove $what"
+  elif "$@" >/dev/null 2>&1; then
+    print -r -- "removed $what"
+  else
+    return 1
+  fi
+}
+
+# drop_tree MAIN TREE BRANCH REASON - remove a worktree, then its local branch.
+# `git worktree remove` without --force refuses a dirty tree: a second guard.
+drop_tree() {
+  local main=$1 tree=$2 branch=$3 reason=$4
+  act "${tree#$root/} ($reason)" git -C "$main" worktree remove "$tree" || return 0
+  gone[$tree]=1
+  ((dry)) || [[ -z $branch ]] || git -C "$main" branch -D "$branch" >/dev/null 2>&1
+}
+
+# consider MAIN TREE BRANCH LOCKED - tier 2 for one worktree record.
+consider() {
+  local main=$1 tree=$2 branch=$3 locked=$4 state
+  [[ -n $tree && $tree == $root/* && -n $branch && $locked == 0 && -z ${gone[$tree]} ]] || return 0
+  [[ -z $(git -C "$tree" status --porcelain 2>/dev/null) ]] || return 0
+  [[ -z $(git -C "$tree" rev-list -1 HEAD --not --remotes 2>/dev/null) ]] || return 0
+  ((now - $(git -C "$tree" log -1 --format=%ct) >= min_secs)) || return 0
+  state=$(cd "$main" && gh pr list --head "$branch" --state all --json state --limit 1 2>/dev/null |
+    jq -r '.[0].state // empty' 2>/dev/null)
+  case $state in
+  CLOSED | MERGED) drop_tree "$main" "$tree" "$branch" "PR ${(L)state}" ;;
+  esac
+}
+
+local main row kind branch tree line wpath wbranch locked now=$(date +%s)
+for main in ${(k)repos}; do
+  # Tier 1: content integrated into the default branch, per worktrunk.
+  for row in ${(f)"$(wt -C "$main" step prune --dry-run --min-age "$min_age" --format=json 2>/dev/null |
+    jq -r '.[] | [.kind, .branch, (.path // "")] | @tsv' 2>/dev/null)"}; do
+    IFS=$'\t' read -r kind branch tree <<<"$row"
+    case $kind in
+    worktree)
+      [[ ${tree:A} == $root/* ]] || continue
+      drop_tree "$main" "${tree:A}" "$branch" merged
+      ;;
+    branch_only)
+      act "branch ${main:t}:$branch (merged)" git -C "$main" branch -D "$branch"
+      ;;
+    esac
+  done
+
+  # Tier 2: clean, fully pushed, and the PR is closed or merged.
+  wpath="" wbranch="" locked=0
+  for line in ${(f)"$(git -C "$main" worktree list --porcelain)"}; do
+    case $line in
+    worktree\ *)
+      consider "$main" "$wpath" "$wbranch" $locked
+      wpath=${${line#worktree }:A}
+      wbranch=""
+      locked=0
+      ;;
+    branch\ *) wbranch=${line#branch refs/heads/} ;;
+    locked*) locked=1 ;;
+    esac
+  done
+  consider "$main" "$wpath" "$wbranch" $locked
+done
+
+# Directories left empty by removals (nested slash-branch parents).
+local dir
+((dry)) || for dir in $root/**/*(/Nod); do rmdir "$dir" 2>/dev/null; done
+return 0
