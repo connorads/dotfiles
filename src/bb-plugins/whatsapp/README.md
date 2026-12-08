@@ -18,11 +18,10 @@ flowchart LR
 ## Use
 
 1. Start local `wa-gateway` on loopback (`http://127.0.0.1:47829`).
-2. Click the WhatsApp chip in the thread header or new-thread composer, or press `⌥M`.
-3. Click **Unlock chats (Touch ID)** to load your chat directory.
-4. Select one or more chats, choose **Read-only** (default) or **Draft-only**, set the history window (`7d`, `30d`, `90d`) and media option, then click **Grant (Touch ID)**.
-5. On a new thread, the pending grant binds atomically when you send the first message.
-6. Click **Revoke** at any time to revoke the grant immediately and delete its token.
+2. Click the WhatsApp chip in the thread header or new-thread composer, or press `⌥M`. The local chat directory loads automatically when the gateway is online.
+3. Select one or more chats, choose **Read-only** (default) or **Draft-only**, set the history window (`7d`, `30d`, `90d`), duration (`1h`, `24h`, `7d`, `30d`, or `Until revoked`), and media option, then click **Grant (Touch ID)**.
+4. On a new thread, the pending grant binds automatically to that project's next new thread at `message.dispatch` (including when `executor` or native BB submits).
+5. Click **Revoke** in the thread popover or in **Settings -> WhatsApp** at any time. Grants also auto-revoke when their thread is archived or deleted.
 
 ## Drafts
 

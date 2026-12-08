@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { DRAFTS_CHANGED, rpcContract, THREAD_CHANGED } from "./contracts.ts";
+import { DRAFTS_CHANGED, GRANTS_CHANGED, rpcContract, THREAD_CHANGED } from "./contracts.ts";
 import { HttpGatewayClient, type FetchLike } from "./src/gateway-client.ts";
 import { describeError, WhatsAppService, type AgentToolError } from "./src/service.ts";
 import {
@@ -105,11 +105,17 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
     log,
     now: options.now,
     sweepIntervalMs: options.sweepIntervalMs,
-    onThreadChanged: live((threadId: string) => {
-      bb.realtime.publish(THREAD_CHANGED, { threadId });
+    onThreadChanged: live((threadId: string, claimedProjectId?: string | null) => {
+      bb.realtime.publish(THREAD_CHANGED, {
+        threadId,
+        ...(claimedProjectId !== undefined ? { claimedProjectId } : {}),
+      });
     }),
     onDraftsChanged: live((threadId: string) => {
       bb.realtime.publish(DRAFTS_CHANGED, { threadId });
+    }),
+    onGrantsChanged: live(() => {
+      bb.realtime.publish(GRANTS_CHANGED, {});
     }),
   });
 
@@ -118,21 +124,52 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
     service.close();
   });
 
+  // Automatically revoke a thread's WhatsApp grant when the thread is archived or deleted.
+  bb.events.on("thread.archived", async ({ thread }) => {
+    try {
+      await service.revokeGrant({ threadId: thread.id });
+    } catch (cause) {
+      log.warn(`auto-revoke on thread.archived (${thread.id}) failed: ${describeError(cause)}`);
+    }
+  });
+  bb.events.on("thread.deleted", async ({ thread }) => {
+    try {
+      await service.revokeGrant({ threadId: thread.id });
+    } catch (cause) {
+      log.warn(`auto-revoke on thread.deleted (${thread.id}) failed: ${describeError(cause)}`);
+    }
+  });
+
   // Atomic pending-grant handoff for new-thread composer submissions.
+  // Claims automatically for any non-subthread (including executor or native BB submit)
+  // while still honoring an explicit whatsappPendingGrantId if present.
   bb.experimental_hooks.on("message.dispatch", async (ctx) => {
-    const submission = ctx.experimental_submission;
-    if (!submission || submission.pluginId !== bb.pluginId) {
-      return { action: "proceed" };
-    }
-    const parsed = pendingSubmissionSchema.safeParse(submission.data);
-    if (!parsed.success) {
-      return { action: "proceed" };
-    }
     const isSubthread =
       ctx.thread.parentThreadId !== null ||
       ctx.parentThreadId !== null ||
       ctx.originPluginId === "workflows";
-    await service.claimPendingGrant(parsed.data.whatsappPendingGrantId, ctx.thread.id, { isSubthread });
+    if (isSubthread) {
+      return { action: "proceed" };
+    }
+
+    const submission = ctx.experimental_submission;
+    if (submission && submission.pluginId === bb.pluginId) {
+      const parsed = pendingSubmissionSchema.safeParse(submission.data);
+      if (parsed.success) {
+        const claimed = await service.claimPendingGrant(parsed.data.whatsappPendingGrantId, ctx.thread.id, {
+          isSubthread,
+        });
+        if (claimed) {
+          return { action: "proceed" };
+        }
+      }
+    }
+
+    if (ctx.thread.status === "pending" && !service.hasLiveGrant(ctx.thread.id)) {
+      await service.claimPendingGrantForProject(ctx.project?.id ?? null, ctx.thread.id, {
+        isSubthread,
+      });
+    }
     return { action: "proceed" };
   });
 
@@ -144,9 +181,12 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
   // Human admin RPC plane for BB UI only. No mutating CLI commands are registered.
   bb.rpc.register(rpcContract, {
     gatewayHealth: () => service.gatewayHealth(),
+    openWhatsAppApp: () => service.openWhatsAppApp(),
     unlockChats: () => service.unlockChats(),
     mintGrant: (input) => service.mintGrant(input),
     revokeGrant: (input) => service.revokeGrant(input),
+    listAllGrants: () => service.listAllGrants(),
+    revokeGrantById: (input) => service.revokeGrantById(input),
     threadState: ({ threadId }) => service.threadState(threadId),
     listDrafts: ({ threadId }) => service.listDrafts(threadId),
     saveDraft: (input) => service.saveDraft(input),
@@ -174,7 +214,7 @@ function registerAgentTools(bb: BbPluginApi, service: WhatsAppService): void {
 
   bb.agents.registerTool({
     name: "whatsapp_read_messages",
-    description: "Read recent messages from a scoped WhatsApp chat handle (e.g. chat_1) within the grant time window. System and group events are excluded by default.",
+    description: "Read recent messages from a scoped WhatsApp chat handle (e.g. chat_1) within the grant time window. Pass `after` (RFC3339 timestamp) for incremental polling. System and group events are excluded by default.",
     presentation: {
       label: {
         pending: "Reading WhatsApp messages",
@@ -185,6 +225,11 @@ function registerAgentTools(bb: BbPluginApi, service: WhatsAppService): void {
       chatHandle: z.string().min(1).describe("Opaque chat handle returned by whatsapp_list_chats (e.g. chat_1)."),
       limit: z.number().int().min(1).max(200).optional().describe("Maximum messages to return (default 50)."),
       includeSystem: z.boolean().optional().describe("Include system and group event rows (default false)."),
+      after: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("Optional RFC3339 ISO timestamp cursor; returns only messages strictly newer than this timestamp."),
     }),
     async execute(params, ctx) {
       return formatToolResult(
@@ -194,6 +239,7 @@ function registerAgentTools(bb: BbPluginApi, service: WhatsAppService): void {
             chatHandle: params.chatHandle,
             limit: params.limit ?? 50,
             includeSystem: params.includeSystem ?? false,
+            ...(params.after !== undefined ? { after: params.after } : {}),
           },
           ctx.signal,
         ),

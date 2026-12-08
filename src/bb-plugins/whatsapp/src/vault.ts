@@ -104,17 +104,29 @@ export class SecretSettingTokenVault implements TokenVaultPort {
 }
 
 const THREAD_PREFIX = "thread:";
-const PENDING_PREFIX = "pending:";
+const LEGACY_PENDING_PREFIX = "pending:";
+const PENDING_BUCKET_PREFIX = "pending-bucket:";
+
+export const DEFAULT_PENDING_BUCKET = "__default__";
+
+export function pendingBucketFor(projectId: string | null | undefined): string {
+  const trimmed = projectId?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : DEFAULT_PENDING_BUCKET;
+}
+
+export function projectIdFromBucket(bucket: string): string | null {
+  return bucket === DEFAULT_PENDING_BUCKET ? null : bucket;
+}
 
 export interface GrantMetadataStorePort {
   loadAll(): Promise<{
     readonly threads: ReadonlyMap<string, GrantMetadata>;
-    readonly pending: ReadonlyMap<GrantId, GrantMetadata>;
+    readonly pendingByBucket: ReadonlyMap<string, GrantMetadata>;
   }>;
   setThread(threadId: string, grant: GrantMetadata): Promise<void>;
   deleteThread(threadId: string): Promise<void>;
-  setPending(grant: GrantMetadata): Promise<void>;
-  deletePending(grantId: GrantId): Promise<void>;
+  setPending(bucket: string, grant: GrantMetadata): Promise<void>;
+  deletePending(bucket: string): Promise<void>;
 }
 
 /**
@@ -130,10 +142,10 @@ export class KvGrantMetadataStore implements GrantMetadataStorePort {
 
   async loadAll(): Promise<{
     readonly threads: ReadonlyMap<string, GrantMetadata>;
-    readonly pending: ReadonlyMap<GrantId, GrantMetadata>;
+    readonly pendingByBucket: ReadonlyMap<string, GrantMetadata>;
   }> {
     const threads = new Map<string, GrantMetadata>();
-    const pending = new Map<GrantId, GrantMetadata>();
+    const pendingByBucket = new Map<string, GrantMetadata>();
 
     const threadKeys = await this.#kv.list(THREAD_PREFIX);
     for (const key of threadKeys) {
@@ -148,20 +160,36 @@ export class KvGrantMetadataStore implements GrantMetadataStorePort {
       }
     }
 
-    const pendingKeys = await this.#kv.list(PENDING_PREFIX);
-    for (const key of pendingKeys) {
-      const rawId = key.slice(PENDING_PREFIX.length);
-      const idParsed = GrantIdSchema.safeParse(rawId);
+    const bucketKeys = await this.#kv.list(PENDING_BUCKET_PREFIX);
+    for (const key of bucketKeys) {
+      const bucket = key.slice(PENDING_BUCKET_PREFIX.length);
+      if (bucket === "") continue;
       const raw = await this.#kv.get<unknown>(key);
-      const metaParsed = GrantMetadataSchema.safeParse(raw);
-      if (idParsed.success && metaParsed.success && metaParsed.data.grantId === idParsed.data) {
-        pending.set(idParsed.data, metaParsed.data);
+      const parsed = GrantMetadataSchema.safeParse(raw);
+      if (parsed.success) {
+        pendingByBucket.set(bucket, parsed.data);
       } else {
         await this.#kv.delete(key);
       }
     }
 
-    return { threads, pending };
+    // Migrate any v0.1.0 pending:<grantId> keys into the default bucket.
+    const legacyKeys = await this.#kv.list(LEGACY_PENDING_PREFIX);
+    for (const key of legacyKeys) {
+      const rawId = key.slice(LEGACY_PENDING_PREFIX.length);
+      const idParsed = GrantIdSchema.safeParse(rawId);
+      const raw = await this.#kv.get<unknown>(key);
+      const metaParsed = GrantMetadataSchema.safeParse(raw);
+      await this.#kv.delete(key);
+      if (idParsed.success && metaParsed.success && metaParsed.data.grantId === idParsed.data) {
+        if (!pendingByBucket.has(DEFAULT_PENDING_BUCKET)) {
+          pendingByBucket.set(DEFAULT_PENDING_BUCKET, metaParsed.data);
+          await this.setPending(DEFAULT_PENDING_BUCKET, metaParsed.data);
+        }
+      }
+    }
+
+    return { threads, pendingByBucket };
   }
 
   setThread(threadId: string, grant: GrantMetadata): Promise<void> {
@@ -172,12 +200,12 @@ export class KvGrantMetadataStore implements GrantMetadataStorePort {
     return this.#kv.delete(`${THREAD_PREFIX}${threadId}`);
   }
 
-  setPending(grant: GrantMetadata): Promise<void> {
-    return this.#kv.set(`${PENDING_PREFIX}${grant.grantId}`, toStoredMetadata(grant));
+  setPending(bucket: string, grant: GrantMetadata): Promise<void> {
+    return this.#kv.set(`${PENDING_BUCKET_PREFIX}${bucket}`, toStoredMetadata(grant));
   }
 
-  deletePending(grantId: GrantId): Promise<void> {
-    return this.#kv.delete(`${PENDING_PREFIX}${grantId}`);
+  deletePending(bucket: string): Promise<void> {
+    return this.#kv.delete(`${PENDING_BUCKET_PREFIX}${bucket}`);
   }
 }
 
@@ -189,6 +217,8 @@ function toStoredMetadata(grant: GrantMetadata): GrantMetadata {
     allowMedia: grant.allowMedia,
     windowDays: grant.windowDays,
     expiresAt: grant.expiresAt,
+    ...(grant.label !== undefined ? { label: grant.label } : {}),
+    ...(grant.createdAt !== undefined ? { createdAt: grant.createdAt } : {}),
     chats: grant.chats.map((chat) => ({
       handle: chat.handle,
       name: chat.name,

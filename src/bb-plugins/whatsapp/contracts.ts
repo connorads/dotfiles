@@ -6,6 +6,7 @@ export const gatewayHealthView = z.discriminatedUnion("online", [
     online: z.literal(true),
     version: z.string(),
     backend: z.string(),
+    whatsappDesktopRunning: z.boolean(),
   }),
   z.object({
     online: z.literal(false),
@@ -43,7 +44,7 @@ export const grantSummaryView = z.object({
   tier: grantTierView,
   allowMedia: z.boolean(),
   windowDays: z.number().int().positive(),
-  expiresAt: z.string(),
+  expiresAt: z.string().nullable(),
   chats: z.array(grantedChatView),
 });
 export type GrantSummaryView = z.infer<typeof grantSummaryView>;
@@ -78,14 +79,43 @@ export type UnlockChatsResultView = z.infer<typeof unlockChatsResultView>;
 
 export const mintGrantInput = z.object({
   threadId: z.string().min(1).nullable(),
+  projectId: z.string().min(1).nullable().optional(),
   chatJids: z.array(z.string().min(1)).min(1).max(50),
   tier: grantTierView,
   allowMedia: z.boolean(),
   windowDays: z.union([z.literal(7), z.literal(30), z.literal(90)]),
-  ttlMinutes: z.number().int().min(5).max(480).default(60),
+  ttlMinutes: z.union([z.null(), z.literal(0), z.number().int().min(5).max(43200)]).default(10080),
   label: z.string().max(120).optional(),
 });
 export type MintGrantInput = z.infer<typeof mintGrantInput>;
+
+export const openWhatsAppAppResultView = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), opened: z.literal(true) }),
+  z.object({ ok: z.literal(false), error: z.string() }),
+]);
+export type OpenWhatsAppAppResultView = z.infer<typeof openWhatsAppAppResultView>;
+
+export const activeGrantRowView = z.object({
+  grantId: z.string(),
+  threadId: z.string().nullable(),
+  projectId: z.string().nullable(),
+  pending: z.boolean(),
+  label: z.string(),
+  tier: grantTierView,
+  allowMedia: z.boolean(),
+  windowDays: z.number().int().positive(),
+  createdAt: z.string().nullable(),
+  expiresAt: z.string().nullable(),
+  chats: z.array(grantedChatView),
+});
+export type ActiveGrantRowView = z.infer<typeof activeGrantRowView>;
+
+export const listAllGrantsResultView = z.object({
+  grants: z.array(activeGrantRowView),
+  gateway: gatewayHealthView,
+  gatewayError: z.string().nullable(),
+});
+export type ListAllGrantsResultView = z.infer<typeof listAllGrantsResultView>;
 
 export const mintGrantResultView = z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true), grant: grantSummaryView }),
@@ -114,12 +144,22 @@ export type OpenDraftResultView = z.infer<typeof openDraftResultView>;
 
 export const rpcContract = defineRpcContract({
   gatewayHealth: { input: z.null(), output: gatewayHealthView },
+  openWhatsAppApp: { input: z.null(), output: openWhatsAppAppResultView },
   unlockChats: { input: z.null(), output: unlockChatsResultView },
   mintGrant: { input: mintGrantInput, output: mintGrantResultView },
   revokeGrant: {
     input: z.object({
       threadId: z.string().min(1).nullable(),
+      projectId: z.string().min(1).nullable().optional(),
       grantId: z.string().min(1).optional(),
+    }),
+    output: z.object({ revoked: z.boolean() }),
+  },
+  listAllGrants: { input: z.null(), output: listAllGrantsResultView },
+  revokeGrantById: {
+    input: z.object({
+      grantId: z.string().min(1),
+      threadId: z.string().min(1).nullable().optional(),
     }),
     output: z.object({ revoked: z.boolean() }),
   },
@@ -153,3 +193,5 @@ export const rpcContract = defineRpcContract({
 export const THREAD_CHANGED = "thread";
 /** Realtime event naming the thread whose drafts changed. */
 export const DRAFTS_CHANGED = "drafts";
+/** Realtime event signaling that the global active grants list changed. */
+export const GRANTS_CHANGED = "grants";

@@ -115,8 +115,14 @@ export const GatewayHealthSchema = z.object({
   ok: z.boolean(),
   version: z.string(),
   backend: z.string(),
+  whatsappDesktopRunning: z.boolean(),
 });
 export type GatewayHealth = z.infer<typeof GatewayHealthSchema>;
+
+export const OpenAppResponseSchema = z.object({
+  opened: z.literal(true),
+});
+export type OpenAppResponse = z.infer<typeof OpenAppResponseSchema>;
 
 export const AdminChatSchema = z.object({
   jid: z.string().min(1),
@@ -144,18 +150,32 @@ export const MintedGrantResponseSchema = z.object({
   tier: GrantTierSchema,
   allowMedia: z.boolean(),
   windowDays: z.number().int().positive(),
-  expiresAt: z.string().min(1),
+  expiresAt: z.string().min(1).nullable(),
   chats: z.array(GrantedChatSchema),
 });
 export type MintedGrantResponse = z.infer<typeof MintedGrantResponseSchema>;
+
+export const AdminGrantSchema = z.object({
+  grantId: GrantIdSchema,
+  label: z.string().default(""),
+  tier: GrantTierSchema,
+  allowMedia: z.boolean(),
+  windowDays: z.number().int().positive(),
+  createdAt: z.string().nullable().optional(),
+  expiresAt: z.string().min(1).nullable(),
+  chats: z.array(GrantedChatSchema),
+});
+export type AdminGrant = z.infer<typeof AdminGrantSchema>;
 
 export const GrantMetadataSchema = z.object({
   grantId: GrantIdSchema,
   tier: GrantTierSchema,
   allowMedia: z.boolean(),
   windowDays: z.number().int().positive(),
-  expiresAt: z.string().min(1),
+  expiresAt: z.string().min(1).nullable(),
   chats: z.array(GrantedChatSchema),
+  label: z.string().optional(),
+  createdAt: z.string().optional(),
 });
 export type GrantMetadata = z.infer<typeof GrantMetadataSchema>;
 
@@ -241,7 +261,8 @@ export function parseLoopbackUrl(raw: unknown): Result<LoopbackUrl, string> {
   return err(issue ? issue.message : "Invalid loopback gateway URL.");
 }
 
-export function isExpired(expiresAtIso: string, nowMs: number): boolean {
+export function isExpired(expiresAtIso: string | null, nowMs: number): boolean {
+  if (expiresAtIso === null) return false;
   const expiresMs = Date.parse(expiresAtIso);
   if (Number.isNaN(expiresMs)) return true;
   return expiresMs <= nowMs;

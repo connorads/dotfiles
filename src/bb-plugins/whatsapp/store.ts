@@ -1,13 +1,16 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { PluginRpcClient } from '@get-bb/plugin-sdk/app';
 import type {
+  ActiveGrantRowView,
   DraftView,
   GatewayHealthView,
   GrantSummaryView,
+  ListAllGrantsResultView,
   ListDraftsResultView,
   MintGrantInput,
   MintGrantResultView,
   OpenDraftResultView,
+  OpenWhatsAppAppResultView,
   SaveDraftResultView,
   UnlockChatsResultView,
   rpcContract,
@@ -15,12 +18,26 @@ import type {
 
 export type Rpc = PluginRpcClient<typeof rpcContract>;
 export type Anchor = { top: number; right: number; bottom: number; left: number } | null;
-export type Open = { threadId: string | null; anchor: Anchor; instant: boolean } | null;
+export type Open = {
+  threadId: string | null;
+  projectId: string | null;
+  anchor: Anchor;
+  instant: boolean;
+} | null;
+
+const DEFAULT_PENDING_BUCKET = '__default__';
+
+export function pendingBucketKey(projectId: string | null | undefined): string {
+  const trimmed = projectId?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : DEFAULT_PENDING_BUCKET;
+}
 
 interface State {
   gateway: GatewayHealthView | null;
   grants: ReadonlyMap<string, GrantSummaryView | null>;
-  pendingGrant: GrantSummaryView | null;
+  pendingGrants: ReadonlyMap<string, GrantSummaryView | null>;
+  allGrants: readonly ActiveGrantRowView[] | null;
+  allGrantsError: string | null;
   drafts: ReadonlyMap<string, readonly DraftView[]>;
   open: Open;
 }
@@ -29,7 +46,9 @@ function initialState(): State {
   return {
     gateway: null,
     grants: new Map(),
-    pendingGrant: null,
+    pendingGrants: new Map(),
+    allGrants: null,
+    allGrantsError: null,
     drafts: new Map(),
     open: null,
   };
@@ -79,6 +98,18 @@ export async function refreshHealth(): Promise<GatewayHealthView | null> {
   }
 }
 
+export async function openWhatsAppApp(): Promise<OpenWhatsAppAppResultView> {
+  try {
+    const result = await rpc().call('openWhatsAppApp', null);
+    if (result.ok) {
+      void refreshHealth();
+    }
+    return result;
+  } catch (cause) {
+    return { ok: false, error: describeCause(cause) };
+  }
+}
+
 export async function loadThreadState(threadId: string): Promise<void> {
   if (!client) return;
   try {
@@ -88,6 +119,23 @@ export async function loadThreadState(threadId: string): Promise<void> {
     set({ grants, gateway: result.gateway });
   } catch (cause) {
     set({ gateway: { online: false, error: describeCause(cause) } });
+  }
+}
+
+export async function loadAllGrants(): Promise<ListAllGrantsResultView | null> {
+  if (!client) return null;
+  try {
+    const result = await client.call('listAllGrants', null);
+    set({
+      allGrants: result.grants,
+      allGrantsError: result.gatewayError,
+      gateway: result.gateway,
+    });
+    return result;
+  } catch (cause) {
+    const error = describeCause(cause);
+    set({ allGrantsError: error, gateway: { online: false, error } });
+    return null;
   }
 }
 
@@ -128,7 +176,9 @@ export async function mintGrant(input: MintGrantInput): Promise<MintGrantResultV
         grants.set(input.threadId, result.grant);
         set({ grants });
       } else {
-        set({ pendingGrant: result.grant });
+        const pendingGrants = new Map(state.pendingGrants);
+        pendingGrants.set(pendingBucketKey(input.projectId), result.grant);
+        set({ pendingGrants });
       }
     } else if (result.code === 'offline') {
       set({ gateway: { online: false, error: result.error } });
@@ -139,10 +189,21 @@ export async function mintGrant(input: MintGrantInput): Promise<MintGrantResultV
   }
 }
 
-export async function revokeGrant(threadId: string | null, grantId?: string): Promise<boolean> {
+export async function revokeGrant(
+  threadId: string | null,
+  grantId?: string,
+  projectId?: string | null,
+): Promise<boolean> {
   try {
-    const targetId = grantId ?? (threadId === null ? state.pendingGrant?.grantId : state.grants.get(threadId)?.grantId);
-    const result = await rpc().call('revokeGrant', { threadId, grantId: targetId });
+    const bucket = pendingBucketKey(projectId);
+    const targetId =
+      grantId ??
+      (threadId === null ? state.pendingGrants.get(bucket)?.grantId : state.grants.get(threadId)?.grantId);
+    const result = await rpc().call('revokeGrant', {
+      threadId,
+      ...(threadId === null ? { projectId: projectId ?? null } : {}),
+      ...(targetId ? { grantId: targetId } : {}),
+    });
     if (threadId !== null) {
       const grants = new Map(state.grants);
       grants.set(threadId, null);
@@ -150,7 +211,48 @@ export async function revokeGrant(threadId: string | null, grantId?: string): Pr
       drafts.set(threadId, []);
       set({ grants, drafts });
     } else {
-      set({ pendingGrant: null });
+      const pendingGrants = new Map(state.pendingGrants);
+      pendingGrants.delete(bucket);
+      set({ pendingGrants });
+    }
+    if (state.allGrants !== null && targetId) {
+      set({ allGrants: state.allGrants.filter((item) => item.grantId !== targetId) });
+    }
+    return result.revoked;
+  } catch {
+    return false;
+  }
+}
+
+export async function revokeGrantById(grantId: string, threadId?: string | null): Promise<boolean> {
+  try {
+    const result = await rpc().call('revokeGrantById', {
+      grantId,
+      ...(threadId !== undefined ? { threadId } : {}),
+    });
+    if (result.revoked) {
+      const grants = new Map(state.grants);
+      const drafts = new Map(state.drafts);
+      for (const [tid, grant] of grants) {
+        if (grant?.grantId === grantId || (threadId && tid === threadId)) {
+          grants.set(tid, null);
+          drafts.set(tid, []);
+        }
+      }
+      const pendingGrants = new Map(state.pendingGrants);
+      for (const [bucket, grant] of pendingGrants) {
+        if (grant?.grantId === grantId) {
+          pendingGrants.delete(bucket);
+        }
+      }
+      set({
+        grants,
+        drafts,
+        pendingGrants,
+        ...(state.allGrants !== null
+          ? { allGrants: state.allGrants.filter((item) => item.grantId !== grantId) }
+          : {}),
+      });
     }
     return result.revoked;
   } catch {
@@ -195,20 +297,13 @@ function upsertDraft(threadId: string, updated: DraftView): void {
   set({ drafts });
 }
 
-export function clearPendingGrant(): void {
-  if (state.pendingGrant !== null) {
-    set({ pendingGrant: null });
+export function clearPendingGrant(projectId?: string | null): void {
+  const bucket = pendingBucketKey(projectId);
+  if (state.pendingGrants.has(bucket)) {
+    const pendingGrants = new Map(state.pendingGrants);
+    pendingGrants.delete(bucket);
+    set({ pendingGrants });
   }
-}
-
-export function getPendingGrantId(): string | null {
-  const grant = state.pendingGrant;
-  if (!grant) return null;
-  if (Date.parse(grant.expiresAt) <= Date.now()) {
-    set({ pendingGrant: null });
-    return null;
-  }
-  return grant.grantId;
 }
 
 const chipSelector = '[data-whatsapp-chip]';
@@ -221,7 +316,12 @@ export function visibleChip(): HTMLElement | null {
   );
 }
 
-export function toggle(threadId: string | null, via: 'pointer' | 'keyboard', from?: HTMLElement): void {
+export function toggle(
+  threadId: string | null,
+  via: 'pointer' | 'keyboard',
+  from?: HTMLElement,
+  projectId: string | null = null,
+): void {
   if (state.open) {
     close();
     return;
@@ -230,6 +330,7 @@ export function toggle(threadId: string | null, via: 'pointer' | 'keyboard', fro
   set({
     open: {
       threadId,
+      projectId,
       anchor: box ? { top: box.top, right: box.right, bottom: box.bottom, left: box.left } : null,
       instant: via === 'keyboard',
     },
@@ -261,23 +362,29 @@ export function useNow(intervalMs: number, active = true): number {
   return now;
 }
 
-export function formatRemaining(expiresAtIso: string, nowMs: number): string {
+export function formatRemaining(expiresAtIso: string | null, nowMs: number): string {
+  if (expiresAtIso === null) return 'Until revoked';
   const remainingMs = Date.parse(expiresAtIso) - nowMs;
   if (Number.isNaN(remainingMs) || remainingMs <= 0) return 'Expired';
   const mins = Math.ceil(remainingMs / 60_000);
   if (mins < 60) return `${mins}m left`;
   const hours = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  return remMins > 0 ? `${hours}h ${remMins}m left` : `${hours}h left`;
+  if (hours < 24) {
+    const remMins = mins % 60;
+    return remMins > 0 ? `${hours}h ${remMins}m left` : `${hours}h left`;
+  }
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours > 0 ? `${days}d ${remHours}h left` : `${days}d left`;
 }
 
 export function activeGrantOf(grant: GrantSummaryView | null | undefined, nowMs: number): GrantSummaryView | null {
   if (!grant) return null;
-  if (Date.parse(grant.expiresAt) <= nowMs) return null;
+  if (grant.expiresAt !== null && Date.parse(grant.expiresAt) <= nowMs) return null;
   return grant;
 }
 
-export function summarizeGrantChats(grant: GrantSummaryView): string {
+export function summarizeGrantChats(grant: Pick<GrantSummaryView, 'chats'>): string {
   if (grant.chats.length === 0) return 'No chats';
   if (grant.chats.length === 1) return grant.chats[0]!.name;
   return `${grant.chats.length} chats`;

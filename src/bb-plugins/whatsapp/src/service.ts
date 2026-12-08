@@ -1,11 +1,14 @@
 import type {
+  ActiveGrantRowView,
   GatewayErrorCodeView,
   GatewayHealthView,
   GrantSummaryView,
+  ListAllGrantsResultView,
   ListDraftsResultView,
   MintGrantInput,
   MintGrantResultView,
   OpenDraftResultView,
+  OpenWhatsAppAppResultView,
   SaveDraftResultView,
   ThreadStateView,
   UnlockChatsResultView,
@@ -18,8 +21,6 @@ import {
   parseChatHandle,
   parseDraftId,
   parseGrantId,
-  type AgentChat,
-  type AgentMessage,
   type ChatHandle,
   type Draft,
   type GrantId,
@@ -29,8 +30,14 @@ import {
   type StagedMedia,
   type Transcription,
 } from "./types.ts";
-import type { GatewayError, GatewayPort } from "./gateway-client.ts";
-import type { GrantMetadataStorePort, TokenVaultPort } from "./vault.ts";
+import type { AgentChatsResult, AgentMessagesResult, GatewayError, GatewayPort } from "./gateway-client.ts";
+import {
+  DEFAULT_PENDING_BUCKET,
+  pendingBucketFor,
+  projectIdFromBucket,
+  type GrantMetadataStorePort,
+  type TokenVaultPort,
+} from "./vault.ts";
 
 export const READ_TOOLS: readonly string[] = [
   "whatsapp_list_chats",
@@ -78,8 +85,9 @@ export interface WhatsAppServiceDeps {
   readonly log: ServiceLogger;
   readonly now?: () => number;
   readonly sweepIntervalMs?: number;
-  readonly onThreadChanged?: (threadId: string) => void;
+  readonly onThreadChanged?: (threadId: string, claimedProjectId?: string | null) => void;
   readonly onDraftsChanged?: (threadId: string) => void;
+  readonly onGrantsChanged?: () => void;
 }
 
 const DEFAULT_SWEEP_INTERVAL_MS = 30_000;
@@ -90,11 +98,12 @@ export class WhatsAppService {
   readonly #store: GrantMetadataStorePort;
   readonly #log: ServiceLogger;
   readonly #now: () => number;
-  readonly #onThreadChanged: (threadId: string) => void;
+  readonly #onThreadChanged: (threadId: string, claimedProjectId?: string | null) => void;
   readonly #onDraftsChanged: (threadId: string) => void;
+  readonly #onGrantsChanged: () => void;
 
   readonly #threadGrants = new Map<string, GrantMetadata>();
-  readonly #pendingGrants = new Map<GrantId, GrantMetadata>();
+  readonly #pendingByBucket = new Map<string, GrantMetadata>();
   #sweepTimer: ReturnType<typeof setInterval> | null = null;
   #closed = false;
 
@@ -106,6 +115,7 @@ export class WhatsAppService {
     this.#now = deps.now ?? Date.now;
     this.#onThreadChanged = deps.onThreadChanged ?? (() => undefined);
     this.#onDraftsChanged = deps.onDraftsChanged ?? (() => undefined);
+    this.#onGrantsChanged = deps.onGrantsChanged ?? (() => undefined);
   }
 
   static async load(deps: WhatsAppServiceDeps): Promise<WhatsAppService> {
@@ -114,8 +124,8 @@ export class WhatsAppService {
     for (const [threadId, meta] of loaded.threads) {
       service.#threadGrants.set(threadId, meta);
     }
-    for (const [grantId, meta] of loaded.pending) {
-      service.#pendingGrants.set(grantId, meta);
+    for (const [bucket, meta] of loaded.pendingByBucket) {
+      service.#pendingByBucket.set(bucket, meta);
     }
     await service.sweepExpired();
 
@@ -162,9 +172,13 @@ export class WhatsAppService {
     };
   }
 
+  hasLiveGrant(threadId: string): boolean {
+    return this.#liveGrantForThread(threadId) !== null;
+  }
+
   /**
-   * Atomic handoff called from the `message.dispatch` hook when a new-thread
-   * composer submits with a pending Touch ID grant.
+   * Atomic handoff called from the `message.dispatch` hook when a submission
+   * carries an explicit `whatsappPendingGrantId`.
    * Refuses subthreads (monotonic attenuation: subthreads always start Off).
    */
   async claimPendingGrant(
@@ -179,17 +193,52 @@ export class WhatsAppService {
     const parsedId = parseGrantId(rawGrantId);
     if (!parsedId.ok) return false;
 
-    const pending = this.#pendingGrants.get(parsedId.value);
-    if (!pending) return false;
+    const found = this.#findPendingByGrantId(parsedId.value);
+    if (!found) return false;
 
-    if (isExpired(pending.expiresAt, this.#now())) {
-      await this.#removePendingGrant(parsedId.value);
+    return this.#bindPendingToThread(found.bucket, found.grant, threadId);
+  }
+
+  /**
+   * Automatic new-thread handoff called from `message.dispatch` for any non-subthread
+   * without an existing grant, regardless of which plugin submitted the composer.
+   * Claims the pending grant for `projectId` (or the default bucket when minted with
+   * no project), and clears it immediately so the next new thread starts Off.
+   */
+  async claimPendingGrantForProject(
+    projectId: string | null | undefined,
+    threadId: string,
+    options: { readonly isSubthread: boolean },
+  ): Promise<boolean> {
+    if (options.isSubthread) {
+      this.#log.warn(`refused pending WhatsApp grant claim on subthread ${threadId}`);
+      return false;
+    }
+    if (this.#liveGrantForThread(threadId) !== null) {
       return false;
     }
 
-    const token = await this.#vault.get(parsedId.value);
+    const projectBucket = pendingBucketFor(projectId);
+    let bucket = projectBucket;
+    let pending = this.#pendingByBucket.get(projectBucket);
+    if (!pending && projectBucket !== DEFAULT_PENDING_BUCKET) {
+      bucket = DEFAULT_PENDING_BUCKET;
+      pending = this.#pendingByBucket.get(DEFAULT_PENDING_BUCKET);
+    }
+    if (!pending) return false;
+
+    return this.#bindPendingToThread(bucket, pending, threadId);
+  }
+
+  async #bindPendingToThread(bucket: string, pending: GrantMetadata, threadId: string): Promise<boolean> {
+    if (isExpired(pending.expiresAt, this.#now())) {
+      await this.#removePendingBucket(bucket, pending.grantId);
+      return false;
+    }
+
+    const token = await this.#vault.get(pending.grantId);
     if (!token) {
-      await this.#removePendingGrant(parsedId.value);
+      await this.#removePendingBucket(bucket, pending.grantId);
       return false;
     }
 
@@ -198,11 +247,12 @@ export class WhatsAppService {
       await this.#revokeGrantInternal(existing.grantId);
     }
 
-    this.#pendingGrants.delete(parsedId.value);
+    this.#pendingByBucket.delete(bucket);
     this.#threadGrants.set(threadId, pending);
-    await this.#store.deletePending(parsedId.value);
+    await this.#store.deletePending(bucket);
     await this.#store.setThread(threadId, pending);
-    this.#onThreadChanged(threadId);
+    this.#onThreadChanged(threadId, projectIdFromBucket(bucket));
+    this.#onGrantsChanged();
     return true;
   }
 
@@ -215,10 +265,10 @@ export class WhatsAppService {
       }
     }
 
-    const expiredPending: GrantId[] = [];
-    for (const [grantId, grant] of this.#pendingGrants) {
+    const expiredPending: Array<{ readonly bucket: string; readonly grantId: GrantId }> = [];
+    for (const [bucket, grant] of this.#pendingByBucket) {
       if (isExpired(grant.expiresAt, now)) {
-        expiredPending.push(grantId);
+        expiredPending.push({ bucket, grantId: grant.grantId });
       }
     }
 
@@ -229,18 +279,22 @@ export class WhatsAppService {
       this.#onThreadChanged(item.threadId);
     }
 
-    for (const grantId of expiredPending) {
-      this.#pendingGrants.delete(grantId);
-      await this.#store.deletePending(grantId);
-      await this.#vault.delete(grantId);
+    for (const item of expiredPending) {
+      this.#pendingByBucket.delete(item.bucket);
+      await this.#store.deletePending(item.bucket);
+      await this.#vault.delete(item.grantId);
     }
 
     const liveIds = new Set<string>();
     for (const grant of this.#threadGrants.values()) liveIds.add(grant.grantId);
-    for (const grant of this.#pendingGrants.values()) liveIds.add(grant.grantId);
+    for (const grant of this.#pendingByBucket.values()) liveIds.add(grant.grantId);
     await this.#vault.pruneKeeping(liveIds);
 
-    return expiredThreads.length + expiredPending.length;
+    const total = expiredThreads.length + expiredPending.length;
+    if (total > 0) {
+      this.#onGrantsChanged();
+    }
+    return total;
   }
 
   // --- Human Admin RPC Plane (BB UI only, never exposed as agent tools) ---
@@ -257,7 +311,16 @@ export class WhatsAppService {
       online: true,
       version: res.value.version,
       backend: res.value.backend,
+      whatsappDesktopRunning: res.value.whatsappDesktopRunning,
     };
+  }
+
+  async openWhatsAppApp(signal?: AbortSignal): Promise<OpenWhatsAppAppResultView> {
+    const res = await this.#gateway.openWhatsAppApp(signal);
+    if (!res.ok) {
+      return { ok: false, error: res.error.message };
+    }
+    return { ok: true, opened: res.value.opened };
   }
 
   async threadState(threadId: string, signal?: AbortSignal): Promise<ThreadStateView> {
@@ -294,14 +357,23 @@ export class WhatsAppService {
   }
 
   async mintGrant(input: MintGrantInput, signal?: AbortSignal): Promise<MintGrantResultView> {
+    const ttlMinutes = input.ttlMinutes === 0 ? null : input.ttlMinutes;
+    const label =
+      input.label ??
+      (input.threadId
+        ? `bb:${input.threadId}`
+        : input.projectId
+          ? `bb:new-thread:${input.projectId}`
+          : "bb:new-thread");
+
     const minted = await this.#gateway.mintGrant(
       {
         chatJids: input.chatJids,
         tier: input.tier,
         allowMedia: input.allowMedia,
         windowDays: input.windowDays,
-        ttlMinutes: input.ttlMinutes,
-        label: input.label ?? (input.threadId ? `bb:${input.threadId}` : "bb:new-thread"),
+        ttlMinutes,
+        label,
       },
       signal,
     );
@@ -320,6 +392,8 @@ export class WhatsAppService {
       windowDays: minted.value.windowDays,
       expiresAt: minted.value.expiresAt,
       chats: minted.value.chats,
+      label,
+      createdAt: new Date(this.#now()).toISOString(),
     };
 
     // Store capability token ONLY in the secret vault.
@@ -334,15 +408,21 @@ export class WhatsAppService {
       await this.#store.setThread(input.threadId, metadata);
       this.#onThreadChanged(input.threadId);
     } else {
-      this.#pendingGrants.set(metadata.grantId, metadata);
-      await this.#store.setPending(metadata);
+      const bucket = pendingBucketFor(input.projectId);
+      const previous = this.#pendingByBucket.get(bucket);
+      if (previous && previous.grantId !== metadata.grantId) {
+        await this.#revokeGrantInternal(previous.grantId);
+      }
+      this.#pendingByBucket.set(bucket, metadata);
+      await this.#store.setPending(bucket, metadata);
     }
 
+    this.#onGrantsChanged();
     return { ok: true, grant: toGrantSummary(metadata) };
   }
 
   async revokeGrant(
-    input: { readonly threadId: string | null; readonly grantId?: string },
+    input: { readonly threadId: string | null; readonly projectId?: string | null; readonly grantId?: string },
     signal?: AbortSignal,
   ): Promise<{ readonly revoked: boolean }> {
     if (input.threadId !== null) {
@@ -353,19 +433,144 @@ export class WhatsAppService {
       await this.#revokeGrantInternal(existing.grantId, signal);
       this.#onThreadChanged(input.threadId);
       this.#onDraftsChanged(input.threadId);
+      this.#onGrantsChanged();
       return { revoked: true };
     }
 
-    if (!input.grantId) return { revoked: false };
+    let match: { readonly bucket: string; readonly grant: GrantMetadata } | null = null;
+    if (input.grantId) {
+      const parsedId = parseGrantId(input.grantId);
+      if (parsedId.ok) {
+        match = this.#findPendingByGrantId(parsedId.value);
+      }
+    }
+    if (!match && input.projectId !== undefined) {
+      const bucket = pendingBucketFor(input.projectId);
+      const pending = this.#pendingByBucket.get(bucket);
+      if (pending) {
+        match = { bucket, grant: pending };
+      }
+    }
+    if (!match) return { revoked: false };
+
+    this.#pendingByBucket.delete(match.bucket);
+    await this.#store.deletePending(match.bucket);
+    await this.#revokeGrantInternal(match.grant.grantId, signal);
+    this.#onGrantsChanged();
+    return { revoked: true };
+  }
+
+  async listAllGrants(signal?: AbortSignal): Promise<ListAllGrantsResultView> {
+    await this.sweepExpired();
+    const gateway = await this.gatewayHealth(signal);
+
+    const threadByGrantId = new Map<string, string>();
+    for (const [threadId, grant] of this.#threadGrants) {
+      threadByGrantId.set(grant.grantId, threadId);
+    }
+
+    const pendingByGrantId = new Map<string, string | null>();
+    for (const [bucket, grant] of this.#pendingByBucket) {
+      pendingByGrantId.set(grant.grantId, projectIdFromBucket(bucket));
+    }
+
+    if (gateway.online) {
+      const adminRes = await this.#gateway.listAdminGrants(signal);
+      if (adminRes.ok) {
+        const now = this.#now();
+        const rows: ActiveGrantRowView[] = [];
+        for (const item of adminRes.value) {
+          if (isExpired(item.expiresAt, now)) continue;
+          const threadId = threadByGrantId.get(item.grantId) ?? null;
+          const isPending = pendingByGrantId.has(item.grantId);
+          const projectId = isPending ? (pendingByGrantId.get(item.grantId) ?? null) : null;
+          rows.push({
+            grantId: item.grantId,
+            threadId,
+            projectId,
+            pending: isPending,
+            label: item.label,
+            tier: item.tier,
+            allowMedia: item.allowMedia,
+            windowDays: item.windowDays,
+            createdAt: item.createdAt ?? null,
+            expiresAt: item.expiresAt,
+            chats: item.chats.map((chat) => ({
+              handle: chat.handle,
+              name: chat.name,
+              kind: chat.kind,
+              canDirectPrefill: chat.canDirectPrefill,
+            })),
+          });
+        }
+        return { grants: rows, gateway, gatewayError: null };
+      }
+      return {
+        grants: this.#localActiveGrantRows(),
+        gateway,
+        gatewayError: adminRes.error.message,
+      };
+    }
+
+    return {
+      grants: this.#localActiveGrantRows(),
+      gateway,
+      gatewayError: gateway.error,
+    };
+  }
+
+  async revokeGrantById(
+    input: { readonly grantId: string; readonly threadId?: string | null },
+    signal?: AbortSignal,
+  ): Promise<{ readonly revoked: boolean }> {
     const parsedId = parseGrantId(input.grantId);
     if (!parsedId.ok) return { revoked: false };
-    const pending = this.#pendingGrants.get(parsedId.value);
-    if (!pending) return { revoked: false };
+    const grantId = parsedId.value;
 
-    this.#pendingGrants.delete(parsedId.value);
-    await this.#store.deletePending(parsedId.value);
-    await this.#revokeGrantInternal(parsedId.value, signal);
-    return { revoked: true };
+    let affectedThreadId: string | null = null;
+    if (input.threadId) {
+      const existing = this.#threadGrants.get(input.threadId);
+      if (existing && existing.grantId === grantId) {
+        affectedThreadId = input.threadId;
+      }
+    }
+    if (!affectedThreadId) {
+      for (const [threadId, grant] of this.#threadGrants) {
+        if (grant.grantId === grantId) {
+          affectedThreadId = threadId;
+          break;
+        }
+      }
+    }
+
+    let localRemoved = false;
+    if (affectedThreadId !== null) {
+      this.#threadGrants.delete(affectedThreadId);
+      await this.#store.deleteThread(affectedThreadId);
+      localRemoved = true;
+    }
+
+    const pendingMatch = this.#findPendingByGrantId(grantId);
+    if (pendingMatch) {
+      this.#pendingByBucket.delete(pendingMatch.bucket);
+      await this.#store.deletePending(pendingMatch.bucket);
+      localRemoved = true;
+    }
+
+    await this.#vault.delete(grantId);
+    const gwRes = await this.#gateway.revokeGrant(grantId, signal);
+    if (!gwRes.ok) {
+      this.#log.warn(`wa-gateway revoke ${grantId}: ${gwRes.error.message}`);
+    }
+
+    if (affectedThreadId !== null) {
+      this.#onThreadChanged(affectedThreadId);
+      this.#onDraftsChanged(affectedThreadId);
+    }
+    if (localRemoved || gwRes.ok) {
+      this.#onGrantsChanged();
+    }
+    return { revoked: localRemoved || gwRes.ok };
   }
 
   async listDrafts(threadId: string, signal?: AbortSignal): Promise<ListDraftsResultView> {
@@ -444,7 +649,7 @@ export class WhatsAppService {
 
   // --- Agent Data Plane (invoked by registered BB agent tools) ---
 
-  async agentListChats(threadId: string, signal?: AbortSignal): Promise<Result<readonly AgentChat[], AgentToolError>> {
+  async agentListChats(threadId: string, signal?: AbortSignal): Promise<Result<AgentChatsResult, AgentToolError>> {
     const auth = await this.#requireAgentGrant(threadId);
     if (!auth.ok) return auth;
     const res = await this.#gateway.listScopedChats(auth.value.token, signal);
@@ -453,9 +658,9 @@ export class WhatsAppService {
 
   async agentReadMessages(
     threadId: string,
-    input: { readonly chatHandle: string; readonly limit: number; readonly includeSystem: boolean },
+    input: { readonly chatHandle: string; readonly limit: number; readonly includeSystem: boolean; readonly after?: string },
     signal?: AbortSignal,
-  ): Promise<Result<readonly AgentMessage[], AgentToolError>> {
+  ): Promise<Result<AgentMessagesResult, AgentToolError>> {
     const auth = await this.#requireAgentGrant(threadId);
     if (!auth.ok) return auth;
     const handle = this.#requireScopedHandle(auth.value.grant, input.chatHandle);
@@ -463,7 +668,11 @@ export class WhatsAppService {
     const res = await this.#gateway.readMessages(
       auth.value.token,
       handle.value,
-      { limit: input.limit, includeSystem: input.includeSystem },
+      {
+        limit: input.limit,
+        includeSystem: input.includeSystem,
+        ...(input.after !== undefined ? { after: input.after } : {}),
+      },
       signal,
     );
     return this.#mapAgentGatewayResult(threadId, auth.value.grant.grantId, res);
@@ -473,7 +682,7 @@ export class WhatsAppService {
     threadId: string,
     input: { readonly query: string; readonly limit: number; readonly includeSystem: boolean },
     signal?: AbortSignal,
-  ): Promise<Result<readonly AgentMessage[], AgentToolError>> {
+  ): Promise<Result<AgentMessagesResult, AgentToolError>> {
     const auth = await this.#requireAgentGrant(threadId);
     if (!auth.ok) return auth;
     const res = await this.#gateway.searchMessages(auth.value.token, input, signal);
@@ -653,12 +862,72 @@ export class WhatsAppService {
     await this.#store.deleteThread(threadId);
     await this.#vault.delete(grantId);
     this.#onThreadChanged(threadId);
+    this.#onGrantsChanged();
   }
 
-  async #removePendingGrant(grantId: GrantId): Promise<void> {
-    this.#pendingGrants.delete(grantId);
-    await this.#store.deletePending(grantId);
+  async #removePendingBucket(bucket: string, grantId: GrantId): Promise<void> {
+    this.#pendingByBucket.delete(bucket);
+    await this.#store.deletePending(bucket);
     await this.#vault.delete(grantId);
+    this.#onGrantsChanged();
+  }
+
+  #findPendingByGrantId(grantId: GrantId): { readonly bucket: string; readonly grant: GrantMetadata } | null {
+    for (const [bucket, grant] of this.#pendingByBucket) {
+      if (grant.grantId === grantId) {
+        return { bucket, grant };
+      }
+    }
+    return null;
+  }
+
+  #localActiveGrantRows(): ActiveGrantRowView[] {
+    const now = this.#now();
+    const rows: ActiveGrantRowView[] = [];
+    for (const [threadId, grant] of this.#threadGrants) {
+      if (isExpired(grant.expiresAt, now)) continue;
+      rows.push({
+        grantId: grant.grantId,
+        threadId,
+        projectId: null,
+        pending: false,
+        label: grant.label ?? `bb:${threadId}`,
+        tier: grant.tier,
+        allowMedia: grant.allowMedia,
+        windowDays: grant.windowDays,
+        createdAt: grant.createdAt ?? null,
+        expiresAt: grant.expiresAt,
+        chats: grant.chats.map((chat) => ({
+          handle: chat.handle,
+          name: chat.name,
+          kind: chat.kind,
+          canDirectPrefill: chat.canDirectPrefill,
+        })),
+      });
+    }
+    for (const [bucket, grant] of this.#pendingByBucket) {
+      if (isExpired(grant.expiresAt, now)) continue;
+      const projectId = projectIdFromBucket(bucket);
+      rows.push({
+        grantId: grant.grantId,
+        threadId: null,
+        projectId,
+        pending: true,
+        label: grant.label ?? (projectId ? `bb:new-thread:${projectId}` : "bb:new-thread"),
+        tier: grant.tier,
+        allowMedia: grant.allowMedia,
+        windowDays: grant.windowDays,
+        createdAt: grant.createdAt ?? null,
+        expiresAt: grant.expiresAt,
+        chats: grant.chats.map((chat) => ({
+          handle: chat.handle,
+          name: chat.name,
+          kind: chat.kind,
+          canDirectPrefill: chat.canDirectPrefill,
+        })),
+      });
+    }
+    return rows;
   }
 
   async #revokeGrantInternal(grantId: GrantId, signal?: AbortSignal): Promise<void> {
@@ -675,8 +944,9 @@ function buildAgentInstructions(grant: GrantMetadata): string {
   const chatList = grant.chats
     .map((chat) => `${chat.handle} (${chat.name}, ${chat.kind})`)
     .join(", ");
+  const expiryText = grant.expiresAt === null ? "until revoked" : `expires ${grant.expiresAt}`;
   const lines = [
-    `WhatsApp access is active for this thread (${grant.tier}, ${grant.windowDays}d window, expires ${grant.expiresAt}).`,
+    `WhatsApp access is active for this thread (${grant.tier}, ${grant.windowDays}d window, ${expiryText}).`,
     `Scoped chats: ${chatList}.`,
     "You only see human-scoped chats through opaque handles (chat_1, sender_...). Never ask for or infer phone numbers or JIDs.",
     "You cannot send WhatsApp messages. Never claim you sent a message.",

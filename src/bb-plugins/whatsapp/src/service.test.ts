@@ -4,12 +4,15 @@ import {
   createFakePluginHost,
   makeMessageDispatchHookContext,
   makePluginAgentConfigurationContext,
+  makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
 import type {
   GatewayHealthView,
+  ListAllGrantsResultView,
   ListDraftsResultView,
   MintGrantResultView,
   OpenDraftResultView,
+  OpenWhatsAppAppResultView,
   SaveDraftResultView,
   ThreadStateView,
   UnlockChatsResultView,
@@ -52,10 +55,12 @@ interface FakeDraft {
 interface FakeGrant {
   readonly grantId: string;
   readonly token: string;
+  readonly label: string;
   readonly tier: "read-only" | "draft-only";
   readonly allowMedia: boolean;
   readonly windowDays: number;
-  readonly expiresAt: string;
+  readonly createdAt: string;
+  readonly expiresAt: string | null;
   readonly chats: Array<{
     readonly jid: string;
     readonly handle: string;
@@ -66,11 +71,17 @@ interface FakeGrant {
   readonly drafts: Map<string, FakeDraft>;
 }
 
+const STALE_WARNING =
+  "WhatsApp Desktop is not running on this Mac; messages may not include recent activity.";
+
 function createFakeGateway(options: {
   readonly now: () => number;
   readonly denyTouchId?: boolean;
   readonly corruptSenderHandle?: boolean;
+  readonly whatsappDesktopRunning?: boolean;
 }) {
+  let whatsappDesktopRunning = options.whatsappDesktopRunning ?? true;
+
   const chats: FakeChat[] = [
     {
       jid: "447700900123@s.whatsapp.net",
@@ -102,6 +113,18 @@ function createFakeGateway(options: {
           mediaKind: "audio",
           mediaSize: 18432,
         },
+        {
+          id: "msg_4",
+          fromMe: false,
+          senderHandle: "sender_a1b2c3d4",
+          senderName: "Alex Morgan",
+          timestamp: "2026-12-08T00:25:00.000Z",
+          text: "Running five minutes late!",
+          messageType: "text",
+          hasMedia: false,
+          mediaKind: "",
+          mediaSize: 0,
+        },
       ],
     },
     {
@@ -130,6 +153,8 @@ function createFakeGateway(options: {
   const grantsByToken = new Map<string, FakeGrant>();
   const revokedGrantIds: string[] = [];
   const openedDrafts: Array<{ readonly grantId: string; readonly draftId: string }> = [];
+  const observedReadQueries: Array<{ readonly handle: string; readonly after: string | null }> = [];
+  let openAppCalls = 0;
   let grantSeq = 0;
   let draftSeq = 0;
 
@@ -139,19 +164,33 @@ function createFakeGateway(options: {
       headers: { "content-type": "application/json" },
     });
 
+  const freshnessFields = () => ({
+    whatsappDesktopRunning,
+    ...(whatsappDesktopRunning ? {} : { staleWarning: STALE_WARNING }),
+  });
+
   const fetchImpl: FetchLike = async (input, init) => {
     const url = new URL(typeof input === "string" ? input : input.toString());
     const method = (init?.method ?? "GET").toUpperCase();
     const pathname = url.pathname;
 
     if (method === "GET" && pathname === "/health") {
-      return json(200, { ok: true, version: "0.1.0", backend: "sqlite-desktop" });
+      return json(200, {
+        ok: true,
+        version: "0.2.0",
+        backend: "sqlite-desktop",
+        whatsappDesktopRunning,
+      });
     }
 
+    if (method === "POST" && pathname === "/admin/open-app") {
+      openAppCalls += 1;
+      whatsappDesktopRunning = true;
+      return json(200, { opened: true });
+    }
+
+    // Fork A: GET /admin/chats is admin-token gated, NO Touch ID.
     if (method === "GET" && pathname === "/admin/chats") {
-      if (options.denyTouchId) {
-        return json(403, { error: "human presence verification denied" });
-      }
       return json(200, {
         chats: chats.map((chat) => ({
           jid: chat.jid,
@@ -166,6 +205,29 @@ function createFakeGateway(options: {
       });
     }
 
+    if (method === "GET" && pathname === "/admin/grants") {
+      const active = Array.from(grants.values()).filter(
+        (grant) => grant.expiresAt === null || Date.parse(grant.expiresAt) > options.now(),
+      );
+      return json(200, {
+        grants: active.map((grant) => ({
+          grantId: grant.grantId,
+          label: grant.label,
+          tier: grant.tier,
+          allowMedia: grant.allowMedia,
+          windowDays: grant.windowDays,
+          createdAt: grant.createdAt,
+          expiresAt: grant.expiresAt,
+          chats: grant.chats.map(({ handle, name, kind, canDirectPrefill }) => ({
+            handle,
+            name,
+            kind,
+            canDirectPrefill,
+          })),
+        })),
+      });
+    }
+
     if (method === "POST" && pathname === "/admin/grants") {
       if (options.denyTouchId) {
         return json(403, { error: "human presence verification denied" });
@@ -174,8 +236,14 @@ function createFakeGateway(options: {
       const chatJids: string[] = Array.isArray(rawBody.chatJids) ? rawBody.chatJids : [];
       const grantId = `gr_${++grantSeq}`;
       const token = `wa_cap_secret_${grantSeq}`;
-      const ttlMinutes = typeof rawBody.ttlMinutes === "number" ? rawBody.ttlMinutes : 60;
-      const expiresAt = new Date(options.now() + ttlMinutes * 60_000).toISOString();
+      const ttlMinutes: number | null =
+        rawBody.ttlMinutes === null || rawBody.ttlMinutes === 0
+          ? null
+          : typeof rawBody.ttlMinutes === "number"
+            ? rawBody.ttlMinutes
+            : 10080;
+      const expiresAt =
+        ttlMinutes === null ? null : new Date(options.now() + ttlMinutes * 60_000).toISOString();
       const scopedChats = chatJids
         .map((jid, idx) => {
           const found = chats.find((c) => c.jid === jid);
@@ -193,9 +261,11 @@ function createFakeGateway(options: {
       const grant: FakeGrant = {
         grantId,
         token,
+        label: typeof rawBody.label === "string" ? rawBody.label : "",
         tier: rawBody.tier === "draft-only" ? "draft-only" : "read-only",
         allowMedia: Boolean(rawBody.allowMedia),
         windowDays: typeof rawBody.windowDays === "number" ? rawBody.windowDays : 30,
+        createdAt: new Date(options.now()).toISOString(),
         expiresAt,
         chats: scopedChats,
         drafts: new Map(),
@@ -280,7 +350,7 @@ function createFakeGateway(options: {
           : null;
       const token = authHeader?.startsWith("Bearer ") ? authHeader.slice("Bearer ".length) : "";
       const grant = grantsByToken.get(token);
-      if (!grant || Date.parse(grant.expiresAt) <= options.now()) {
+      if (!grant || (grant.expiresAt !== null && Date.parse(grant.expiresAt) <= options.now())) {
         return json(401, { error: "invalid or expired grant" });
       }
 
@@ -297,6 +367,7 @@ function createFakeGateway(options: {
               unreadCount: 1,
             };
           }),
+          ...freshnessFields(),
         });
       }
 
@@ -306,11 +377,22 @@ function createFakeGateway(options: {
         const scoped = grant.chats.find((c) => c.handle === handle);
         if (!scoped) return json(403, { error: "chat not in grant scope" });
         const source = chats.find((c) => c.jid === scoped.jid)!;
+        const afterParam = url.searchParams.get("after");
+        observedReadQueries.push({ handle, after: afterParam });
+        let filtered = source.messages;
+        if (afterParam !== null) {
+          const afterMs = Date.parse(afterParam);
+          if (Number.isNaN(afterMs)) {
+            return json(400, { error: "invalid after timestamp" });
+          }
+          filtered = filtered.filter((m) => Date.parse(m.timestamp) > afterMs);
+        }
         return json(200, {
-          messages: source.messages.map((m) => ({
+          messages: filtered.map((m) => ({
             ...m,
             chatHandle: scoped.handle,
           })),
+          ...freshnessFields(),
         });
       }
 
@@ -322,7 +404,7 @@ function createFakeGateway(options: {
             .filter((m) => m.text.toLowerCase().includes(q))
             .map((m) => ({ ...m, chatHandle: scoped.handle }));
         });
-        return json(200, { messages: matches });
+        return json(200, { messages: matches, ...freshnessFields() });
       }
 
       const mediaMatch = /^\/v1\/chats\/([^/]+)\/messages\/([^/]+)\/media$/.exec(pathname);
@@ -399,12 +481,23 @@ function createFakeGateway(options: {
     return json(404, { error: `unhandled route ${method} ${pathname}` });
   };
 
-  return { fetch: fetchImpl, grants, revokedGrantIds, openedDrafts };
+  return {
+    fetch: fetchImpl,
+    grants,
+    revokedGrantIds,
+    openedDrafts,
+    observedReadQueries,
+    getOpenAppCalls: () => openAppCalls,
+    setDesktopRunning: (running: boolean) => {
+      whatsappDesktopRunning = running;
+    },
+  };
 }
 
 async function setup(options: {
   readonly denyTouchId?: boolean;
   readonly corruptSenderHandle?: boolean;
+  readonly whatsappDesktopRunning?: boolean;
 } = {}) {
   let currentNow = Date.parse("2026-12-08T01:00:00.000Z");
   const now = () => currentNow;
@@ -415,6 +508,7 @@ async function setup(options: {
     now,
     denyTouchId: options.denyTouchId,
     corruptSenderHandle: options.corruptSenderHandle,
+    whatsappDesktopRunning: options.whatsappDesktopRunning,
   });
 
   const host = createFakePluginHost({
@@ -494,6 +588,8 @@ test("fails closed by default: unscoped thread rejects tool calls, has zero skil
 
   const health = await t.rpc<GatewayHealthView>("gatewayHealth", null);
   assert.equal(health.online, true);
+  assert.equal(health.version, "0.2.0");
+  assert.equal(health.whatsappDesktopRunning, true);
 
   // Tools are always registered at session start so mid-thread Alt+M grants work without restarting the session,
   // while skills/instructions stay empty and every tool call fails closed until granted.
@@ -567,61 +663,75 @@ test("unlock -> mint stores token ONLY in secret vault (never KV or RPC output) 
   await t.harness.lifecycle.dispose();
 });
 
-test("atomic dispatch handoff binds pending composer grant to new thread and leaves subthreads Off", async () => {
+test("new-thread handoff works when executor submits, isolates by project, clears for next thread, and leaves subthreads Off", async () => {
   const t = await setup();
 
   const pending = await t.rpc<MintGrantResultView>("mintGrant", {
     threadId: null,
+    projectId: "proj_alpha",
     chatJids: ["447700900123@s.whatsapp.net"],
     tier: "draft-only",
     allowMedia: true,
     windowDays: 7,
-    ttlMinutes: 60,
+    ttlMinutes: 10080,
   });
   assert.equal(pending.ok, true);
 
   const hook = t.harness.inspection.registrations.hooks["message.dispatch"];
   assert.ok(hook);
 
-  // Unrelated plugin submission cannot claim the grant.
+  // Different project does NOT steal proj_alpha's pending grant.
   await hook(
     makeMessageDispatchHookContext({
-      thread: { id: "thr_other" },
+      thread: { id: "thr_beta" },
+      project: { id: "proj_beta" },
       experimental_submission: {
-        pluginId: "other-plugin",
-        data: { whatsappPendingGrantId: pending.grant.grantId },
+        pluginId: "executor",
+        data: { connectionId: "conn_1" },
       },
     }),
   );
-  assert.deepEqual((await t.configured("thr_other")).skills, []);
-  assert.equal((await t.configured("thr_other")).instructions, null);
+  assert.deepEqual((await t.configured("thr_beta")).skills, []);
+  assert.equal((await t.configured("thr_beta")).instructions, null);
 
-  // Subthread cannot claim a pending grant (monotonic attenuation).
+  // Subthread in proj_alpha cannot claim the pending grant (monotonic attenuation).
   await hook(
     makeMessageDispatchHookContext({
       thread: { id: "thr_sub_claim", parentThreadId: "thr_parent" },
       parentThreadId: "thr_parent",
+      project: { id: "proj_alpha" },
       experimental_submission: {
-        pluginId: "whatsapp",
-        data: { whatsappPendingGrantId: pending.grant.grantId },
+        pluginId: "executor",
+        data: { connectionId: "conn_1" },
       },
     }),
   );
   assert.deepEqual((await t.configured("thr_sub_claim", { parentThreadId: "thr_parent" })).skills, []);
-  assert.equal((await t.configured("thr_sub_claim", { parentThreadId: "thr_parent" })).instructions, null);
 
-  // Real new-thread submission claims the pending grant atomically.
+  // Workflow worker in proj_alpha cannot claim the pending grant.
   await hook(
     makeMessageDispatchHookContext({
-      thread: { id: "thr_new" },
+      thread: { id: "thr_wf_claim" },
+      originPluginId: "workflows",
+      project: { id: "proj_alpha" },
+    }),
+  );
+  assert.deepEqual((await t.configured("thr_wf_claim", { originPluginId: "workflows" })).skills, []);
+
+  // Real new-thread submission by `executor` in proj_alpha claims the pending grant automatically!
+  await hook(
+    makeMessageDispatchHookContext({
+      thread: { id: "thr_new_exec" },
+      project: { id: "proj_alpha" },
       experimental_submission: {
-        pluginId: "whatsapp",
-        data: { whatsappPendingGrantId: pending.grant.grantId },
+        pluginId: "executor",
+        data: { connectionId: "conn_1" },
       },
     }),
   );
 
-  const config = await t.configured("thr_new");
+  const config = await t.configured("thr_new_exec");
+  assert.deepEqual(config.skills, ["whatsapp"]);
   assert.deepEqual(config.tools.map((tool) => tool.name), [
     "whatsapp_list_chats",
     "whatsapp_read_messages",
@@ -632,8 +742,18 @@ test("atomic dispatch handoff binds pending composer grant to new thread and lea
     "whatsapp_draft_write",
   ]);
 
+  // Next new thread in proj_alpha starts Off because the pending grant was cleared immediately.
+  await hook(
+    makeMessageDispatchHookContext({
+      thread: { id: "thr_second_alpha" },
+      project: { id: "proj_alpha" },
+    }),
+  );
+  assert.deepEqual((await t.configured("thr_second_alpha")).skills, []);
+  assert.equal((await t.configured("thr_second_alpha")).instructions, null);
+
   // Monotonic attenuation: child subthread & workflow worker stay Off even while parent has active grant.
-  const childConfig = await t.configured("thr_child", { parentThreadId: "thr_new" });
+  const childConfig = await t.configured("thr_child", { parentThreadId: "thr_new_exec" });
   assert.deepEqual(childConfig.skills, []);
   assert.equal(childConfig.instructions, null);
   const childTool = await t.harness.behavior.callAgentTool("whatsapp_list_chats", {}, { threadId: "thr_child" });
@@ -641,6 +761,292 @@ test("atomic dispatch handoff binds pending composer grant to new thread and lea
   const workerConfig = await t.configured("thr_worker", { originPluginId: "workflows" });
   assert.deepEqual(workerConfig.skills, []);
   assert.equal(workerConfig.instructions, null);
+
+  await t.harness.lifecycle.dispose();
+});
+
+test("explicit whatsappPendingGrantId handoff and projectId-based pending revoke still work", async () => {
+  const t = await setup();
+
+  const pending1 = await t.rpc<MintGrantResultView>("mintGrant", {
+    threadId: null,
+    projectId: "proj_revoke",
+    chatJids: ["447700900123@s.whatsapp.net"],
+    tier: "read-only",
+    allowMedia: false,
+    windowDays: 30,
+    ttlMinutes: 60,
+  });
+  assert.equal(pending1.ok, true);
+
+  const revoked = await t.rpc<{ revoked: boolean }>("revokeGrant", {
+    threadId: null,
+    projectId: "proj_revoke",
+  });
+  assert.equal(revoked.revoked, true);
+  assert.deepEqual(t.gateway.revokedGrantIds, [pending1.grant.grantId]);
+
+  const pending2 = await t.rpc<MintGrantResultView>("mintGrant", {
+    threadId: null,
+    chatJids: ["447700900123@s.whatsapp.net"],
+    tier: "read-only",
+    allowMedia: false,
+    windowDays: 30,
+    ttlMinutes: 60,
+  });
+  assert.equal(pending2.ok, true);
+
+  const hook = t.harness.inspection.registrations.hooks["message.dispatch"];
+  assert.ok(hook);
+  await hook(
+    makeMessageDispatchHookContext({
+      thread: { id: "thr_explicit" },
+      experimental_submission: {
+        pluginId: "whatsapp",
+        data: { whatsappPendingGrantId: pending2.grant.grantId },
+      },
+    }),
+  );
+  assert.deepEqual((await t.configured("thr_explicit")).skills, ["whatsapp"]);
+
+  await t.harness.lifecycle.dispose();
+});
+
+test("until-revoked (ttlMinutes: null) grant never expires and describes itself cleanly", async () => {
+  const t = await setup();
+
+  const minted = await t.rpc<MintGrantResultView>("mintGrant", {
+    threadId: "thr_forever",
+    chatJids: ["447700900123@s.whatsapp.net"],
+    tier: "read-only",
+    allowMedia: true,
+    windowDays: 30,
+    ttlMinutes: null,
+  });
+  assert.equal(minted.ok, true);
+  assert.equal(minted.grant.expiresAt, null);
+
+  // Advance clock by 365 days - grant remains active.
+  t.advanceMs(365 * 24 * 60 * 60_000);
+
+  const config = await t.configured("thr_forever");
+  assert.deepEqual(config.skills, ["whatsapp"]);
+  assert.ok(config.instructions?.includes("until revoked"));
+
+  const state = await t.rpc<ThreadStateView>("threadState", { threadId: "thr_forever" });
+  assert.equal(state.grant?.grantId, minted.grant.grantId);
+  assert.equal(state.grant?.expiresAt, null);
+
+  const chatsRes = await t.harness.behavior.callAgentTool("whatsapp_list_chats", {}, { threadId: "thr_forever" });
+  assert.ok(typeof chatsRes !== "string" && !chatsRes.isError);
+
+  await t.harness.lifecycle.dispose();
+});
+
+test("whatsapp_read_messages passes ?after=<ISO> cursor through and filters strictly newer messages", async () => {
+  const t = await setup();
+
+  const minted = await t.rpc<MintGrantResultView>("mintGrant", {
+    threadId: "thr_cursor",
+    chatJids: ["447700900123@s.whatsapp.net"],
+    tier: "read-only",
+    allowMedia: false,
+    windowDays: 30,
+    ttlMinutes: 10080,
+  });
+  assert.equal(minted.ok, true);
+
+  const afterCursor = "2026-12-08T00:11:00.000Z";
+  const res = await t.harness.behavior.callAgentTool(
+    "whatsapp_read_messages",
+    { chatHandle: "chat_1", after: afterCursor },
+    { threadId: "thr_cursor" },
+  );
+  assert.ok(typeof res !== "string" && !res.isError);
+  assert.deepEqual(t.gateway.observedReadQueries, [{ handle: "chat_1", after: afterCursor }]);
+
+  const parsed = JSON.parse((res.content[0] as { text: string }).text) as {
+    messages: Array<{ id: string }>;
+    whatsappDesktopRunning: boolean;
+    staleWarning?: string;
+  };
+  assert.deepEqual(
+    parsed.messages.map((m) => m.id),
+    ["msg_4"],
+  );
+  assert.equal(parsed.whatsappDesktopRunning, true);
+  assert.equal("staleWarning" in parsed, false);
+
+  // Invalid cursor returns structured error.
+  const badRes = await t.harness.behavior.callAgentTool(
+    "whatsapp_read_messages",
+    { chatHandle: "chat_1", after: "not-a-timestamp" },
+    { threadId: "thr_cursor" },
+  );
+  assert.ok(typeof badRes !== "string" && badRes.isError === true);
+
+  await t.harness.lifecycle.dispose();
+});
+
+test("whatsappDesktopRunning: false surfaces staleWarning on read/list/search tools and openWhatsAppApp starts it", async () => {
+  const t = await setup({ whatsappDesktopRunning: false });
+
+  const healthBefore = await t.rpc<GatewayHealthView>("gatewayHealth", null);
+  assert.equal(healthBefore.online, true);
+  assert.equal(healthBefore.whatsappDesktopRunning, false);
+
+  await t.rpc<MintGrantResultView>("mintGrant", {
+    threadId: "thr_stale",
+    chatJids: ["447700900123@s.whatsapp.net"],
+    tier: "read-only",
+    allowMedia: false,
+    windowDays: 30,
+    ttlMinutes: 10080,
+  });
+
+  const chatsRes = await t.harness.behavior.callAgentTool("whatsapp_list_chats", {}, { threadId: "thr_stale" });
+  assert.ok(typeof chatsRes !== "string" && !chatsRes.isError);
+  const chatsBody = JSON.parse((chatsRes.content[0] as { text: string }).text) as {
+    whatsappDesktopRunning: boolean;
+    staleWarning?: string;
+  };
+  assert.equal(chatsBody.whatsappDesktopRunning, false);
+  assert.ok(chatsBody.staleWarning?.includes("not running"));
+
+  const readRes = await t.harness.behavior.callAgentTool(
+    "whatsapp_read_messages",
+    { chatHandle: "chat_1" },
+    { threadId: "thr_stale" },
+  );
+  assert.ok(typeof readRes !== "string" && !readRes.isError);
+  const readBody = JSON.parse((readRes.content[0] as { text: string }).text) as {
+    whatsappDesktopRunning: boolean;
+    staleWarning?: string;
+  };
+  assert.equal(readBody.whatsappDesktopRunning, false);
+  assert.ok(readBody.staleWarning?.includes("not running"));
+
+  const searchRes = await t.harness.behavior.callAgentTool(
+    "whatsapp_search_messages",
+    { query: "coffee" },
+    { threadId: "thr_stale" },
+  );
+  assert.ok(typeof searchRes !== "string" && !searchRes.isError);
+  const searchBody = JSON.parse((searchRes.content[0] as { text: string }).text) as {
+    whatsappDesktopRunning: boolean;
+    staleWarning?: string;
+  };
+  assert.equal(searchBody.whatsappDesktopRunning, false);
+  assert.ok(searchBody.staleWarning?.includes("not running"));
+
+  // Human clicks Open WhatsApp -> calls POST /admin/open-app and clears warning.
+  const opened = await t.rpc<OpenWhatsAppAppResultView>("openWhatsAppApp", null);
+  assert.deepEqual(opened, { ok: true, opened: true });
+  assert.equal(t.gateway.getOpenAppCalls(), 1);
+
+  const healthAfter = await t.rpc<GatewayHealthView>("gatewayHealth", null);
+  assert.equal(healthAfter.online, true);
+  assert.equal(healthAfter.whatsappDesktopRunning, true);
+
+  await t.harness.lifecycle.dispose();
+});
+
+test("thread.archived and thread.deleted automatically revoke that thread's grant", async () => {
+  const t = await setup();
+
+  const archivedGrant = await t.rpc<MintGrantResultView>("mintGrant", {
+    threadId: "thr_to_archive",
+    chatJids: ["447700900123@s.whatsapp.net"],
+    tier: "read-only",
+    allowMedia: false,
+    windowDays: 30,
+    ttlMinutes: null,
+  });
+  assert.equal(archivedGrant.ok, true);
+
+  const deletedGrant = await t.rpc<MintGrantResultView>("mintGrant", {
+    threadId: "thr_to_delete",
+    chatJids: ["120363044112233445@g.us"],
+    tier: "draft-only",
+    allowMedia: true,
+    windowDays: 30,
+    ttlMinutes: null,
+  });
+  assert.equal(deletedGrant.ok, true);
+
+  const archiveOutcome = await t.harness.behavior.emitThreadEvent("thread.archived", {
+    thread: makeThreadResponse({ id: "thr_to_archive" }),
+  });
+  assert.deepEqual(archiveOutcome.errors, []);
+  assert.deepEqual(t.gateway.revokedGrantIds, [archivedGrant.grant.grantId]);
+  assert.deepEqual((await t.configured("thr_to_archive")).skills, []);
+  // Other thread remains active.
+  assert.deepEqual((await t.configured("thr_to_delete")).skills, ["whatsapp"]);
+
+  const deleteOutcome = await t.harness.behavior.emitThreadEvent("thread.deleted", {
+    thread: makeThreadResponse({ id: "thr_to_delete" }),
+  });
+  assert.deepEqual(deleteOutcome.errors, []);
+  assert.deepEqual(t.gateway.revokedGrantIds, [
+    archivedGrant.grant.grantId,
+    deletedGrant.grant.grantId,
+  ]);
+  assert.deepEqual((await t.configured("thr_to_delete")).skills, []);
+  assert.equal(t.readSecretVault().includes("wa_cap_"), false);
+
+  await t.harness.lifecycle.dispose();
+});
+
+test("listAllGrants combines BB bindings with gateway grants and revokeGrantById revokes cleanly", async () => {
+  const t = await setup();
+
+  const g1 = await t.rpc<MintGrantResultView>("mintGrant", {
+    threadId: "thr_settings_1",
+    chatJids: ["447700900123@s.whatsapp.net"],
+    tier: "read-only",
+    allowMedia: true,
+    windowDays: 30,
+    ttlMinutes: null,
+  });
+  assert.equal(g1.ok, true);
+
+  const g2 = await t.rpc<MintGrantResultView>("mintGrant", {
+    threadId: null,
+    projectId: "proj_settings",
+    chatJids: ["120363044112233445@g.us"],
+    tier: "draft-only",
+    allowMedia: false,
+    windowDays: 7,
+    ttlMinutes: 1440,
+  });
+  assert.equal(g2.ok, true);
+
+  const listed = await t.rpc<ListAllGrantsResultView>("listAllGrants", null);
+  assert.equal(listed.gatewayError, null);
+  assert.equal(listed.grants.length, 2);
+
+  const row1 = listed.grants.find((row) => row.grantId === g1.grant.grantId);
+  assert.ok(row1);
+  assert.equal(row1.threadId, "thr_settings_1");
+  assert.equal(row1.pending, false);
+  assert.equal(row1.expiresAt, null);
+
+  const row2 = listed.grants.find((row) => row.grantId === g2.grant.grantId);
+  assert.ok(row2);
+  assert.equal(row2.threadId, null);
+  assert.equal(row2.projectId, "proj_settings");
+  assert.equal(row2.pending, true);
+
+  const revoked = await t.rpc<{ revoked: boolean }>("revokeGrantById", {
+    grantId: g1.grant.grantId,
+    threadId: "thr_settings_1",
+  });
+  assert.equal(revoked.revoked, true);
+  assert.deepEqual((await t.configured("thr_settings_1")).skills, []);
+
+  const afterList = await t.rpc<ListAllGrantsResultView>("listAllGrants", null);
+  assert.equal(afterList.grants.length, 1);
+  assert.equal(afterList.grants[0]?.grantId, g2.grant.grantId);
 
   await t.harness.lifecycle.dispose();
 });
@@ -806,12 +1212,12 @@ test("expired grant is rejected immediately and purged from secret vault", async
   await t.harness.lifecycle.dispose();
 });
 
-test("Touch ID denial surfaces touch_id_denied without mutating state", async () => {
+test("Touch ID denial on mintGrant surfaces touch_id_denied without mutating state while unlockChats works without Touch ID", async () => {
   const t = await setup({ denyTouchId: true });
 
   const unlocked = await t.rpc<UnlockChatsResultView>("unlockChats", null);
-  assert.equal(unlocked.ok, false);
-  assert.equal(unlocked.code, "touch_id_denied");
+  assert.equal(unlocked.ok, true);
+  assert.equal(unlocked.chats.length, 2);
 
   const minted = await t.rpc<MintGrantResultView>("mintGrant", {
     threadId: "thr_denied",

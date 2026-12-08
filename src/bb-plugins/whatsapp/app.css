@@ -59,6 +59,11 @@
   border-color: var(--destructive, #dc2626);
 }
 
+.wa-status-pill[data-state='warn'] {
+  color: var(--warning, #b45309);
+  border-color: var(--warning, #d97706);
+}
+
 .wa-alert {
   flex: none;
   display: flex;
@@ -70,6 +75,39 @@
   border: 1px solid var(--destructive, #dc2626);
   color: var(--destructive, #dc2626);
   font-size: 12px;
+}
+
+.wa-warn-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--warning, #d97706);
+  background: color-mix(in srgb, var(--warning, #f59e0b) 12%, transparent);
+  color: var(--foreground);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.wa-btn-warn {
+  flex: none;
+  border-radius: 6px;
+  padding: 5px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid var(--warning, #d97706);
+  background: var(--warning, #d97706);
+  color: #ffffff;
+}
+
+.wa-btn-warn:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .wa-setup,
@@ -380,4 +418,90 @@
   flex-direction: column;
   gap: 12px;
   overflow-y: auto;
+}
+
+.wa-settings {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font-family: var(--font-sans);
+  color: var(--foreground);
+}
+
+.wa-settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+
+.wa-settings-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.wa-settings-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wa-settings-heading {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.wa-settings-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.wa-settings-grants {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wa-settings-grant-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.wa-settings-grant-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.wa-settings-grant-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.wa-settings-grant-sub {
+  font-size: 11px;
+  color: var(--muted-foreground);
 }

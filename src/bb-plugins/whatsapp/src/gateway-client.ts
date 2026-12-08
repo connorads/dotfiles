@@ -1,17 +1,20 @@
 import { z } from "zod";
 import {
   AdminChatSchema,
+  AdminGrantSchema,
   AgentChatSchema,
   AgentMessageSchema,
   DraftSchema,
   GatewayHealthSchema,
   MintedGrantResponseSchema,
+  OpenAppResponseSchema,
   OpenDraftResponseSchema,
   StagedMediaSchema,
   TranscriptionSchema,
   err,
   ok,
   type AdminChat,
+  type AdminGrant,
   type AgentChat,
   type AgentMessage,
   type ChatHandle,
@@ -23,6 +26,7 @@ import {
   type GrantToken,
   type LoopbackUrl,
   type MintedGrantResponse,
+  type OpenAppResponse,
   type OpenDraftResponse,
   type Result,
   type StagedMedia,
@@ -49,13 +53,27 @@ export interface MintGrantRequest {
   readonly tier: GrantTier;
   readonly allowMedia: boolean;
   readonly windowDays: WindowDays;
-  readonly ttlMinutes: number;
+  readonly ttlMinutes: number | null;
   readonly label?: string;
+}
+
+export interface AgentChatsResult {
+  readonly chats: readonly AgentChat[];
+  readonly whatsappDesktopRunning: boolean;
+  readonly staleWarning?: string;
+}
+
+export interface AgentMessagesResult {
+  readonly messages: readonly AgentMessage[];
+  readonly whatsappDesktopRunning: boolean;
+  readonly staleWarning?: string;
 }
 
 export interface GatewayPort {
   health(signal?: AbortSignal): Promise<Result<GatewayHealth, GatewayError>>;
+  openWhatsAppApp(signal?: AbortSignal): Promise<Result<OpenAppResponse, GatewayError>>;
   listAdminChats(signal?: AbortSignal): Promise<Result<readonly AdminChat[], GatewayError>>;
+  listAdminGrants(signal?: AbortSignal): Promise<Result<readonly AdminGrant[], GatewayError>>;
   mintGrant(request: MintGrantRequest, signal?: AbortSignal): Promise<Result<MintedGrantResponse, GatewayError>>;
   revokeGrant(grantId: GrantId, signal?: AbortSignal): Promise<Result<void, GatewayError>>;
   listAdminDrafts(grantId: GrantId, signal?: AbortSignal): Promise<Result<readonly Draft[], GatewayError>>;
@@ -67,18 +85,18 @@ export interface GatewayPort {
   ): Promise<Result<Draft, GatewayError>>;
   openAdminDraft(grantId: GrantId, draftId: DraftId, signal?: AbortSignal): Promise<Result<OpenDraftResponse, GatewayError>>;
 
-  listScopedChats(token: GrantToken, signal?: AbortSignal): Promise<Result<readonly AgentChat[], GatewayError>>;
+  listScopedChats(token: GrantToken, signal?: AbortSignal): Promise<Result<AgentChatsResult, GatewayError>>;
   readMessages(
     token: GrantToken,
     chatHandle: ChatHandle,
-    options: { readonly limit: number; readonly includeSystem: boolean },
+    options: { readonly limit: number; readonly includeSystem: boolean; readonly after?: string },
     signal?: AbortSignal,
-  ): Promise<Result<readonly AgentMessage[], GatewayError>>;
+  ): Promise<Result<AgentMessagesResult, GatewayError>>;
   searchMessages(
     token: GrantToken,
     options: { readonly query: string; readonly limit: number; readonly includeSystem: boolean },
     signal?: AbortSignal,
-  ): Promise<Result<readonly AgentMessage[], GatewayError>>;
+  ): Promise<Result<AgentMessagesResult, GatewayError>>;
   getMedia(
     token: GrantToken,
     chatHandle: ChatHandle,
@@ -114,11 +132,23 @@ const ConflictBodySchema = z.object({
 });
 
 const AdminChatsEnvelopeSchema = z.object({ chats: z.array(AdminChatSchema) });
+const AdminGrantsEnvelopeSchema = z.object({ grants: z.array(AdminGrantSchema) });
 const AdminDraftsEnvelopeSchema = z.object({ drafts: z.array(DraftSchema) });
 const DraftEnvelopeSchema = z.object({ draft: DraftSchema });
 const NullableDraftEnvelopeSchema = z.object({ draft: DraftSchema.nullable() });
-const AgentChatsEnvelopeSchema = z.object({ chats: z.array(AgentChatSchema) });
-const AgentMessagesEnvelopeSchema = z.object({ messages: z.array(AgentMessageSchema) });
+const AgentChatsEnvelopeSchema = z.object({
+  chats: z.array(AgentChatSchema),
+  whatsappDesktopRunning: z.boolean().optional(),
+  staleWarning: z.string().optional(),
+});
+const AgentMessagesEnvelopeSchema = z.object({
+  messages: z.array(AgentMessageSchema),
+  whatsappDesktopRunning: z.boolean().optional(),
+  staleWarning: z.string().optional(),
+});
+
+const DEFAULT_STALE_WARNING =
+  "WhatsApp Desktop is not running on this Mac; messages may not include recent activity.";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const TOUCH_ID_TIMEOUT_MS = 120_000;
@@ -147,14 +177,30 @@ export class HttpGatewayClient implements GatewayPort {
     });
   }
 
+  openWhatsAppApp(signal?: AbortSignal): Promise<Result<OpenAppResponse, GatewayError>> {
+    return this.#requestJson("POST", "/admin/open-app", {
+      schema: OpenAppResponseSchema,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
+      signal,
+    });
+  }
+
   async listAdminChats(signal?: AbortSignal): Promise<Result<readonly AdminChat[], GatewayError>> {
     const res = await this.#requestJson("GET", "/admin/chats", {
       schema: AdminChatsEnvelopeSchema,
-      timeoutMs: TOUCH_ID_TIMEOUT_MS,
-      touchIdBoundary: true,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
       signal,
     });
     return res.ok ? ok(res.value.chats) : res;
+  }
+
+  async listAdminGrants(signal?: AbortSignal): Promise<Result<readonly AdminGrant[], GatewayError>> {
+    const res = await this.#requestJson("GET", "/admin/grants", {
+      schema: AdminGrantsEnvelopeSchema,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
+      signal,
+    });
+    return res.ok ? ok(res.value.grants) : res;
   }
 
   mintGrant(request: MintGrantRequest, signal?: AbortSignal): Promise<Result<MintedGrantResponse, GatewayError>> {
@@ -231,26 +277,35 @@ export class HttpGatewayClient implements GatewayPort {
     );
   }
 
-  async listScopedChats(token: GrantToken, signal?: AbortSignal): Promise<Result<readonly AgentChat[], GatewayError>> {
+  async listScopedChats(token: GrantToken, signal?: AbortSignal): Promise<Result<AgentChatsResult, GatewayError>> {
     const res = await this.#requestJson("GET", "/v1/chats", {
       token,
       schema: AgentChatsEnvelopeSchema,
       timeoutMs: DEFAULT_TIMEOUT_MS,
       signal,
     });
-    return res.ok ? ok(res.value.chats) : res;
+    if (!res.ok) return res;
+    const whatsappDesktopRunning = res.value.whatsappDesktopRunning ?? true;
+    return ok({
+      chats: res.value.chats,
+      whatsappDesktopRunning,
+      ...(!whatsappDesktopRunning ? { staleWarning: res.value.staleWarning ?? DEFAULT_STALE_WARNING } : {}),
+    });
   }
 
   async readMessages(
     token: GrantToken,
     chatHandle: ChatHandle,
-    options: { readonly limit: number; readonly includeSystem: boolean },
+    options: { readonly limit: number; readonly includeSystem: boolean; readonly after?: string },
     signal?: AbortSignal,
-  ): Promise<Result<readonly AgentMessage[], GatewayError>> {
+  ): Promise<Result<AgentMessagesResult, GatewayError>> {
     const params = new URLSearchParams({
       limit: String(options.limit),
       includeSystem: String(options.includeSystem),
     });
+    if (options.after !== undefined && options.after.trim() !== "") {
+      params.set("after", options.after);
+    }
     const res = await this.#requestJson(
       "GET",
       `/v1/chats/${encodeURIComponent(chatHandle)}/messages?${params.toString()}`,
@@ -261,14 +316,20 @@ export class HttpGatewayClient implements GatewayPort {
         signal,
       },
     );
-    return res.ok ? ok(res.value.messages) : res;
+    if (!res.ok) return res;
+    const whatsappDesktopRunning = res.value.whatsappDesktopRunning ?? true;
+    return ok({
+      messages: res.value.messages,
+      whatsappDesktopRunning,
+      ...(!whatsappDesktopRunning ? { staleWarning: res.value.staleWarning ?? DEFAULT_STALE_WARNING } : {}),
+    });
   }
 
   async searchMessages(
     token: GrantToken,
     options: { readonly query: string; readonly limit: number; readonly includeSystem: boolean },
     signal?: AbortSignal,
-  ): Promise<Result<readonly AgentMessage[], GatewayError>> {
+  ): Promise<Result<AgentMessagesResult, GatewayError>> {
     const params = new URLSearchParams({
       q: options.query,
       limit: String(options.limit),
@@ -280,7 +341,13 @@ export class HttpGatewayClient implements GatewayPort {
       timeoutMs: DEFAULT_TIMEOUT_MS,
       signal,
     });
-    return res.ok ? ok(res.value.messages) : res;
+    if (!res.ok) return res;
+    const whatsappDesktopRunning = res.value.whatsappDesktopRunning ?? true;
+    return ok({
+      messages: res.value.messages,
+      whatsappDesktopRunning,
+      ...(!whatsappDesktopRunning ? { staleWarning: res.value.staleWarning ?? DEFAULT_STALE_WARNING } : {}),
+    });
   }
 
   getMedia(

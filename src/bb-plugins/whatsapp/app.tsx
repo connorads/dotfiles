@@ -1,15 +1,19 @@
 import { useEffect, useRef } from 'react';
 import { definePluginApp, useRealtime, useRealtimeConnectionState, useRpc } from '@get-bb/plugin-sdk/app';
 import { registerThreadHeaderChip } from '@bb-plugins/chip/header';
-import { DRAFTS_CHANGED, THREAD_CHANGED, type rpcContract } from './contracts.ts';
+import { DRAFTS_CHANGED, GRANTS_CHANGED, THREAD_CHANGED, type rpcContract } from './contracts.ts';
 import { WhatsAppChip } from './chip.tsx';
 import { DraftWhatsApp } from './draft.tsx';
 import { WhatsAppDraftCard, WhatsAppDraftPanel } from './draft-panel.tsx';
 import { WhatsAppPopover } from './popover.tsx';
+import { WhatsAppSettings } from './settings.tsx';
 import {
+  clearPendingGrant,
   close,
+  loadAllGrants,
   loadDrafts,
   loadThreadState,
+  pendingBucketKey,
   refreshHealth,
   setClient,
   toggle,
@@ -23,6 +27,12 @@ function useSync() {
   useRealtime(THREAD_CHANGED, (payload) => {
     if (payload && typeof payload === 'object' && 'threadId' in payload && typeof payload.threadId === 'string') {
       void loadThreadState(payload.threadId);
+      if ('claimedProjectId' in payload) {
+        const claimed = payload.claimedProjectId;
+        if (claimed === null || typeof claimed === 'string') {
+          clearPendingGrant(claimed);
+        }
+      }
     }
   });
 
@@ -53,12 +63,16 @@ function useSync() {
 
 function Overlay() {
   useSync();
-  const { grants, pendingGrant, gateway, open } = useWhatsApp();
+  const { grants, pendingGrants, gateway, open } = useWhatsApp();
   if (!open) return null;
-  const grant = open.threadId !== null ? (grants.get(open.threadId) ?? null) : pendingGrant;
+  const grant =
+    open.threadId !== null
+      ? (grants.get(open.threadId) ?? null)
+      : (pendingGrants.get(pendingBucketKey(open.projectId)) ?? null);
   return (
     <WhatsAppPopover
       threadId={open.threadId}
+      projectId={open.projectId}
       grant={grant}
       gateway={gateway}
       anchor={open.anchor}
@@ -68,9 +82,18 @@ function Overlay() {
   );
 }
 
+function Settings() {
+  useSync();
+  useRealtime(GRANTS_CHANGED, () => {
+    void loadAllGrants();
+  });
+  return <WhatsAppSettings />;
+}
+
 export default definePluginApp((app) => {
   app.slots.experimental_appOverlay({ id: 'popover', component: Overlay });
   registerThreadHeaderChip(app, { id: 'chip', title: 'WhatsApp access', component: WhatsAppChip });
+  app.slots.settingsSection({ id: 'grants', component: Settings });
   app.composer.customize({
     id: 'whatsapp',
     scopes: ['new-thread'],
@@ -88,6 +111,6 @@ export default definePluginApp((app) => {
     id: 'toggle',
     title: 'Manage WhatsApp access',
     defaultShortcut: { key: 'm', alt: true },
-    run: ({ threadId }) => toggle(threadId ?? null, 'keyboard'),
+    run: ({ threadId, projectId }) => toggle(threadId ?? null, 'keyboard', undefined, projectId ?? null),
   });
 });

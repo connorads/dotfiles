@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect } from 'react';
 import { useComposer, useRpc } from '@get-bb/plugin-sdk/app';
 import { Chip, ChipDot, ChipValue, type ChipTone, type DotTone } from '@bb-plugins/chip';
 import type { rpcContract } from './contracts.ts';
@@ -6,9 +6,9 @@ import { WhatsAppMark } from './mark.tsx';
 import {
   activeGrantOf,
   clearPendingGrant,
-  describeCause,
   formatRemaining,
-  getPendingGrantId,
+  pendingBucketKey,
+  refreshHealth,
   setClient,
   summarizeGrantChats,
   toggle,
@@ -17,71 +17,43 @@ import {
 } from './store.ts';
 
 /**
- * Composer chip for new threads. When a Touch ID grant has been minted for this
- * composer draft, intercepts form submission so the thread claims the pending
- * grant atomically at `message.dispatch` before the agent session starts.
+ * Composer chip for new threads. Pending grants are stored per project and
+ * claimed automatically at `message.dispatch` without hijacking form submit.
  */
 export function DraftWhatsApp() {
   setClient(useRpc<typeof rpcContract>());
   const composer = useComposer();
-  const { pendingGrant, gateway, open } = useWhatsApp();
-  const now = useNow(15_000, pendingGrant !== null);
-  const grant = activeGrantOf(pendingGrant, now);
-  const marker = useRef<HTMLSpanElement>(null);
-  const [error, setError] = useState<string | null>(null);
+  const projectId = composer.selection?.projectId ?? null;
+  const { pendingGrants, gateway, open } = useWhatsApp();
+  const rawGrant = pendingGrants.get(pendingBucketKey(projectId)) ?? null;
+  const now = useNow(15_000, rawGrant !== null && rawGrant.expiresAt !== null);
+  const grant = activeGrantOf(rawGrant, now);
 
   useEffect(() => {
-    const form = marker.current?.closest('form[data-promptbox]');
-    if (!(form instanceof HTMLFormElement)) return;
-    let submitting = false;
+    void refreshHealth();
+  }, []);
 
-    const submitWithGrant = (event: Event) => {
-      const pendingGrantId = getPendingGrantId();
-      if (!pendingGrantId) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (submitting) return;
-      submitting = true;
-      setError(null);
-      void composer
-        .submit({ experimental_data: { whatsappPendingGrantId: pendingGrantId } })
-        .catch((cause) => setError(describeCause(cause)))
-        .finally(() => {
-          submitting = false;
-        });
-    };
-
-    const keydown = (event: KeyboardEvent) => {
-      if (event.key !== 'Enter' || event.isComposing || event.shiftKey || event.altKey) return;
-      if (!getPendingGrantId()) return;
-      if (
-        !(event.target instanceof HTMLElement) ||
-        !form.contains(event.target) ||
-        !event.target.closest('[contenteditable="true"]')
-      ) {
-        return;
-      }
-      if (document.querySelector('[role="listbox"], [data-tippy-root]')) return;
-      submitWithGrant(event);
-    };
-
-    form.addEventListener('submit', submitWithGrant, true);
-    window.addEventListener('keydown', keydown, true);
-    const unsubscribe = composer.onSubmitted(clearPendingGrant);
-    return () => {
-      form.removeEventListener('submit', submitWithGrant, true);
-      window.removeEventListener('keydown', keydown, true);
-      unsubscribe();
-    };
-  }, [composer]);
+  useEffect(() => {
+    return composer.onSubmitted(() => clearPendingGrant(projectId));
+  }, [composer, projectId]);
 
   const offline = gateway !== null && !gateway.online;
+  const desktopStopped = gateway !== null && gateway.online && !gateway.whatsappDesktopRunning;
+  const expiringSoon =
+    grant !== null && grant.expiresAt !== null && Date.parse(grant.expiresAt) - now < 5 * 60_000;
+
   let chipTone: ChipTone | undefined;
   let dotTone: DotTone | null = null;
-  if (grant) {
-    if (offline) {
-      chipTone = 'danger';
-      dotTone = 'danger';
+  if (grant && offline) {
+    chipTone = 'danger';
+    dotTone = 'danger';
+  } else if (desktopStopped) {
+    chipTone = 'warn';
+    dotTone = 'warn';
+  } else if (grant) {
+    if (expiringSoon) {
+      chipTone = 'warn';
+      dotTone = 'warn';
     } else {
       dotTone = 'ok';
     }
@@ -89,20 +61,23 @@ export function DraftWhatsApp() {
 
   const chatSummary = grant ? summarizeGrantChats(grant) : null;
   const tierLabel = grant ? (grant.tier === 'draft-only' ? 'Draft-only' : 'Read-only') : null;
-  const label = grant
-    ? `WhatsApp for new thread: ${chatSummary} (${tierLabel}, ${formatRemaining(grant.expiresAt, now)})`
+  const baseLabel = grant
+    ? `WhatsApp for new thread: ${chatSummary} (${tierLabel}, ${formatRemaining(grant.expiresAt, now)})${offline ? ', gateway offline' : ''}`
     : 'WhatsApp is off for this new thread';
+  const label = desktopStopped
+    ? `${baseLabel}. WhatsApp Desktop is not running; messages may be stale`
+    : baseLabel;
 
   return (
-    <span ref={marker} className="wa-draft-chip">
+    <span className="wa-draft-chip">
       <Chip
         data-whatsapp-chip
-        expanded={open?.threadId === null}
+        expanded={open !== null && open.threadId === null && open.projectId === projectId}
         tone={chipTone}
         aria-label={label}
         title={`${label} (⌥M)`}
         onClick={(event) =>
-          toggle(null, event.detail === 0 ? 'keyboard' : 'pointer', event.currentTarget)
+          toggle(null, event.detail === 0 ? 'keyboard' : 'pointer', event.currentTarget, projectId)
         }
         icon={<WhatsAppMark />}
       >
@@ -115,11 +90,6 @@ export function DraftWhatsApp() {
         )}
         {dotTone && <ChipDot tone={dotTone} />}
       </Chip>
-      {error && (
-        <span className="wa-draft-chip-error" role="alert">
-          {error}
-        </span>
-      )}
     </span>
   );
 }

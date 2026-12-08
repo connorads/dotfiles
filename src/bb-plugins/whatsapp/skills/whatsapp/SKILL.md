@@ -5,7 +5,7 @@ description: Read scoped WhatsApp chats and prepare human-reviewed WhatsApp draf
 
 # WhatsApp
 
-This thread has a temporary, human-approved WhatsApp grant scoped to specific chats through local `wa-gateway`.
+This thread has a human-approved WhatsApp grant scoped to specific chats through local `wa-gateway`.
 
 ## Rules
 
@@ -18,12 +18,17 @@ This thread has a temporary, human-approved WhatsApp grant scoped to specific ch
 ## Tools
 
 - `whatsapp_list_chats` - list the chats granted to this thread and their opaque handles.
-- `whatsapp_read_messages` - read recent messages in one granted `chatHandle` (`includeSystem` defaults to `false`).
+- `whatsapp_read_messages` - read recent messages in one granted `chatHandle` (`includeSystem` defaults to `false`). Pass optional `after` (RFC3339 / ISO-8601 timestamp) to return only messages strictly newer than that cursor.
 - `whatsapp_search_messages` - search text across only the chats granted to this thread.
 - `whatsapp_get_media` - stage an attachment locally when media access is enabled on the grant.
 - `whatsapp_transcribe_audio` - transcribe a voice note locally when media access is enabled on the grant.
 - `whatsapp_draft_read` - read the current saved draft and revision for a `chatHandle` (available on `draft-only` grants).
 - `whatsapp_draft_write` - save a draft for human review (available on `draft-only` grants). Pass `revision: 0` when creating a new draft, or the latest revision from `whatsapp_draft_read` when revising.
+
+## Incremental polling & freshness
+
+- For watcher or scheduled polling, save the latest `timestamp` seen in a chat and pass it as `after` on the next `whatsapp_read_messages` call. `wa-gateway` filters strictly (`timestamp > after`), so previously processed messages are not returned again.
+- `whatsapp_list_chats`, `whatsapp_read_messages`, and `whatsapp_search_messages` include `whatsappDesktopRunning: boolean`. When `false`, the response also includes `staleWarning` because WhatsApp Desktop is not running on this Mac and the local database may not include recent activity. Note this caveat in summaries or ask the user to open WhatsApp Desktop.
 
 ## Showing a draft to the user
 
