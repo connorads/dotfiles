@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Full-scroll site & component inventory scanner (zero dependencies, Chrome CDP).
 // Scrolls top-to-bottom, dismisses common cookie banners, captures bounded section
-// screenshots to --out, and prints a structured JSON audit to stdout.
+// screenshots to --out (and optional full-page WebP to --full), and prints a
+// structured JSON audit to stdout.
 
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 function findChrome() {
   if (process.env.CHROME_PATH && existsSync(process.env.CHROME_PATH)) return process.env.CHROME_PATH
@@ -27,22 +28,26 @@ function findChrome() {
 function parseArgs(argv) {
   let url = ''
   let outDir = ''
+  let fullPath = ''
   let maxShots = 8
   let clickSelector = ''
   let waitMs = 1200
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--out') outDir = argv[++i]
+    else if (a === '--full') fullPath = argv[++i]
     else if (a === '--max-shots') maxShots = Math.max(1, Math.min(20, Number(argv[++i]) || 8))
     else if (a === '--click') clickSelector = argv[++i]
     else if (a === '--wait') waitMs = Math.max(200, Number(argv[++i]) || 1200)
     else if (!a.startsWith('-') && !url) url = a
   }
   if (!url) {
-    console.error('Usage: audit.mjs <url> [--out <dir>] [--max-shots 8] [--click <selector>] [--wait 1200]')
+    console.error(
+      'Usage: audit.mjs <url> [--out <dir>] [--full <path>] [--max-shots 8] [--click <selector>] [--wait 1200]',
+    )
     process.exit(2)
   }
-  return { url, outDir, maxShots, clickSelector, waitMs }
+  return { url, outDir, fullPath, maxShots, clickSelector, waitMs }
 }
 
 function launchCdp() {
@@ -128,8 +133,28 @@ async function evalJs(cdp, sid, expression) {
   return res.result?.value
 }
 
+async function captureFullScreenshot(cdp, sid, fullPath, height) {
+  if (!fullPath) return null
+  mkdirSync(dirname(fullPath), { recursive: true })
+  await sleep(250)
+  const clipH = Math.min(height, 14000)
+  const { data } = await cdp.send(
+    'Page.captureScreenshot',
+    {
+      format: 'webp',
+      quality: 80,
+      captureBeyondViewport: true,
+      clip: { x: 0, y: 0, width: 1440, height: clipH, scale: 1 },
+    },
+    sid,
+  )
+  const buf = Buffer.from(data, 'base64')
+  writeFileSync(fullPath, buf)
+  return { path: fullPath, width: 1440, height: clipH, kb: +(buf.length / 1024).toFixed(1) }
+}
+
 async function main() {
-  const { url, outDir, maxShots, clickSelector, waitMs } = parseArgs(process.argv.slice(2))
+  const { url, outDir, fullPath, maxShots, clickSelector, waitMs } = parseArgs(process.argv.slice(2))
   const cdp = launchCdp()
   try {
     const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' })
@@ -232,6 +257,8 @@ async function main() {
       }
     })()`)
 
+    const fullScreenshot = await captureFullScreenshot(cdp, sid, fullPath, metrics.height)
+
     const screenshots = []
     if (outDir) {
       mkdirSync(outDir, { recursive: true })
@@ -275,6 +302,7 @@ async function main() {
       fx: metrics.fx,
       headings: metrics.headings,
       screenshots,
+      ...(fullScreenshot ? { fullScreenshot } : {}),
     }
     console.log(JSON.stringify(report, null, 2))
   } finally {
