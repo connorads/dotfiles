@@ -24,6 +24,22 @@
   packages,
   ...
 }:
+let
+  # Uses /usr/bin/* only so the boot daemon runs before encrypted /nix mounts
+  # (a /nix/store path fails at boot with EX_CONFIG). The device-id check
+  # ensures `.metadata_never_index` is only written to mounted volume roots.
+  disableSpotlightScript = ''
+    /usr/bin/mdutil -a -i off >/dev/null 2>&1 || true
+    /usr/bin/mdutil -i off / >/dev/null 2>&1 || true
+    /usr/bin/mdutil -i off /System/Volumes/Data >/dev/null 2>&1 || true
+    for vol in "${config.home-manager.users.connorads.home.homeDirectory}/git" "/Volumes/Predator SSD GM7 2TB"; do
+      if [ -d "$vol" ] && [ "$(/usr/bin/stat -f %d "$vol" 2>/dev/null)" != "$(/usr/bin/stat -f %d "$(/usr/bin/dirname "$vol")" 2>/dev/null)" ]; then
+        /usr/bin/mdutil -i off "$vol" >/dev/null 2>&1 || true
+        [ -e "$vol/.metadata_never_index" ] || /usr/bin/touch "$vol/.metadata_never_index" 2>/dev/null || true
+      fi
+    done
+  '';
+in
 {
   networking.hostName = "Connors-Mac-mini";
 
@@ -103,7 +119,28 @@
       "$fw" --unblockapp "$mosh_server" >/dev/null 2>&1 || true
       echo "Allowed mosh-server through Application Firewall: $mosh_server"
     } || true
+
+    {
+      ${disableSpotlightScript}
+    } || true
   '';
+
+  # -- Spotlight: disable indexing on the headless server --
+  # macOS 15+ can reset `mdutil -i off` across reboots and OS updates; RunAtLoad
+  # re-asserts at boot and StartOnMount catches external APFS volumes mounting
+  # later.
+  launchd.daemons.disable-spotlight = {
+    serviceConfig = {
+      Label = "dev.connorads.disable-spotlight";
+      ProgramArguments = [
+        "/bin/sh"
+        "-c"
+        disableSpotlightScript
+      ];
+      RunAtLoad = true;
+      StartOnMount = true;
+    };
+  };
 
   # -- OS updates: manual only --
   # Keep automatic *checks* on for visibility, but never auto-download/install
