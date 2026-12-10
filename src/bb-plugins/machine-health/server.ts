@@ -17,6 +17,11 @@ export default function plugin(bb: BbPluginApi) {
   const host = bb.hosts.experimental_client({ contract: hostContract });
   const samples = createTtlCache<string, Sample>(sampleTtlMs, Date.now);
   const config = createTtlCache<'config', string | null>(60_000, Date.now);
+  bb.agents.configure(ctx => ({
+    tools: [],
+    skills: [],
+    instructions: `Current BB host: ${ctx.host.name} (${ctx.host.id}).`,
+  }));
   const resolvingHosts = new Map<string, object>();
   const cleanup = createArchiveCleanupScheduler({
     isStillArchived: async threadId => {

@@ -978,6 +978,17 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 
 ## Open: app and provider bugs
 
+### Built-in `bb-guide` omits current host name and ID from thread instructions
+
+- Found: 2026-12-10, machine-health, BB 0.51.0
+- Wanted: every BB thread knows which host it runs on without an extra tool call, preventing cross-machine misattribution and avoiding an extra `bb status` lookup for `git-glance`/`diff-viewer` host IDs.
+- Gap: `bb-guide` instructs agents to run `bb status` rather than including `ctx.host.name` and `ctx.host.id` in `<system_instructions>`, even though BB already resolves `ctx.host` on every thread start.
+- Workaround: [Machine Health](../machine-health/server.ts) registers a `bb.agents.configure` provider emitting `Current BB host: <name> (<id>).`.
+- Ask: include the thread's host name and host ID natively in `bb-guide` instructions.
+- Status: open
+- Category: app-bug
+- Evidence: [server.ts](../machine-health/server.ts), @thread:thr_yuxp5jgvzu, @thread:thr_4hgpwg28fz
+
 ### Transient provider catalog shrink poisons `project_execution_defaults`
 
 - Found: 2026-12-04, provider-acp / thread creation, BB 0.50.1

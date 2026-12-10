@@ -1,6 +1,11 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { createFakePluginHost, makeHostResponse, makeThreadResponse } from '@get-bb/plugin-sdk/testing';
+import {
+  createFakePluginHost,
+  makeHostResponse,
+  makePluginAgentConfigurationContext,
+  makeThreadResponse,
+} from '@get-bb/plugin-sdk/testing';
 import plugin from '../server.ts';
 import { rpcContract } from '../contracts.ts';
 import { developmentServices } from './services.ts';
@@ -131,4 +136,14 @@ test('triage enriches service ownership through the SDK and the public RPC schem
   assert.equal(response.services[0]!.threadId, threadId);
   assert.equal(response.services[0]!.threadStatus, 'archived');
   assert.equal(response.services[0]!.threadTitle, 'Demo server');
+});
+
+test('agent configuration injects the current BB host name and id', async t => {
+  const s = server(t);
+  const config = await s.harness.behavior.resolveAgentConfiguration(
+    makePluginAgentConfigurationContext({ host: { id: 'hst_demo', name: 'Demo Laptop' } }),
+  );
+  assert.deepEqual(config.tools, []);
+  assert.deepEqual(config.skills, []);
+  assert.equal(config.instructions, 'Current BB host: Demo Laptop (hst_demo).');
 });
