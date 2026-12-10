@@ -106,6 +106,11 @@ export default async function load(bb: BbPluginApi) {
       { name: 'AWS_EC2_METADATA_DISABLED', value: 'true', reason: 'AWS plugin: fail fast instead of probing EC2 metadata' },
     ];
   });
+  bb.experimental_hooks.on('message.dispatch', ({ requestedExecution, thread }) => {
+    providerEnv.ensure(requestedExecution.providerId);
+    providerEnv.ensure(thread.providerId);
+    return { action: 'proceed' };
+  });
   bb.onDispose(() => {
     clearInterval(warmer);
     providerEnv.dispose();

@@ -161,3 +161,34 @@ test('falls back gracefully when sdk is missing or throws on access', async () =
   assert.equal(warnings.length, 1);
   assert.match(warnings[0]!, /SDK not bound/);
 });
+
+test('ensure registers unseen providers once each and stops after dispose', async () => {
+  const registered: string[] = [];
+
+  const handle = registerProviderEnv(
+    {
+      providers: {
+        experimental_contributeEnv(providerId) {
+          registered.push(providerId);
+        },
+      },
+      sdk: {
+        providers: {
+          list: async () => [{ id: 'acp-runtime' }],
+        },
+      },
+    },
+    noopResolve,
+  );
+
+  assert.equal(handle.ensure('claude-code'), false);
+  assert.equal(handle.ensure('   '), false);
+  assert.equal(handle.ensure('acp-runtime'), true);
+  assert.equal(handle.ensure('acp-runtime'), false);
+  assert.deepEqual(await handle.discovery, []);
+  assert.deepEqual(registered, [...EXPECTED_FALLBACK, 'acp-runtime']);
+
+  handle.dispose();
+  assert.equal(handle.ensure('acp-after-dispose'), false);
+  assert.deepEqual(registered, [...EXPECTED_FALLBACK, 'acp-runtime']);
+});

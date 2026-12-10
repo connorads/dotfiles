@@ -32,7 +32,7 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 - Found: 2026-12-10, aws, BB 0.51.0, SDK 0.6.216
 - Wanted: contribute environment variables to every provider process without hardcoding provider IDs or blocking server startup.
 - Gap: `bb.providers.experimental_contributeEnv(providerId, resolve)` requires one exact provider ID per call and supports no wildcard or all-providers target. Calling `await bb.sdk.providers.list()` during `load(bb)` deadlocks cold BB server boot: `GET /api/v1/system/providers` awaits `providerRegistry.whenRegistrationsSettled()`, which only resolves in `startServerPlugins().finally()` after every enabled plugin finishes loading, causing the plugin to hit the 30s load timeout.
-- Workaround: [aws](../aws/src/providers.ts) registers a static fallback set synchronously during `load()` and runs `bb.sdk.providers.list()` asynchronously afterwards to attach any remaining providers.
+- Workaround: [aws](../aws/src/providers.ts) registers a static fallback set synchronously during `load()`, runs `bb.sdk.providers.list()` asynchronously afterwards, and registers any unseen `providerId` just in time in a `message.dispatch` hook ([server.ts](../aws/server.ts)).
 - Ask: support contributing environment variables across all providers (e.g. a wildcard or `experimental_contributeAllProvidersEnv`), or fail fast rather than blocking when `sdk.providers.list()` is called before plugin startup settles.
 - Status: open
 - Category: sdk-gap

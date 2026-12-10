@@ -31,8 +31,9 @@ flowchart LR
   `AWS_CONFIG_FILE` (a per-thread file holding only `region`),
   `AWS_SHARED_CREDENTIALS_FILE=/dev/null` and `AWS_EC2_METADATA_DISABLED=true`.
   The plugin registers a fallback set for built-in and ACP providers at load
-  time and adds any other BB-registered providers asynchronously once startup
-  settles. AWS SDKs and the CLI read the
+  time, adds any other BB-registered providers asynchronously once startup
+  settles, and registers unseen provider IDs just in time during
+  `message.dispatch`. AWS SDKs and the CLI read the
   container credentials URL natively.
 - The route accepts only the thread's own random token. It is registered with
   `auth: "none"` because an SDK cannot send BB's plugin token or Origin.

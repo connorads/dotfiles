@@ -31,6 +31,7 @@ export interface ProviderEnvHost {
 export interface ProviderEnvRegistration {
   readonly registered: readonly string[];
   readonly discovery: Promise<readonly string[]>;
+  ensure(providerId: string): boolean;
   dispose(): void;
 }
 
@@ -43,12 +44,22 @@ export interface ProviderEnvRegistration {
  * `load()` finishes.
  */
 export function registerProviderEnv(host: ProviderEnvHost, resolve: EnvResolver): ProviderEnvRegistration {
-  const registered = new Set<string>(FALLBACK_PROVIDERS);
-  for (const providerId of registered) {
-    host.providers.experimental_contributeEnv(providerId, resolve);
+  const registered = new Set<string>();
+  let disposed = false;
+
+  const ensure = (rawId: unknown): boolean => {
+    if (disposed) return false;
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
+    if (id.length === 0 || registered.has(id)) return false;
+    registered.add(id);
+    host.providers.experimental_contributeEnv(id, resolve);
+    return true;
+  };
+
+  for (const providerId of FALLBACK_PROVIDERS) {
+    ensure(providerId);
   }
 
-  let disposed = false;
   const discovery = (async (): Promise<readonly string[]> => {
     await Promise.resolve();
     if (disposed) return [];
@@ -57,12 +68,7 @@ export function registerProviderEnv(host: ProviderEnvHost, resolve: EnvResolver)
       if (disposed || !Array.isArray(listed)) return [];
       const added: string[] = [];
       for (const provider of listed) {
-        if (disposed) break;
-        const id = typeof provider?.id === 'string' ? provider.id.trim() : '';
-        if (id.length === 0 || registered.has(id)) continue;
-        registered.add(id);
-        host.providers.experimental_contributeEnv(id, resolve);
-        added.push(id);
+        if (ensure(provider?.id)) added.push(provider.id.trim());
       }
       return added;
     } catch (error) {
@@ -76,6 +82,7 @@ export function registerProviderEnv(host: ProviderEnvHost, resolve: EnvResolver)
   return {
     registered: [...FALLBACK_PROVIDERS],
     discovery,
+    ensure,
     dispose() {
       disposed = true;
     },
