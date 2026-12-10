@@ -15,11 +15,15 @@ const EXPECTED_FALLBACK = [
 
 const noopResolve: EnvResolver = () => [];
 
-test('registers fallback providers and dynamically discovered providers once each', async () => {
+test('registers fallbacks immediately without blocking on provider listing, then adds discovered providers once listing resolves', async () => {
   const registered: { providerId: string; resolve: EnvResolver }[] = [];
   const warnings: string[] = [];
+  let releaseList!: (providers: readonly { readonly id: string }[]) => void;
+  const listPromise = new Promise<readonly { readonly id: string }[]>(resolve => {
+    releaseList = resolve;
+  });
 
-  const result = await registerProviderEnv(
+  const handle = registerProviderEnv(
     {
       providers: {
         experimental_contributeEnv(providerId, resolve) {
@@ -28,15 +32,7 @@ test('registers fallback providers and dynamically discovered providers once eac
       },
       sdk: {
         providers: {
-          list: async () => [
-            { id: 'claude-code' },
-            { id: 'acp-antigravity' },
-            { id: 'acp-antigravity-profile-work' },
-            { id: 'acp-antigravity-profile-work' },
-            { id: '' },
-            { id: '   ' },
-            { id: 'acp-custom' },
-          ],
+          list: () => listPromise,
         },
       },
       log: { warn: message => { warnings.push(message); } },
@@ -44,11 +40,58 @@ test('registers fallback providers and dynamically discovered providers once eac
     noopResolve,
   );
 
-  const expected = [...EXPECTED_FALLBACK, 'acp-antigravity-profile-work', 'acp-custom'];
   assert.deepEqual(FALLBACK_PROVIDERS, EXPECTED_FALLBACK);
-  assert.deepEqual(result, expected);
+  assert.deepEqual(handle.registered, EXPECTED_FALLBACK);
+  assert.deepEqual(registered.map(entry => entry.providerId), EXPECTED_FALLBACK);
+
+  releaseList([
+    { id: 'claude-code' },
+    { id: 'acp-antigravity' },
+    { id: 'acp-antigravity-profile-work' },
+    { id: 'acp-antigravity-profile-work' },
+    { id: '' },
+    { id: '   ' },
+    { id: 'acp-custom' },
+  ]);
+
+  const discovered = await handle.discovery;
+  const expected = [...EXPECTED_FALLBACK, 'acp-antigravity-profile-work', 'acp-custom'];
+  assert.deepEqual(discovered, ['acp-antigravity-profile-work', 'acp-custom']);
   assert.deepEqual(registered.map(entry => entry.providerId), expected);
   assert.ok(registered.every(entry => entry.resolve === noopResolve));
+  assert.deepEqual(warnings, []);
+});
+
+test('skips discovered registrations when disposed before provider listing resolves', async () => {
+  const registered: string[] = [];
+  const warnings: string[] = [];
+  let releaseList!: (providers: readonly { readonly id: string }[]) => void;
+  const listPromise = new Promise<readonly { readonly id: string }[]>(resolve => {
+    releaseList = resolve;
+  });
+
+  const handle = registerProviderEnv(
+    {
+      providers: {
+        experimental_contributeEnv(providerId) {
+          registered.push(providerId);
+        },
+      },
+      sdk: {
+        providers: {
+          list: () => listPromise,
+        },
+      },
+      log: { warn: message => { warnings.push(message); } },
+    },
+    noopResolve,
+  );
+
+  handle.dispose();
+  releaseList([{ id: 'acp-late' }]);
+
+  assert.deepEqual(await handle.discovery, []);
+  assert.deepEqual(registered, EXPECTED_FALLBACK);
   assert.deepEqual(warnings, []);
 });
 
@@ -56,7 +99,7 @@ test('falls back to the built-in providers when provider listing rejects', async
   const registered: string[] = [];
   const warnings: string[] = [];
 
-  const result = await registerProviderEnv(
+  const handle = registerProviderEnv(
     {
       providers: {
         experimental_contributeEnv(providerId) {
@@ -75,7 +118,8 @@ test('falls back to the built-in providers when provider listing rejects', async
     noopResolve,
   );
 
-  assert.deepEqual(result, EXPECTED_FALLBACK);
+  assert.deepEqual(await handle.discovery, []);
+  assert.deepEqual(handle.registered, EXPECTED_FALLBACK);
   assert.deepEqual(registered, EXPECTED_FALLBACK);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0]!, /loopback unavailable/);
@@ -83,7 +127,7 @@ test('falls back to the built-in providers when provider listing rejects', async
 
 test('falls back gracefully when sdk is missing or throws on access', async () => {
   const missingSdkRegistered: string[] = [];
-  await registerProviderEnv(
+  const missingHandle = registerProviderEnv(
     {
       providers: {
         experimental_contributeEnv(providerId) {
@@ -93,11 +137,12 @@ test('falls back gracefully when sdk is missing or throws on access', async () =
     },
     noopResolve,
   );
+  assert.deepEqual(await missingHandle.discovery, []);
   assert.deepEqual(missingSdkRegistered, EXPECTED_FALLBACK);
 
   const throwingSdkRegistered: string[] = [];
   const warnings: string[] = [];
-  await registerProviderEnv(
+  const throwingHandle = registerProviderEnv(
     {
       providers: {
         experimental_contributeEnv(providerId) {
@@ -111,6 +156,7 @@ test('falls back gracefully when sdk is missing or throws on access', async () =
     },
     noopResolve,
   );
+  assert.deepEqual(await throwingHandle.discovery, []);
   assert.deepEqual(throwingSdkRegistered, EXPECTED_FALLBACK);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0]!, /SDK not bound/);

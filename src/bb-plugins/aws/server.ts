@@ -91,9 +91,7 @@ export default async function load(bb: BbPluginApi) {
   }, { auth: 'none' });
 
   const warmer = setInterval(() => service.keepWarm(), 60_000);
-  bb.onDispose(() => clearInterval(warmer));
-
-  await registerProviderEnv(bb, async ({ threadId }) => {
+  const providerEnv = registerProviderEnv(bb, async ({ threadId }) => {
     if (!threadId) return [];
     const token = await service.token(threadId);
     // Write the region file before launch so the agent never reads a missing file.
@@ -107,6 +105,10 @@ export default async function load(bb: BbPluginApi) {
       { name: 'AWS_SHARED_CREDENTIALS_FILE', value: '/dev/null', reason: 'AWS plugin: no static credentials' },
       { name: 'AWS_EC2_METADATA_DISABLED', value: 'true', reason: 'AWS plugin: fail fast instead of probing EC2 metadata' },
     ];
+  });
+  bb.onDispose(() => {
+    clearInterval(warmer);
+    providerEnv.dispose();
   });
 }
 

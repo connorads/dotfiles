@@ -27,6 +27,17 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 
 ## Open: SDK gaps
 
+### No all-providers env contribution; `sdk.providers.list()` deadlocks plugin `load()`
+
+- Found: 2026-12-10, aws, BB 0.51.0, SDK 0.6.216
+- Wanted: contribute environment variables to every provider process without hardcoding provider IDs or blocking server startup.
+- Gap: `bb.providers.experimental_contributeEnv(providerId, resolve)` requires one exact provider ID per call and supports no wildcard or all-providers target. Calling `await bb.sdk.providers.list()` during `load(bb)` deadlocks cold BB server boot: `GET /api/v1/system/providers` awaits `providerRegistry.whenRegistrationsSettled()`, which only resolves in `startServerPlugins().finally()` after every enabled plugin finishes loading, causing the plugin to hit the 30s load timeout.
+- Workaround: [aws](../aws/src/providers.ts) registers a static fallback set synchronously during `load()` and runs `bb.sdk.providers.list()` asynchronously afterwards to attach any remaining providers.
+- Ask: support contributing environment variables across all providers (e.g. a wildcard or `experimental_contributeAllProvidersEnv`), or fail fast rather than blocking when `sdk.providers.list()` is called before plugin startup settles.
+- Status: open
+- Category: sdk-gap
+- Evidence: BB 0.51.0 `start-server.js` (`listSystemProviderInfos`, `startServerPlugins`, `providerEnvResolvers`), [providers.ts](../aws/src/providers.ts), @thread:thr_3t98xt2v72
+
 ### Workflows have no default worker model or partial overrides
 
 - Found: 2026-12-04, built-in Workflows plugin, BB 0.50.1

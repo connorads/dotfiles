@@ -28,28 +28,56 @@ export interface ProviderEnvHost {
   };
 }
 
-/**
- * Registers the AWS environment contributor on every discovered BB provider
- * plus the fallback set, at most once per provider ID.
- */
-export async function registerProviderEnv(host: ProviderEnvHost, resolve: EnvResolver): Promise<string[]> {
-  const providerIds = new Set<string>(FALLBACK_PROVIDERS);
-  try {
-    const listed = await host.sdk?.providers?.list?.();
-    if (Array.isArray(listed)) {
-      for (const provider of listed) {
-        const id = typeof provider?.id === 'string' ? provider.id.trim() : '';
-        if (id.length > 0) providerIds.add(id);
-      }
-    }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    host.log?.warn(`Could not list BB providers; using fallback provider set: ${message}`);
-  }
+export interface ProviderEnvRegistration {
+  readonly registered: readonly string[];
+  readonly discovery: Promise<readonly string[]>;
+  dispose(): void;
+}
 
-  const registered = [...providerIds];
+/**
+ * Registers the AWS environment contributor on the fallback provider set
+ * synchronously, then discovers any additional BB providers asynchronously.
+ *
+ * Discovery must not block plugin `load()`: `sdk.providers.list()` waits for
+ * BB's `whenRegistrationsSettled()`, which only resolves after every plugin's
+ * `load()` finishes.
+ */
+export function registerProviderEnv(host: ProviderEnvHost, resolve: EnvResolver): ProviderEnvRegistration {
+  const registered = new Set<string>(FALLBACK_PROVIDERS);
   for (const providerId of registered) {
     host.providers.experimental_contributeEnv(providerId, resolve);
   }
-  return registered;
+
+  let disposed = false;
+  const discovery = (async (): Promise<readonly string[]> => {
+    await Promise.resolve();
+    if (disposed) return [];
+    try {
+      const listed = await host.sdk?.providers?.list?.();
+      if (disposed || !Array.isArray(listed)) return [];
+      const added: string[] = [];
+      for (const provider of listed) {
+        if (disposed) break;
+        const id = typeof provider?.id === 'string' ? provider.id.trim() : '';
+        if (id.length === 0 || registered.has(id)) continue;
+        registered.add(id);
+        host.providers.experimental_contributeEnv(id, resolve);
+        added.push(id);
+      }
+      return added;
+    } catch (error) {
+      if (disposed) return [];
+      const message = error instanceof Error ? error.message : String(error);
+      host.log?.warn(`Could not list BB providers; using fallback provider set: ${message}`);
+      return [];
+    }
+  })();
+
+  return {
+    registered: [...FALLBACK_PROVIDERS],
+    discovery,
+    dispose() {
+      disposed = true;
+    },
+  };
 }
