@@ -320,6 +320,15 @@
     else
       echo "Tailscale not running, skipping MagicDNS resolver setup"
     fi
+
+    # Check both / and /System/Volumes/Data: SSV macOS can track their indexing states independently.
+    for vol in / /System/Volumes/Data; do
+      case "$(/usr/bin/mdutil -s "$vol" 2>/dev/null || true)" in
+        *"Indexing enabled"*)
+          /usr/bin/mdutil -i off "$vol"
+          ;;
+      esac
+    done
   '';
 
   # -- Users & Home Manager (base) --
