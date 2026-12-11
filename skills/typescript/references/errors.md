@@ -30,9 +30,9 @@ exist). Where enforcement decides the shape, that absence is the deciding fact.
 **Effect,** in a repo that already runs it; adopting it is a separate decision (`SKILL.md`, Adapt
 first). Write against v4: the `Result` module is this shape under other names
 (`Result.succeed`/`Result.fail`, payloads `.success`/`.failure`), `Effect.result` moves a failure
-into it, and `Effect.catch` handles one inside the channel. Verified 2026-09-03: `effect@latest`
-is the stable line, whose module is `Either` and combinator `Effect.either`, so install v4 explicitly with
-`pnpm add effect@rc`. Deep Effect patterns: the vendored `effect` skill (`skl effect`).
+into it, and `Effect.catch` handles one inside the channel. Verified 2026-12-11: `effect@latest`
+is v4 (`4.2.1`); v3 lives on `effect@prev` (`3.22.6`, `Either`/`Effect.either`), so install v4 with
+`pnpm add effect`. Deep Effect patterns: the vendored `effect` skill (`skl effect`).
 
 **`better-result`,** for a `TaggedError` base without Effect. Its subclasses are
 `extends <call expression>`, which no declaration emitter can infer - tsc reports
@@ -61,7 +61,11 @@ export const toHouse = <A, E>(e: Effect.Effect<A, E>): Effect.Effect<Res<A, E>> 
 
 `Effect.runPromise` is typed `<A, E>(effect: Effect<A, E>) => Promise<A>`, so `E`
 is erased from the compiler's view and `catch` binds `unknown`. Handle typed
-failures with `Effect.catch` or `Effect.result` before the run call, not after.
+failures with `Effect.catchTag`/`Effect.catchTags` or `Effect.result` before the run call, not after.
+At HTTP or framework seams (for example Hono routes), map `E` exhaustively to transport responses
+and constrain the handler to `Effect<Response, never>` before running it: a newly added leaf error
+(`Unauthorized`, `Timeout`) then fails typecheck instead of silently surfacing as HTTP 500. Never
+duck-type `._tag` by hand or silence an Effect error channel with `as void` or `as any`.
 
 ## Custom tagged errors
 

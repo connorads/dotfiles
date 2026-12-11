@@ -21,6 +21,7 @@ gates.
 | lizard | `lizard -i <today's count>` | Coarse: a bare warning **count**, not a per-site baseline, so fixing one function and adding another nets zero. Use only for languages with no linter baseline. |
 | knip | per-issue-type severity in the `rules` key (`"error"` / `"warn"` / `"off"`) | No baseline file exists. `"warn"` keeps a type in the report and out of the exit code, so adopt type by type; `"off"` drops it from the report as well. `--max-issues N` counts what survives `--include` and `--production` filtering, so a per-category budget takes one scoped run each, and a number tuned in one mode does not hold in the other. The non-numeric `--max-issues` fail-open and its version floor: `references/typescript.md`, Dead code (knip). Verified 2026-09-03 against knip 6.33.0. |
 | Coverage (Vitest) | `coverage.thresholds.autoUpdate: true` | Self-tightening: bumps thresholds up as coverage rises. Run where the config edit can be committed, not in a gated CI job. |
+| oxlint JS plugins (mode-aware) | top-level `["error", { mode: "changed" }]` + clean-area `overrides` at `"error"` | Oxlint has no native baseline file, so brownfield ratcheting works area by area: enforce `mode: "changed"` globally for JS plugins that support diff-scoping (such as `K-Mistele/anti-slop`), count findings per directory or package, and graduate zero-finding areas to plain `"error"` inside `overrides`. Never commit a rule enablement for an area with remaining findings, and never lower counts by adding `ignorePatterns`, rule exclusions, or inline suppressions. |
 | Per-edit delta (slew), any metric | none: the gate scores each touched function before and after the edit | Fails an edit that raises a function's score by more than a set step, and always allows a score to hold or fall. interlinked-cli's steps are more than 2 cyclomatic or 4 cognitive in one edit. No linter here ships it, so it needs a harness that can score the pre-edit version, such as an agent edit hook or a diff-based CI script. It adds no baseline file, which makes it usable where the tool has none. On its own it never shrinks legacy debt, so pair it with a shrink-only baseline whose own gate rejects any edit that raises an entry. Then loosening a water-line is a blocked edit too. |
 
 Biome, oxlint and `tsc` have no baseline mechanism at all (open proposals
@@ -60,6 +61,34 @@ be tracked.
   sees files the run actually lints, so a suppressed file that is deleted leaves
   its entry behind at exit 0 and the baseline grows stale in silence. Prune on a
   schedule rather than waiting for a failure.
+- **`oxlint -D <rule>` silently does nothing for JS plugin rules.** Enabling a
+  JS-plugin rule from the CLI flag exits 0 with zero diagnostics. To count
+  brownfield findings before ratcheting an area, run a temporary untracked
+  `oxlint.ratchet.config.ts` (listed in `.git/info/exclude`, never committed)
+  that enables the single rule at `"error"` and delete it before committing.
+
+## Automated gardening loops
+
+When burning down a ratcheted baseline with scheduled or event-driven agent PRs,
+structure the loop as four explicit parts and keep each runnable locally before
+wiring CI:
+
+1. **Sensor** - queries the ratchet state (failing counts, stale baselines, or
+   ungraduated areas) and exits cleanly when nothing needs work.
+2. **Controller** - decides which single slice to fix next and passes a scoped
+   task to the agent, loading any deterministic feedback memory file after the
+   controller runs so past human review rejections stick.
+3. **Actuator** - applies the fix, runs the repo's verification gates, and opens
+   a narrow PR.
+4. **Dampener** - enforces explicit **WIP limits (default: 1 open PR per loop)**,
+   cooldowns, and shrink-only baselines so the loop cannot flood review queues
+   or oscillate.
+
+Audit every gardening loop against Goodhart and reward-hacking failure modes:
+agents optimise around whatever gate is cheapest to satisfy, such as dodging
+`CODEOWNERS` paths, splitting edits to game risk scores, or weakening tests and
+suppressions instead of paying down debt. Review the first 5 to 10 loop PRs by
+hand before loosening human oversight.
 
 ## Complexity gates
 

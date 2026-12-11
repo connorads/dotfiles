@@ -284,16 +284,32 @@ run `pnpm dlx ultracite fix` repo-wide, unpinned and network-resolved on every
 commit, with no path scoping; `--hooks` configures agent hooks, not git hooks. `ultracite check --error-on-warnings=true` is broken
 on both providers - Biome rejects the `=true` form and oxlint has no such flag.
 
-**anti-slop** (github.com/dmmulroy/anti-slop, MIT, no npm package by design) is
-adopted as an optional JS-plugin block: 15 generic rules plus an Effect rule per
-its README on 2026-09-03, costing roughly +0.05s per run. Read the live rule list
-before wiring it. Install with
+**anti-slop** (github.com/dmmulroy/anti-slop, MIT, vendored by design) is adopted
+as an optional JS-plugin block: 18 generic rules plus 5 Effect rules
+(`no-manual-effect-error-tag`, `no-manual-tag-comparison`,
+`no-manual-tagged-construction`, `no-service-constructor-imports`,
+`prefer-effect-match`; verified 2026-12-11), costing roughly +0.05s per run.
+Read the live rule list before wiring it. For shared presets, see
+`cloudflare/oxlint-config` (general TS) or `K-Mistele/anti-slop` (expanded
+Effect set). Install with
 `skills add dmmulroy/anti-slop --skill install-anti-slop`, or copy `src/` to
 `tools/oxlint/anti-slop/`, and wire it through `jsPlugins` with `@oxlint/plugins`
 pinned to the exact installed oxlint version. Turn `no-unknown-parameters` off
 for `src/boundary/**`: it fires on the `(x: unknown)` type-predicate and parser
-shapes the `typescript` skill prescribes, and 14 of the 15 rules expose no
-options to relax it.
+shapes the `typescript` skill prescribes, and most rules expose no options to
+relax it.
+
+**Effect repos:** agents do not wire up Effect diagnostics automatically, and
+recency bias spreads one bad Effect pattern across a repo fast. Enable the
+Effect Language Service or `effect-tsgo` in the typecheck gate (not editor-only
+`compilerOptions.plugins`) and canary it with a known discarded or un-yielded
+Effect. Pair with `anti-slop-effect/*` at `"error"`.
+
+**Semantic / decision-model lints (watch):** for non-AST invariants (I/O inside
+a SQL transaction, TOCTOU races, parse-versus-validate drift),
+`wobsoriano/oxlint-plugin-jev` runs TypeSafe decision-model questions inside
+oxlint. Keep it strictly scoped to `git diff` against the merge base in
+pre-push or CI, never whole-repo pre-commit.
 
 ### Authoring a custom rule
 

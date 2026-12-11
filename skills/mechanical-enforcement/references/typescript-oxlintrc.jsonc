@@ -143,7 +143,9 @@
   ],
   // with the plugin absent the config aborts at exit 1, so this half fails closed. Tax, +0.04s. A
   // direct `effect` dependency adds a second entry, specifier
-  // ./tools/oxlint/anti-slop/effect/index.ts, and `anti-slop-effect/no-service-constructor-imports`.
+  // ./tools/oxlint/anti-slop/effect/index.ts, and the 5 `anti-slop-effect/*` rules
+  // (`no-manual-effect-error-tag`, `no-manual-tag-comparison`, `no-manual-tagged-construction`,
+  // `no-service-constructor-imports`, `prefer-effect-match`).
   "jsPlugins": [{ "name": "anti-slop", "specifier": "./tools/oxlint/anti-slop/index.ts" }],
   // `node_modules/**` closes trap 1 where no ignore file exists; the rest is build output and
   // agent-tooling trees, none of it application source.

@@ -108,7 +108,7 @@ Baseline-diff gates run at pre-push / CI, not pre-commit: they need the base ref
 
 ## Adding a new rule
 
-When a bug escapes to review or production, the retro question is: **what rule would have caught this mechanically?**
+When a bug escapes to review or production, the retro question is: **what rule would have caught this mechanically?** Also mine repeated PR review comments and agent session traces: the second time a human corrects the same pattern, promote it to an error-level rule before agent recency bias copies it across the repo.
 
 1. Identify the smallest AST pattern, import, or type flag that expresses the rule.
 2. Pick the linter that already owns that concern (the picks table).

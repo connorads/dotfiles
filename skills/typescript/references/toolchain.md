@@ -137,8 +137,8 @@ and the two columns disagree. Pin what installs, not what `pnpm view` prints.
 |---|---|---|---|---|
 | typescript | 7.0.2 | 2026-07-08 | 7.0.2 | the typecheck gate |
 | @typescript/typescript6 | 6.0.2 | 2026-07-06 | 6.0.2 | side-by-side `tsc6` 6.0.3 |
-| effect | 3.22.1 | 2026-07-30 | 3.22.1 | `errors.md`, "The ladder" - v3, so v4 is `pnpm add effect@rc` |
-| effect (`@rc`) | 4.0.0-rc.112 | 2026-08-25 | 4.0.0-rc.112 | the v4 `Result` module |
+| effect | 4.2.1 | 2026-12-06 | 4.2.1 | `errors.md`, "The ladder" - v4 GA (`pnpm add effect`, verified 2026-12-11) |
+| effect (`@prev`) | 3.22.6 | 2026-12-02 | 3.22.6 | v3 maintenance line (`Either` / `Effect.either`, verified 2026-12-11) |
 | better-result | 3.0.1 | 2026-08-11 | 3.0.1 | `errors.md`, "The ladder" |
 | neverthrow | 8.2.0 | 2025-02-21 | 8.2.0 | `errors.md`, "The ladder" |
 | true-myth | 9.4.0 | 2026-05-25 | 9.4.0 | `errors.md`, "The ladder" |
