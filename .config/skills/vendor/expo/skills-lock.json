@@ -131,7 +131,7 @@
       "source": "expo/skills",
       "sourceType": "github",
       "skillPath": "plugins/expo/skills/expo-upgrade/SKILL.md",
-      "computedHash": "3d0efaf3c53f700a2f75489ef2332733da6fba63aad5777a32c22fce70a41cce"
+      "computedHash": "0fbe476e00eec104a22b593f6da3fd1c7b2f30ee3e110a29631d02503c955b20"
     },
     "expo-web-to-native": {
       "source": "expo/skills",
