@@ -1,1 +1,1 @@
-use vendored [`next-dev-loop`](../next-dev-loop/SKILL.md) when verifying the edit in the running app.
+use vendored [`next-dev-loop`](../next-dev-loop/SKILL.md) when verifying the edit in the running app. If it cannot run, drive a browser with a tool that's already installed (ask before installing one) and say which runtime checks you couldn't run.
