@@ -559,6 +559,22 @@ url = "https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.2.5.
 checksum = "sha512:53019bd8c209a8b4a1e307eb92fa8d880a211b559fe6df7a371ef5d7742f9ad0a7e4b1a29a65d83744dbd5c843d2631145d3ef9d482e7af291770334b71658d5"
 url = "https://registry.npmjs.org/@opencode/cli-darwin-arm64/-/cli-darwin-arm64-2.2.5.tgz"
 
+[[tools."http:spock"]]
+version = "0.13.0"
+backend = "http:spock"
+
+[tools."http:spock"."platforms.linux-arm64"]
+checksum = "sha256:4bd6b9387ee45ecf392688ae3e8c53a33c140908ea7500fce2d76a7cf4d5bee4"
+url = "https://github.com/leostera/spock/releases/download/v0.13.0/spock-aarch64-unknown-linux-musl.tar.gz"
+
+[tools."http:spock"."platforms.linux-x64"]
+checksum = "sha256:39376294f2be3d9941abfba63be657b356c8475687f0330fe99413e66aaba8d2"
+url = "https://github.com/leostera/spock/releases/download/v0.13.0/spock-x86_64-unknown-linux-musl.tar.gz"
+
+[tools."http:spock"."platforms.macos-arm64"]
+checksum = "sha256:f3f295a930289638637a91cd6870f14bbe94c718957e8858905cc8a118b4f147"
+url = "https://github.com/leostera/spock/releases/download/v0.13.0/spock-aarch64-apple-darwin.tar.gz"
+
 [[tools.lychee]]
 version = "0.24.2"
 backend = "aqua:lycheeverse/lychee"

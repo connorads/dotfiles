@@ -141,6 +141,9 @@ let
     postgresql
     lazysql
     witr
+    elan
+    z3
+    alloy6
 
     # PHP & WordPress
     php84
