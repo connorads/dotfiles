@@ -52,12 +52,6 @@
       "skillPath": "skills/diagram-design/SKILL.md",
       "computedHash": "45fd5074301f4caaf500049f00da7e6e5fa7cdacda106e823ada264b7c44f3a5"
     },
-    "effect": {
-      "source": "kitlangton/skills",
-      "sourceType": "github",
-      "skillPath": "skills/effect/SKILL.md",
-      "computedHash": "08df6d7dd3d3f3d5a6658c17b90f6b776912fd566d15c85ac6140030fafc1a9c"
-    },
     "emulate": {
       "source": "vercel-labs/emulate",
       "sourceType": "github",

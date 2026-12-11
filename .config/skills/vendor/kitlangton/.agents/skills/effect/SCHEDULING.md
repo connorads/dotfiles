@@ -6,7 +6,7 @@ Use `Schedule` for retry, polling, pacing, and repeated background work instead 
 
 ## Core Rules
 
-- `Effect.retry(...)` retries typed failures; defects and interruptions are not retried.
+- `Effect.retry(...)` retries typed failures. A cause that contains a defect is not retried, and an interrupt-only cause passes through; a typed error that arrives alongside interrupts (a failing child interrupting its siblings) is retried.
 - `Effect.repeat(...)` repeats successful effects; failures stop repetition unless the pass handles them first.
 - The source effect runs once before the schedule is stepped.
 - `Schedule.recurs(3)` means three retries/repetitions after the initial run.
@@ -14,10 +14,11 @@ Use `Schedule` for retry, polling, pacing, and repeated background work instead 
 - `Schedule.fixed(...)` aligns executions to a cadence.
 - Use `Schedule.exponential(...)` or `Schedule.fibonacci(...)` for backoff.
 - Add `Schedule.jittered` to avoid synchronized retry storms.
-- Use `Schedule.recurs(...)` for a counter schedule or `Schedule.upTo({ times })` to bound a delay schedule.
-- Use `Schedule.tap(({ input }) => ...)` to log retry inputs.
-- `Schedule.tap(...)` receives the full schedule metadata, including `input`, `output`, and `duration`.
-- Use `Schedule.setInputType<E>()` before input-dependent combinators when the input type would otherwise be `unknown`.
+- Use `Schedule.upTo({ times, duration })` to bound a schedule, or pass `Effect.retry(effect, { schedule, times, while, until })` options for simple bounds. `duration` bounds total elapsed time, not the size of one delay.
+- Use `Schedule.min([backoff, Schedule.spaced(cap)])` to cap each delay: it takes the shorter delay and continues while either schedule does. `Schedule.max([...])` takes the longer delay and stops when any schedule stops.
+- Use `Schedule.while(({ input }) => input.retryable)` to stop on errors that retrying cannot fix, even with attempts left.
+- Use `Schedule.tap((metadata) => ...)` to observe decisions; `metadata` carries `input` (the error on retries), `output`, `duration`, `attempt`, and `elapsed`.
+- Use `Schedule.setInputType<E>()` to pin the input type for typed `while` / `tap` / `modifyDelay` callbacks; place it before them. For a one-off policy, the builder form infers it: `Effect.retry(($) => $(Schedule.exponential("100 millis")).pipe(Schedule.while(({ input }) => input.retryable)))`.
 - Use `Effect.retryOrElse(...)` when exhausted retries need a fallback/reporting effect.
 - Retry only at the narrowest boundary with proven idempotency.
 - Exhausted failures should remain visible unless the boundary has a truthful fallback.
@@ -29,7 +30,7 @@ Prefer typed pass failures over cause recovery.
 ```ts
 const pass = runPass().pipe(
   Effect.tapError((error) =>
-    Effect.logError("Worker.pass_failed", error),
+    Effect.logError("worker.pass_failed", error),
   ),
   Effect.ignore,
 )
@@ -46,10 +47,12 @@ Use cause-level recovery only at supervision boundaries where the policy is trul
 ```ts
 const logNonInterruptCauseAndContinue = (message: string) =>
   Effect.catchCauseIf(
-    (cause) => !Cause.hasInterrupts(cause),
+    (cause) => !Cause.hasInterruptsOnly(cause),
     (cause) => Effect.logError(message, cause),
   )
 ```
+
+Use `hasInterruptsOnly`, not `hasInterrupts`: a failing child usually interrupts its siblings, so a real failure arrives in a cause that also contains interrupts.
 
 Do not catch causes just to make failures disappear. If only expected typed failures should be recoverable, use `Effect.catchIf(...)`, `Effect.catchFilter(...)`, `Effect.catchTag(...)`, or `Effect.retry(...)` on those typed errors instead.
 
@@ -63,7 +66,7 @@ yield* Effect.forEach(
   (item) =>
     processItem(item).pipe(
       Effect.tapError((error) =>
-        Effect.logError("Worker.item_failed", error).pipe(
+        Effect.logError("worker.item_failed", error).pipe(
           Effect.annotateLogs({ itemId: item.id }),
         ),
       ),
@@ -77,24 +80,33 @@ Only do this when retrying the item later is truthful or skipping the item is th
 
 ## Reusable Retry Policy
 
+Capped exponential backoff with jitter, at most five retries, and a fast exit for errors that are not retryable:
+
 ```ts
-const projectionRetrySchedule: Schedule.Schedule<unknown, ProjectionError> =
-  Schedule.exponential("100 millis").pipe(
-    Schedule.jittered,
-    Schedule.upTo({ times: 5 }),
-  )
+const projectionRetrySchedule = Schedule.min([
+  Schedule.exponential("100 millis"),
+  Schedule.spaced("10 seconds"),
+]).pipe(
+  Schedule.jittered,
+  Schedule.upTo({ times: 5 }),
+  Schedule.setInputType<ProjectionError>(),
+  Schedule.while(({ input }) => input.retryable),
+)
 
 const reconcileWithRetry = (target: Target) =>
   reconcile(target).pipe(
     Effect.retryOrElse(
       projectionRetrySchedule.pipe(
-        Schedule.tap(({ input: error }) =>
-          Effect.logWarning("Agent.Projection.reconcile.retrying").pipe(
-            Effect.annotateLogs({ operation: error.operation }),
+        Schedule.tap(({ input }) =>
+          Effect.logWarning("projection.reconcile_retrying").pipe(
+            Effect.annotateLogs({ operation: input.operation }),
           ),
         ),
       ),
-      (error) => Effect.logError("Agent.Projection.reconcile.stopped", error),
+      (error) =>
+        Effect.logError("projection.reconcile_stopped", error).pipe(
+          Effect.annotateLogs({ targetId: target.id }),
+        ),
     ),
   )
 ```
@@ -103,27 +115,25 @@ Use this when the operation is idempotent and retry state is useful for logs or 
 
 ## Rate-Limit-Aware Typed Retry
 
-For provider errors that carry `retryAfterMs`, let the schedule use the larger of the backoff delay and the provider delay.
+For provider errors that carry `retryAfterMs`, add `Schedule.modifyDelay` to the same kind of policy so each delay is the larger of the backoff and the provider's.
 
 ```ts
 type RateLimited = {
   readonly retryAfterMs?: number | undefined
 }
 
-const providerRetrySchedule: Schedule.Schedule<RateLimited, RateLimited> =
-  Schedule.exponential("200 millis").pipe(
-    Schedule.jittered,
-    Schedule.upTo({ times: 5 }),
-    Schedule.setInputType<RateLimited>(),
-    Schedule.passthrough,
-    Schedule.modifyDelay(({ input, duration }) =>
-      Effect.succeed(
-        input.retryAfterMs === undefined
-          ? duration
-          : Duration.max(duration, Duration.millis(input.retryAfterMs)),
-      ),
+const providerRetrySchedule = Schedule.exponential("200 millis").pipe(
+  Schedule.jittered,
+  Schedule.upTo({ times: 5 }),
+  Schedule.setInputType<RateLimited>(),
+  Schedule.modifyDelay(({ duration, input }) =>
+    Effect.succeed(
+      input.retryAfterMs === undefined
+        ? duration
+        : Duration.max(duration, Duration.millis(input.retryAfterMs)),
     ),
-  )
+  ),
+)
 ```
 
 Use this for operation-level retries over typed provider errors. For Effect HttpClient-level 429 handling and proactive pacing, read `HTTP_CLIENTS.md`.

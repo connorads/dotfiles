@@ -22,13 +22,35 @@ Do not use streams just to loop forever. For one repeated effect with no emitted
 
 - In-memory values: `Stream.make(...)` or `Stream.fromIterable(...)`.
 - Test fixtures: `Stream.fromIterable(...)`, often with `Stream.concat(Stream.never)` for an open subscription.
-- Queue-backed callback boundary: `Queue` plus `Stream.fromQueue(...)`.
+- Callback or SDK listener owned by one stream: `Stream.callback(...)`; see Callback Sources.
+- DOM-style `addEventListener` targets: `Stream.fromEventListener(target, "click")`, which removes the listener when the stream ends. A full `bufferSize` drops events; listeners cannot backpressure.
+- Producer that outlives any one stream, or several producers feeding one consumer: `Queue` plus `Stream.fromQueue(...)`.
 - Broadcast events: `PubSub` plus `Stream.fromPubSub(...)`.
 - Latest-value state plus updates: `SubscriptionRef`.
-- Schedule-generated ticks/values: `Stream.fromSchedule(...)`.
+- Polling an effect for its values: `Stream.fromEffectSchedule(effect, Schedule.spaced("30 seconds"))`. It emits the effect's value on every step, starting immediately.
+- Schedule outputs as values (ticks, counters): `Stream.fromSchedule(...)`.
 - Paginated pull APIs: `Stream.paginate(...)`; its effectful step returns `Effect<readonly [ReadonlyArray<A>, Option<S>], E, R>`. The stream emits `A` elements, not page arrays. `Option.none()` ends pagination after emitting that step's elements; empty arrays are allowed.
-- Async iterable/platform source: `Stream.fromAsyncIterable(...)` when no native Effect source exists.
+- Async iterable/platform source: `Stream.fromAsyncIterable(iterable, (cause) => new SourceError({ cause }))` when no native Effect source exists; the error mapper is required.
 - Effect that produces a stream after reading services/config: `Stream.unwrap(...)`.
+
+## Callback Sources
+
+`Stream.callback` hands the registration effect a queue and a scope: offer from the callback, and register the unsubscribe with `Effect.acquireRelease` so it runs when the stream ends.
+
+```ts
+const events = Stream.callback<ProviderEvent>(
+  Effect.fnUntraced(function* (queue) {
+    const listener = (event: ProviderEvent) => {
+      Queue.offerUnsafe(queue, event)
+    }
+    yield* Effect.acquireRelease(
+      Effect.sync(() => sdk.on(listener)),
+      () => Effect.sync(() => sdk.off(listener)),
+    )
+  }),
+  { bufferSize: 256, strategy: "sliding" },
+)
+```
 
 ## Transformation Chooser
 
@@ -72,8 +94,8 @@ export const layer = Layer.effectDiscard(
 
 Guidance:
 
-- Let the layer own the stream lifetime.
-- Use `Effect.forkScoped` for the ordinary case.
+- Let the layer own the stream lifetime; layer acquisition must complete, so never run forever work inline.
+- Use `Effect.forkScoped` for the ordinary case; do not expose public `start` methods unless the domain needs manual lifecycle control.
 - If methods need to fork work into the layer lifetime, capture `Scope.Scope` during layer acquisition and use `Effect.forkIn(scope)` internally. Do not expose the scope as public service API.
 - Preserve stream failures unless the owning boundary has a truthful recovery policy.
 
@@ -100,12 +122,14 @@ Implementation can use private `Queue` / `SubscriptionRef`; consumers see stream
 
 Prefer natural stream backpressure first.
 
-Use `Stream.buffer(...)` only when producer and consumer should decouple.
+Use `Stream.buffer({ capacity, strategy })` only when producer and consumer should decouple. `capacity` is required; `strategy` applies to a numeric capacity.
 
-- `strategy: "suspend"`: apply backpressure when full.
+- `strategy: "suspend"` (default): apply backpressure when full.
 - `strategy: "dropping"`: drop new values when full.
 - `strategy: "sliding"`: keep the latest values by dropping old ones.
-- `capacity: "unbounded"`: rare; use only when growth is bounded elsewhere.
+- `capacity: "unbounded"`: takes no strategy. Rare; use only when growth is bounded elsewhere.
+
+`Stream.buffer` flattens chunks; `Stream.bufferArray` keeps them.
 
 Use `Stream.debounce(...)` for quiet-period behavior and `Stream.throttle(...)` / `Stream.throttleEffect(...)` for rate-shaped streams.
 
@@ -121,14 +145,12 @@ Use `Stream.debounce(...)` for quiet-period behavior and `Stream.throttle(...)` 
 
 For streams of work keyed by session/channel/id, prefer a named helper over ad hoc maps of fibers.
 
-If the codebase already has a keyed-run helper (for example a `runForEachKeyed` that runs different keys concurrently while serializing each key and coalescing pending values into one latest-value rerun), use it. Otherwise build one named helper with `FiberMap` rather than scattering fiber bookkeeping through consumers.
+If the codebase already has a keyed-run helper (for example a `runForEachKeyed` that runs different keys concurrently while serializing each key and coalescing pending values into one latest-value rerun), use it. Otherwise build one named helper with `FiberMap` (see `SERVICES_LAYERS.md`) rather than scattering fiber bookkeeping through consumers.
 
 Use this for projection/reconciliation streams where each key needs ordered processing but different keys can run in parallel.
 
 ## Tests
 
-- Use `Stream.fromIterable(...)` for finite fixtures.
-- Use `Stream.empty` for no events.
+- Use `Stream.fromIterable(...)` for finite fixtures and `Stream.empty` for no events.
 - Use `Stream.fromQueue(...)` with a test-owned `Queue` when the test needs to drive events interactively.
-- Use `Stream.take(n)` plus `Stream.runCollect` for finite assertions.
-- Avoid real sleeps; coordinate with `Deferred`, `Queue`, `Latch`, and `TestClock`.
+- Assert with the finite forms in Consumption Chooser; coordinate with `Deferred`, `Queue`, `Latch`, and `TestClock` instead of sleeps (`TESTING.md`).
