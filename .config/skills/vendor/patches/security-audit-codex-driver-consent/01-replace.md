@@ -1,0 +1,1 @@
+{{marker}} Only the user may start the driver session with `--sandbox danger-full-access`: never restart, reconfigure or escalate a session yourself. Explain that the driver only runs the scripts of this skill, and ask the user to choose. With their approval and that session, start the reviewers

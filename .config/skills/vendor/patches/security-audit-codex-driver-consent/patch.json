@@ -1,0 +1,6 @@
+{
+  "reason": "Leave sandbox escalation of the Codex driver to the user; never switch it on without explicit approval",
+  "files": [
+    ".agents/skills/security-audit/DELEGATION.md"
+  ]
+}
