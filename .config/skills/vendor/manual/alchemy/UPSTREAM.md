@@ -5,8 +5,9 @@
 - Licence: Apache-2.0. Preserve [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
 Locally authored skill wrapped around a flattened snapshot of upstream's
-documentation (`scripts/search.py` searches the snapshot). Manual because the
-upstream repo does not publish an installable Agent Skill.
+documentation (`scripts/search.py` searches the snapshot). Manual because
+upstream ships only the narrower `alchemy-domain` Agent Skill
+(`../alchemy-domain/`) rather than a full Alchemy infrastructure docs skill.
 
 ## Refresh
 

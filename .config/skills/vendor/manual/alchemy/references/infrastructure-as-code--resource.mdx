@@ -355,7 +355,7 @@ alchemy handles it with a two-phase plan; see
 
 Real systems have cycles — two Workers that call each other, a
 Lambda that invokes another Lambda. Alchemy resolves them by
-splitting each Function resource ([Functions & Servers](/infrastructure-as-effects/functions-and-servers)) into a
+splitting each Function resource ([Runtime](/infrastructure-as-effects/runtime)) into a
 **class** that acts as the Tag (the identity) and a **`.make(...)`**
 Layer that supplies the runtime implementation — so the class can be
 referenced before its implementation exists:
@@ -373,6 +373,12 @@ referenced before its implementation exists:
 
 See [Circular Bindings](/infrastructure-as-effects/circular-bindings) for the full A↔B
 build-up and how alchemy plans the two-phase create-then-wire deploy.
+
+A cycle has to run through bindings: resources whose props reference
+each other fail the plan with `DeclarationCycleError`. Two
+[async Workers](/cloudflare/compute/workers#async-workers) can instead
+reach one another with
+[`Worker.ref`](/infrastructure-as-code/references#reference-a-resource-declared-in-this-stack).
 
 ## Where next
 

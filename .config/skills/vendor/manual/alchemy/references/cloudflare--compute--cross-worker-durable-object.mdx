@@ -4,6 +4,9 @@ description: Share a Durable Object across multiple Workers — one Worker hosts
 sidebar:
   order: 9
 ---
+import Tree from "../../../../components/diagrams/Tree.astro";
+import Timeline from "../../../../components/diagrams/Timeline.astro";
+import PackageManagers from "../../../../components/PackageManagers.astro";
 
 A Durable Object is _hosted_ by exactly one Worker, but any
 number of **other** Workers can bind to the same DO. This is how
@@ -11,9 +14,21 @@ you share state across Workers: one Worker hosts the DO, every
 other Worker addresses it by `scriptName` and gets a typed RPC
 stub.
 
-By the end of this part you'll have two Workers, `WorkerA` and
-`WorkerB`, sharing a single `Counter` Durable Object. Writes
+Take two Workers, `WorkerA` and `WorkerB`, sharing a single `Counter` Durable Object. Writes
 through either Worker are visible from the other.
+
+<Tree
+  nodes={[
+    { id: "acct", label: "my-company", type: "account", areas: ["b a"], colGap: 3 },
+    { id: "b", label: "WorkerB", type: "Worker", parent: "acct", specs: [["scriptName", "WorkerA"]] },
+    { id: "a", label: "WorkerA", type: "Worker · hosts Counter", parent: "acct" },
+    { id: "ns", label: "Counter", type: "Durable Object namespace", parent: "a", dashed: true },
+    { id: "alice", label: '"alice"', type: "object · count 3", parent: "ns", tone: "accent" },
+    { id: "bob", label: '"bob"', type: "object · count 1", parent: "ns", tone: "accent" },
+  ]}
+  links={[{ from: "b", to: "ns", label: "binds" }]}
+  caption="The objects live in WorkerA's namespace. WorkerB holds only a binding to it, so getByName('alice') from either Worker reaches the same object and the same count."
+/>
 
 ## Move the DO into its own module
 
@@ -24,7 +39,7 @@ implementation.
 ```typescript
 // src/object.ts
 import type { RuntimeContext } from "alchemy";
-import * as Cloudflare from "alchemy/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 
 export class Counter extends Cloudflare.DurableObject<
@@ -78,9 +93,9 @@ export class Counter extends Cloudflare.DurableObject<
 ```
 
 :::note
-The `state` *reference* is resolved in the outer (init) Effect, but
+The `state` *reference* is resolved in the outer (Construction) Effect, but
 `state.storage` is
-[colored with `RuntimeContext`](/infrastructure-as-effects/layers#runtime-as-a-colored-function)
+[colored with `RuntimeContext`](/infrastructure-as-effects/layers#the-types-hold-the-boundary)
 — so the storage reads/writes stay in the inner (runtime) Effect.
 :::
 
@@ -93,28 +108,27 @@ will pull in the runtime. Workers that only import the class
 `WorkerA` _hosts_ `Counter` — its bundle contains the DO runtime
 and Cloudflare runs the DO class inside WorkerA's script.
 
-The key move is the **third type argument** on `Cloudflare.Worker`:
+The key move is listing the DO under `objects` on `Cloudflare.Worker`:
 
 ```typescript
 // src/workerA.ts
-import * as Cloudflare from "alchemy/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Counter } from "./object.ts";
 
-export class WorkerA extends Cloudflare.Worker<WorkerA, {}, Counter>()(
-  "WorkerA",
-) {}
+export class WorkerA extends Cloudflare.Worker<WorkerA>()("WorkerA", {
+  objects: [Counter],
+}) {}
 ```
 
-`Worker<Self, Bindings, Deps>` — the third slot `Deps` is what
-the script publishes as part of its public contract. By writing
-`, Counter`, we're saying "WorkerA hosts Counter; other scripts
-may bind to it."
+What a Worker lists beside its id is what the script publishes as
+part of its public contract. By writing `objects: [Counter]`, we're
+saying "WorkerA hosts Counter; other scripts may bind to it."
 
-:::caution[The third type argument is what unlocks cross-script binding]
-You can omit `, Counter` and the runtime still works — but
+:::caution[Listing the DO is what unlocks cross-script binding]
+You can omit `objects: [Counter]` and the runtime still works — but
 `Counter.from(WorkerA)` from another Worker will be a **TypeScript
 error** because `WorkerA` doesn't declare `Counter` as part of its
-contract. Always declare cross-script DOs in `Deps`.
+contract. Always list cross-script DOs under `objects`.
 :::
 
 ## Provide the DO runtime from WorkerA
@@ -125,16 +139,16 @@ WorkerA's bundle actually contains the DO class:
 
 ```diff lang="typescript"
 // src/workerA.ts
-import * as Cloudflare from "alchemy/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
-+import { HttpServerRequest } from "effect/unstable/http/HttpServerRequest";
-+import * as HttpServerResponse from "effect/unstable/http/HttpServerResponse";
++import { HttpServerRequest } from "effect/http/HttpServerRequest";
++import * as HttpServerResponse from "effect/http/HttpServerResponse";
 -import { Counter } from "./object.ts";
 +import CounterLive, { Counter } from "./object.ts";
 
-export class WorkerA extends Cloudflare.Worker<WorkerA, {}, Counter>()(
-  "WorkerA",
-) {}
+export class WorkerA extends Cloudflare.Worker<WorkerA>()("WorkerA", {
+  objects: [Counter],
+}) {}
 
 +export default WorkerA.make(
 +  { main: import.meta.url },
@@ -152,7 +166,7 @@ export class WorkerA extends Cloudflare.Worker<WorkerA, {}, Counter>()(
 +);
 ```
 
-`yield* Counter` inside WorkerA's init binds the DO _locally_ —
+`yield* Counter` inside WorkerA's constructor binds the DO _locally_ —
 WorkerA's `env.Counter` is wired up at deploy time and the class
 ships in the bundle.
 
@@ -164,10 +178,10 @@ to the existing namespace running under WorkerA's script:
 
 ```typescript
 // src/workerB.ts
-import * as Cloudflare from "alchemy/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
-import { HttpServerRequest } from "effect/unstable/http/HttpServerRequest";
-import * as HttpServerResponse from "effect/unstable/http/HttpServerResponse";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { Counter } from "./object.ts";
 import { WorkerA } from "./workerA.ts";
 
@@ -188,7 +202,7 @@ export default class WorkerB extends Cloudflare.Worker<WorkerB>()(
 ) {}
 ```
 
-`Counter.from(WorkerA)` reads `WorkerA`'s `Deps` to confirm that
+`Counter.from(WorkerA)` reads `WorkerA`'s `objects` to confirm that
 `Counter` is part of its public contract, then produces a typed
 namespace stub. Under the hood it emits a Cloudflare binding with
 `scriptName: "WorkerA"` so the runtime routes every call to
@@ -210,7 +224,7 @@ binding only:
 ```typescript
 // alchemy.run.ts
 import * as Alchemy from "alchemy";
-import * as Cloudflare from "alchemy/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 import WorkerALive, { WorkerA } from "./src/workerA.ts";
 import WorkerB from "./src/workerB.ts";
@@ -240,11 +254,11 @@ Workers route to the same DO instance by name:
 
 ```typescript
 // test/integ.test.ts
-import * as Cloudflare from "alchemy/Cloudflare";
-import * as Test from "alchemy/Test/Vitest";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Test from "@alchemy.run/test/Vitest";
 import { expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as HttpClient from "effect/unstable/http/HttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import Stack from "../alchemy.run.ts";
 
 const { test, beforeAll, deploy } = Test.make({
@@ -259,10 +273,10 @@ test(
     const { urlA, urlB } = yield* stack;
     const client = yield* HttpClient.HttpClient;
 
-    yield* client.post(`${urlA}/`);
-    yield* client.post(`${urlA}/`);
+    yield* client.post(`${urlA}/foo`);
+    yield* client.post(`${urlA}/foo`);
 
-    const res = yield* client.get(`${urlB}/`);
+    const res = yield* client.get(`${urlB}/foo`);
     expect((yield* res.json) as { value: number }).toEqual({ value: 2 });
   }),
 );
@@ -303,7 +317,7 @@ host-agnostic.
 
 :::tip[A Worker can host its own isolated namespace]
 If `WorkerC` declares `Counter` in its own contract
-(`Worker<WorkerC, {}, Counter>`) and provides `CounterLive`,
+(`objects: [Counter]`) and provides `CounterLive`,
 then `Counter.from(WorkerC)` from inside `WorkerC` binds to a
 **separate** DO namespace — instances under WorkerC are
 isolated from WorkerA's. This is how you give each script its
@@ -314,9 +328,9 @@ own private set of DO instances using the same class.
 
 Hosting isn't forever — suppose `Counter` should now live under
 `WorkerB` instead of `WorkerA`. A Durable Object class can move
-between Workers **with its data intact**: Cloudflare's
-`transferred_classes` migration re-homes the namespace (same
-instances, same storage) onto the new host's script. Moves are
+between Workers **with its data intact**: Cloudflare transfers the
+namespace (same instances, same storage) onto the new host's
+script. Moves are
 always *declared* — a class that disappears from one Worker and
 appears on another is otherwise ambiguous between "transfer the
 data" and "delete it, start fresh" — so the class states where it
@@ -363,20 +377,19 @@ order correct (the new host uploads first).
 
 ### Make WorkerB the host
 
-`WorkerB` takes over the host role: it declares `Counter` in its
-`Deps`, provides `CounterLive`, and binds with `.from(Self)`:
+`WorkerB` takes over the host role: it lists `Counter` under `objects`, provides `CounterLive`, and binds with `.from(Self)`:
 
 ```typescript
 // src/workerB.ts
-import * as Cloudflare from "alchemy/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
-import { HttpServerRequest } from "effect/unstable/http/HttpServerRequest";
-import * as HttpServerResponse from "effect/unstable/http/HttpServerResponse";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import CounterLive, { Counter } from "./object.ts";
 
-export class WorkerB extends Cloudflare.Worker<WorkerB, {}, Counter>()(
-  "WorkerB",
-) {}
+export class WorkerB extends Cloudflare.Worker<WorkerB>()("WorkerB", {
+  objects: [Counter],
+}) {}
 
 export default WorkerB.make(
   { main: import.meta.url },
@@ -405,10 +418,10 @@ cross-script, now hosted by `WorkerB`:
 +import { Counter } from "./object.ts";
 +import { WorkerB } from "./workerB.ts";
 
--export class WorkerA extends Cloudflare.Worker<WorkerA, {}, Counter>()(
-+export class WorkerA extends Cloudflare.Worker<WorkerA>()(
-  "WorkerA",
-) {}
+-export class WorkerA extends Cloudflare.Worker<WorkerA>()("WorkerA", {
+-  objects: [Counter],
+-}) {}
++export class WorkerA extends Cloudflare.Worker<WorkerA>()("WorkerA") {}
 
 export default WorkerA.make(
   { main: import.meta.url },
@@ -447,18 +460,31 @@ import WorkerALive, { WorkerA } from "./src/workerA.ts";
 
 ### Deploy the move
 
-```sh
-bun alchemy deploy
-```
+<PackageManagers run="alchemy deploy" />
 
 `WorkerA` references `WorkerB` through `Counter.from(WorkerB)`, so
-the engine deploys `WorkerB` first. Its upload carries the
-`transferred_classes` migration — the namespace and every stored
-object move to `WorkerB`'s script — and `WorkerA`'s deploy then
-converges on its own (no delete migration is emitted for a class
-that moved away). Every counter keeps its count. Afterwards the
+the engine deploys `WorkerB` first. Its deploy moves the
+namespace and every stored object to `WorkerB`'s script, and
+`WorkerA`'s deploy then converges on its own (nothing is deleted
+for a class that moved away). Every counter keeps its count. Afterwards the
 `transferredFrom` declaration is inert — on fresh stages and on
 every later deploy it does nothing — so leave it in place.
+
+<Timeline
+  end={10}
+  lanes={[
+    { id: "a", label: "WorkerA" },
+    { id: "b", label: "WorkerB" },
+  ]}
+  bars={[
+    { lane: "a", start: 0, end: 4.6, label: "hosts Counter · alice = 3" },
+    { lane: "a", start: 4.6, end: 10, label: "binds Counter from WorkerB", tone: "default" },
+    { lane: "b", start: 0, end: 4.6, label: "binds Counter from WorkerA", tone: "default" },
+    { lane: "b", start: 4.6, end: 10, label: "hosts Counter · alice = 3" },
+  ]}
+  marks={[{ at: 4.6, label: "deploy: WorkerB first, transferredFrom WorkerA" }]}
+  caption="One deploy moves the namespace and every stored object to WorkerB. The count is the same before and after, and both Workers keep reaching it."
+/>
 
 :::caution[Undeclared moves fail loudly]
 If you move the host without declaring `transferredFrom`, the former
@@ -492,8 +518,8 @@ Two rules for less common shapes:
 
 ## Closing
 
-Two Workers, one DO, type-safe end-to-end. The third type argument
-`, Counter` on `WorkerA` is the small but critical piece that
+Two Workers, one DO, type-safe end-to-end. The
+`objects: [Counter]` on `WorkerA` is the small but critical piece that
 makes `Counter.from(WorkerA)` type-check from `WorkerB` — and
 that same form (`Counter.from(Self)`) lets a host script bind to
 its own DO from inside a Layer without caring whether it's the

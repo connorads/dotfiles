@@ -2,9 +2,9 @@
   "excluded": [
     "blog"
   ],
-  "file_count": 330,
+  "file_count": 1084,
   "path_encoding": "slash-to-double-hyphen",
   "repository": "https://github.com/alchemy-run/alchemy.git",
-  "revision": "b357f7119ef683a930b32b42a0afeb77766e5456",
+  "revision": "e24e5976e3c71579eeb3c64d6ca77e08bb1ebe8d",
   "subtree": "website/src/content/docs"
 }

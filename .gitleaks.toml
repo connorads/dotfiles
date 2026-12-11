@@ -41,3 +41,10 @@ condition = "AND"
 paths = ['''^\.config/zsh/(functions/cf-as|tests/cf-as\.bats)$''']
 regexTarget = "secret"
 regexes = ['''^(a92d2450e05d4e7bb7d0a64968f83d11|bacc64e0f6c34fc0883a1223f938a104|9ac97d58e2634cfcbd4f2481e849f3dd|644535f4ed854494a59cb289d634b257)$''']
+
+[[allowlists]]
+description = "Placeholder bearer tokens in vendored Alchemy tutorial docs (ai--tutorial--part-6.mdx, fly--tutorial--part-4.mdx)"
+condition = "AND"
+paths = ['''^\.config/skills/vendor/manual/alchemy/references/.*\.mdx$''']
+regexTarget = "secret"
+regexes = ['''^(a-long-random-token|not-a-real-token)$''']

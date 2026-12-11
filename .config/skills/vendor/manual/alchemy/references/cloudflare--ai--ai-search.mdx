@@ -4,6 +4,7 @@ description: Stand up a Cloudflare AI Search (AutoRAG) pipeline over an R2 bucke
 sidebar:
   order: 7
 ---
+import PackageManagers from "../../../../components/PackageManagers.astro";
 
 Cloudflare **AI Search** indexes the documents in an
 R2 bucket and answers questions over them with retrieval-augmented
@@ -22,7 +23,7 @@ Create `src/Docs.ts` with a bucket definition.
 
 ```typescript
 // src/Docs.ts
-import * as Cloudflare from "alchemy/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 
 export const Docs = Cloudflare.R2.Bucket("Docs", {});
 ```
@@ -37,7 +38,7 @@ field selects R2 as the data source.
 
 ```typescript
 // src/Search.ts
-import * as Cloudflare from "alchemy/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Docs } from "./Docs.ts";
 
 export const Search = Cloudflare.AI.Search("Search", {
@@ -190,11 +191,11 @@ straight off it.
 
 `Cloudflare.AI.QuerySearch(search)` attaches the
 single-instance `ai_search` binding and returns a typed Effect client.
-Call it during the Worker's init phase.
+Call it during the Worker's Construction phase.
 
 ```diff lang="typescript"
 // src/Api.ts
-import * as Cloudflare from "alchemy/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 +import { Search } from "./Search.ts";
 
@@ -216,7 +217,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 ```
 
 `Cloudflare.AI.QuerySearchBinding` is the runtime side of the
-binding. Provide it once at the bottom of the Init layer chain and the
+binding. Provide it once at the bottom of the constructor's layer chain and the
 `QuerySearch(...)` above resolves to a live `SearchInstance` handle at runtime.
 
 ## Answer questions on `/ask`
@@ -226,8 +227,8 @@ retrieve the relevant chunks, then answer with the configured generation
 model. It returns an Effect, so call it like any other.
 
 ```diff lang="typescript"
-+import { HttpServerRequest } from "effect/unstable/http/HttpServerRequest";
-+import * as HttpServerResponse from "effect/unstable/http/HttpServerResponse";
++import { HttpServerRequest } from "effect/http/HttpServerRequest";
++import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
    return {
      fetch: Effect.gen(function* () {
@@ -276,16 +277,14 @@ metadata — no generated answer, because nothing was generated.
 
 Deploy, upload a document to the bucket, and ask a question.
 
-```sh
-bun alchemy deploy
+<PackageManagers script={`{run} alchemy deploy
 
 # upload a doc into the indexed bucket (via wrangler)
-echo "Alchemy deploys with 'bun alchemy deploy'." > faq.txt
-bunx wrangler r2 object put "$(bun alchemy stack output bucket)/faq.txt" --file faq.txt --remote
+echo "Alchemy deploys with '{run} alchemy deploy'." > faq.txt
+{dlx} wrangler r2 object put "$({run} alchemy stack output bucket)/faq.txt" --file faq.txt --remote
 
 # ask over it
-curl "$(bun alchemy stack output url)/ask?q=How%20do%20I%20deploy%3F"
-```
+curl "$({run} alchemy stack output url)/ask?q=How%20do%20I%20deploy%3F"`} />
 
 You can also drag files straight into the bucket from the Cloudflare
 dashboard → **R2** → your bucket — anything in there gets indexed.

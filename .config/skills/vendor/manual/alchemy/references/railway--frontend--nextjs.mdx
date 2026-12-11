@@ -5,7 +5,7 @@ sidebar:
   order: 9
 ---
 
-import { Code, Tabs, TabItem } from "@astrojs/starlight/components";
+import PackageManagers from "../../../../components/PackageManagers.astro";
 
 export const devDeps = "@alchemy.run/frontend-frameworks";
 
@@ -20,7 +20,7 @@ to Railway as a long-running Node process. It runs a real
   [`Railway.Service`](/railway/compute/services) from a container
   image
 - `.next` and `public/` baked into `/app`; `next`, `react`, and
-  `react-dom` installed with `bun install`
+  `react-dom` installed with `npm install`
 - `url` is `https://{name}.up.railway.app`
 
 This is **not** OpenNext — those wrappers target Lambda and workerd.
@@ -38,20 +38,7 @@ The build integration is not bundled with alchemy. Install
 used at build time, so a dev dependency is enough. Your app still
 needs `next`, `react`, and `react-dom` as usual:
 
-<Tabs syncKey="pkgManager">
-  <TabItem label="bun" icon="bun">
-    <Code code={`bun add -d ${devDeps}`} lang="sh" />
-  </TabItem>
-  <TabItem label="npm" icon="npm">
-    <Code code={`npm install -D ${devDeps}`} lang="sh" />
-  </TabItem>
-  <TabItem label="pnpm" icon="pnpm">
-    <Code code={`pnpm add -D ${devDeps}`} lang="sh" />
-  </TabItem>
-  <TabItem label="yarn" icon="seti:yarn">
-    <Code code={`yarn add -D ${devDeps}`} lang="sh" />
-  </TabItem>
-</Tabs>
+<PackageManagers dev={devDeps} />
 
 ## Configure Next.js
 
@@ -68,7 +55,7 @@ Stack):
 
 ```typescript
 // alchemy.run.ts
-import * as Railway from "alchemy/Railway";
+import * as Railway from "@alchemy.run/railway";
 
 export const Website = Railway.Website.Nextjs("Website");
 ```
@@ -141,9 +128,7 @@ export function GET() {
 
 ## Local dev
 
-```sh
-bun alchemy dev
-```
+<PackageManagers run="alchemy dev" />
 
 `alchemy dev` runs `next dev` (native HMR, Turbopack) instead of
 deploying; `site.url` is the local address and no Railway resources

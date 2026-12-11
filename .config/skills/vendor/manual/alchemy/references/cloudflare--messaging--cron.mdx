@@ -4,6 +4,8 @@ description: Run Worker code on a schedule — declare a cron expression with an
 sidebar:
   order: 17
 ---
+import Timeline from "../../../../components/diagrams/Timeline.astro";
+import PackageManagers from "../../../../components/PackageManagers.astro";
 
 Cron Triggers invoke a Worker on a schedule — nightly cleanups,
 periodic syncs, heartbeats. In alchemy, a single call declares both
@@ -12,16 +14,20 @@ handler)` attaches the cron expression to the Worker at deploy time
 *and* registers the runtime `scheduled` listener that runs your
 Effect on each fire.
 
+To run a [Workflow](/cloudflare/compute/workflows#schedule-a-workflow)
+on a schedule, attach `schedules` to the Workflow itself instead of
+wrapping `workflow.create()` in a `scheduled` handler.
+
 ## Declare a cron on the Worker
 
-Call `cron` in the Worker's init phase and provide
+Call `cron` in the Worker's Construction phase and provide
 `CronEventSourceLive` as a layer:
 
 ```typescript
 // src/worker.ts
-import * as Cloudflare from "alchemy/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
-import * as HttpServerResponse from "effect/unstable/http/HttpServerResponse";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 export default Cloudflare.Worker(
   "Worker",
@@ -62,6 +68,26 @@ yield* Cloudflare.Workers.cron("*/5 * * * *", () => syncFeeds);
 yield* Cloudflare.Workers.cron("0 0 * * *", () => purgeExpired);
 ```
 
+<Timeline
+  end={12}
+  lanes={[
+    { id: "a", label: "*/5 * * * *", type: "syncFeeds" },
+    { id: "b", label: "0 0 * * *", type: "purgeExpired" },
+  ]}
+  bars={[
+    { lane: "a", start: 0.2, end: 1.2, label: "run" },
+    { lane: "a", start: 2.2, end: 3.2, label: "run" },
+    { lane: "a", start: 4.2, end: 5.2, label: "run" },
+    { lane: "a", start: 6.2, end: 7.2, label: "run" },
+    { lane: "a", start: 8.2, end: 9.2, label: "run" },
+    { lane: "a", start: 10.2, end: 11.2, label: "run" },
+    { lane: "b", start: 6.2, end: 9.6, label: "purgeExpired" },
+  ]}
+  marks={[{ at: 6.2, label: "00:00 UTC" }]}
+  ticks={[{ at: 0.2, label: "23:50" }, { at: 6.2, label: "00:00" }, { at: 12, label: "00:10" }]}
+  caption="Both expressions fire the same Worker's scheduled handler. At midnight both fire, and each fire runs only the handler registered for its expression."
+/>
+
 The listener checks `controller.cron` against the expression it was
 registered with, so a fire of `0 0 * * *` never runs the `*/5`
 handler and vice versa.
@@ -81,7 +107,7 @@ as outputs:
 ```typescript
 // alchemy.run.ts
 import * as Alchemy from "alchemy";
-import * as Cloudflare from "alchemy/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 import Worker from "./src/worker.ts";
 
@@ -104,9 +130,7 @@ export default Alchemy.Stack(
 `worker.crons` is an output attribute listing every cron expression
 attached to the deployed Worker — the test below asserts against it.
 
-```sh
-bun alchemy deploy
-```
+<PackageManagers run="alchemy deploy" />
 
 ## Test it: record each fire in a Durable Object
 
@@ -117,7 +141,7 @@ perfect:
 
 ```typescript
 // src/cron-counter.ts
-import * as Cloudflare from "alchemy/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 
 export default class CronCounter extends Cloudflare.DurableObject<CronCounter>()(
@@ -154,10 +178,10 @@ Cloudflare supports — so the test doesn't wait long:
 
 ```typescript
 // src/worker.ts
-import * as Cloudflare from "alchemy/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
-import { HttpServerRequest } from "effect/unstable/http/HttpServerRequest";
-import * as HttpServerResponse from "effect/unstable/http/HttpServerResponse";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import CronCounter from "./cron-counter.ts";
 
 export default Cloudflare.Worker(
@@ -204,12 +228,12 @@ reset shows up:
 
 ```typescript
 // test/cron.test.ts
-import * as Cloudflare from "alchemy/Cloudflare";
-import * as Test from "alchemy/Test/Vitest";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Test from "@alchemy.run/test/Vitest";
 import { expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import * as HttpClient from "effect/unstable/http/HttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import Stack from "../alchemy.run.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
@@ -279,6 +303,6 @@ interruption and hides intent.
   cron handlers live inside.
 - [Durable Objects](/cloudflare/compute/durable-objects) — the stateful
   building block the test uses to record fires.
-- [Workflows](/cloudflare/compute/workflows) — for multi-step jobs
-  that outgrow a single scheduled handler.
+- [Workflows](/cloudflare/compute/workflows#schedule-a-workflow) —
+  native cron schedules on the Workflow itself.
 - [cron API reference](/providers/cloudflare/workers/cron)

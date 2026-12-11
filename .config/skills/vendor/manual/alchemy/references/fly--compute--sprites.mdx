@@ -2,6 +2,7 @@
 title: Sprites
 description: An Effect program running in a Fly.io Sprite. It hibernates when idle.
 ---
+import Timeline from "../../../../components/diagrams/Timeline.astro";
 
 A [`Sprite`](/providers/fly/sprite) is an Effect program running in
 a Fly.io Sprite. Sprites are org-scoped Linux sandboxes. They
@@ -15,6 +16,21 @@ image.
 Auth is `FLY_API_TOKEN`. Alchemy mints a Sprites bearer from that
 token. There is no extra token to store.
 
+<Timeline
+  end={10}
+  lanes={[{ id: "s", label: "Sprite", type: "your program" }]}
+  bars={[
+    { lane: "s", start: 0, end: 2.2, label: "running" },
+    { lane: "s", start: 2.2, end: 5.6, label: "hibernated · idle", tone: "muted" },
+    { lane: "s", start: 5.6, end: 6.1, tone: "warn" },
+    { lane: "s", start: 6.1, end: 8, label: "running" },
+    { lane: "s", start: 8, end: 10, label: "hibernated", tone: "muted" },
+  ]}
+  marks={[{ at: 5.6, label: "a request wakes it" }]}
+  legend={[{ tone: "warn", label: "waking" }, { tone: "muted", label: "hibernated" }]}
+  caption="A Sprite hibernates when nothing uses it and wakes on the next request, so an idle sandbox costs little."
+/>
+
 ## Declare a Sprite
 
 A Sprite is a class. Props describe the sandbox. The Effect is the
@@ -22,7 +38,7 @@ program that runs on it.
 
 ```typescript
 // src/box.ts
-import * as Fly from "alchemy/Fly";
+import * as Fly from "@alchemy.run/fly";
 import * as Effect from "effect/Effect";
 
 export default class Box extends Fly.Sprite<Box>()(
@@ -40,13 +56,13 @@ a Sprite service on `port` (default `3000`).
 
 ## Serve HTTP with `fetch`
 
-Return `fetch` from the init Effect to boot an HTTP server. The
+Return `fetch` from the constructor Effect to boot an HTTP server. The
 Sprite URL proxies to `port`.
 
 ```diff lang="typescript"
-import * as Fly from "alchemy/Fly";
+import * as Fly from "@alchemy.run/fly";
 import * as Effect from "effect/Effect";
-+import * as HttpServerResponse from "effect/unstable/http/HttpServerResponse";
++import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 export default class Box extends Fly.Sprite<Box>()(
   "Box",
@@ -95,11 +111,11 @@ Fly's API default is `sprite`. Alchemy defaults to `public` so a
 
 ## Config
 
-Yield `Config` in init. Alchemy reads the value from the env of
+Yield `Config` in the constructor. Alchemy reads the value from the env of
 whoever deploys and writes it onto the Sprite. Do not pass
 `env: { ... }` on a Sprite.
 
-Yield `FileSystem.FileSystem` in init, never inside `fetch`.
+Yield `FileSystem.FileSystem` in the constructor, never inside `fetch`.
 
 ```typescript
 import * as Config from "effect/Config";
@@ -110,7 +126,7 @@ export default class Box extends Fly.Sprite<Box>()(
   "Box",
   { main: import.meta.url },
   Effect.gen(function* () {
-    const apiKey = yield* Config.redacted("API_KEY");
+    const apiKey = yield* Config.Redacted("API_KEY");
     const fs = yield* FileSystem.FileSystem;
     yield* fs.makeDirectory("/tmp", { recursive: true });
 
@@ -182,5 +198,5 @@ deletes the old one.
 ## Where next
 
 [Services](/fly/compute/services) are always-on Machines on an App.
-[Secrets](/fly/data/secrets) covers `Config.redacted`.
+[Secrets](/fly/data/secrets) covers `Config.Redacted`.
 The [`Sprite` reference](/providers/fly/sprite) lists every prop.
