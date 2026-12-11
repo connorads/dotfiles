@@ -5,25 +5,25 @@
       "source": "google/elephant-goldfish-model",
       "sourceType": "github",
       "skillPath": "skills/egm-bootstrap/SKILL.md",
-      "computedHash": "9d4865673f554dd891f41b068a2ce9a870de3e04f547ab9fbfc027966d9b4044"
+      "computedHash": "0f495eda225f9fbdc085762b356ba71537ffbf3f6f8c93acd9972093c66378e5"
     },
     "egm-brainstorm": {
       "source": "google/elephant-goldfish-model",
       "sourceType": "github",
       "skillPath": "skills/egm-brainstorm/SKILL.md",
-      "computedHash": "56dd900ef76ce26e0f3885aea095f9ec9ce22f8abebd0e2f366337d01260a227"
+      "computedHash": "d243bd80686928bdfbbed725edc772bb22d671d1ab2cd7f4428e4a3c391560cc"
     },
     "egm-draft": {
       "source": "google/elephant-goldfish-model",
       "sourceType": "github",
       "skillPath": "skills/egm-draft/SKILL.md",
-      "computedHash": "d99c051dbdfcfaca4edeba97966ace901277d83dfe92c25d688936861166dfeb"
+      "computedHash": "d5b2330947791790516ec0656893c4901d8b8fa12b8a05e3ddafa138f4680c3e"
     },
     "egm-drift-report": {
       "source": "google/elephant-goldfish-model",
       "sourceType": "github",
       "skillPath": "skills/egm-drift-report/SKILL.md",
-      "computedHash": "399bb3d08cb975a183f0973480d395ab8658bee8103918ea95b89d38aa80e39d"
+      "computedHash": "8c390abda2931b0e9406a8449eda8290e31b87aa8f1542ac51d79d7f5f929541"
     },
     "egm-lite": {
       "source": "google/elephant-goldfish-model",
@@ -41,13 +41,13 @@
       "source": "google/elephant-goldfish-model",
       "sourceType": "github",
       "skillPath": "skills/egm-review/SKILL.md",
-      "computedHash": "c0bfd40ab6ffa0bd050774e7aa33ed9014724b6c3aec8005fc9b7c3f73443fd4"
+      "computedHash": "b2abee2a7dcd84559ed2894a5681a9e0d779d7300a5127d00183f60c35fcccfb"
     },
     "egm-review-loop": {
       "source": "google/elephant-goldfish-model",
       "sourceType": "github",
       "skillPath": "skills/egm-review-loop/SKILL.md",
-      "computedHash": "85e85e1e6368fbc84b672015a36fc9527a714ed6f02e89bcfc043cd4ca435dfe"
+      "computedHash": "f6dfcff537b9e6803b6c3116e2601fbf6f28db9168615c080b3a9f297bb5d5cc"
     }
   }
 }
