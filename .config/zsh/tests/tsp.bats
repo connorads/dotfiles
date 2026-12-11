@@ -175,10 +175,30 @@ EOF
   grep -Fxq 'ts serve --service=svc:mini-preview --https=8137 8137' "$TEST_LOG"
 }
 
+@test "up defaults to svc:alien-preview on alien" {
+  write_tsp_stubs
+
+  TSP_HOST="alien" run_zsh_function "$TSP" up 8137
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"https://alien-preview.tailnet.ts.net:8137"* ]]
+  grep -Fxq 'ts serve --service=svc:alien-preview --https=8137 8137' "$TEST_LOG"
+}
+
 @test "up --node bypasses the default service on Connors-Mac-mini" {
   write_tsp_stubs
 
   TSP_HOST="Connors-Mac-mini" run_zsh_function "$TSP" up --node --apex 38886
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"https://host.tailnet.ts.net  ->  38886"* ]]
+  grep -Fxq 'ts serve --bg --https=443 38886' "$TEST_LOG"
+}
+
+@test "up --node bypasses the default service on alien" {
+  write_tsp_stubs
+
+  TSP_HOST="alien" run_zsh_function "$TSP" up --node --apex 38886
 
   [ "$status" -eq 0 ]
   [[ "$output" == *"https://host.tailnet.ts.net  ->  38886"* ]]

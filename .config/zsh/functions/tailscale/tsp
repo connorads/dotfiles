@@ -90,9 +90,10 @@ _tsp_default_service() {
     _tsp_normalize_service "$TSP_SERVICE"
     return 0
   fi
-  if [[ "$(_tsp_host)" == "Connors-Mac-mini" ]]; then
-    print -r -- "svc:mini-preview"
-  fi
+  case "$(_tsp_host)" in
+  Connors-Mac-mini) print -r -- "svc:mini-preview" ;;
+  alien) print -r -- "svc:alien-preview" ;;
+  esac
 }
 
 _tsp_hostname() {

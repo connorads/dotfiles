@@ -9,7 +9,7 @@
 - Use `gh` for GitHub issues and PRs. If you fix a mentioned issue, close it with `Closes #NO` in the commit message.
 - Multiline commit/PR text via stdin: `git commit -F - <<'EOF'`, `gh ... --body-file - <<'EOF'`. Never `$(cat <<'EOF' ... EOF)`. If stdin is awkward, repeat `-m`.
 - This file is shared across machines. Never infer the current host from these rules; use injected host context or run `hostname` before naming a machine or applying a host-specific rule.
-- Bind local dev and preview servers to `127.0.0.1:<port>`, never `0.0.0.0`. Only when `hostname` is `Connors-Mac-mini` (headless server), expose any interactive UI you ask the user to open via `tsp up <port>` (defaults to `svc:mini-preview`, keeping `tag:mini` ports closed and port `443` free for BB), share the printed `https://` URL instead of `http://127.0.0.1:<port>`, and run `tsp down <port> --yes` when stopping the server.
+- Bind local dev and preview servers to `127.0.0.1:<port>`, never `0.0.0.0`. Only when `hostname` is `Connors-Mac-mini` or `alien` (headless servers), expose any interactive UI you ask the user to open via `tsp up <port>` (defaults to `svc:mini-preview` or `svc:alien-preview`, keeping node ports closed and port `443` free for BB), share the printed `https://` URL instead of `http://127.0.0.1:<port>`, and run `tsp down <port> --yes` when stopping the server.
 
 ## Browser automation
 
