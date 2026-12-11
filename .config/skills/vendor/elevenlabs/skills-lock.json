@@ -5,7 +5,7 @@
       "source": "elevenlabs/skills",
       "sourceType": "github",
       "skillPath": "agents/SKILL.md",
-      "computedHash": "2ca8e9f8b520a98cbe5e032e12f28776e9474b90ade8ae67c5bc5d230ebdd75f"
+      "computedHash": "e1d8fffb95955037e5a798385bc1d233cecd0ba6689625f41abfcbb723871093"
     },
     "dubbing": {
       "source": "elevenlabs/skills",
@@ -23,7 +23,7 @@
       "source": "elevenlabs/skills",
       "sourceType": "github",
       "skillPath": "realtime/SKILL.md",
-      "computedHash": "8e31cd0fe0f10c17bad926431d993b61a52368498df43b8f1f89479543ffd6d3"
+      "computedHash": "cf603d5ee74312bbb29e058faeef8f3cc0321b1189b9d21d165a7a52b0e33bcd"
     },
     "sound-effects": {
       "source": "elevenlabs/skills",
@@ -35,13 +35,13 @@
       "source": "elevenlabs/skills",
       "sourceType": "github",
       "skillPath": "speech-engine/SKILL.md",
-      "computedHash": "8c6eefc33160da76ce84dba3ac99ac537f6ed8e51c6cb59a9c9b8726d01ecefe"
+      "computedHash": "9069223d22eed5d440c48627bf39bbbe51aa6c4a15eb99d92be7dc00ca9ffd7f"
     },
     "speech-to-text": {
       "source": "elevenlabs/skills",
       "sourceType": "github",
       "skillPath": "speech-to-text/SKILL.md",
-      "computedHash": "d0f943e97c587802f1ff2f53a107eafc6492f4bc07b433208ef526a9c0d5627b"
+      "computedHash": "d29cb5c7e89ea89a33e32cc1653552342cabf092b60b84dc58a42d05cba5da2f"
     },
     "text-to-speech": {
       "source": "elevenlabs/skills",
