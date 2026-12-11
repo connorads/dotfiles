@@ -26,7 +26,10 @@ explanation somewhere the shell cannot reach.
 
 A rejection is an expected answer, not an error. Record it as an outcome
 attribute (`outcome=InsufficientFunds`) and keep the span successful, so error
-rates count defects only. Set the correlation id to the id of the first
+rates count defects only. Handled transient retries follow the same rule: record
+retry counts and transient causes as fields on the wide event (or `warn` if
+emitted separately) and escalate to `error` only when retries exhaust or breach
+an SLO. Set the correlation id to the id of the first
 command in a business flow, and carry it through every command and event the
 flow causes, so one query returns the whole flow.
 

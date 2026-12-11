@@ -85,19 +85,22 @@ what should happen - a decision or a list of events - and let the shell perform
 it. Returning events rather than publishing them keeps the core pure and lets a
 test assert on the returned value.
 
-Durable-execution engines (Temporal, Restate, DBOS) enforce a neighbouring rule
+Durable-execution engines (Temporal, Restate, DBOS, Effect Cluster / Effect Workflow) enforce a neighbouring rule
 at runtime: the *control flow* must be deterministic so it can be replayed from a
 journal, with IO, clocks, and randomness confined to journaled steps. Replayable
 is not pure - the workflow still orchestrates effects - but they are the
 sanctioned way to run genuinely *interleaved* effects, the case that relaxes
-"act once" when a flow is long-running (timers, human approval, retries over
+"act once" when a flow is long-running (timers, durable human-approval suspension
+such as `DurableDeferred` or a durable signal plus sleep, retries over
 days), rather than a smell to design away. Two things the journal does not buy:
 steps are at-least-once, so a step with an external side effect still needs its
 own idempotency key, and changing the step sequence breaks in-flight executions,
 so pin an execution to the build that started it. Adoption is not one price
 either - DBOS is a library over your own Postgres, Restate a sidecar, Temporal a
-cluster - and Step Functions has no user workflow code at all: the state machine
-is data, so no determinism constraint applies.
+cluster, Effect Cluster / Cloudflare Durable Objects pair workflow state with
+single-writer actor mailboxes (pure-function stateful actors), and Step Functions
+has no user workflow code at all: the state machine is data, so no determinism
+constraint applies.
 
 ## Ports And Adapters
 
@@ -164,8 +167,13 @@ bring them together"). Step count is not the goal.
 
 These red flags target layers that hide nothing; what earns a seam is
 contributing distinct functionality - deliberate ports/adapters and
-substitutable pipeline steps qualify. The `typescript` skill owns the mechanics
-(deep, cohesive modules; the deletion test).
+substitutable pipeline steps qualify. Prefer raw canonical primitives over
+bespoke convenience wrappers when an existing library (Effect, SQL, HTTP)
+already models the concern: coding agents handle verbose standard primitives
+reliably and break on undocumented house DSLs. Constrain what each layer cannot
+do so agents declare behaviour inside fixed rails rather than inventing
+architecture. The `typescript` skill owns the mechanics (deep, cohesive modules;
+the deletion test).
 
 ## Module Organisation
 
@@ -254,7 +262,9 @@ break is genuinely required, keep one canonical implementation and isolate the
 old shape in a version transform at the edge (Stripe's version-change modules:
 consumers pin a version, responses are downgraded on the way out), so the
 domain never grows an `if v1` branch. Publish each break with a named deletion
-condition, not an open-ended shim.
+condition, not an open-ended shim. When an operation serves multiple surfaces
+(HTTP API, OpenAPI, CLI, MCP or agent tools), project them from one canonical
+typed contract schema instead of hand-maintaining parallel definitions.
 
 ## Domain Modelling
 

@@ -119,7 +119,7 @@ Pick field names once and never rename them: `user_id` everywhere, not `userId` 
 
 Output is JSON on a single line, written to stdout. The 12-factor reason is real: the app should not know or care where logs end up; a runtime, sidecar, or platform ships them.
 
-Two log levels (`info` for canonical events, `error` for things that need paging) are almost always enough. Debug/trace/warn/notice/critical proliferate without adding query power. If you find yourself wanting a debug log, add the data as a field on the wide event instead - it's queryable and survives beyond the current terminal session.
+Two log levels (`info` for canonical events, `error` for things that need paging) are almost always enough. Debug/trace/notice/critical proliferate without adding query power. If you find yourself wanting a debug log, add the data as a field on the wide event instead - it is queryable and survives beyond the current terminal session. Handled transient retries must not log at `error`, because doing so burns SLO error budgets and pages on recovered faults: annotate retry counts and transient causes onto the canonical wide event (or emit `warn` if a separate signal is required) and reserve `error` for exhausted retries or unhandled failures.
 
 ### 7. Emit once; do not log-and-raise
 
