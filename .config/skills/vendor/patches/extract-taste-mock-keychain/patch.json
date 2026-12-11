@@ -1,4 +1,0 @@
-{
-  "reason": "Pass --use-mock-keychain and --password-store=basic to headless Chrome so macOS does not prompt for login Keychain access on temporary profiles",
-  "files": [".agents/skills/extract-taste/measure.mjs"]
-}

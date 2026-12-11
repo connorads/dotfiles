@@ -11,7 +11,7 @@
       "source": "callstack/agent-device",
       "sourceType": "github",
       "skillPath": "skills/agent-device/SKILL.md",
-      "computedHash": "ab488fd302d9857e22f0bbdbd549539c0ab130c8a5e57bc61289c58cd3fb2179"
+      "computedHash": "7d3466310f847d96a7fc43d743e52b0a179780304fcadf41c5f8db6ddbc43e7b"
     },
     "caveman": {
       "source": "JuliusBrussee/caveman",
@@ -31,13 +31,13 @@
       "source": "anthropics/skills",
       "sourceType": "github",
       "skillPath": "skills/claude-api/SKILL.md",
-      "computedHash": "33ab4e8a1a2e9721cc55530e4ae66c025bd704b53c9c59999bb679e86d1790e2"
+      "computedHash": "18c413ab21bf4ad8392cef7dd53c50995d913d01a9bf3e36f226ef9f8812a609"
     },
     "cloudflare": {
       "source": "cloudflare/skills",
       "sourceType": "github",
       "skillPath": "skills/cloudflare/SKILL.md",
-      "computedHash": "b152ac907608cda7de4f67414315908d62583d50c83e182321cc52dc4f2a5850"
+      "computedHash": "7c4edc8f7e4896325dc5ef8556c22b69003de5ab841d240988365159f75c8007"
     },
     "code-simplification": {
       "source": "addyosmani/agent-skills",
@@ -56,7 +56,7 @@
       "source": "vercel-labs/emulate",
       "sourceType": "github",
       "skillPath": "skills/emulate/SKILL.md",
-      "computedHash": "ca0b10096012225e7ca384de54f6cb4cbb5fed8af9d504d55b8d42082f00bddb"
+      "computedHash": "9cccae21f6622ae38ea5b6e2b00c886f8a7d5350616982824a23ce1ffe3721ce"
     },
     "explain-then-fix": {
       "source": "jnsahaj/skills",
@@ -75,7 +75,7 @@
       "commit": "aa3806d9817883d1c9d7a0a31d14d22d2da06571",
       "sourceType": "github",
       "skillPath": "skills/extract-taste/SKILL.md",
-      "computedHash": "3caa7f26de31c3e5dab5562b8c6ddf9063d0ce5f09114a6495821e811c3a0764"
+      "computedHash": "112fe9b99c1552109820c6d614cf35a8c32c03f40bf0d57beb26a438bf0322b7"
     },
     "feynman": {
       "source": "leostera/feynman",
@@ -88,7 +88,7 @@
       "source": "dmtrKovalenko/fframes",
       "sourceType": "github",
       "skillPath": "skills/fframes-video/SKILL.md",
-      "computedHash": "b80cae3c6f889700eeb11dcefd32c7034de3238277ab4e7c652e3dabd20a4769"
+      "computedHash": "d0de65149416abee1ebb158ccae47ac0573b5352deba49a1910c14e8cc7555c1"
     },
     "find-skills": {
       "source": "vercel-labs/skills",
@@ -138,7 +138,7 @@
       "source": "ayghri/i-have-adhd",
       "sourceType": "github",
       "skillPath": "skills/i-have-adhd/SKILL.md",
-      "computedHash": "894c54f32643b3ff9f626bbb758f12a704c354dbf8ce6b4939f7971a16827ae1"
+      "computedHash": "ed8a5a24b2cdcb2097e582aea04729f82bef426401428f0a0bf5364606ca793d"
     },
     "lavish": {
       "source": "kunchenguid/lavish-axi",
@@ -225,13 +225,13 @@
       "source": "microsoft/playwright-cli",
       "sourceType": "github",
       "skillPath": "skills/playwright-cli/SKILL.md",
-      "computedHash": "54c3f1e47b2566ecc3a2c1515823f77f4609edfe8029351924311dafc0d2ba66"
+      "computedHash": "96f6387ae279535deef88f8cb397c60b5bc4a3902c7f987e1b44920f746cd277"
     },
     "portless": {
       "source": "vercel-labs/portless",
       "sourceType": "github",
       "skillPath": "skills/portless/SKILL.md",
-      "computedHash": "e2feef73cf718a7f367847d3cbc3e6be417a66fe1131b73fc694f1e87bdcf32d"
+      "computedHash": "3b567870e6a76796720228fd65a9d0f63c647a2ba5fe7d86c7d416e8f73e7a62"
     },
     "pr-lens": {
       "source": "coldteadotai/pr-lens",
@@ -249,7 +249,7 @@
       "source": "remotion-dev/skills",
       "sourceType": "github",
       "skillPath": "skills/remotion-best-practices/SKILL.md",
-      "computedHash": "a3fa3a2e4dec900c3d77face87276c75888da901cf65f4c3ce5581ce7880f521"
+      "computedHash": "f4dfae9c1b7d3ae4af86983b706fbbeb539e9b771927d86daf0541d55186135e"
     },
     "reverse-engineer-anything": {
       "source": "morluto/rea",
@@ -268,7 +268,7 @@
       "source": "shadcn-ui/ui",
       "sourceType": "github",
       "skillPath": "skills/shadcn/SKILL.md",
-      "computedHash": "4dee4ec2edcaf15a52f1a9288e35695376dfebc601a942277a96fa4eb40f1ef9"
+      "computedHash": "837ecde5b9364a0fd9b8c422c00476e7b3e962d94d6380d6a203d5b6913463ed"
     },
     "show-me": {
       "source": "humanlayer/skills",
