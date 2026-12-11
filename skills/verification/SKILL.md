@@ -43,6 +43,9 @@ menu - invent whatever probe, oracle, or sensor best settles the claim:
   - Something moves: a short video (`browser-video`).
   - A fix or redesign: before/after from base or live vs head (`ui-before-after`).
   - A PR: the same captures in the PR body (`pr-before-after`).
+  - Backend, schema, or API change: a diff of the generated structural contract
+    (OpenAPI spec, route table, DB schema, or MCP tool schemas) alongside the
+    exercised request.
   Non-visual work gets a measured invariant or a replayable `showboat`
   transcript instead.
 - **Separate building from checking on high-stakes work.** For risky fixes,

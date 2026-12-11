@@ -158,3 +158,7 @@ the rescue and matters *more*, not less. The recurring deltas:
 - After each cleanup, bound future agent work with the ratchets the SKILL.md
   requires plus orientation files (AGENTS.md/CLAUDE.md stating the canonical
   patterns), or the duplication and ceremony grow straight back.
+- Start framework or paradigm migrations (such as Effect) at leaf nodes, not
+  top-down routes, and lint-gate the first canonical leaf immediately. Agents
+  exhibit strong recency bias: one clean leaf propagates the target pattern
+  across subsequent PRs, while one sloppy example spreads just as fast.

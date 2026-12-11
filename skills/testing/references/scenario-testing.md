@@ -84,6 +84,10 @@ when the scenario specifically promises persistence or reporting.
   states before typing.
 - Prefer concise helpers for repeated actions. Keep assertions in the scenario
   body when they explain the story.
+- Invest in typed domain scenario builders (fluent fixtures or Effect test
+  layers) rather than ad-hoc setup helpers: once the arrange step is a single
+  typed builder, agents reliably author edge-case scenarios instead of
+  duplicating fragile setup.
 
 ## Suite shape
 

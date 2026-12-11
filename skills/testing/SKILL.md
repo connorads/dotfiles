@@ -45,6 +45,9 @@ What is the task?
 - A test earns its place twice: a credible regression fails it, and a refactor
   that keeps behaviour passes it. Hold existing tests to the same rule (see
   Deleting Tests).
+- Treat any deletion or weakening of an existing behavioural test as a spec
+  change, never routine cleanup: stable behavioural suites let a human reviewer
+  spot unauthorised behaviour changes from red lines in the test diff alone.
 - Keep tests deterministic and order-independent.
 - Make each test's why clear from its name, setup, and assertions.
 - A failing test should point at the cause quickly; vague failures are test

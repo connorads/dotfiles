@@ -71,6 +71,7 @@ actually shows the running candidate and the relevant state.
 | Error states surface cleanly | Inject one controlled failure at the external boundary (404, 429, 503, timeout) and drive the real user action | Observed HTTP status, rendered recovery UI, and server/console log | Trusting Playwright's `requestfailed` listener alone - it fires on network aborts and **misses completed HTTP 404/503 responses** |
 | Canvas / WebGL frame timing | Run on a real GPU (e.g. `--use-angle=metal` on macOS) with realistic scene load | Frame-time measurements on real GPU + visual capture | Software rendering (SwiftShader) cited for frame-rate or shader-perf claims |
 | Offline / PWA / installability | Drive built output on HTTPS or localhost using domain-specific probes (see `pwa` and `web-perf` skills) | Observed offline reload + manifest/SW state | Testing in dev mode or trusting WebKit offline behaviour as Chromium parity |
+| Rich-text / `contenteditable` editors | Drive real typing, selection, paste, and undo flows in the target browser; load common DOM-mutating extensions (such as Grammarly) when testing extension compatibility | Observed cursor, selection, and saved document state without unexpected mutations | Assuming a clean headless Playwright profile covers DOM-mutating browser extensions (Grammarly, password managers, auto-translators) - list them under `Not covered` unless tested with the extension loaded |
 
 When recording video for human review (via `playwright-cli video-start` or
 `agent-browser record start/stop`), **correlate server logs with the recording
@@ -114,3 +115,6 @@ Run remote checks only when explicitly authorised by the user (see
    you know the remote endpoint actually serves the candidate revision.
 4. Never create uncleaned test records in production; use read-only routes,
    dedicated test accounts, or reversible checks.
+5. Query live error traces after the deploy (for example `cf o11y` on
+   Cloudflare, or the host's telemetry CLI) to confirm zero new unhandled
+   errors.
