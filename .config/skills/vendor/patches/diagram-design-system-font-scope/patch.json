@@ -1,6 +1,14 @@
 {
   "reason": "Scope system-font settings to fonts and require an explicit offline rendering boundary",
   "files": [
-    ".agents/skills/diagram-design/references/style-guide.md"
-  ]
+    ".agents/skills/diagram-design/references/{{doc}}.md"
+  ],
+  "vars": {
+    "doc": [
+      "style-guide",
+      "presets/blueprint",
+      "presets/graphite",
+      "presets/mono-print"
+    ]
+  }
 }

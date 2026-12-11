@@ -50,7 +50,7 @@
       "source": "cathrynlavery/diagram-design",
       "sourceType": "github",
       "skillPath": "skills/diagram-design/SKILL.md",
-      "computedHash": "45fd5074301f4caaf500049f00da7e6e5fa7cdacda106e823ada264b7c44f3a5"
+      "computedHash": "a7a071a85cd8bb064746f3af1b9e2726f3b1a62564eb8ec6ed786a6118d95720"
     },
     "emulate": {
       "source": "vercel-labs/emulate",

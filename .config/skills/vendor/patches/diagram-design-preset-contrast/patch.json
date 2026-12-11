@@ -1,0 +1,13 @@
+{
+  "reason": "Distinguish repository-only diagram verification from packaged checks",
+  "files": [
+    ".agents/skills/diagram-design/references/presets/{{preset}}.md"
+  ],
+  "vars": {
+    "preset": [
+      "blueprint",
+      "graphite",
+      "mono-print"
+    ]
+  }
+}
