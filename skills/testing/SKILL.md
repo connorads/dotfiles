@@ -23,7 +23,8 @@ What is the task?
 |   `-- Behaviour not covered? -> characterise it first, then refactor
 |-- Invariant or illegal state to protect
 |   |-- Can a type make it unrepresentable? -> change the type, skip the test
-|   `-- Large input space? -> property-based tests alongside named examples
+|   |-- Large input space? -> property-based tests alongside named examples
+|   `-- Concurrent protocol, state-space, or relational invariant? -> Use the formal-verification skill
 |-- Aggregate, policy, saga or read-model behaviour
 |   `-- strict given/when/then stories (references/event-model-testing.md)
 |-- Flaky or brittle tests

@@ -15,8 +15,8 @@ number as current.
 
 | Question | Default | Alternatives | Notes |
 |---|---|---|---|
-| Can this concurrent or distributed design reach a bad state? | TLA+ with TLC | Quint (TLA logic, TypeScript-like syntax, Apalache or TLC backend); P (communicating state machines, AWS); Apalache for large data domains | Checks the *design*. Ties to code only via trace validation or generated tests; see [tla-plus.md](tla-plus.md) |
-| Does this data model or config have a bad instance? | Alloy 6 | TLA+ | Relational models with transitive closure suit Alloy's SAT backend |
+| Can this concurrent or distributed design reach a bad state? | TLA+ with TLC (or Spock for new typed specs) | Spock (typed TLA, native/GPU checking, `spock prove` + `spock trace`); Quint (TLA logic, TypeScript-like syntax, Apalache or TLC backend); P (communicating state machines, AWS); Apalache for large data domains | Checks the *design*. Ties to code only via trace validation or generated tests; see [tla-plus.md](tla-plus.md) |
+| Does this data model or config have a bad instance? | Alloy 6 | TLA+ | Relational models with transitive closure and small temporal bounds suit Alloy's SAT backend; see [alloy.md](alloy.md) |
 | Can this small Rust/C unit panic, overflow or break an assertion for any input? | Kani (Rust), CBMC (C) | ESBMC | Harnesses look like tests; results hold only up to the unwinding bound |
 | Is this implementation functionally correct? | Dafny (new code), Verus (Rust) | SPARK (Ada, firmware), F* (crypto), Creusot, Lean via Aeneas (Rust) | Code must be written in or annotated for the verifier; proofs need upkeep on change |
 | Is this mathematical claim or system model correct? | Lean 4 | Rocq, Isabelle | Pair a Lean model with differential testing of the production code (Cedar pattern); see [lean.md](lean.md) |

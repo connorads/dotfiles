@@ -2,15 +2,16 @@
 name: formal-verification
 description: >-
   Guides using formal methods and judging what a verification result actually
-  establishes: model checking designs (TLA+, PlusCal, Quint, P, Alloy) and
-  proving code or theorems (Lean 4, Dafny, Verus, Kani, SPARK, Bend 2). Use
-  when writing or running a TLA+ spec or TLC model, proving something in Lean,
-  adding Dafny or Verus contracts or Kani harnesses, reviewing an AI-written
-  proof or spec, when someone says formally verify, prove correct, model
-  check, invariant, liveness, sorry or axiom, or when deciding whether formal
-  verification is worth it for a concurrency, distributed-systems, protocol or
-  security bug. Not for weighing empirical evidence (prove-it) or ordinary
-  test design, including property-based and simulation testing (testing).
+  establishes: model checking designs (TLA+, PlusCal, Spock, Quint, P, Alloy 6)
+  and proving code or theorems (Lean 4, Dafny, Verus, Kani, SPARK, Bend 2). Use
+  when writing or running a TLA+, Spock, or Alloy 6 spec, proving something in
+  Lean, adding Dafny or Verus contracts or Kani harnesses, reviewing an
+  AI-written proof or spec, when someone says formally verify, prove correct,
+  model check, invariant, liveness, sorry or axiom, or when deciding whether
+  formal verification is worth it for a concurrency, distributed-systems,
+  protocol or security bug. Not for weighing empirical evidence (prove-it) or
+  ordinary test design, including property-based and simulation testing
+  (testing).
 ---
 
 # Formal Verification
@@ -31,7 +32,9 @@ simulation - the `testing` skill owns those. Reach for formal methods when
 the input or interleaving space is too large to sample and a missed case is
 expensive:
 
-- concurrent or distributed protocol designs: model check (TLA+ by default)
+- concurrent or distributed protocol designs: model check (TLA+ or Spock by
+  default)
+- relational data models, permissions or structural invariants: Alloy 6
 - small, adversarial units with huge input spaces: bounded model check (Kani
   for Rust, CBMC for C)
 - code whose correctness is the product (parsers, crypto, authorisation,
@@ -116,10 +119,11 @@ Every result states:
 
 ## Toolchains
 
-Install into the project or a scratch directory, not system-wide; pin an
-exact stable release (not a rolling pre-release or `latest`) and verify
-checksums where the project publishes them. Record the versions in the
-report, since checker bugs are fixed release by release.
+Use an already-installed pinned toolchain when `command -v` finds one;
+otherwise install into the project or a scratch directory rather than mutating
+system-wide config. Pin an exact stable release (not a rolling pre-release or
+`latest`) and verify checksums where the project publishes them. Record the
+versions in the report, since checker bugs are fixed release by release.
 
 ## References
 
@@ -127,7 +131,8 @@ report, since checker bugs are fixed release by release.
 |---|---|
 | Choosing a method or tool; cost and industry evidence; whether it is worth it | [references/choosing.md](references/choosing.md) |
 | Any tool's escape hatches, audit commands, trusted base | [references/audit.md](references/audit.md) |
-| Writing, running or reviewing TLA+ / PlusCal / Quint; TLC or everystate flags, `.cfg`, liveness, trace conformance | [references/tla-plus.md](references/tla-plus.md) |
+| Writing, running or reviewing TLA+ / PlusCal / Quint / Spock; TLC, everystate or spock flags, `.cfg`, liveness, trace conformance | [references/tla-plus.md](references/tla-plus.md) |
+| Alloy 6 relational and temporal models, `alloy6 exec` CLI gotchas, scope and vacuity checks | [references/alloy.md](references/alloy.md) |
 | Lean 4 setup, proving loop, acceptance gate, spec pitfalls | [references/lean.md](references/lean.md) |
 | Bend 2 laws and proofs | [references/bend.md](references/bend.md) |
 

@@ -2,21 +2,24 @@
 
 Each hatch below lets a check pass without proving the statement. Grep the
 diff for them, run the tool's audit, and report every survivor as an
-assumption. Tool behaviour verified 2026-09-23 where marked (✓); re-verify
-after a toolchain upgrade.
+assumption. Tool behaviour verified where marked (✓): Lean `v4.36.0`, Spock
+`0.13.0`, and Alloy `6.2.0` on 2026-12-11; Bend `2.0.25` on 2026-09-23.
+Re-verify after a toolchain upgrade.
 
 ## Escape hatches by tool
 
 | Tool | Hatch | Effect | Detect |
 |---|---|---|---|
-| Lean 4 | `sorry`, `admit` | Unproved; `lake build` still exits 0 (✓ v4.34.0) | `lake build --wfail`; `#print axioms` shows `sorryAx` |
-| Lean 4 | `axiom` declaration | Any statement, no warning at all (✓) | `#print axioms` lists it |
-| Lean 4 | `native_decide`, `implemented_by`, `extern` | Trusts the compiler or a replacement; proofs of `False` have been found this way | `#print axioms` shows a `_native` axiom |
+| Lean 4 | `sorry`, `admit` | Unproved; `lake build` still exits 0 (✓ v4.36.0) | `lake build --wfail`; `#print axioms` shows `sorryAx` |
+| Lean 4 | `axiom` declaration | Any statement, no warning at all (✓ v4.36.0) | `#print axioms` lists it |
+| Lean 4 | `native_decide`, `implemented_by`, `extern` | Trusts the compiler or a replacement; proofs of `False` have been found this way | `#print axioms` shows a `_native` axiom (✓ v4.36.0) |
 | Lean 4 | `partial def` | Function becomes opaque; nothing about it is provable (✓) | Grep; use `termination_by` instead |
 | Dafny | `assume`, `assume {:axiom}`, `{:verify false}`, `{:extern}`, bodiless lemmas | Unproved facts or skipped members | `dafny audit` |
 | Verus | `assume`, `admit`, `#[verifier::external_body]`, `#[verifier::external]` | Unproved facts or trusted bodies | Grep; allow-list pre-existing ones |
 | Kani / CBMC | Over-constraining `kani::assume`, small unwind bounds, stubs | Assertions become unreachable; vacuous pass | `kani::cover!` on the interesting paths; unwinding assertions stay on |
 | TLA+ | `-deadlock`, `CHECK_DEADLOCK FALSE`, `CONSTRAINT`, `SYMMETRY`/`VIEW` with liveness, missing fairness | Checks skipped or liveness results unsound | Read the command line and `.cfg`; canaries; see [tla-plus.md](tla-plus.md) |
+| Spock | `--no-vacuity` on `spock prove`, `--symbolic --depth N`, omitted trace coverage gates, `expect` changed to match failure | Skips assumption satisfiability, bounds check, or hides uncovered trace paths (✓ 0.13.0) | Reject `--no-vacuity`; require `--require-all-actions` / `--require-all-fields` on traces; diff `expect`; see [tla-plus.md](tla-plus.md) |
+| Alloy 6 | Contradictory `fact`s, ignoring `SAT` when `alloy6 exec` exits `0`, small `for N` or default 4-bit `Int` overflow | Every `check` returns `UNSAT` vacuously, or failed `check` (`SAT`) looks green on exit code (✓ 6.2.0) | Pair every `check` with a `run {}` canary returning `SAT`; read `SAT`/`UNSAT` or `receipt.json`; pass `-n`; see [alloy.md](alloy.md) |
 | Bend 2 | `@unsafe def`, foreign `import "..."`, laws proven outside `LAWS.bend` | Proves anything; in an imported file, passes with no warning (✓ 2.0.25) | Grep; see [bend.md](bend.md) |
 | Any | `ensures true`, weakened `requires`, strengthened hypotheses, edited statement | Proves a different, weaker claim | Diff the statement against the approved version |
 | Any | Contradictory hypotheses | Every conclusion follows | Check hypotheses are satisfiable (instantiate them with a concrete example) |

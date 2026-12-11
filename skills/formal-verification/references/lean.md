@@ -1,6 +1,6 @@
 # Lean 4
 
-Commands verified against Lean v4.34.0 on 2026-09-23 unless marked. For deep
+Commands verified against Lean v4.36.0 on 2026-12-11 unless marked. For deep
 proof craft, the official `leanprover/skills` (`lean-proof`, `lean-setup`)
 and `cameronfreer/lean4-skills` go further than this file.
 
@@ -14,7 +14,7 @@ and `cameronfreer/lean4-skills` go further than this file.
 ## Setup
 
 ```sh
-# elan (toolchain manager); non-interactive, no shell-profile edits:
+# Use installed elan/lake if present (`command -v elan`); otherwise install locally:
 curl -sSf https://elan.lean-lang.org/elan-init.sh -o elan-init.sh
 sh elan-init.sh -y --no-modify-path --default-toolchain none
 lake new Proj            # or: lake new Proj math   (adds Mathlib)

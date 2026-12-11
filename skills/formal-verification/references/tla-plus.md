@@ -8,6 +8,7 @@ flags with `java -cp tla2tools.jar tlc2.TLC -help`.
 - [Setup](#setup)
 - [Running TLC](#running-tlc)
 - [Everystate (fast Rust checker and trace conformance)](#everystate-fast-rust-checker-and-trace-conformance)
+- [Spock (typed TLA, inductive proofs and trace conformance)](#spock-typed-tla-inductive-proofs-and-trace-conformance)
 - [Modelling rules](#modelling-rules)
 - [Sanity-check a spec](#sanity-check-a-spec)
 - [Liveness](#liveness)
@@ -86,6 +87,37 @@ everystate conform -trace run.jsonl Spec.tla
   differences) and 4 skips. State is kept in memory only, and TLAPS proof
   blocks are parsed without being checked. Always run Java SANY + TLC on models
   whose results drive design or code changes.
+
+## Spock (typed TLA, inductive proofs and trace conformance)
+
+Verified 2026-12-11 against `spock` `0.13.0` (`spock --version`). Run
+`spock skill` for its bundled language syntax and workflow guide rather than
+guessing `.spock` grammar.
+
+```sh
+spock check --json Spec.spock                 # exact-state BFS (--gpu for Metal/CUDA; --symbolic --depth N for SMT)
+spock prove --json Spec.spock                 # unbounded induction via EPR + Z3/cvc5 (--triage-depth 6 default)
+spock trace --require-all-actions --require-all-fields Spec.spock run.jsonl
+```
+
+- **When to use it:** prefer Spock for new typed state-machine specs that need
+  fast native/GPU checking, unbounded inductive proofs (`spock prove`), and
+  NDJSON runtime trace checks from one file without a JVM. Use Java SANY + TLC
+  when interoperating with existing `.tla` / `.cfg` specs.
+- **Exit codes:**
+  - `spock check`: `0` pass, `10` false assumption, `11` deadlock, `12`
+    invariant, `13` property, `150` error.
+  - `spock prove`: `0` proved, `10` false or contradictory assumptions, `12`
+    inductive/invariant failure, `13` step-property failure, `15` unknown or
+    timeout, `150` error.
+  - `spock trace`: `0` match, `12`/`13` match with invariant/property failure,
+    `14` no match, `16` match missed a coverage gate, `150` error.
+- **Guardrails:** never pass `--no-vacuity` to `spock prove` silently (it skips
+  checking that `assumptions` are satisfiable). On `spock trace`, pass
+  `--require-all-actions` and `--require-all-fields` (and `--max-stutters` when
+  stuttering would mask missing events), and confirm a deliberately corrupted
+  trace exits `14`, `12`, or `13`. When using `--symbolic`, report `--depth` as
+  a bounded check, not an unbounded proof.
 
 ## Modelling rules
 
