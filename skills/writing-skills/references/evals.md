@@ -66,21 +66,24 @@ Fresh also means uncontaminated: user/project memory files
 and silently inflate or mask the baseline.
 
 **Default: `scripts/run_evals.py` (EXECUTE).** It runs every case with and
-without the skill against Claude Code or Codex, in parallel, each in its own
-temp workspace outside any memory-file tree:
+without the skill against Claude Code, Codex, or Antigravity (`agy`), in
+parallel, each in its own temp workspace outside any memory-file tree:
 
 ```sh
 scripts/run_evals.py <skill-dir> --agent claude --model <m> --runs 3 --max-cost-usd 10
+scripts/run_evals.py <skill-dir> --agent agy --model <m> --judge-agent claude --runs 3
 ```
 
 The with-skill arm places the skill at the workspace's `.claude/skills/` and
 `.agents/skills/`, so the agent discovers it like any project skill and
 chooses whether to load it; each run records whether it did. It grades
-`checks` deterministically and `assertions` with a judge that is not told the
-arm, and writes `results.json` (the upstream `benchmark.json` shape) plus
-`report.md` linking every transcript - read those, per Grading below. `--help`
-lists the flags. Exit 1 covers failed, errored or ungraded with-skill runs
-and invalid usage. Exit 2 means the cost ceiling stopped the suite early.
+`checks` deterministically and `assertions` with a blind judge (redacting tool
+calls that load the skill under test, with optional cross-model judging via
+`--judge-agent`), and writes `results.json` (the upstream `benchmark.json`
+shape) plus `report.md` linking every transcript - read those, per Grading
+below. `--help` lists the flags. Exit 1 covers failed, errored or ungraded
+with-skill runs and invalid usage. Exit 2 means the cost ceiling stopped the
+suite early.
 
 Cases without `checks` or `assertions` still collect outputs for human review.
 A narrative `expected_output` does not create an automatic grader. These runs
@@ -95,7 +98,12 @@ Claude Code: `claude -p --setting-sources project` with the skill copied into
 the temp dir's `.claude/skills/` (`--setting-sources ""` also drops project
 skills, so the with-skill arm would never see it). Codex: `codex exec
 --ignore-user-config` still reads `~/.agents/skills` and `~/.codex/AGENTS.md`,
-so point `HOME` and `CODEX_HOME` at a temp dir holding only `auth.json`. Where
+so point `HOME` and `CODEX_HOME` at a temp dir holding only `auth.json`.
+Antigravity (`agy`): point `HOME` at a temp dir with an empty `.gemini/config/`,
+no `.agents/`, and symlinks to `$HOME/.gemini/antigravity-cli` (and
+`$HOME/Library` on macOS for Keychain auth), then run `agy --output-format
+stream-json --dangerously-skip-permissions --print="<prompt>" < /dev/null`
+inside the temp workspace with the skill at `.agents/skills/`. Where
 the environment offers subagents instead, spawn all runs in the same turn;
 their shared memory files are the contamination to watch.
 
@@ -164,6 +172,13 @@ description. Use the training set to revise wording, then pick the final
 wording by validation pass rate. Before shipping a description change, run at
 least one held-out should-trigger prompt and one near-miss should-not-trigger
 prompt.
+
+Trigger pass rates do not transfer across model families. A description that
+triggers 3/3 on Claude or Codex can silently score 0/3 on Gemini or Antigravity,
+especially when competing autoload skills or long harness prompts dilute the
+skill list. When a skill targets multiple harnesses, run the trigger suite
+against each target family (`--agent claude`, `--agent codex`, `--agent agy`)
+and grade cross-model (`--judge-agent`) before calling a description settled.
 
 ## When the loop ends
 

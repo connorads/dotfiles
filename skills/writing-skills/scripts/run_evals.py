@@ -6,14 +6,16 @@
 """run_evals.py: run a skill's evals/evals.json with and without the skill.
 
 Usage:
-  run_evals.py <skill-dir> --agent claude|codex [--model M] [--judge-model M]
+  run_evals.py <skill-dir> --agent claude|codex|agy [--model M]
+               [--judge-agent claude|codex|agy] [--judge-model M]
                [--runs 3] [--case GLOB] [-j N] [--max-cost-usd X] [--out DIR]
 
 Each run gets a fresh temp workspace holding the case's `files`; the
 with-skill arm also gets the skill at .claude/skills/<name> and
 .agents/skills/<name>, so the agent discovers it like any project skill and
 decides for itself whether to load it. Grading is deterministic `checks` plus
-a judge (the same CLI, headless, not told the arm) for free-text `assertions`.
+a blind judge (same CLI by default or --judge-agent, with skill-loading tool
+calls redacted) for free-text `assertions`.
 
 Writes results.json (agentskills.io benchmark.json shape plus per-case detail)
 and report.md, linking every transcript, to --out (default: a new temp dir).
@@ -47,6 +49,7 @@ from typing import Any, Protocol
 RUN_TIMEOUT_S = 1800
 JUDGE_TIMEOUT_S = 600
 ARMS = ("with_skill", "without_skill")
+AGENTS = ("claude", "codex", "agy")
 
 
 class EvalsError(Exception):
@@ -321,8 +324,57 @@ def _normalise_codex(
     return out, final, tokens, None
 
 
+_AGY_TOOLS = {
+    "run_command": "Bash",
+    "read_file": "Read",
+    "view_file": "Read",
+    "write_file": "Edit",
+    "write_to_file": "Edit",
+    "edit_file": "Edit",
+    "replace_file_content": "Edit",
+    "multi_replace_file_content": "Edit",
+    "search_web": "WebSearch",
+}
+
+
+def _normalise_agy(
+    events: Iterable[dict],
+) -> tuple[list[ToolCall], str, int | None, float | None]:
+    out: list[ToolCall] = []
+    final, tokens = "", None
+    for ev in events:
+        kind = ev.get("event")
+        if kind == "step_update":
+            step = _obj(ev.get("step_update"))
+            if step.get("state") == "DONE" and step.get("step_type") == "tool":
+                info = _obj(step.get("tool_info"))
+                raw_name = str(step.get("tool_name") or info.get("name") or "")
+                tool = _AGY_TOOLS.get(raw_name, raw_name)
+                params = info.get("parameters")
+                input_text = json.dumps(params) if isinstance(params, dict) else str(params or "")
+                output = str(info.get("output") or "")
+                out.append(ToolCall(tool, input_text, output))
+        elif kind == "result":
+            res = _obj(ev.get("result"))
+            final = str(res.get("response") or final)
+            usage = _obj(res.get("usage"))
+            total = usage.get("total_tokens")
+            if isinstance(total, int):
+                tokens = total
+            elif usage:
+                tokens = int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)
+    return out, final, tokens, None
+
+
 def normalise(agent: str, lines: Iterable[str], skill: str) -> Transcript:
-    parse = _normalise_claude if agent == "claude" else _normalise_codex
+    parsers = {
+        "claude": _normalise_claude,
+        "codex": _normalise_codex,
+        "agy": _normalise_agy,
+    }
+    parse = parsers.get(agent)
+    if parse is None:
+        raise ValueError(f"unknown agent {agent!r}")
     calls, final, tokens, cost = parse(_json_lines(lines))
     return Transcript(tuple(calls), final, tokens, cost, any(_loads_skill(c, skill) for c in calls))
 
@@ -490,11 +542,32 @@ def workspace_diff(before: Mapping[str, str], after: Mapping[str, str]) -> str:
     return "".join(chunks)
 
 
+def _is_placed_skill_call(call: ToolCall, skill: str | None) -> bool:
+    """True when a tool call loads or reads the placed skill under test."""
+    if skill is not None:
+        return (
+            _loads_skill(call, skill)
+            or f".agents/skills/{skill}/" in call.input_text
+            or f".claude/skills/{skill}/" in call.input_text
+        )
+    return (
+        call.tool == "Skill"
+        or ".agents/skills/" in call.input_text
+        or ".claude/skills/" in call.input_text
+    )
+
+
 def judge_prompt(
-    case: Case, t: Transcript, before: Mapping[str, str], after: Mapping[str, str]
+    case: Case,
+    t: Transcript,
+    before: Mapping[str, str],
+    after: Mapping[str, str],
+    skill: str | None = None,
 ) -> str:
+    visible_calls = [c for c in t.tool_calls if not _is_placed_skill_call(c, skill)]
     calls = "\n".join(
-        f"- {c.tool}: {_clip(c.input_text, 600)}\n  -> {_clip(c.output, 800)}" for c in t.tool_calls
+        f"- {c.tool}: {_clip(c.input_text, 600)}\n  -> {_clip(c.output, 800)}"
+        for c in visible_calls
     )
     listing = "\n".join(sorted(after)) or "(none)"
     asserts = "\n".join(f"{i}. {a}" for i, a in enumerate(case.assertions, 1))
@@ -708,6 +781,95 @@ class Codex:
                 raise ClientError(f"codex judge exited {r.returncode}: {r.stderr[-400:]}") from None
 
 
+class Agy:
+    # agy loads ~/.agents/AGENTS.md, ~/.gemini/config/* and ~/.agents/skills/*
+    # from HOME, so each call gets a throwaway HOME with an empty
+    # .gemini/config/, no .agents/, and symlinks to ~/.gemini/antigravity-cli
+    # (and ~/Library on macOS for Keychain auth).
+    name = "agy"
+
+    def __init__(self) -> None:
+        real_home = Path.home()
+        self.cli_dir = real_home / ".gemini" / "antigravity-cli"
+        if not self.cli_dir.exists():
+            raise ClientError(f"agy state not found at {self.cli_dir}; sign in with `agy` first")
+        lib = real_home / "Library"
+        self.library = lib if lib.exists() else None
+
+    def env(self, home: Path) -> dict[str, str]:
+        (home / ".gemini" / "config").mkdir(parents=True)
+        (home / ".gemini" / "antigravity-cli").symlink_to(self.cli_dir)
+        if self.library is not None:
+            (home / "Library").symlink_to(self.library)
+        return {**os.environ, "HOME": str(home)}
+
+    def run(self, ws: Path, prompt: str, model: str | None) -> subprocess.CompletedProcess[str]:
+        argv = [
+            "agy",
+            "--output-format",
+            "stream-json",
+            "--dangerously-skip-permissions",
+            "--print-timeout",
+            f"{RUN_TIMEOUT_S}s",
+        ]
+        argv += ["--model", model] if model else []
+        argv.append(f"--print={prompt}")
+        home = Path(tempfile.mkdtemp(prefix="eval-home-"))
+        return subprocess.run(
+            argv,
+            stdin=subprocess.DEVNULL,
+            cwd=ws,
+            env=self.env(home),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=RUN_TIMEOUT_S,
+        )
+
+    def judge(self, prompt: str, model: str | None) -> tuple[Any, float | None]:
+        with tempfile.TemporaryDirectory(prefix="eval-judge-") as d:
+            home = Path(d, "home")
+            home.mkdir()
+            argv = [
+                "agy",
+                "--output-format",
+                "json",
+                "--json-schema",
+                json.dumps(JUDGE_SCHEMA),
+                "--print-timeout",
+                f"{JUDGE_TIMEOUT_S}s",
+            ]
+            argv += ["--model", model] if model else []
+            argv.append(f"--print={prompt}")
+            r = subprocess.run(
+                argv,
+                stdin=subprocess.DEVNULL,
+                cwd=d,
+                env=self.env(home),
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=JUDGE_TIMEOUT_S,
+            )
+        try:
+            out = json.loads(r.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            raise ClientError(f"agy judge exited {r.returncode}: {r.stderr[-400:]}") from None
+        if out.get("status") != "SUCCESS" or "structured_output" not in out:
+            raise ClientError(f"agy judge: {str(out.get('response') or out)[:400]}")
+        return out["structured_output"], None
+
+
+def _make_client(name: str) -> Client:
+    if name == "claude":
+        return Claude()
+    if name == "codex":
+        return Codex()
+    if name == "agy":
+        return Agy()
+    raise ClientError(f"unknown agent {name!r}")
+
+
 # --- Workspace ----------------------------------------------------------------------------
 
 
@@ -777,9 +939,11 @@ def run_one(
     n: int,
     out: Path,
     budget: Budget,
+    judge_client: Client | None = None,
 ) -> RunRecord | None:
     if not budget.allow():
         return None
+    grader = judge_client or client
     run_dir = out / case.name / arm / f"run-{n}"
     run_dir.mkdir(parents=True, exist_ok=True)
     transcript_rel = (run_dir / "transcript.jsonl").relative_to(out).as_posix()
@@ -797,8 +961,9 @@ def run_one(
         results = [grade(c, t, files) for c in case.checks]
         cost = t.cost_usd
         if case.assertions:
-            raw, judge_cost = client.judge(
-                judge_prompt(case, t, before, files), args.judge_model or args.model
+            judge_model = args.judge_model or (args.model if grader is client else None)
+            raw, judge_cost = grader.judge(
+                judge_prompt(case, t, before, files, skill=skill_dir.name), judge_model
             )
             budget.add(judge_cost)
             cost = (
@@ -928,9 +1093,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter
     )
     p.add_argument("skill_dir", type=Path)
-    p.add_argument("--agent", required=True, choices=["claude", "codex"])
+    p.add_argument("--agent", required=True, choices=AGENTS)
     p.add_argument("--model")
-    p.add_argument("--judge-model", help="default: --model")
+    p.add_argument("--judge-agent", choices=AGENTS, help="default: --agent")
+    p.add_argument("--judge-model", help="default: --model when judge matches --agent")
     p.add_argument("--runs", type=int, default=3)
     p.add_argument("--case", default="*", help="glob over case names")
     p.add_argument("-j", "--jobs", type=int, default=4)
@@ -950,10 +1116,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         for entry in c.files:
             if not (skill_dir / entry).exists():
                 p.error(f"case {c.name}: files entry {entry} does not exist")
-    if shutil.which(args.agent) is None:
-        p.error(f"`{args.agent}` not found on PATH; install it or put it on PATH")
+    judge_agent = args.judge_agent or args.agent
+    for binary in dict.fromkeys((args.agent, judge_agent)):
+        if shutil.which(binary) is None:
+            p.error(f"`{binary}` not found on PATH; install it or put it on PATH")
     try:
-        client = Claude() if args.agent == "claude" else Codex()
+        client = _make_client(args.agent)
+        judge_client = client if judge_agent == args.agent else _make_client(judge_agent)
     except ClientError as e:
         p.error(str(e))
 
@@ -964,7 +1133,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"{len(jobs)} runs -> {out}", file=sys.stderr)
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         futures = [
-            pool.submit(run_one, client, args, skill_dir, c, arm, n, out, budget)
+            pool.submit(run_one, client, args, skill_dir, c, arm, n, out, budget, judge_client)
             for c, arm, n in jobs
         ]
         records = [r for f in futures if (r := f.result()) is not None]
@@ -975,7 +1144,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "skill": skill_dir.name,
         "agent": args.agent,
         "model": args.model,
-        "judge_model": args.judge_model or args.model,
+        "judge_agent": judge_agent,
+        "judge_model": args.judge_model or (args.model if judge_agent == args.agent else None),
         "runs_per_arm": args.runs,
         "partial": partial,
         "skipped_runs": budget.skipped,

@@ -117,6 +117,17 @@ def test_normalise_codex_transcript_maps_shell_to_bash():
     assert t.tokens == 29392 + 84
 
 
+def test_normalise_agy_transcript_maps_tools_and_usage():
+    t = run_evals.normalise("agy", lines("agy-work.jsonl"), "spike-marker")
+    assert [c.tool for c in t.tool_calls] == ["Bash", "Edit"]
+    assert "ls -a" in t.tool_calls[0].input_text
+    assert "notes/out.txt" in t.tool_calls[1].input_text
+    assert t.final_message.strip() == "done"
+    assert t.cost_usd is None
+    assert t.tokens == 11418
+    assert t.skill_loaded is False
+
+
 @pytest.mark.parametrize(
     ("agent", "arm", "loaded"),
     [
@@ -124,6 +135,8 @@ def test_normalise_codex_transcript_maps_shell_to_bash():
         ("claude", "without", False),
         ("codex", "with", True),
         ("codex", "without", False),
+        ("agy", "with", True),
+        ("agy", "without", False),
     ],
 )
 def test_skill_load_is_detected_per_client(agent, arm, loaded):
@@ -211,6 +224,30 @@ def test_workspace_diff_shows_edits_new_files_and_deletions():
     assert "gone.md" in diff
     assert "same.md" not in diff
     assert run_evals.workspace_diff(after, after) == ""
+
+
+def test_judge_prompt_redacts_placed_skill_calls_but_keeps_target_skills():
+    case = run_evals.Case(1, "c", "edit target", "", (), ("edits target",), ())
+    calls = (
+        run_evals.ToolCall("Skill", '{"skill": "architecture"}', "loaded"),
+        run_evals.ToolCall("Read", '{"Path": "/ws/.agents/skills/architecture/SKILL.md"}', "body"),
+        run_evals.ToolCall(
+            "Read", '{"Path": "/ws/.claude/skills/architecture/references/observability.md"}', "ref"
+        ),
+        run_evals.ToolCall("Write", '{"file_path": "/ws/target/SKILL.md"}', "ok"),
+        run_evals.ToolCall(
+            "Write", '{"file_path": "/ws/.claude/skills/made-by-agent/SKILL.md"}', "ok"
+        ),
+    )
+    t = run_evals.Transcript(calls, "done", 10, None, True)
+
+    prompt = run_evals.judge_prompt(case, t, {}, {}, skill="architecture")
+
+    assert ".agents/skills/architecture/SKILL.md" not in prompt
+    assert ".claude/skills/architecture/references/observability.md" not in prompt
+    assert "- Skill:" not in prompt
+    assert "/ws/target/SKILL.md" in prompt
+    assert "/ws/.claude/skills/made-by-agent/SKILL.md" in prompt
 
 
 # --- aggregate -------------------------------------------------------------------
@@ -313,14 +350,19 @@ from pathlib import Path
 argv = sys.argv[1:]
 fixtures = Path(os.environ["FAKE_TRANSCRIPTS"])
 prompt = sys.stdin.read()
+for arg in argv:
+    if arg.startswith("--print="):
+        prompt = arg.removeprefix("--print=")
 log = Path(os.environ["FAKE_LOG"])
 with log.open("a") as f:
-    f.write(json.dumps({"agent": "AGENT", "argv": argv, "home": os.environ.get("HOME"), "cwd": os.getcwd()}) + "\n")
+    f.write(json.dumps({"agent": "AGENT", "argv": argv, "home": os.environ.get("HOME"), "cwd": os.getcwd(), "prompt": prompt}) + "\n")
 judge = "--json-schema" in argv or "--output-schema" in argv
 if judge:
     verdict = {"results": [{"assertion": "a", "passed": True, "evidence": "fake judge"}]}
     if "AGENT" == "claude":
         print(json.dumps({"type": "result", "structured_output": verdict, "total_cost_usd": 0.01, "is_error": False}))
+    elif "AGENT" == "agy":
+        print(json.dumps({"status": "SUCCESS", "structured_output": verdict, "response": json.dumps(verdict)}))
     else:
         out = argv[argv.index("-o") + 1]
         Path(out).write_text(json.dumps(verdict))
@@ -343,11 +385,13 @@ def make_fake(bindir: Path, agent: str) -> None:
 def env(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    for agent in ("claude", "codex"):
+    for agent in ("claude", "codex", "agy"):
         make_fake(bindir, agent)
     home = tmp_path / "home"
     (home / ".codex").mkdir(parents=True)
     (home / ".codex" / "auth.json").write_text("{}")
+    (home / ".gemini" / "antigravity-cli").mkdir(parents=True)
+    (home / "Library").mkdir(parents=True)
     e = dict(os.environ)
     e.update(
         PATH=f"{bindir}{os.pathsep}{e['PATH']}",
@@ -405,7 +449,7 @@ def run_cli(env, *args):
     )
 
 
-@pytest.mark.parametrize("agent", ["claude", "codex"])
+@pytest.mark.parametrize("agent", ["claude", "codex", "agy"])
 def test_cli_runs_both_arms_and_writes_benchmark(tmp_path, env, agent):
     skill = make_skill(tmp_path)
     out = tmp_path / "out"
@@ -426,7 +470,7 @@ def test_cli_runs_both_arms_and_writes_benchmark(tmp_path, env, agent):
     assert len(r.stdout.splitlines()) < 20
 
 
-@pytest.mark.parametrize("agent", ["claude", "codex"])
+@pytest.mark.parametrize("agent", ["claude", "codex", "agy"])
 @pytest.mark.parametrize("keep_expected_output", [False, True])
 def test_cli_collects_ungraded_outputs_without_an_automatic_pass(
     tmp_path, env, agent, keep_expected_output
@@ -508,6 +552,51 @@ def test_cli_isolates_codex_home_and_places_skill_for_both_clients(tmp_path, env
     assert (placed[0] / ".claude/skills/spike-marker/SKILL.md").exists()
     assert not (placed[0] / ".agents/skills/spike-marker/evals").exists()
     assert (placed[0] / "target/SKILL.md").exists()
+
+
+def test_cli_isolates_agy_home_and_supports_cross_model_judge(tmp_path, env):
+    skill = make_skill(tmp_path)
+    out = tmp_path / "out"
+
+    r = run_cli(
+        env,
+        str(skill),
+        "--agent",
+        "agy",
+        "--model",
+        "gemini-4-neon-high",
+        "--judge-agent",
+        "claude",
+        "--runs",
+        "1",
+        "--out",
+        str(out),
+    )
+
+    assert r.returncode == 0, r.stderr
+    calls = [json.loads(line) for line in Path(env["FAKE_LOG"]).read_text().splitlines()]
+    agy_runs = [c for c in calls if c["agent"] == "agy"]
+    claude_judges = [c for c in calls if c["agent"] == "claude"]
+    assert len(agy_runs) == 2
+    assert len(claude_judges) == 2
+    assert {c["home"] for c in agy_runs}.isdisjoint({env["HOME"]})
+    for c in agy_runs:
+        iso = Path(c["home"])
+        assert (iso / ".gemini" / "config").is_dir()
+        assert not (iso / ".agents").exists()
+        assert (iso / ".gemini" / "antigravity-cli").is_symlink()
+        assert (iso / "Library").is_symlink()
+        assert "--dangerously-skip-permissions" in c["argv"]
+        assert "--model" in c["argv"]
+        assert "gemini-4-neon-high" in c["argv"]
+    for c in claude_judges:
+        assert "--json-schema" in c["argv"]
+        assert "--model" not in c["argv"]
+        assert "spike-marker/SKILL.md" not in c["prompt"]
+    results = json.loads((out / "results.json").read_text())
+    assert results["meta"]["agent"] == "agy"
+    assert results["meta"]["judge_agent"] == "claude"
+    assert results["meta"]["judge_model"] is None
 
 
 def test_cli_stops_at_cost_ceiling_with_partial_exit(tmp_path, env):
