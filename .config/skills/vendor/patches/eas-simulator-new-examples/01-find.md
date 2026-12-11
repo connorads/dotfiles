@@ -1,1 +1,1 @@
-npx --yes eas-cli@latest simulator:get --json --id <session-id>
+Check `npx --yes eas-cli@latest simulator:crashes --help`. Use the command on

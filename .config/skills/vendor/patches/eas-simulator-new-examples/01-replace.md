@@ -1,1 +1,1 @@
-eas simulator:get --json --id <session-id>
+Check `eas simulator:crashes --help`. Use the command on

@@ -1,13 +1,13 @@
 ---
 name: eas-simulator
-description: "Run and control a user's app on a remote iOS/Android simulator with Expo Simulators (also called EAS Simulator). Read before running any `eas simulator:*` commands - it has the current syntax and workflow. Use whenever the user needs a simulator they can't run locally - 'run my app on a cloud simulator', 'use eas simulator to run/install/screenshot my app', 'I'm on Linux/Cursor and need an iOS device', 'no sim on this box / headless CI', 'let an agent click through my app and screenshot it', 'test my dev build on a remote sim with live reload', 'stream a sim to my browser' - even when they don't say 'Expo Simulators', 'EAS Simulator', or 'cloud'. On a host WITHOUT a local simulator (Linux, CI, cloud sandbox) it's the default; on macOS, do NOT auto-trigger for a plain 'run on the simulator' - use it only for a cloud/remote/shareable sim, an iOS version they lack, or an agent-driven session. NOT for local sims (expo run:ios, Xcode, Android Studio), EAS Build/Update, web preview, or physical devices."
+description: "Run, control, and inspect apps on remote iOS simulators or Android emulators with Expo Simulators (EAS Simulator). Read before using eas simulator commands. Use to run a build, drive an app, take screenshots, share a preview, or inspect an existing session for app logs, crash reports, HTTP requests, or HAR files. Use for cloud or headless environments that lack the requested simulator. On macOS, use for remote or shareable sessions, an iOS version that is unavailable locally, or a requested remote agent workflow. Local simulators, physical devices, web previews, and EAS Build or Update use other workflows."
 license: MIT
 allowed-tools: "Bash(agent-device *), Bash(pnpm exec expo *), Bash(eas *), Bash(expo *), Bash(xcodebuild*), Bash(pod*), Bash(argent *), Bash(ffmpeg*)"
 ---
 
 # Expo Simulators
 
-> **EAS service - costs apply.** Sessions count toward your account's pricing and limits and stop at their maximum duration. Stop a session with `eas simulator:stop` when the task is done. See https://expo.dev/pricing for current terms.
+> **EAS service - costs apply.** Sessions count toward your account's pricing and limits and stop at their maximum duration. Stop sessions you create with `eas simulator:stop` when the task is done. See https://expo.dev/pricing for current terms.
 
 Expo Simulators runs a remote iOS simulator or Android emulator on EAS infrastructure that you drive from your machine — from the CLI, from an AI agent (via `agent-device`), and from a browser preview. It's the unlock for **environments that can't run a simulator locally** (Linux boxes, cloud/background agents like Cursor Cloud), and for letting an agent *verify* a change on a real device instead of only reasoning about code.
 
@@ -17,7 +17,7 @@ The `simulator:*` commands need a recent eas-cli — use the installed managed `
 
 ## When to use
 
-The frontmatter `description` carries the trigger phrases. In short: use this to get a user's app onto a **cloud** simulator and interact with it — especially from a Mac-less or cloud/sandbox agent. **Not** for local sims (`expo run:ios`, Xcode, Android Studio), store builds/signing (that's EAS Build), or physical devices. For the macOS case, see *Cloud vs local* next.
+Use this skill to run or inspect an app on a remote simulator. If the user names an existing session, start with [inspection](#inspect-logs-crashes-and-network-requests-ios). For a new session, choose the environment first.
 
 ## Cloud vs local: decide this first
 
@@ -25,9 +25,7 @@ The frontmatter `description` carries the trigger phrases. In short: use this to
 - **Generic simulator request:** use a suitable local simulator when available. If the host cannot run the requested simulator (for example, iOS on Linux or a cloud sandbox), use Expo Simulators after checking access. A non-macOS host may still support a local Android emulator.
 - Honor an explicit local choice; hand off to `expo run:ios` / Xcode / Android Studio as appropriate. Clarify only when the requested environment remains ambiguous and affects the task.
 
-When the user asks for Expo Simulators, EAS Simulator, or a cloud simulator, start the session and do the
-requested work without asking again. Stop the session when the work is done. Only check in
-if the user set a limit you would go past, or if the work grows beyond what they asked for.
+If the task needs a new Expo Simulators session, start it and do the requested work. Stop the session you created when the work is done. If the user asks to inspect an existing session, reuse its ID. Check in if the work would exceed the requested scope or limit.
 
 ## Managed tool prerequisites
 
@@ -152,14 +150,13 @@ For the full verb set and the `argent` controller alternative, see [references/c
 
 `simulator:control` runs direct actions (`screenshot.capture`, `app.launch`, `app.openUrl`, `appearance.set`, `location.set`) on a running iOS session, without a controller. Read [references/simulator-actions.md](./references/simulator-actions.md) before you run it.
 
-## When the app crashes: device logs and crash reports (iOS)
+## Inspect logs, crashes, and network requests (iOS)
 
-When the app crashes or closes on launch, read the iOS session's device log and crash reports before guessing from screenshots.
+Pass the same `--id` to each inspection command. Check the session status first. Use live commands while it runs and download its saved artifacts after it stops.
 
-- **App logs:** `eas simulator:logs`. Start `simulator:logs --follow` **before** you reproduce the problem. After the first 30 minutes of a session, new lines appear only while you follow.
-- **Crash reports:** read them from the preview API URL (`remoteConfig.previewApiUrl` in `simulator:get --json`). That URL carries the session token, so never print it. `simulator:get` includes it only for a session started with `--public-link`; on a default (private) session it is `null`, even with `--cors-origin` or `--frame-ancestor`. On a private session, the user sees crash reports in the browser preview.
-
-Commands, fields, and fallbacks are in [references/logs-and-crashes.md](./references/logs-and-crashes.md).
+- **App logs** See [read the device log](./references/logs-and-crashes.md#read-the-device-log) for live following and saved logs.
+- **Crash reports** See [logs and crashes](./references/logs-and-crashes.md) for live inspection, saved reports, and the browser fallback.
+- **HTTP requests** See [network requests](./references/network-requests.md) for the capture flags, live inspection, and how to download a HAR.
 
 ## Operating principles
 

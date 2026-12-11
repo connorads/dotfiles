@@ -23,7 +23,7 @@
       "source": "expo/skills",
       "sourceType": "github",
       "skillPath": "plugins/expo/skills/eas-simulator/SKILL.md",
-      "computedHash": "2ecbc12cdadc403a6ac30f96ef3eb4b94811bb87710d2615a98ec1f1e6752639"
+      "computedHash": "15671d2179a1613756b1a38e53bcadbe1e5d3a6f80c751d0a513809b893a54e1"
     },
     "eas-update": {
       "source": "expo/skills",

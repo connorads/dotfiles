@@ -1,1 +1,1 @@
-eas simulator:logs --id <session-id> --follow --timestamp > ./sim-logs.txt &
+eas simulator:logs --id "$SESSION_ID" --follow --scope all --timestamp

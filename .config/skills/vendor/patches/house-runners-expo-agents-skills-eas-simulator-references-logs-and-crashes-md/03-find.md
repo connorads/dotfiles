@@ -1,1 +1,1 @@
-API=$(npx --yes eas-cli@latest simulator:get --json --id <session-id> | node -e '
+npx --yes eas-cli@latest simulator:logs --id "$SESSION_ID" --output "$ARTIFACT_DIR/app-logs.ndjson" --non-interactive
