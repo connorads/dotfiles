@@ -1,6 +1,0 @@
-{
-  "reason": "use pnpm for project tools, mise-managed CLIs, and explicit versions for one-off downloads",
-  "files": [
-    "emilkowalski/.agents/skills/fix-layout-shift/scripts/shifts.cjs"
-  ]
-}
