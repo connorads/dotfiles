@@ -105,6 +105,9 @@ age = "1"
 # tool call to ~/.ripwire/. mise extracts the binary alone; both stay inert.
 # Nothing upstream is attested, so the quarantine is the only control here.
 "github:redhat-et/ripwire" = "0"
+"github:anomalyco/baku" = { version = "0.5", strip_components = 1, bin_path = "bin", os = [
+  "macos",
+] }
 
 # srt, wrapping CLI agents via agent-sandbox. Exact pin: the config schema is
 # pre-1.0 and churns, and agent-sandbox's render + policy pre-check contain the
