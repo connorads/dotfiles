@@ -98,7 +98,7 @@
       "cyberduck"
       "handbrake-app"
       "libreoffice"
-      "balenaetcher"
+      "etcher"
       "raspberry-pi-imager"
       "notion"
       "virtual-desktop-streamer"
@@ -175,6 +175,12 @@
       # (see environment.systemPackages), so Sparkle can't replace it anyway - this
       # also stops the update-check network call. Re-asserted every rebuild.
       "io.github.keycastr" = {
+        SUEnableAutomaticChecks = false;
+        SUAutomaticallyUpdate = false;
+        SUSendProfileInfo = false;
+      };
+
+      "com.colliderli.iina" = {
         SUEnableAutomaticChecks = false;
         SUAutomaticallyUpdate = false;
         SUSendProfileInfo = false;
