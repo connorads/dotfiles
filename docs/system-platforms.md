@@ -102,6 +102,9 @@ Fresh uses the upstream Apple Silicon release binary through Nix.
 Its version and checksum are pinned in [fresh-editor.nix](../.config/nix/packages/fresh-editor.nix).
 Linux uses the nixpkgs package.
 
+Hex uses the upstream Apple Silicon release archive through Nix on the MacBook Air.
+Its version and checksum are pinned in [hex.nix](../.config/nix/packages/hex.nix); flake updates do not change them.
+
 Claude Code is mise-owned. Do not install it natively or re-enable its self-updater. Why: [docs/adr/0011](../docs/adr/0011-claude-binary-is-not-patched-and-mise-owns-the-install.md).
 
 ## Mouse buttons

@@ -52,11 +52,11 @@
         hash = "sha256-yXxj6tv0MEwEgCwMg3XJm1gIRYS+MU6WTINm7KMYt1I=";
       };
     }))
+    (pkgs.callPackage ../packages/hex.nix { })
   ];
 
-  # -- Homebrew (desktop casks / MAS apps / taps) --
+  # -- Homebrew (desktop casks / MAS apps) --
   homebrew = {
-    taps = [ "anomalyco/tap" ];
     casks = [
       # Apps
       "rectangle"
@@ -84,7 +84,6 @@
       "zappy"
       "calibre"
       "onedrive"
-      "anomalyco/tap/hex"
       "native-access"
       "google-chrome"
       "grok-bot"
