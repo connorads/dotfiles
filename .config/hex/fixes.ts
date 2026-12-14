@@ -3,15 +3,16 @@
 // never changes case, so "Fnox" and "FNOX" need a rule here. Only public tool
 // names belong in this file; private names live in the private lexicon repo.
 
-// Official spellings, matched ignoring case. "superbase", "anti-gravity" and "soc to" are mishearings.
+// Official spellings, matched ignoring case. "superbase", "anti-gravity", "co-pilot", "py" and "soc to" are mishearings.
 const NAMES: Record<string, string> = {
   supabase: "Supabase", superbase: "Supabase", pypi: "PyPI", elevenlabs: "ElevenLabs",
   hyperframes: "HyperFrames", tanstack: "TanStack", macwhisper: "MacWhisper", posthog: "PostHog",
   coderabbit: "CodeRabbit", openapi: "OpenAPI", nixos: "NixOS", sqlite: "SQLite", foldkit: "Foldkit",
   dependabot: "Dependabot", tailscale: "Tailscale", snowflake: "Snowflake", dora: "DORA",
-  agy: "agy", drs: "drs", hk: "hk", ty: "ty",
-  "anti-gravity": "Antigravity", soc2: "SOC 2", "soc to": "SOC 2",
-  "claude connectors": "Claude Connectors", "claude code": "Claude Code", "t3 code": "T3 Code",
+  backblaze: "Backblaze", openclaw: "OpenClaw", psychoscript: "Psychoscript", passkey: "Passkey",
+  agy: "agy", drs: "drs", hk: "hk", tmux: "tmux", ty: "ty", py: "Pi",
+  "anti-gravity": "Antigravity", "co-pilot": "Copilot", soc2: "SOC 2", "soc to": "SOC 2",
+  "claude connectors": "Claude Connectors", "claude code": "Claude Code", "claude chat": "Claude Chat", "t3 code": "T3 Code",
   "cloudflare access": "Cloudflare Access", "hugging face": "Hugging Face",
   "durable object": "Durable Object", "durable objects": "Durable Objects",
   "playwright cli": "playwright-cli", "fnox app": "Fnox.app", "fnox.app": "Fnox.app",
@@ -25,6 +26,6 @@ const NAME = new RegExp(
 
 export const fixMishearings = (text: string) =>
   text
-    .replace(/\b([A-Za-z]+)\.files\b/g, "$1 dotfiles")
+    .replace(/\b([A-Za-z]+)\.(files?)\b(?!\.\w)/g, "$1 dot$2")
     .replace(/\bf[\s-]?k?nox\b/gi, "fnox")
     .replace(NAME, word => NAMES[word.toLowerCase()] ?? word)

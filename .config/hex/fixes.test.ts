@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test"
 import { fixMishearings } from "./fixes.ts"
 
-test("a word glued to .files becomes the word and dotfiles", () => {
+test("a word glued to .file or .files becomes the word and dotfile(s)", () => {
   expect(fixMishearings("We'll need to push my.files because")).toBe("We'll need to push my dotfiles because")
   expect(fixMishearings("Is it in.files? Like.files is one word")).toBe("Is it in dotfiles? Like dotfiles is one word")
+  expect(fixMishearings("check my.file setup and foo.file.txt")).toBe("check my dotfile setup and foo.file.txt")
 })
 
 test("fnox comes out lowercase however it was heard", () => {
@@ -28,6 +29,8 @@ test("public tool names get their official spelling", () => {
     .toBe("put Cloudflare Access over Durable Objects, check Hugging Face, run playwright-cli, hk and ty")
   expect(fixMishearings("install Fnox app, use FNOX app, read global agents.md"))
     .toBe("install Fnox.app, use Fnox.app, read global AGENTS.md")
+  expect(fixMishearings("use Tmux, PsychoScript, backblaze, Openclaw, PassKey, co-pilot, Py and Claude chat"))
+    .toBe("use tmux, Psychoscript, Backblaze, OpenClaw, Passkey, Copilot, Pi and Claude Chat")
 })
 
 test("file names, packages and paths keep their spelling", () => {
@@ -35,4 +38,6 @@ test("file names, packages and paths keep their spelling", () => {
     .toBe("edit openapi.yaml, add @tanstack/query, run sqlite3, supabase-js, agy-swarm and dependabot.yml")
   expect(fixMishearings("open foo/agents.md, run hk-test, check ty.toml and agentsXmd"))
     .toBe("open foo/agents.md, run hk-test, check ty.toml and agentsXmd")
+  expect(fixMishearings("edit script.py, tmux.conf, py-test and passkey.json"))
+    .toBe("edit script.py, tmux.conf, py-test and passkey.json")
 })
