@@ -1,0 +1,49 @@
+{
+  "minReleaseAgeDays": 4,
+  "packages": {
+    "atuin": {
+      "version": "18.23.0",
+      "url": "https://github.com/atuinsh/atuin/releases/download/v18.23.0/atuin-aarch64-apple-darwin.tar.gz",
+      "hash": "sha256-yYi+HN4ZzXKVzmS8i5VdQvsYVeUifLZAyH/AnIQIw/w=",
+      "publishedAt": "2026-09-22T00:11:47Z",
+      "source": {
+        "kind": "github-release",
+        "repo": "atuinsh/atuin",
+        "asset": "atuin-aarch64-apple-darwin.tar.gz"
+      }
+    },
+    "fresh-editor": {
+      "version": "0.5.4",
+      "url": "https://github.com/sinelaw/fresh/releases/download/v0.5.4/fresh-editor-aarch64-apple-darwin.tar.xz",
+      "hash": "sha256-xyLOmub5L5xPW6ES8Ycpa6W7tT1T4MgkeCSb7MmFnMQ=",
+      "publishedAt": "2026-10-20T18:11:22Z",
+      "source": {
+        "kind": "github-release",
+        "repo": "sinelaw/fresh",
+        "asset": "fresh-editor-aarch64-apple-darwin.tar.xz"
+      }
+    },
+    "hex": {
+      "version": "3.8.1",
+      "url": "https://anoma.ly/release/hex/files/dc6046879d69053b1766a3e4dd67eaa85726104b294eae6ef82be9555740a648/Hex.zip",
+      "hash": "sha256-3GBGh51pBTsXZqPk3WfqqFcmEEspTq5u+CvpVVdApkg=",
+      "publishedAt": "2026-12-11T03:14:37Z",
+      "source": {
+        "kind": "hex-manifest",
+        "manifestUrl": "https://anoma.ly/release/hex/desktop/stable.json",
+        "target": "macos-arm64"
+      }
+    },
+    "keycastr": {
+      "version": "0.10.5",
+      "url": "https://github.com/keycastr/keycastr/releases/download/v0.10.5/KeyCastr.app.zip",
+      "hash": "sha256-yXxj6tv0MEwEgCwMg3XJm1gIRYS+MU6WTINm7KMYt1I=",
+      "publishedAt": "2025-11-24T03:50:37Z",
+      "source": {
+        "kind": "github-release",
+        "repo": "keycastr/keycastr",
+        "asset": "KeyCastr.app.zip"
+      }
+    }
+  }
+}

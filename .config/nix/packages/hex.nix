@@ -5,15 +5,15 @@
   unzip,
 }:
 
+let
+  pin = (builtins.fromJSON (builtins.readFile ./pins.json)).packages.hex;
+in
 stdenvNoCC.mkDerivation {
   pname = "hex";
-  version = "3.8.1";
+  inherit (pin) version;
 
-  # Manifest with version, published_at, and SHA-256 targets:
-  # https://anoma.ly/release/hex/desktop/stable.json
   src = fetchurl {
-    url = "https://anoma.ly/release/hex/files/dc6046879d69053b1766a3e4dd67eaa85726104b294eae6ef82be9555740a648/Hex.zip";
-    hash = "sha256-3GBGh51pBTsXZqPk3WfqqFcmEEspTq5u+CvpVVdApkg=";
+    inherit (pin) url hash;
   };
 
   sourceRoot = ".";

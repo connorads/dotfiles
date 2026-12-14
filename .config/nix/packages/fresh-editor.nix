@@ -4,13 +4,15 @@
   fetchurl,
 }:
 
-stdenvNoCC.mkDerivation rec {
+let
+  pin = (builtins.fromJSON (builtins.readFile ./pins.json)).packages."fresh-editor";
+in
+stdenvNoCC.mkDerivation {
   pname = "fresh-editor";
-  version = "0.5.4";
+  inherit (pin) version;
 
   src = fetchurl {
-    url = "https://github.com/sinelaw/fresh/releases/download/v${version}/fresh-editor-aarch64-apple-darwin.tar.xz";
-    hash = "sha256-xyLOmub5L5xPW6ES8Ycpa6W7tT1T4MgkeCSb7MmFnMQ=";
+    inherit (pin) url hash;
   };
 
   dontBuild = true;

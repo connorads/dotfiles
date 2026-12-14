@@ -94,16 +94,9 @@ configuration builds. Failed planning, rejection or unavailable terminal input
 blocks rebuilding and leaves the flake lock uncommitted.
 The review uses the updated inputs, including during frozen recovery.
 It does not prevent compilation after a later cache miss.
-Atuin uses the upstream Apple Silicon release binary through Nix. Home Manager
-owns its shell integration and settings. The version and checksum are pinned in
-[atuin.nix](../.config/nix/packages/atuin.nix); flake updates do not change them.
-
-Fresh uses the upstream Apple Silicon release binary through Nix.
-Its version and checksum are pinned in [fresh-editor.nix](../.config/nix/packages/fresh-editor.nix).
-Linux uses the nixpkgs package.
-
-Hex uses the upstream Apple Silicon release archive through Nix on the MacBook Air.
-Its version and checksum are pinned in [hex.nix](../.config/nix/packages/hex.nix); flake updates do not change them.
+Atuin, Fresh, Hex and KeyCastr use upstream Apple Silicon release archives through Nix.
+Their versions, URLs and checksums live in [pins.json](../.config/nix/packages/pins.json); `nix-pin-bump` refreshes eligible releases after a 4-day soak during `up`, and commits the file only after rebuild succeeds.
+Home Manager still owns Atuin's shell integration and settings; Linux uses the nixpkgs packages for Atuin and Fresh.
 
 Claude Code is mise-owned. Do not install it natively or re-enable its self-updater. Why: [docs/adr/0011](../docs/adr/0011-claude-binary-is-not-patched-and-mise-owns-the-install.md).
 

@@ -1333,3 +1333,56 @@ STUB
   grep -qFx 'brew cleanup --prune=all first' "$TEST_LOG"
   ! grep -qFx 'brew upgrade --cask --no-ask second' "$TEST_LOG"
 }
+
+stub_nix_pins() {
+  mkdir -p "$TEST_HOME/.config/nix/packages"
+  : >"$TEST_HOME/.config/nix/packages/pins.json"
+  write_stub nix-pin-bump <<'STUB'
+#!/usr/bin/env bash
+echo "nix-pin-bump $*" >>"$TEST_LOG"
+echo "updated" >>"$HOME/.config/nix/packages/pins.json"
+[ -n "${NIX_PINS_FAIL:-}" ] && exit 1
+exit 0
+STUB
+}
+
+@test "up bumps nix pins before rebuild and commits pins.json after drs succeeds" {
+  stub_nix_pins
+  run_zsh_function "$UP" --no-audit
+  [ "$status" -eq 0 ]
+  local nfu_line pins_line drs_line commit_line
+  nfu_line=$(grep -n '^nfu ' "$TEST_LOG" | cut -d: -f1)
+  pins_line=$(grep -n '^nix-pin-bump ' "$TEST_LOG" | cut -d: -f1)
+  drs_line=$(grep -n '^drs ' "$TEST_LOG" | cut -d: -f1)
+  commit_line=$(grep -nF 'dotfiles commit -m chore(nix): update pinned packages' "$TEST_LOG" | cut -d: -f1)
+  [ "$nfu_line" -lt "$pins_line" ]
+  [ "$pins_line" -lt "$drs_line" ]
+  [ "$drs_line" -lt "$commit_line" ]
+}
+
+@test "up leaves pins.json uncommitted when drs fails" {
+  stub_nix_pins
+  DRS_FAIL=1 run_zsh_function "$UP" --no-audit
+  [ "$status" -eq 1 ]
+  grep -q '^nix-pin-bump ' "$TEST_LOG"
+  ! grep -qF 'dotfiles commit -m chore(nix): update pinned packages' "$TEST_LOG"
+}
+
+@test "up --frozen skips nix-pin-bump and allows dirty pins.json retry" {
+  stub_nix_pins
+  echo "dirty" >"$TEST_HOME/.config/nix/packages/pins.json"
+  run_zsh_function "$UP" --frozen --no-audit
+  [ "$status" -eq 0 ]
+  ! grep -q '^nix-pin-bump ' "$TEST_LOG"
+  grep -q '^drs ' "$TEST_LOG"
+  ! grep -qF 'dotfiles commit -m chore(nix): update pinned packages' "$TEST_LOG"
+}
+
+@test "up refuses preflight when pins.json is dirty in update mode" {
+  stub_nix_pins
+  echo "dirty" >"$TEST_HOME/.config/nix/packages/pins.json"
+  run_zsh_function "$UP" --no-audit
+  [ "$status" -eq 1 ]
+  ! grep -q '^nix-pin-bump ' "$TEST_LOG"
+  [[ "$output" == *".config/nix/packages/pins.json"* ]]
+}

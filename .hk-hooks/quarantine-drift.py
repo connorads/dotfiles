@@ -48,6 +48,12 @@ CHECKS: list[tuple[str, str, str, str]] = [
         "days",
     ),
     (".config/aube/config.toml", "minimumReleaseAge", r"minimumReleaseAge\s*=\s*(\d+)", "minutes"),
+    (
+        ".config/nix/packages/pins.json",
+        "minReleaseAgeDays",
+        r'"minReleaseAgeDays":\s*(\d+)',
+        "days",
+    ),
 ]
 
 # Docs that cite literal quarantine values; derived spellings must appear or a

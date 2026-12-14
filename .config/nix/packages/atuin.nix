@@ -5,13 +5,15 @@
   installShellFiles,
 }:
 
-stdenvNoCC.mkDerivation rec {
+let
+  pin = (builtins.fromJSON (builtins.readFile ./pins.json)).packages.atuin;
+in
+stdenvNoCC.mkDerivation {
   pname = "atuin";
-  version = "18.23.0";
+  inherit (pin) version;
 
   src = fetchurl {
-    url = "https://github.com/atuinsh/atuin/releases/download/v${version}/atuin-aarch64-apple-darwin.tar.gz";
-    hash = "sha256-yYi+HN4ZzXKVzmS8i5VdQvsYVeUifLZAyH/AnIQIw/w=";
+    inherit (pin) url hash;
   };
 
   nativeBuildInputs = [ installShellFiles ];

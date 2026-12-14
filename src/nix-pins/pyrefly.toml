@@ -1,0 +1,7 @@
+# Typecheck gate for the Nix pin bumper (hk py-typecheck-nix-pins).
+project-includes = ["nix_pins.py"]
+project-excludes = ["test_*.py"]
+preset = "strict"
+
+[errors]
+unused-type-ignore = true

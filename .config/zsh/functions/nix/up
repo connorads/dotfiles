@@ -42,6 +42,7 @@ done
 
 local mise_lock=~/.config/mise/mise.lock
 local flake_lock=~/.config/nix/flake.lock
+local nix_pins=~/.config/nix/packages/pins.json
 local up_mode=update up_failed=0 up_started=$SECONDS up_blocked_by="" up_sudo_failed=0
 ((frozen)) && up_mode=frozen
 local -a up_phase_names up_phase_states up_phase_details up_phase_durations up_next up_dirty_locks
@@ -453,6 +454,7 @@ _up_preflight() {
 
   locks=("$mise_lock")
   ((! frozen)) && locks+=("$flake_lock")
+  ((! frozen)) && [[ -f $nix_pins ]] && locks+=("$nix_pins")
   print "=> preflight"
   for lock in "${locks[@]}"; do
     label=${lock#$HOME/}
@@ -771,6 +773,17 @@ else
   _up_run required "flake update" "nix inputs" nfu || _up_next "dotfiles diff -- .config/nix/flake.lock"
 fi
 
+if [[ -f $nix_pins ]]; then
+  if ((frozen)); then
+    _up_skip "nix pins" "frozen mode"
+  elif [[ -n $up_blocked_by ]]; then
+    _up_not_run "nix pins"
+  else
+    _up_run required "nix pins" "upstream binary pins (4d soak)" nix-pin-bump ||
+      _up_next "dotfiles diff -- .config/nix/packages/pins.json"
+  fi
+fi
+
 if [[ "$OSTYPE" == "darwin"* ]]; then
   if [[ -n $up_blocked_by ]]; then
     _up_not_run "build review"
@@ -808,20 +821,28 @@ fi
 # A flake lock lands only after both its update and every applicable rebuild.
 if ((frozen)); then
   _up_skip "flake lock" "frozen mode"
+  [[ -f $nix_pins ]] && _up_skip "nix pins lock" "frozen mode"
 elif [[ -n $up_blocked_by ]]; then
   _up_not_run "flake lock"
+  [[ -f $nix_pins ]] && _up_not_run "nix pins lock"
   if [[ $up_blocked_by == "flake update" ]]; then
     print -u2 "!! flake update failed - NOT committing flake.lock"
     _up_track_lock_if_dirty ".config/nix/flake.lock" "$flake_lock"
     _up_next "dotfiles diff -- .config/nix/flake.lock"
+  elif [[ $up_blocked_by == "nix pins" ]]; then
+    print -u2 "!! nix pins failed - NOT committing pins.json"
+    _up_track_lock_if_dirty ".config/nix/packages/pins.json" "$nix_pins"
+    _up_next "dotfiles diff -- .config/nix/packages/pins.json"
   elif [[ $up_blocked_by == "build review" || $up_blocked_by == rebuild || $up_blocked_by == "system rebuild" || $up_blocked_by == "home rebuild" ]]; then
     print -u2 "!! $up_blocked_by failed - NOT committing flake.lock"
     print -u2 "   lock left dirty: dotfiles diff -- .config/nix/flake.lock"
     _up_track_lock_if_dirty ".config/nix/flake.lock" "$flake_lock"
+    [[ -f $nix_pins ]] && _up_track_lock_if_dirty ".config/nix/packages/pins.json" "$nix_pins"
     ((up_sudo_failed)) || _up_next "up -s"
   fi
 else
   _up_commit_lock "flake lock" "$flake_lock" "chore(nix): update flake lock"
+  [[ -f $nix_pins ]] && _up_commit_lock "nix pins lock" "$nix_pins" "chore(nix): update pinned packages"
 fi
 
 if [[ "$OSTYPE" == "darwin"* ]]; then

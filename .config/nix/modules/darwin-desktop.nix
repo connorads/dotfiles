@@ -40,18 +40,20 @@
     # GUI Apps
     pkgs.raycast
     pkgs.iina
-    # KeyCastr pinned to an exact, hash-verified release (Homebrew can't pin cask
-    # versions; nixpkgs lags at 0.10.3). It holds Accessibility, so freezing the
-    # signed, notarised binary is a supply-chain control; runs read-only from
-    # /nix/store so Sparkle can't self-update it. Bump version + hash by hand from
-    # upstream's KeyCastr.app.zip - nfu won't move it.
-    (pkgs.keycastr.overrideAttrs (_old: rec {
-      version = "0.10.5";
-      src = pkgs.fetchurl {
-        url = "https://github.com/keycastr/keycastr/releases/download/v${version}/KeyCastr.app.zip";
-        hash = "sha256-yXxj6tv0MEwEgCwMg3XJm1gIRYS+MU6WTINm7KMYt1I=";
-      };
-    }))
+    # KeyCastr holds Accessibility, so freezing the signed, notarised binary
+    # read-only from /nix/store stops Sparkle self-updates; version and hash
+    # live in ../packages/pins.json (bumped by nix-pin-bump with a 4-day soak).
+    (
+      let
+        keycastrPin = (builtins.fromJSON (builtins.readFile ../packages/pins.json)).packages.keycastr;
+      in
+      pkgs.keycastr.overrideAttrs (_old: {
+        inherit (keycastrPin) version;
+        src = pkgs.fetchurl {
+          inherit (keycastrPin) url hash;
+        };
+      })
+    )
     (pkgs.callPackage ../packages/hex.nix { })
   ];
 

@@ -62,6 +62,7 @@ Detail lives in each file's header comment or the linked subsystem doc.
 | [~/.config/bb/plugins.json](../.config/bb/plugins.json) | Desired BB plugin states; apply with `bb-plugins apply`. [Ownership and commands](bb.md#workflows) |
 | [~/.config/bb/plugin-config.json](../.config/bb/plugin-config.json) | Desired BB plugin settings; apply with `bb-plugins apply`. [Ownership and commands](bb.md#plugin-setup) |
 | [~/src/pin-audit](../src/pin-audit/) | `pin-audit` (bun/TS). Tests: `bun test` there, plus `pin-audit.bats` |
+| [~/src/nix-pins](../src/nix-pins/) | `nix-pin-bump` (stdlib Python) for `.config/nix/packages/pins.json` with a 4-day soak; called by `up`. Tests: `uv run --with pytest python -m pytest` there, plus `up.bats` |
 | [~/src/skl](../src/skl/CONTEXT.md) | `skl` (bun/TS); config `.config/skl/config.json`. Tests: `bun test` there, plus `skl-pick.bats` |
 | [~/src/raycast/skl](../src/raycast/skl/README.md) | Raycast extension over the `skl` catalogue; couples to the `~/.local/bin/skl` shim |
 

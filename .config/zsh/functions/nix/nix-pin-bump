@@ -1,0 +1,13 @@
+#!/usr/bin/env zsh
+# nix-pin-bump: bump upstream Nix binary pins in pins.json with a 4-day soak
+# Wrapper around ~/src/nix-pins/nix_pins.py (stdlib-only Python).
+emulate -L zsh
+
+local impl=~/src/nix-pins/nix_pins.py
+
+if ! command -v python3 &>/dev/null; then
+  print -u2 "nix-pin-bump: python3 absent"
+  return 1
+fi
+
+python3 "$impl" "$@"

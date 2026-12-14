@@ -212,6 +212,12 @@
 !/src/pin-audit/**
 /src/pin-audit/node_modules/
 
+# nix-pins: upstream Nix binary pin bumper (stdlib Python; zsh wrapper in functions/nix)
+!/src/nix-pins/
+!/src/nix-pins/**
+/src/nix-pins/__pycache__/
+/src/nix-pins/.pytest_cache/
+
 # opencode-plugins: versioned OpenCode policy adapters over agent-guard
 !/src/opencode-plugins/
 !/src/opencode-plugins/**

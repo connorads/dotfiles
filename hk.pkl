@@ -794,6 +794,7 @@ local fast_steps = new Mapping<String, Step> {
             ".yarnrc.yml",
             ".config/mise/config.toml",
             ".config/aube/config.toml",
+            ".config/nix/packages/pins.json",
             ".hk-hooks/quarantine-drift.py"
         )
         check = "python3 .hk-hooks/quarantine-drift.py"
@@ -1415,12 +1416,20 @@ local fast_steps = new Mapping<String, Step> {
         glob = List("src/memory-trace/memory_trace.py", "src/memory-trace/pyrefly.toml")
         check = "bash .hk-hooks/py-typecheck.sh src/memory-trace"
     }
+    ["py-typecheck-nix-pins"] {
+        glob = List("src/nix-pins/nix_pins.py", "src/nix-pins/pyrefly.toml")
+        check = "bash .hk-hooks/py-typecheck.sh src/nix-pins"
+    }
 
     // Each flat script dir's pytest suite runs by naming the dir. Missing uv
     // warns and passes.
     ["py-tests-memory-trace"] {
         glob = List("src/memory-trace/*.py", "src/memory-trace/pytest.ini")
         check = "bash .hk-hooks/py-tests-dir.sh src/memory-trace"
+    }
+    ["py-tests-nix-pins"] {
+        glob = List("src/nix-pins/*.py", "src/nix-pins/pytest.ini")
+        check = "bash .hk-hooks/py-tests-dir.sh src/nix-pins"
     }
 
     // The checkers' own pytest suites (.hk-hooks/test_*.py), so a checker
