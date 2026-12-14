@@ -11,10 +11,13 @@
 # Only worktrees under the root (WT_SWEEP_ROOT, default ~/.trees) are removed,
 # so BB- and Claude-managed worktrees elsewhere are left to their owners. One line per action; silent
 # when there is nothing to do.
+# Each `wt` and `gh` call gets WT_SWEEP_TIMEOUT seconds (default 30). A repo or
+# worktree it cannot judge is kept, named on stderr, and makes the exit status 1.
 emulate -L zsh
 setopt pipefail
 
 local dry=0 min_age=1d root=${WT_SWEEP_ROOT:-$HOME/.trees} repos_root=${WT_SWEEP_REPOS:-$HOME/git}
+local -i limit=${WT_SWEEP_TIMEOUT:-30} skipped=0
 while (($#)); do
   case $1 in
   --dry-run)
@@ -62,6 +65,12 @@ for gitfile in $root/**/.git(.N); do
 done
 
 local -A gone
+# skip WHAT - keep WHAT and report it, because its state could not be read.
+skip() {
+  print -u2 -r -- "skipped $1"
+  skipped=1
+}
+
 # act DESCRIPTION CMD... - run CMD (or report it under --dry-run).
 act() {
   local what=$1
@@ -81,7 +90,11 @@ drop_tree() {
   local main=$1 tree=$2 branch=$3 reason=$4
   act "${tree#$root/} ($reason)" git -C "$main" worktree remove "$tree" || return 0
   gone[$tree]=1
-  ((dry)) || [[ -z $branch ]] || git -C "$main" branch -D "$branch" >/dev/null 2>&1
+  ((dry)) && return 0
+  [[ -z $branch ]] || git -C "$main" branch -D "$branch" >/dev/null 2>&1
+  # Parents left empty by a slash-named branch; stops at the first non-empty one.
+  local dir=${tree:h}
+  while [[ $dir == $root/* ]] && rmdir "$dir" 2>/dev/null; do dir=${dir:h}; done
 }
 
 # consider MAIN TREE BRANCH LOCKED - tier 2 for one worktree record.
@@ -91,18 +104,25 @@ consider() {
   [[ -z $(git -C "$tree" status --porcelain 2>/dev/null) ]] || return 0
   [[ -z $(git -C "$tree" rev-list -1 HEAD --not --remotes 2>/dev/null) ]] || return 0
   ((now - $(git -C "$tree" log -1 --format=%ct) >= min_secs)) || return 0
-  state=$(cd "$main" && gh pr list --head "$branch" --state all --json state --limit 1 2>/dev/null |
-    jq -r '.[0].state // empty' 2>/dev/null)
+  state=$(cd "$main" && timeout $limit gh pr list --head "$branch" --state all --json state --limit 1 2>/dev/null) ||
+    {
+      skip "${tree#$root/}: gh pr list failed or timed out"; return 0
+    }
+  state=$(jq -r '.[0].state // empty' <<<"$state" 2>/dev/null)
   case $state in
   CLOSED | MERGED) drop_tree "$main" "$tree" "$branch" "PR ${(L)state}" ;;
   esac
 }
 
-local main row kind branch tree line wpath wbranch locked now=$(date +%s)
+local main row kind branch tree line wpath wbranch locked json now=$(date +%s)
 for main in ${(k)repos}; do
   # Tier 1: content integrated into the default branch, per worktrunk.
-  for row in ${(f)"$(wt -C "$main" step prune --dry-run --min-age "$min_age" --format=json 2>/dev/null |
-    jq -r '.[] | [.kind, .branch, (.path // "")] | @tsv' 2>/dev/null)"}; do
+  json=$(timeout $limit wt -C "$main" step prune --dry-run --min-age "$min_age" --format=json 2>/dev/null) ||
+    {
+      skip "${main:t}: wt step prune failed or timed out"
+      json='[]'
+    }
+  for row in ${(f)"$(jq -r '.[] | [.kind, .branch, (.path // "")] | @tsv' <<<"$json" 2>/dev/null)"}; do
     IFS=$'\t' read -r kind branch tree <<<"$row"
     case $kind in
     worktree)
@@ -132,7 +152,4 @@ for main in ${(k)repos}; do
   consider "$main" "$wpath" "$wbranch" $locked
 done
 
-# Directories left empty by removals (nested slash-branch parents).
-local dir
-((dry)) || for dir in $root/**/*(/Nod); do rmdir "$dir" 2>/dev/null; done
-return 0
+return $skipped

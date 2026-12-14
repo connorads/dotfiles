@@ -164,6 +164,52 @@ sweep() {
   ! git -C "$REPO" show-ref --verify --quiet refs/heads/done
 }
 
+@test "reports and keeps a worktree whose PR state gh cannot fetch" {
+  path=$(new_tree unknown)
+  git -C "$path" push -q -u origin unknown
+  write_stub gh <<'EOF'
+#!/usr/bin/env bash
+echo "gh: not logged in" >&2
+exit 1
+EOF
+
+  sweep
+
+  [ "$status" -eq 1 ]
+  [ -d "$path" ]
+  [[ "$output" == *"skipped"*"unknown"* ]]
+}
+
+@test "gives up on a gh call that hangs" {
+  path=$(new_tree stuck)
+  git -C "$path" push -q -u origin stuck
+  write_stub gh <<'EOF'
+#!/usr/bin/env bash
+exec sleep 100
+EOF
+  export WT_SWEEP_TIMEOUT=1
+
+  sweep
+
+  [ "$status" -eq 1 ]
+  [ -d "$path" ]
+  [[ "$output" == *"skipped"*"stuck"* ]]
+}
+
+@test "removes empty parents of a slash-named worktree and nothing inside live ones" {
+  mkdir -p "$WT_SWEEP_ROOT/repo/feat"
+  git -C "$REPO" worktree add -q -b feat/done "$WT_SWEEP_ROOT/repo/feat/done" main
+  git -C "$REPO" commit -q --allow-empty -m "advance main"
+  live=$(new_tree live)
+  mkdir "$live/kept-empty"
+
+  sweep
+
+  [ "$status" -eq 0 ]
+  [ ! -d "$WT_SWEEP_ROOT/repo/feat" ]
+  [ -d "$live/kept-empty" ]
+}
+
 @test "prints nothing when there is nothing to sweep" {
   sweep
 
