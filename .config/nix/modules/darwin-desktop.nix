@@ -95,7 +95,6 @@
       "t3-code@nightly"
       "bb"
       "zed"
-      "zappy"
       "calibre"
       "onedrive"
       "native-access"
