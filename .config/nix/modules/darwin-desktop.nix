@@ -176,6 +176,16 @@
           "65" = {
             enabled = false;
           };
+          # Built-in screenshot hotkeys: 28 = Shift+Cmd+3, 30 = Shift+Cmd+4, 184 = Shift+Cmd+5
+          "28" = {
+            enabled = false;
+          };
+          "30" = {
+            enabled = false;
+          };
+          "184" = {
+            enabled = false;
+          };
         };
       };
 
@@ -373,6 +383,52 @@
           run /usr/bin/install -d -m 700 "$HOME/.config/linearmouse"
           run /usr/bin/install -m 600 ${settings} "$HOME/.config/linearmouse/linearmouse.json"
         '';
+
+      # Screendrop reads captureHotkey.* via UserDefaults.data(forKey:) (JSON bytes),
+      # which nix-darwin's CustomUserPreferences cannot encode as plist <data>.
+      home.activation.screendropHotkeys =
+        let
+          # Modifiers OptionSet: command (1) | shift (8) = 9. Carbon ANSI keyCodes: 5 = 23, 6 = 22.
+          hotkeys = {
+            area = {
+              modifiers = 9;
+              keyCode = 18;
+            };
+            window = {
+              modifiers = 9;
+              keyCode = 19;
+            };
+            fullscreen = {
+              modifiers = 9;
+              keyCode = 20;
+            };
+            screenRecording = {
+              modifiers = 9;
+              keyCode = 21;
+            };
+            textCapture = {
+              modifiers = 9;
+              keyCode = 23;
+            };
+            previousArea = {
+              modifiers = 9;
+              keyCode = 22;
+            };
+          };
+          writeCmds = lib.concatStringsSep "\n" (
+            lib.mapAttrsToList (
+              action: spec:
+              let
+                json = builtins.toJSON spec;
+              in
+              ''
+                hex=$(printf '%s' ${lib.escapeShellArg json} | /usr/bin/xxd -p -c 0)
+                run /usr/bin/defaults write com.fayazahmed.Screendrop ${lib.escapeShellArg "captureHotkey.${action}"} -data "$hex"
+              ''
+            ) hotkeys
+          );
+        in
+        lib.hm.dag.entryAfter [ "writeBoundary" ] writeCmds;
 
       xdg.configFile."telemetry/optional-collection.mobileconfig".source =
         ./optional-collection.mobileconfig;
