@@ -2,10 +2,10 @@
   "minReleaseAgeDays": 4,
   "packages": {
     "atuin": {
-      "version": "18.23.0",
-      "url": "https://github.com/atuinsh/atuin/releases/download/v18.23.0/atuin-aarch64-apple-darwin.tar.gz",
-      "hash": "sha256-yYi+HN4ZzXKVzmS8i5VdQvsYVeUifLZAyH/AnIQIw/w=",
-      "publishedAt": "2026-09-22T00:11:47Z",
+      "version": "18.27.0",
+      "url": "https://github.com/atuinsh/atuin/releases/download/v18.27.0/atuin-aarch64-apple-darwin.tar.gz",
+      "hash": "sha256-pAij+5dO9S4UW7hJ+Dnm13xapm/+qSn0JIqfOC1Qir4=",
+      "publishedAt": "2026-12-09T01:07:52Z",
       "source": {
         "kind": "github-release",
         "repo": "atuinsh/atuin",
@@ -13,10 +13,10 @@
       }
     },
     "fresh-editor": {
-      "version": "0.5.4",
-      "url": "https://github.com/sinelaw/fresh/releases/download/v0.5.4/fresh-editor-aarch64-apple-darwin.tar.xz",
-      "hash": "sha256-xyLOmub5L5xPW6ES8Ycpa6W7tT1T4MgkeCSb7MmFnMQ=",
-      "publishedAt": "2026-10-20T18:11:22Z",
+      "version": "0.5.11",
+      "url": "https://github.com/sinelaw/fresh/releases/download/v0.5.11/fresh-editor-aarch64-apple-darwin.tar.xz",
+      "hash": "sha256-JemAB/3DkIUOqRN79sLJBly5Ydg5o5f/OvQEiFy25ZQ=",
+      "publishedAt": "2026-12-09T20:03:54Z",
       "source": {
         "kind": "github-release",
         "repo": "sinelaw/fresh",
@@ -35,10 +35,10 @@
       }
     },
     "keycastr": {
-      "version": "0.10.5",
-      "url": "https://github.com/keycastr/keycastr/releases/download/v0.10.5/KeyCastr.app.zip",
-      "hash": "sha256-yXxj6tv0MEwEgCwMg3XJm1gIRYS+MU6WTINm7KMYt1I=",
-      "publishedAt": "2025-11-24T03:50:37Z",
+      "version": "0.11.1",
+      "url": "https://github.com/keycastr/keycastr/releases/download/v0.11.1/KeyCastr.app.zip",
+      "hash": "sha256-cft92QqbuW3imQSZ2igM4D4Ty9VZp3R3UVGRhkl3plw=",
+      "publishedAt": "2026-09-07T02:02:43Z",
       "source": {
         "kind": "github-release",
         "repo": "keycastr/keycastr",
