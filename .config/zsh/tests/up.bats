@@ -483,14 +483,27 @@ exit 0
 EOF
 }
 
-@test "up loads unset GitHub API tokens from fnox for mise and Homebrew" {
+@test "up loads MISE_GITHUB_TOKEN once from fnox and reuses it for Homebrew" {
   stub_token_consumers
 
   run_zsh_function "$UP" --no-audit
 
   [ "$status" -eq 0 ]
   grep -qFx 'mise-token=fnox-MISE_GITHUB_TOKEN' "$TEST_LOG"
-  grep -qFx 'brew-token=fnox-HOMEBREW_GITHUB_API_TOKEN' "$TEST_LOG"
+  grep -qFx 'brew-token=fnox-MISE_GITHUB_TOKEN' "$TEST_LOG"
+  ! grep -qFx 'fnox get HOMEBREW_GITHUB_API_TOKEN' "$TEST_LOG"
+}
+
+@test "up reuses environment MISE_GITHUB_TOKEN for Homebrew without calling fnox" {
+  stub_token_consumers
+  export MISE_GITHUB_TOKEN=env-mise
+
+  run_zsh_function "$UP" --no-audit
+
+  [ "$status" -eq 0 ]
+  grep -qFx 'mise-token=env-mise' "$TEST_LOG"
+  grep -qFx 'brew-token=env-mise' "$TEST_LOG"
+  ! grep -qF 'fnox get' "$TEST_LOG"
 }
 
 @test "up keeps GitHub API tokens already in the environment" {

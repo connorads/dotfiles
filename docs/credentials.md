@@ -71,6 +71,28 @@ it for one command. Children retain inherited credentials for their lifetime,
 even after cache expiry. Other processes running as your user can request
 cached credentials.
 
+## GitHub API rate-limit PAT
+
+`MISE_GITHUB_TOKEN` holds a zero-permission fine-grained GitHub PAT that lifts
+the public GitHub API ceiling from 60/hr to 5,000/hr for `mise`, Homebrew bottle
+attestation and `nix-pin-bump`. `up` fetches `MISE_GITHUB_TOKEN` once from
+global fnox and reuses it for `HOMEBREW_GITHUB_API_TOKEN` when unset, so
+`HOMEBREW_GITHUB_API_TOKEN` is not stored separately in fnox.
+
+Store `MISE_GITHUB_TOKEN` in `~/.config/fnox/config.toml` as a bare `default`
+entry with no `provider` or `value` field:
+
+```toml
+MISE_GITHUB_TOKEN = { default = "<PAT>", description = "Zero-permission GitHub PAT for up (API rate limit)" }
+```
+
+This avoids Touch ID on `fnox get MISE_GITHUB_TOKEN`, works over SSH and on
+headless Linux, keeps the PAT inside `~/.config/fnox` (untracked and on `srt`'s
+`denyRead` list) and hides the value in `fnox list` output (unlike
+`provider = "plain"`, which prints the raw token in the `Provider Key` column).
+Rotate it with `fnox set -g MISE_GITHUB_TOKEN --default <PAT>`; omitting
+`--default` falls back to `default_provider = "age"` and re-enables Touch ID.
+
 ## ElevenLabs
 
 Use direct injection for voice listing and speech generation:

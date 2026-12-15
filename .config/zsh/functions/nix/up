@@ -153,13 +153,16 @@ _up_checked() {
   "$@"
 }
 
-# Fills each unset token from fnox, then unsets any still empty so consumers
+# Fills MISE_GITHUB_TOKEN from fnox when unset, reuses it for
+# HOMEBREW_GITHUB_API_TOKEN when unset, and unsets any still empty so consumers
 # see no token rather than an empty one. Assigns up's own locals.
 _up_github_tokens() {
   local name
+  [[ -z $MISE_GITHUB_TOKEN ]] && (($+commands[fnox])) &&
+    MISE_GITHUB_TOKEN=$(fnox get MISE_GITHUB_TOKEN 2>/dev/null)
+  [[ -z $HOMEBREW_GITHUB_API_TOKEN && -n $MISE_GITHUB_TOKEN ]] &&
+    HOMEBREW_GITHUB_API_TOKEN=$MISE_GITHUB_TOKEN
   for name in MISE_GITHUB_TOKEN HOMEBREW_GITHUB_API_TOKEN; do
-    [[ -z ${(P)name} ]] && (($+commands[fnox])) &&
-      typeset -g "$name=$(fnox get "$name" 2>/dev/null)"
     [[ -n ${(P)name} ]] || unset "$name"
   done
 }
@@ -259,7 +262,7 @@ _up_degradations() {
     noun=repos
     ((repos == 1)) && noun=repo
     _up_degrade "GitHub API rejected the token (401); $repos $noun not refreshed"
-    _up_next "renew the PAT in fnox: fnox set -g MISE_GITHUB_TOKEN and HOMEBREW_GITHUB_API_TOKEN, then rerun up"
+    _up_next "renew the PAT in fnox: fnox set -g MISE_GITHUB_TOKEN --default <PAT>, then rerun up"
   fi
 
   # With no token at all the same calls are rate-limited instead of rejected.
@@ -268,7 +271,7 @@ _up_degradations() {
     noun=repos
     ((repos == 1)) && noun=repo
     _up_degrade "GitHub API rate-limited (403); $repos $noun not refreshed"
-    _up_next "fnox set -g MISE_GITHUB_TOKEN - unauthenticated GitHub API calls are rate-limited"
+    _up_next "fnox set -g MISE_GITHUB_TOKEN --default <PAT> - unauthenticated GitHub API calls are rate-limited"
   fi
 }
 
