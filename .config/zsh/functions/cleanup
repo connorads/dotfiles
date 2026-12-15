@@ -48,6 +48,7 @@ typeset -g CLEANUP_PROGRESS_ENABLED=0
 typeset -g CLEANUP_PROGRESS_START=0
 
 typeset -gA CLEANUP_LABELS CLEANUP_DEFAULT_FLAGS CLEANUP_SELECTED_FLAGS
+CLEANUP_SELECTED_FLAGS=()
 CLEANUP_LABELS=(
   bun "Bun caches"
   pnpm "pnpm store and cache"
@@ -470,8 +471,10 @@ def brain_has_files(bp):
     return False
 
 def count_steps(db_path):
+    # immutable=1 avoids SQLite creating empty .db-wal/.db-shm sidecars during
+    # read-only inspection; callers only invoke this when no non-empty WAL exists.
     try:
-        c = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=1.0)
+        c = sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True, timeout=1.0)
         try:
             row = c.execute("SELECT COUNT(*) FROM steps").fetchone()
             return int(row[0]) if row else 0
@@ -522,18 +525,27 @@ for fn in sorted(os.listdir(conv_dir)):
     except OSError:
         continue
     bp = os.path.join(brain_dir, uid)
-    has_wal_or_shm = os.path.lexists(db_path + "-wal") or os.path.lexists(db_path + "-shm")
+    wal_path = db_path + "-wal"
+    shm_path = db_path + "-shm"
+    try:
+        has_nonempty_wal = os.path.lexists(wal_path) and os.lstat(wal_path).st_size > 0
+    except OSError:
+        has_nonempty_wal = True
     has_ann = os.path.lexists(os.path.join(ann_dir, uid + ".pbtxt"))
 
-    # 1. Empty 0-step ACP probe DB (>1h old, no WAL/SHM, no annotation, no files in brain)
+    # 1. Empty 0-step ACP probe DB (>1h old, no non-empty WAL, no annotation, no files in brain)
     if (
         db_st.st_mtime <= probe_cutoff
-        and not has_wal_or_shm
+        and not has_nonempty_wal
         and not has_ann
         and not brain_has_files(bp)
     ):
         if count_steps(db_path) == 0:
             print(db_path)
+            if os.path.lexists(wal_path):
+                print(wal_path)
+            if os.path.lexists(shm_path):
+                print(shm_path)
             if os.path.isdir(bp) and not os.path.islink(bp):
                 print(bp)
             continue

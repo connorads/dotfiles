@@ -181,8 +181,17 @@ def stat_sig(path):
     return [st.st_size, st.st_mtime_ns]
 
 def count_steps(db_path):
+    # Check for non-empty WAL before opening: immutable=1 avoids SQLite creating
+    # empty .db-wal/.db-shm sidecars during read-only inspection.
+    wal_p = db_path + "-wal"
     try:
-        c = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=1.0)
+        wal_nonempty = os.path.isfile(wal_p) and os.lstat(wal_p).st_size > 0
+    except OSError:
+        wal_nonempty = True
+    if wal_nonempty:
+        return None
+    try:
+        c = sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True, timeout=1.0)
         try:
             row = c.execute("SELECT COUNT(*) FROM steps").fetchone()
             return int(row[0]) if row else 0
@@ -461,8 +470,8 @@ done
 if ((agy_count)); then
   print -r -- "$agy_manifest" >$stage/agy-manifest.json
   local agy_idx=0
+  local batch_meta next_agy_idx agy_b_files agy_b_bytes prune_res agy_del agy_kept
   while ((agy_idx < agy_count)); do
-    local batch_meta
     batch_meta=$(
       python3 - "$stage/agy-manifest.json" "$agy_idx" "$batch_bytes" "$stage/list" "$stage/agy-batch.json" <<'PY'
 import json, sys
@@ -492,12 +501,10 @@ with open(batch_json_path, "w", encoding="utf-8") as bf:
 print(i, file_count, total)
 PY
     ) || return 1
-    local next_agy_idx agy_b_files agy_b_bytes
     read -r next_agy_idx agy_b_files agy_b_bytes <<<"$batch_meta"
     _tb_upload_and_verify "$stage/list" "$agy_b_files" "$agy_b_bytes" || return 1
 
     if ((prune)); then
-      local prune_res agy_del agy_kept
       prune_res=$(
         python3 - "$stage/agy-batch.json" <<'PY'
 import json, os, shutil, sys

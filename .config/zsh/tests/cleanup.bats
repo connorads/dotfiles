@@ -1462,6 +1462,20 @@ PY
 @test "antigravity dry-run reports candidates without deleting them" {
   setup_antigravity_fixture
   local root="$HOME/.gemini/antigravity-cli"
+  # Enable WAL mode on the old empty probe to ensure read-only inspection does
+  # not leave behind new -wal/-shm sidecars.
+  python3 - "$root/conversations/00000000-0000-4000-8000-000000000001.db" <<'PY'
+import os, sqlite3, sys
+p = sys.argv[1]
+st = os.lstat(p)
+c = sqlite3.connect(p)
+c.execute("PRAGMA journal_mode=WAL")
+c.close()
+for ext in ("-wal", "-shm"):
+    if os.path.exists(p + ext):
+        os.unlink(p + ext)
+os.utime(p, (st.st_mtime, st.st_mtime))
+PY
 
   run zsh --no-rcs "$CLEANUP" --dry-run --json --antigravity
 
@@ -1469,7 +1483,27 @@ PY
   grep -F '"id":"antigravity"' <<<"$output"
   grep -F '"default":true' <<<"$output"
   [ -f "$root/conversations/00000000-0000-4000-8000-000000000001.db" ]
+  [ ! -e "$root/conversations/00000000-0000-4000-8000-000000000001.db-wal" ]
+  [ ! -e "$root/conversations/00000000-0000-4000-8000-000000000001.db-shm" ]
   [ -f "$root/brain/10000000-0000-4000-8000-000000000005/.system_generated/steps/1/out.txt" ]
+}
+
+@test "antigravity removes 0-step probes with 0-byte wal and shm sidecars" {
+  setup_antigravity_fixture
+  local root="$HOME/.gemini/antigravity-cli"
+  local db="$root/conversations/00000000-0000-4000-8000-000000000001.db"
+  : >"${db}-wal"
+  printf 'shm' >"${db}-shm"
+
+  run zsh --no-rcs "$CLEANUP" --yes --antigravity
+
+  [ "$status" -eq 0 ]
+  [ ! -e "$db" ]
+  [ ! -e "${db}-wal" ]
+  [ ! -e "${db}-shm" ]
+  [ ! -e "$root/brain/00000000-0000-4000-8000-000000000001" ]
+  # Non-empty WAL probe remains protected
+  [ -f "$root/conversations/00000000-0000-4000-8000-000000000003.db" ]
 }
 
 @test "antigravity fails closed when bb.db is unreadable" {
