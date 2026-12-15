@@ -55,6 +55,18 @@
       })
     )
     (pkgs.callPackage ../packages/hex.nix { })
+    (
+      let
+        screendropPin = (builtins.fromJSON (builtins.readFile ../packages/pins.json)).packages.screendrop;
+      in
+      pkgs.screendrop.overrideAttrs (_old: {
+        inherit (screendropPin) version;
+        src = pkgs.fetchurl {
+          inherit (screendropPin) url hash;
+        };
+        dontFixup = true;
+      })
+    )
   ];
 
   # -- Homebrew (desktop casks / MAS apps) --
@@ -181,6 +193,12 @@
       };
 
       "com.colliderli.iina" = {
+        SUEnableAutomaticChecks = false;
+        SUAutomaticallyUpdate = false;
+        SUSendProfileInfo = false;
+      };
+
+      "com.fayazahmed.Screendrop" = {
         SUEnableAutomaticChecks = false;
         SUAutomaticallyUpdate = false;
         SUSendProfileInfo = false;

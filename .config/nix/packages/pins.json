@@ -44,6 +44,17 @@
         "repo": "keycastr/keycastr",
         "asset": "KeyCastr.app.zip"
       }
+    },
+    "screendrop": {
+      "version": "0.44.0",
+      "url": "https://github.com/fayazara/Screendrop/releases/download/v0.44.0/Screendrop.dmg",
+      "hash": "sha256-Xg1xBnSh3wqWeiLNN3e0JuAFaRL+AV9Pxon43fVPwAQ=",
+      "publishedAt": "2026-12-09T05:15:14Z",
+      "source": {
+        "kind": "github-release",
+        "repo": "fayazara/Screendrop",
+        "asset": "Screendrop.dmg"
+      }
     }
   }
 }
