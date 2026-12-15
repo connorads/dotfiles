@@ -8,9 +8,9 @@ _cf_as_usage() {
 Usage:
   cf-as <profile> [--] <command...>               Run command with global fnox profile cf-<profile>
   cf-as list                                      List configured cf-* fnox profiles
-  cf-as token-url <read|write|ai> [--name <label>] [--account <id>]
-                                                  Print pre-filled Cloudflare Account API token URL
-  cf-as setup <profile> [read|write|ai] [--account <id>]
+  cf-as token-url <read|write|ai|builds> [--name <label>] [--account <id>]
+                                                  Print pre-filled Cloudflare API token URL
+  cf-as setup <profile> [read|write|ai|builds] [--account <id>]
                                                   Open token URL, store token + account ID in fnox, reencrypt
   cf-as rotate <profile>                          Re-open saved token URL, update token in fnox, reencrypt
 
@@ -56,12 +56,12 @@ _cf_as_normalise_profile() {
 _cf_as_token_url() {
   local preset="${1:-}"
   if [[ -z "$preset" ]]; then
-    print -u2 "cf-as token-url: missing preset (use 'read', 'write', or 'ai')"
+    print -u2 "cf-as token-url: missing preset (use 'read', 'write', 'ai', or 'builds')"
     return 2
   fi
   shift
 
-  local mode="" default_name="" perms_json=""
+  local mode="" default_name="" perms_json="" token_scope="account"
   case "$preset" in
   read | ro)
     mode="read"
@@ -81,8 +81,15 @@ _cf_as_token_url() {
     # 9ac97d58e2634cfcbd4f2481e849f3dd = AI Gateway Metadata Read, 644535f4ed854494a59cb289d634b257 = AI Gateway Run.
     perms_json='[{"key":"account_settings","type":"read"},{"key":"a92d2450e05d4e7bb7d0a64968f83d11","type":"read"},{"key":"bacc64e0f6c34fc0883a1223f938a104","type":"edit"},{"key":"9ac97d58e2634cfcbd4f2481e849f3dd","type":"read"},{"key":"644535f4ed854494a59cb289d634b257","type":"run"}]'
     ;;
+  builds)
+    mode="builds"
+    token_scope="user"
+    default_name="Cloudflare Local Workers Builds"
+    # Workers Builds API (/accounts/{id}/builds/*) rejects account-owned tokens; scope this user token to one account.
+    perms_json='[{"key":"account_settings","type":"read"},{"key":"workers_scripts","type":"read"},{"key":"workers_ci","type":"edit"}]'
+    ;;
   *)
-    print -u2 "cf-as token-url: unknown preset '$preset' (expected 'read', 'write', or 'ai')"
+    print -u2 "cf-as token-url: unknown preset '$preset' (expected 'read', 'write', 'ai', or 'builds')"
     return 2
     ;;
   esac
@@ -120,7 +127,15 @@ _cf_as_token_url() {
   local enc_perms enc_name
   enc_perms="$(_cf_as_urlencode "$perms_json")"
   enc_name="$(_cf_as_urlencode "$name")"
-  print -r -- "https://dash.cloudflare.com/?to=/${account_seg}/api-tokens&permissionGroupKeys=${enc_perms}&name=${enc_name}"
+  if [[ "$token_scope" == "user" ]]; then
+    local account_param=""
+    if [[ "$account_seg" != ":account" ]]; then
+      account_param="&accountId=$(_cf_as_urlencode "$account_seg")"
+    fi
+    print -r -- "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${enc_perms}${account_param}&name=${enc_name}"
+  else
+    print -r -- "https://dash.cloudflare.com/?to=/${account_seg}/api-tokens&permissionGroupKeys=${enc_perms}&name=${enc_name}"
+  fi
 }
 
 _cf_as_list() {
@@ -186,7 +201,7 @@ _cf_as_setup() {
       account_id="$2"
       shift 2
       ;;
-    read | ro | write | deploy | ai)
+    read | ro | write | deploy | ai | builds)
       preset="$1"
       shift
       ;;
@@ -202,8 +217,9 @@ _cf_as_setup() {
     *-read | *-ro) preset="read" ;;
     *-write | *-deploy) preset="write" ;;
     *-ai) preset="ai" ;;
+    *-builds) preset="builds" ;;
     *)
-      print -u2 "cf-as setup: specify 'read', 'write', or 'ai' (or end the profile name in -read/-write/-ai)"
+      print -u2 "cf-as setup: specify 'read', 'write', 'ai', or 'builds' (or end the profile name in -read/-write/-ai/-builds)"
       return 2
       ;;
     esac
@@ -239,7 +255,7 @@ _cf_as_setup() {
     fnox -P "$fnox_profile" set -g CLOUDFLARE_ACCOUNT_ID --provider age || return $?
   fi
   fnox -P "$fnox_profile" --no-defaults reencrypt --provider age || return $?
-  if [[ "$preset" == "write" || "$preset" == "deploy" ]]; then
+  if [[ "$preset" == "write" || "$preset" == "deploy" || "$preset" == "builds" ]]; then
     print -r -- "Set cache_ttl = \"1m\" and max_cache_ttl = \"2m\" under [profiles.${fnox_profile}.secrets] in ~/.config/fnox/config.toml."
   fi
   print -r -- "Configured ${fnox_profile}. Verify with: cf-as ${short} cf auth whoami"

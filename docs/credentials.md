@@ -111,6 +111,10 @@ Keep `cf` and `wrangler` logged out of their default OAuth profiles so unbound
 commands fail fast. Store account-scoped API tokens (`CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID`) under named global fnox profiles (`cf-<account>-read`,
 `cf-<account>-write`, and `cf-<account>-ai`), never under top-level `[secrets]`.
+Workers Builds (`/accounts/{id}/builds/*`) rejects account-owned tokens, so
+store a narrow single-account **user-owned** token under `cf-<account>-builds`
+(`Account Settings: Read`, `Workers Scripts: Read`, `Workers Builds
+Configuration: Edit`) with `cache_ttl = "1m"` and `max_cache_ttl = "2m"`.
 
 Use `cf-as` (dual-mode PATH command in `.config/zsh/functions/cf-as`) to run
 Cloudflare commands and manage tokens:
@@ -119,8 +123,10 @@ Cloudflare commands and manage tokens:
 cf-as list                                    # list configured cf-* profiles
 cf-as main-read cf workers list               # cached read-only execution (10m/30m TTL)
 cf-as main-write wrangler deploy              # short-cached write execution (1m/2m TTL)
+cf-as main-builds cf builds tokens list       # Workers Builds API (user token, 1m/2m TTL)
 cf-as main-ai cf ai models list               # Workers AI / AI Gateway inference (10m/30m TTL)
 cf-as setup main-read                         # opens pre-filled token URL, stores token + account ID
+cf-as setup main-builds --account <id>        # opens pre-filled single-account user token URL
 cf-as setup main-ai                           # opens Workers AI + AI Gateway token URL
 cf-as setup acme-read --account <account-id>  # skips the dashboard account picker
 cf-as rotate main-write                       # re-opens the saved token URL and updates the token
