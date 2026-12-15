@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, expect, it } from 'vitest';
 import { loadPluginApp, renderSlot } from '@get-bb/plugin-sdk/testing/app';
 import type { PluginCommandRegistration } from '@get-bb/plugin-sdk/app';
-import type { StateView, ThreadView } from './contracts.ts';
+import { CHANGED, type ChoiceOutcome, type StateView, type ThreadView } from './contracts.ts';
 
 const app = await loadPluginApp(() => import('./app.tsx'));
 // SAFETY: the collector includes commands at runtime but omits them from CapturedPluginApp's declared Pick.
@@ -28,20 +28,26 @@ const state: StateView = {
   error: null,
 };
 
-function handlers() {
+function handlers(initialState: StateView = state) {
+  let currentState: StateView = structuredClone(initialState);
   let thread: ThreadView = { choice: { profile: null, region: null }, region: null, lastFetch: null };
   return {
     rpc: {
-      state: () => state,
+      state: () => currentState,
       thread: () => thread,
-      setChoice: (input: unknown) => {
+      setChoice: (input: unknown): ChoiceOutcome => {
         const { choice } = input as { choice: ThreadView['choice'] };
-        thread = { ...thread, choice, region: choice.region ?? state.profiles.find(p => p.name === choice.profile)?.region ?? null };
-        return null;
+        const profile = currentState.profiles.find(p => p.name === choice.profile);
+        thread = { ...thread, choice, region: choice.region ?? profile?.region ?? null };
+        if (!profile) return { status: 'ok' };
+        if (profile.status === 'sign-in') return { status: 'sign-in', message: 'Sign in needed.' };
+        if (profile.status === 'signing-in') return { status: 'signing-in' };
+        return { status: 'ok' };
       },
-      signIn: () => ({ ok: true }),
+      signIn: () => ({ ok: true as const }),
     },
     current: () => thread.choice,
+    setState: (next: StateView) => { currentState = next; },
   };
 }
 
@@ -539,4 +545,101 @@ it('says where the sign-in browser opens while it waits', async () => {
   const box = (await overlay.findByRole('button', { name: 'Waiting for browser…' })).closest('.aws-signin');
   expect(box?.textContent).toContain('Finish the sign-in in the browser on the computer running BB.');
   act(() => { void command.run({ threadId: 't31' } as never); });
+});
+
+it('stays open and shows sign-in immediately when choosing an unchecked profile that needs sign-in', async () => {
+  const h = handlers({
+    profiles: [
+      { name: 'acme-dev', region: 'eu-west-1', status: 'ok' },
+      { name: 'acme-prod/ReadOnly', region: 'eu-west-1', status: 'ok' },
+    ],
+    error: null,
+  });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, {
+    rpc: {
+      ...h.rpc,
+      setChoice: (input: unknown): ChoiceOutcome => {
+        h.rpc.setChoice(input);
+        h.setState({
+          profiles: [
+            { name: 'acme-dev', region: 'eu-west-1', status: 'ok' },
+            { name: 'acme-prod/ReadOnly', region: 'eu-west-1', status: 'sign-in' },
+          ],
+          error: null,
+        });
+        return { status: 'sign-in', message: 'please login using granted sso login' };
+      },
+    },
+  });
+  act(() => { void command.run({ threadId: 't32' } as never); });
+  const dialog = await overlay.findByRole('dialog', { name: 'AWS profile' });
+  fireEvent.click(await overlay.findByRole('option', { name: /acme-prod/ }));
+  await overlay.findByRole('button', { name: 'Sign in with Granted' });
+  expect(dialog.isConnected).toBe(true);
+  act(() => { void command.run({ threadId: 't32' } as never); });
+});
+
+it('stays open and shows an alert when choosing a profile fails credential check', async () => {
+  const h = handlers();
+  const overlay = renderSlot(app.appOverlays[0]!, {}, {
+    rpc: {
+      ...h.rpc,
+      setChoice: (input: unknown): ChoiceOutcome => {
+        h.rpc.setChoice(input);
+        return { status: 'failed', message: 'acme-dev returns long-lived IAM user keys.' };
+      },
+    },
+  });
+  act(() => { void command.run({ threadId: 't33' } as never); });
+  const dialog = await overlay.findByRole('dialog', { name: 'AWS profile' });
+  fireEvent.click(await overlay.findByRole('option', { name: /acme-dev/ }));
+  expect((await overlay.findByRole('alert')).textContent).toBe('acme-dev returns long-lived IAM user keys.');
+  expect(dialog.isConnected).toBe(true);
+  act(() => { void command.run({ threadId: 't33' } as never); });
+});
+
+it('shows the AWS SSO verification code and link as soon as Granted emits them', async () => {
+  const h = handlers();
+  h.rpc.setChoice({ choice: { profile: 'acme-prod/ReadOnly', region: null } });
+  let finishSignIn!: () => void;
+  const overlay = renderSlot(app.appOverlays[0]!, {}, {
+    rpc: {
+      ...h.rpc,
+      signIn: () => new Promise(resolve => {
+        finishSignIn = () => {
+          h.setState({
+            profiles: [
+              { name: 'acme-dev', region: 'eu-west-1', status: 'ok' },
+              { name: 'acme-prod/ReadOnly', region: null, status: 'ok', signIn: null },
+            ],
+            error: null,
+          });
+          resolve({ ok: true });
+        };
+      }),
+    },
+  });
+  act(() => { void command.run({ threadId: 't34' } as never); });
+  fireEvent.click(await overlay.findByRole('button', { name: 'Sign in with Granted' }));
+  h.setState({
+    profiles: [
+      { name: 'acme-dev', region: 'eu-west-1', status: 'ok' },
+      {
+        name: 'acme-prod/ReadOnly',
+        region: null,
+        status: 'signing-in',
+        signIn: { code: 'QWER-TYUI', url: 'https://device.sso.eu-west-1.amazonaws.com/?user_code=QWER-TYUI' },
+      },
+    ],
+    error: null,
+  });
+  await overlay.emitRealtime(CHANGED, {});
+  const code = await overlay.findByLabelText('Verification code');
+  expect(code.textContent).toBe('QWER-TYUI');
+  const link = overlay.getByRole('link', { name: /Open link/i }) as HTMLAnchorElement;
+  expect(link.href).toBe('https://device.sso.eu-west-1.amazonaws.com/?user_code=QWER-TYUI');
+  await act(async () => finishSignIn());
+  await waitFor(() => expect(overlay.queryByLabelText('Verification code')).toBeNull());
+  expect(overlay.getByText('Signed in to acme-prod/ReadOnly.')).toBeTruthy();
+  act(() => { void command.run({ threadId: 't34' } as never); });
 });

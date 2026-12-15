@@ -51,9 +51,21 @@
 .aws-row-aside[data-warn] { color: var(--warning-text, var(--warning)); }
 
 .aws-signin {
-  margin: 8px 12px; padding: 10px 12px; border-radius: 8px; font-size: var(--text-sm, 13px);
-  border: 1px solid var(--border); background: var(--surface-recessed, transparent); color: var(--foreground);
+  display: grid; gap: 8px; margin: 8px 12px; padding: 10px 12px; border-radius: 8px; font-size: var(--text-sm, 13px);
+  border: 1px solid color-mix(in srgb, var(--warning, var(--border)) 45%, var(--border));
+  background: var(--surface-recessed, transparent); color: var(--foreground);
 }
+.aws-signin-text { margin: 0; line-height: 1.4; }
+.aws-signin-code-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.aws-signin-code {
+  display: inline-block; padding: 4px 10px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--background); color: var(--foreground);
+  font: 600 16px/1.2 var(--font-mono); letter-spacing: 0.08em; user-select: all;
+}
+.aws-signin-link { color: var(--muted-foreground); font-size: var(--text-xs, 12px); text-decoration: underline; text-underline-offset: 2px; }
+.aws-signin-link:hover { color: var(--foreground); }
+.aws-signin-actions { display: flex; align-items: center; gap: 8px; }
+.aws-signed-in { margin: 0; padding: 6px 14px; color: var(--muted-foreground); font-size: var(--text-xs, 12px); }
 .aws-signin button, .aws-problem button {
   height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid transparent;
   background: var(--foreground); color: var(--background); font: 500 var(--text-xs, 12px)/1 var(--font-sans); cursor: pointer;

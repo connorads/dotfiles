@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { containerBody, type Broker, type ContainerCredentials } from './broker.ts';
+import { containerBody, type Broker, type ContainerCredentials, type MintResult, type SignInPrompt } from './broker.ts';
 import { REGION_PATTERN, type AwsProfile } from './profiles.ts';
 
 /** A thread's AWS selection. `region` overrides the profile's own region. */
@@ -7,6 +7,13 @@ export interface Choice {
   profile: string | null;
   region: string | null;
 }
+
+/** Immediate check status returned when selecting a profile for a thread. */
+export type ChoiceOutcome =
+  | { status: 'ok' }
+  | { status: 'sign-in'; message: string }
+  | { status: 'signing-in' }
+  | { status: 'failed'; message: string };
 
 /** Keep minting a profile ahead of requests for this long after its last use. */
 const WARM_FOR_MS = 2 * 60 * 60_000;
@@ -26,6 +33,8 @@ export interface ServiceDeps {
   writeRegion: (threadId: string, region: string | null) => Promise<void>;
   now?: () => number;
   log?: (message: string) => void;
+  /** Called whenever visible profile or sign-in state changes. */
+  onChange?: () => void;
 }
 
 export type Served =
@@ -48,10 +57,12 @@ export class AwsService {
   readonly #now: () => number;
   /** Profiles that need an interactive sign-in, with Granted's message. */
   readonly signInNeeded = new Map<string, string>();
-  readonly signingIn = new Set<string>();
+  /** Profiles currently waiting on an interactive browser sign-in, with any parsed code/URL. */
+  readonly signingIn = new Map<string, SignInPrompt>();
   readonly lastFetch = new Map<string, Fetch>();
   /** Profiles chosen or served recently, with when. `keepWarm` mints these ahead of requests. */
   readonly #inUse = new Map<string, number>();
+  readonly #pendingSignIns = new Map<string, Promise<{ ok: true } | { ok: false; message: string }>>();
 
   constructor(deps: ServiceDeps) {
     this.#deps = deps;
@@ -62,14 +73,21 @@ export class AwsService {
     return (await this.#deps.kv.get<Choice>(`choice:${threadId}`)) ?? OFF;
   }
 
-  async setChoice(threadId: string, choice: Choice): Promise<void> {
+  async setChoice(threadId: string, choice: Choice): Promise<ChoiceOutcome> {
     if (choice.region !== null && !REGION_PATTERN.test(choice.region)) throw new Error(`${choice.region} is not an AWS region name.`);
     if (choice.profile !== null && !(await this.#deps.profiles()).some(p => p.name === choice.profile)) {
       throw new Error(`No AWS profile named ${choice.profile}.`);
     }
     await this.#deps.kv.set(`choice:${threadId}`, choice);
     await this.#deps.writeRegion(threadId, await this.region(choice));
-    if (choice.profile) this.#warm(choice.profile);
+    this.#deps.onChange?.();
+    if (!choice.profile) return { status: 'ok' };
+    if (this.signingIn.has(choice.profile)) return { status: 'signing-in' };
+    const result = await this.check(choice.profile);
+    if (result.ok) return { status: 'ok' };
+    return result.reason === 'sign-in'
+      ? { status: 'sign-in', message: result.message }
+      : { status: 'failed', message: result.message };
   }
 
   /**
@@ -80,13 +98,38 @@ export class AwsService {
     const cutoff = this.#now() - WARM_FOR_MS;
     for (const [profile, at] of this.#inUse) {
       if (at < cutoff) this.#inUse.delete(profile);
-      else void this.#deps.broker.get(profile);
+      else if (!this.signingIn.has(profile)) void this.check(profile);
     }
   }
 
-  #warm(profile: string) {
+  /** Mints or checks a profile without opening a browser, updating `signInNeeded`. */
+  async check(profile: string): Promise<MintResult> {
     this.#inUse.set(profile, this.#now());
-    void this.#deps.broker.get(profile);
+    const result = await this.#deps.broker.get(profile);
+    this.#record(profile, result);
+    return result;
+  }
+
+  #record(profile: string, result: MintResult) {
+    const previous = this.signInNeeded.get(profile);
+    if (result.ok) {
+      if (previous !== undefined) {
+        this.signInNeeded.delete(profile);
+        this.#deps.onChange?.();
+      }
+      return;
+    }
+    if (result.reason === 'sign-in') {
+      if (previous !== result.message) {
+        this.signInNeeded.set(profile, result.message);
+        this.#deps.onChange?.();
+      }
+      return;
+    }
+    if (previous !== undefined) {
+      this.signInNeeded.delete(profile);
+      this.#deps.onChange?.();
+    }
   }
 
   /** The thread's region override, else its profile's region. */
@@ -116,14 +159,13 @@ export class AwsService {
     }
     this.#inUse.set(profile, this.#now());
     const result = await this.#deps.broker.get(profile);
+    this.#record(profile, result);
     if (!result.ok) {
-      if (result.reason === 'sign-in') this.signInNeeded.set(profile, result.message);
       this.#deps.log?.(`credentials for ${profile} failed: ${result.message}`);
       return result.reason === 'sign-in'
         ? { status: 503, body: { message: `AWS sign-in needed for ${profile}. Ask the person to sign in from BB (Alt+W). Do not sign in to AWS yourself.` } }
         : { status: 502, body: { message: `Could not get credentials for ${profile}: ${result.message}` } };
     }
-    this.signInNeeded.delete(profile);
     const at = this.#now();
     this.lastFetch.set(threadId, { threadId, profile, at });
     this.#deps.log?.(`served ${profile} credentials to ${threadId}`);
@@ -131,16 +173,28 @@ export class AwsService {
   }
 
   /** Runs Granted's interactive sign-in. Only the person starts this, from BB. */
-  async signIn(profile: string): Promise<{ ok: true } | { ok: false; message: string }> {
-    this.signingIn.add(profile);
-    try {
-      const result = await this.#deps.broker.signIn(profile);
-      if (!result.ok) return { ok: false, message: result.message };
-      this.signInNeeded.delete(profile);
-      return { ok: true };
-    } finally {
-      this.signingIn.delete(profile);
-    }
+  signIn(profile: string): Promise<{ ok: true } | { ok: false; message: string }> {
+    const existing = this.#pendingSignIns.get(profile);
+    if (existing) return existing;
+    this.signingIn.set(profile, { code: null, url: null });
+    this.#deps.onChange?.();
+    const run = (async (): Promise<{ ok: true } | { ok: false; message: string }> => {
+      try {
+        const result = await this.#deps.broker.signIn(profile, prompt => {
+          this.signingIn.set(profile, prompt);
+          this.#deps.onChange?.();
+        });
+        if (!result.ok) return { ok: false, message: result.message };
+        this.signInNeeded.delete(profile);
+        return { ok: true };
+      } finally {
+        this.signingIn.delete(profile);
+        this.#pendingSignIns.delete(profile);
+        this.#deps.onChange?.();
+      }
+    })();
+    this.#pendingSignIns.set(profile, run);
+    return run;
   }
 }
 

@@ -40,6 +40,7 @@ export function AwsPicker({ rpc, threadId, state, thread, loadError, refresh, on
   /** The row whose choice is being saved: one save at a time, so a second click cannot overtake the first. */
   const [saving, setSaving] = useState<Row | null>(null);
   const [signingIn, setSigningIn] = useState(false);
+  const [signedIn, setSignedIn] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   /** Retries that ended, so a retry that fails again shows, and announces, a new message. */
   const [retries, setRetries] = useState(0);
@@ -58,7 +59,7 @@ export function AwsPicker({ rpc, threadId, state, thread, loadError, refresh, on
   const regionEdited = useRef(false);
   const errorRef = useRef<HTMLParagraphElement>(null);
   const refreshErrorRef = useRef<HTMLDivElement>(null);
-  const signInRef = useRef<HTMLParagraphElement>(null);
+  const signInRef = useRef<HTMLDivElement>(null);
   const rows = useMemo(() => state ? rowsFor(state, filter) : [], [state, filter]);
   const current = thread?.choice.profile ?? null;
   const reveal = (i: number) => list.current?.querySelectorAll('.aws-row')[i]?.scrollIntoView?.({ block: 'nearest' });
@@ -97,16 +98,21 @@ export function AwsPicker({ rpc, threadId, state, thread, loadError, refresh, on
   async function pick(row: Row) {
     if (saving) return;
     setError(null);
+    setSignedIn(null);
     // Off has no region, so a bad override cannot block it.
     const override = row.profile ? region.trim() : '';
     if (override && !REGION.test(override)) { setRegionError(`${override} is not an AWS region name.`); return; }
     setRegionError(null);
     setSaving(row);
     try {
-      await rpc.call('setChoice', { threadId, choice: { profile: row.profile, region: override || null } });
+      const outcome = await rpc.call('setChoice', { threadId, choice: { profile: row.profile, region: override || null } });
       if (!alive.current) return;
-      if (row.warn) await refresh();
-      else onClose();
+      if (outcome.status === 'ok') {
+        onClose();
+      } else {
+        if (outcome.status === 'failed') setError(outcome.message);
+        await refresh();
+      }
     } catch (cause) {
       setError(`Could not save the choice: ${message(cause)}`);
     } finally {
@@ -117,10 +123,12 @@ export function AwsPicker({ rpc, threadId, state, thread, loadError, refresh, on
   async function signIn(profile: string) {
     if (signingIn || state?.profiles.find(p => p.name === profile)?.status === 'signing-in') return;
     setError(null);
+    setSignedIn(null);
     setSigningIn(true);
     try {
       const result = await rpc.call('signIn', { profile });
       if (!result.ok) setError(result.message);
+      else if (alive.current) setSignedIn(profile);
     } catch (cause) {
       setError(`Could not start the sign-in: ${message(cause)}`);
     } finally {
@@ -160,11 +168,13 @@ export function AwsPicker({ rpc, threadId, state, thread, loadError, refresh, on
   const selected = current ? state?.profiles.find(p => p.name === current) : undefined;
   const needsSignIn = !!selected && selected.status !== 'ok';
   const waiting = signingIn || selected?.status === 'signing-in';
+  const signInCode = selected?.signIn?.code ?? null;
+  const signInUrl = selected?.signIn?.url ?? null;
   // Picking a profile that needs a sign-in keeps the picker open; on a short window the box with the next step
-  // renders below the fold. The box grows while it waits.
+  // renders below the fold. The box grows while it waits and when the device verification code arrives.
   useEffect(() => {
     if (needsSignIn) signInRef.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [needsSignIn, selected?.name, waiting]);
+  }, [needsSignIn, selected?.name, waiting, signInCode, signInUrl]);
   const listId = `${ids}-rows`;
   const regionErrorId = `${ids}-region-error`;
   // aria-disabled, not disabled: a disabled button drops focus out of the dialog.
@@ -233,7 +243,7 @@ export function AwsPicker({ rpc, threadId, state, thread, loadError, refresh, on
             onClick={() => { setIndex(i); void pick(row); }}>
             <span className="aws-row-label" title={row.label}>{row.label}</span>
             <span className="aws-row-aside" data-warn={row.warn && saving?.profile !== row.profile ? '' : undefined}>
-              {saving?.profile === row.profile ? 'saving…' : row.aside}{row.profile === current && ' ✓'}
+              {saving?.profile === row.profile ? (row.profile ? 'checking…' : 'saving…') : row.aside}{row.profile === current && ' ✓'}
             </span>
           </button>)}
         </div>
@@ -242,13 +252,28 @@ export function AwsPicker({ rpc, threadId, state, thread, loadError, refresh, on
       </>}
     {/* Always present, so a screen reader hears the box appear after choosing a profile that needs a sign-in. */}
     <div role="status">
-      {selected && needsSignIn && <p ref={signInRef} className="aws-signin">
+      {selected && needsSignIn && <div ref={signInRef} className="aws-signin">
         {/* Granted opens a browser on the computer running BB, which may not be the device in hand. */}
-        {waiting ? 'Finish the sign-in in the browser on the computer running BB.' : 'This profile needs a sign-in.'}{' '}
-        <button type="button" aria-disabled={waiting || undefined} onMouseDown={keepFocus} onClick={() => void signIn(selected.name)}>
-          {waiting ? 'Waiting for browser…' : 'Sign in with Granted'}
-        </button>
-      </p>}
+        <p className="aws-signin-text">
+          {waiting
+            ? signInCode
+              ? 'Confirm this code in the browser on the computer running BB.'
+              : 'Finish the sign-in in the browser on the computer running BB.'
+            : 'This profile needs a sign-in.'}
+        </p>
+        {waiting && (signInCode || signInUrl) && <div className="aws-signin-code-row">
+          {signInCode && <code className="aws-signin-code" aria-label="Verification code">{signInCode}</code>}
+          {signInUrl && <a className="aws-signin-link" href={signInUrl} target="_blank" rel="noopener noreferrer">
+            {signInCode ? 'Open link' : 'Open sign-in link'}
+          </a>}
+        </div>}
+        <div className="aws-signin-actions">
+          <button type="button" aria-disabled={waiting || undefined} onMouseDown={keepFocus} onClick={() => void signIn(selected.name)}>
+            {waiting ? 'Waiting for browser…' : 'Sign in with Granted'}
+          </button>
+        </div>
+      </div>}
+      {!needsSignIn && signedIn && signedIn === current && <p className="aws-signed-in">Signed in to {current}.</p>}
     </div>
     {error && <p ref={errorRef} className="aws-error" role="alert">{error}</p>}
     {state && !state.error && loadError && !error && problem(`Could not refresh AWS profiles: ${loadError}`, refreshErrorRef)}

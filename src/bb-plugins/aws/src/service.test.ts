@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { Broker, MAX_REPORTED_LIFETIME_MS, type RunGranted } from './broker.ts';
+import { Broker, MAX_REPORTED_LIFETIME_MS, parseSignInPrompt, type RunGranted } from './broker.ts';
 import { AwsService, type Kv } from './service.ts';
 
 const NOW = Date.parse('2026-11-13T12:00:00Z');
@@ -33,7 +33,7 @@ function fakeGranted(signedOut = new Set<string>(), now = () => NOW) {
   return { run, calls };
 }
 
-function setup(signedOut?: Set<string>, now = () => NOW) {
+function setup(signedOut?: Set<string>, now = () => NOW, onChange?: () => void) {
   const granted = fakeGranted(signedOut, now);
   const regions = new Map<string, string | null>();
   const service = new AwsService({
@@ -42,6 +42,7 @@ function setup(signedOut?: Set<string>, now = () => NOW) {
     profiles: async () => [{ name: 'dev', region: 'eu-west-1' }, { name: 'prod/ReadOnly', region: null }, { name: 'static', region: null }],
     writeRegion: async (threadId, region) => { regions.set(threadId, region); },
     now,
+    onChange,
   });
   return { service, granted, regions };
 }
@@ -169,9 +170,112 @@ test('a failure is repeated without running Granted again, with colour codes rem
 test('refuses long-lived IAM user keys', async () => {
   const { service } = setup();
   const token = await service.token('t1');
-  await service.setChoice('t1', { profile: 'static', region: null });
+  const outcome = await service.setChoice('t1', { profile: 'static', region: null });
+  assert.equal(outcome.status, 'failed');
+  assert.match(outcome.status === 'failed' ? outcome.message : '', /long-lived IAM user keys/);
   const served = await service.serve('t1', token);
   assert.equal(served.status, 502);
   assert.match(served.status === 502 ? served.body.message : '', /long-lived IAM user keys/);
   assert.doesNotMatch(JSON.stringify(served.body), /AKIA/);
+});
+
+test('choosing an expired profile reports sign-in immediately and notifies listeners', async () => {
+  let changes = 0;
+  const { service } = setup(new Set(['dev']), () => NOW, () => { changes++; });
+  const outcome = await service.setChoice('t1', { profile: 'dev', region: null });
+  assert.equal(outcome.status, 'sign-in');
+  assert.ok(service.signInNeeded.has('dev'));
+  assert.ok(changes >= 2, 'notifies for the saved choice and the discovered sign-in');
+  const before = changes;
+  await service.check('dev');
+  assert.equal(changes, before, 'repeated unchanged check does not emit a redundant change');
+});
+
+test('keepWarm marks a profile as needing sign-in when its session expires', async () => {
+  let clock = NOW;
+  let changes = 0;
+  const signedOut = new Set<string>();
+  const { service } = setup(signedOut, () => clock, () => { changes++; });
+  assert.equal((await service.setChoice('t1', { profile: 'dev', region: null })).status, 'ok');
+  signedOut.add('dev');
+  clock += 45 * 60_000;
+  const before = changes;
+  service.keepWarm();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(service.signInNeeded.has('dev'));
+  assert.equal(changes, before + 1);
+});
+
+test('parses Granted device verification code and URL from ANSI-coloured output', () => {
+  assert.deepEqual(
+    parseSignInPrompt('\u001b[0;38;5;240m[i] If the browser does not open automatically, please open this link: https://device.sso.eu-west-1.amazonaws.com/?user_code=ABCD-EFGH\u001b[0m'),
+    { url: 'https://device.sso.eu-west-1.amazonaws.com/?user_code=ABCD-EFGH', code: 'ABCD-EFGH' },
+  );
+  assert.deepEqual(
+    parseSignInPrompt('\u001b[0;38;5;240m[i] Code: WXYZ-1234\u001b[0m'),
+    { code: 'WXYZ-1234' },
+  );
+  assert.deepEqual(parseSignInPrompt('[!] Code: AccessDenied'), {});
+  assert.deepEqual(parseSignInPrompt('please open this link: javascript:alert(1)'), {});
+});
+
+test('signIn streams verification code and URL while waiting, coalesces duplicates, and clears stale sign-in failures', async () => {
+  const snapshots: Array<{ code: string | null; url: string | null } | undefined> = [];
+  let finishSignIn!: () => void;
+  const signedOut = new Set(['dev', 'prod/ReadOnly']);
+  let calls = 0;
+  const run: RunGranted = async (args, _timeoutMs, options) => {
+    calls++;
+    const profile = args[args.indexOf('--profile') + 1]!;
+    if (!args.includes('--auto-login')) {
+      if (signedOut.has(profile)) {
+        return { code: 1, stdout: '', stderr: 'please login using \'granted sso login\' or set --auto-login' };
+      }
+      return {
+        code: 0, stderr: '',
+        stdout: JSON.stringify({
+          Version: 1, AccessKeyId: `ASIA${profile.toUpperCase()}`, SecretAccessKey: 'secret', SessionToken: 'session',
+          Expiration: new Date(NOW + 60 * 60_000).toISOString(),
+        }),
+      };
+    }
+    // Split a code line across two stderr chunks to verify partial lines never emit truncated codes.
+    options?.onStderr?.('\u001b[0;38;5;240m[i] If the browser does not open automatically, please open this link: https://device.sso.eu-west-1.amazonaws.com/?user_code=QWER-TYUI\u001b[0m\n');
+    options?.onStderr?.('[i] Code: QW');
+    await new Promise<void>(resolve => { finishSignIn = resolve; });
+    options?.onStderr?.('ER-TYUI\n');
+    signedOut.clear();
+    return {
+      code: 0, stderr: '',
+      stdout: JSON.stringify({
+        Version: 1, AccessKeyId: `ASIA${profile.toUpperCase()}`, SecretAccessKey: 'secret', SessionToken: 'session',
+        Expiration: new Date(NOW + 60 * 60_000).toISOString(),
+      }),
+    };
+  };
+  const service = new AwsService({
+    kv: memoryKv(),
+    broker: new Broker(run, () => NOW),
+    profiles: async () => [{ name: 'dev', region: 'eu-west-1' }, { name: 'prod/ReadOnly', region: null }],
+    writeRegion: async () => {},
+    now: () => NOW,
+    onChange: () => { snapshots.push(service.signingIn.get('dev')); },
+  });
+
+  // Fail sibling profile first so it enters the failure cache.
+  assert.equal((await service.setChoice('t2', { profile: 'prod/ReadOnly', region: null })).status, 'sign-in');
+  const first = service.signIn('dev');
+  const duplicate = service.signIn('dev');
+  assert.deepEqual(service.signingIn.get('dev'), {
+    code: 'QWER-TYUI',
+    url: 'https://device.sso.eu-west-1.amazonaws.com/?user_code=QWER-TYUI',
+  });
+  assert.equal((await service.setChoice('t1', { profile: 'dev', region: null })).status, 'signing-in');
+  finishSignIn();
+  assert.deepEqual(await Promise.all([first, duplicate]), [{ ok: true }, { ok: true }]);
+  assert.equal(service.signingIn.has('dev'), false);
+  assert.ok(snapshots.some(s => s?.code === 'QWER-TYUI' && s.url?.includes('user_code=QWER-TYUI')));
+  assert.equal(calls, 2, 'one failed check for sibling plus one coalesced sign-in');
+  // Sibling profile should no longer be stuck in the 30s sign-in failure cache.
+  assert.equal((await service.check('prod/ReadOnly')).ok, true);
 });

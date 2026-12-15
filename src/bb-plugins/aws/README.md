@@ -10,8 +10,11 @@ Agents never sign in to AWS and never read `~/.aws`.
 2. Type to filter the profiles in `~/.aws/config`. Press Enter or click to choose.
    **Off** removes AWS access for the thread.
 3. Optionally type a region. It overrides the profile's region for this thread.
-4. If a profile needs a sign-in, press **Sign in with Granted**. Granted opens
-   a browser on the computer running BB. Agents get a 503 asking them to have you sign in.
+4. If the chosen profile needs a sign-in, the picker stays open and offers
+   **Sign in with Granted**. Granted opens a browser on the computer running BB
+   and prints the AWS SSO verification code, which the picker displays while
+   waiting so you can confirm it matches. Agents get a 503 asking them to have
+   you sign in.
 
 A choice applies to the thread's next AWS call. A mid-thread switch needs no restart.
 

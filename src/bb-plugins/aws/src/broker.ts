@@ -28,9 +28,21 @@ export type MintResult =
   | { ok: true; credentials: Credentials }
   | { ok: false; reason: 'sign-in' | 'failed'; message: string };
 
+export interface SignInPrompt {
+  /** AWS SSO device verification code printed by Granted, e.g. `ABCD-EFGH`. */
+  code: string | null;
+  /** Browser verification URL printed by Granted, when available. */
+  url: string | null;
+}
+
+export interface RunGrantedOptions {
+  /** Called with stderr chunks while Granted is running (for example to surface a sign-in code). */
+  onStderr?: (chunk: string) => void;
+}
+
 export type RunResult = { code: number | null; stdout: string; stderr: string };
 /** Runs Granted with these arguments. Injected so tests use a fake. */
-export type RunGranted = (args: string[], timeoutMs: number) => Promise<RunResult>;
+export type RunGranted = (args: string[], timeoutMs: number, options?: RunGrantedOptions) => Promise<RunResult>;
 
 /**
  * Reuse cached credentials until this long before they expire. The AWS CLI
@@ -81,15 +93,15 @@ export class Broker {
     return mint;
   }
 
-  signIn(profile: string): Promise<MintResult> {
+  signIn(profile: string, onPrompt?: (prompt: SignInPrompt) => void): Promise<MintResult> {
     this.#cache.delete(profile);
     this.#failures.delete(profile);
-    return this.#mint(profile, true);
+    return this.#mint(profile, true, onPrompt);
   }
 
-  async #mint(profile: string, autoLogin: boolean): Promise<MintResult> {
+  async #mint(profile: string, autoLogin: boolean, onPrompt?: (prompt: SignInPrompt) => void): Promise<MintResult> {
     const args = ['credential-process', '--profile', profile, '--window', GRANTED_WINDOW, ...(autoLogin ? ['--auto-login'] : [])];
-    const result = await this.#attempt(args, autoLogin);
+    const result = await this.#attempt(args, autoLogin, onPrompt);
     if (!result.ok) {
       this.#failures.set(profile, { result, at: this.#now() });
       return result;
@@ -109,14 +121,25 @@ export class Broker {
       expiresAt: parsed.Expiration ? Date.parse(parsed.Expiration) : this.#now() + MAX_REPORTED_LIFETIME_MS,
     };
     this.#failures.delete(profile);
+    if (autoLogin) {
+      // A fresh SSO sign-in can unblock sibling profiles that share the same session.
+      for (const [name, failed] of this.#failures) {
+        if (!failed.result.ok && failed.result.reason === 'sign-in') this.#failures.delete(name);
+      }
+    }
     this.#cache.set(profile, credentials);
     return { ok: true, credentials };
   }
 
-  async #attempt(args: string[], autoLogin: boolean): Promise<{ ok: true; credentials: ProcessCredentials } | Extract<MintResult, { ok: false }>> {
+  async #attempt(
+    args: string[],
+    autoLogin: boolean,
+    onPrompt?: (prompt: SignInPrompt) => void,
+  ): Promise<{ ok: true; credentials: ProcessCredentials } | Extract<MintResult, { ok: false }>> {
     let result: RunResult;
+    const options: RunGrantedOptions | undefined = onPrompt ? promptWatcher(onPrompt) : undefined;
     try {
-      result = await this.#run(args, autoLogin ? SIGN_IN_TIMEOUT_MS : MINT_TIMEOUT_MS);
+      result = await this.#run(args, autoLogin ? SIGN_IN_TIMEOUT_MS : MINT_TIMEOUT_MS, options);
     } catch (error) {
       return { ok: false, reason: 'failed', message: `Could not run Granted: ${describe(error)}` };
     }
@@ -145,6 +168,59 @@ function parseProcessCredentials(stdout: string): ProcessCredentials | null {
   } catch {
     return null;
   }
+}
+
+const DEVICE_CODE = /^[A-Z0-9]{3,}-[A-Z0-9]{3,}(?:-[A-Z0-9]{3,})*$/;
+const CODE_LINE = /(?:^|[\s\]])Code:\s*([A-Z0-9]{3,}-[A-Z0-9]{3,}(?:-[A-Z0-9]{3,})*)\b/;
+const LINK_LINE = /(?:please open this link|open the URL):\s*(https:\/\/\S+)/i;
+
+/** Extracts AWS SSO device code and verification URL from a single Granted output line. */
+export function parseSignInPrompt(rawLine: string): { code?: string; url?: string } {
+  const line = stripVTControlCharacters(rawLine).trim();
+  if (!line) return {};
+  const found: { code?: string; url?: string } = {};
+  const linkMatch = LINK_LINE.exec(line);
+  if (linkMatch) {
+    try {
+      const parsed = new URL(linkMatch[1]!);
+      if (parsed.protocol === 'https:') {
+        found.url = parsed.toString();
+        const userCode = parsed.searchParams.get('user_code');
+        if (userCode && DEVICE_CODE.test(userCode)) found.code = userCode;
+      }
+    } catch {
+      // Ignore malformed URLs in log lines.
+    }
+  }
+  const codeMatch = CODE_LINE.exec(line);
+  if (codeMatch) found.code = codeMatch[1]!;
+  return found;
+}
+
+function promptWatcher(onPrompt: (prompt: SignInPrompt) => void): RunGrantedOptions {
+  let buffer = '';
+  let current: SignInPrompt = { code: null, url: null };
+  return {
+    onStderr(chunk) {
+      buffer += chunk;
+      const lines = buffer.split(/\r?\n/);
+      // Keep any trailing partial line buffered so a split chunk never emits a truncated code.
+      buffer = lines.pop() ?? '';
+      let changed = false;
+      for (const line of lines) {
+        const parsed = parseSignInPrompt(line);
+        if (parsed.code && parsed.code !== current.code) {
+          current = { ...current, code: parsed.code };
+          changed = true;
+        }
+        if (parsed.url && parsed.url !== current.url) {
+          current = { ...current, url: parsed.url };
+          changed = true;
+        }
+      }
+      if (changed) onPrompt(current);
+    },
+  };
 }
 
 /**

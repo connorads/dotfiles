@@ -3,11 +3,27 @@ import { z } from 'zod';
 
 export const choice = z.object({ profile: z.string().nullable(), region: z.string().nullable() });
 
+export const signInPrompt = z.object({
+  code: z.string().nullable(),
+  url: z.string().nullable(),
+});
+export type SignInPrompt = z.infer<typeof signInPrompt>;
+
+export const choiceOutcome = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('ok') }),
+  z.object({ status: z.literal('sign-in'), message: z.string() }),
+  z.object({ status: z.literal('signing-in') }),
+  z.object({ status: z.literal('failed'), message: z.string() }),
+]);
+export type ChoiceOutcome = z.infer<typeof choiceOutcome>;
+
 export const stateView = z.object({
   profiles: z.array(z.object({
     name: z.string(),
     region: z.string().nullable(),
     status: z.enum(['ok', 'sign-in', 'signing-in']),
+    /** Active sign-in verification details while `status === 'signing-in'`. */
+    signIn: signInPrompt.nullable().optional(),
   })),
   /** Why the profile list could not be read, if it could not. */
   error: z.string().nullable(),
@@ -26,7 +42,7 @@ export type ThreadView = z.infer<typeof threadView>;
 export const rpcContract = defineRpcContract({
   state: { input: z.null(), output: stateView },
   thread: { input: z.object({ threadId: z.string() }), output: threadView },
-  setChoice: { input: z.object({ threadId: z.string(), choice }), output: z.null() },
+  setChoice: { input: z.object({ threadId: z.string(), choice }), output: choiceOutcome },
   signIn: {
     input: z.object({ profile: z.string() }),
     output: z.discriminatedUnion('ok', [z.object({ ok: z.literal(true) }), z.object({ ok: z.literal(false), message: z.string() })]),
