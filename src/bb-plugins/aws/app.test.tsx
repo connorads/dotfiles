@@ -5,6 +5,7 @@ import { loadPluginApp, renderSlot } from '@get-bb/plugin-sdk/testing/app';
 import type { PluginCommandRegistration } from '@get-bb/plugin-sdk/app';
 import type { ThreadHeaderChip } from '@bb-plugins/chip/header';
 import { CHANGED, type ChoiceOutcome, type StateView, type ThreadView } from './contracts.ts';
+import { splitMiddle } from './middle-ellipsis.tsx';
 import { resetStore } from './store.ts';
 
 const app = await loadPluginApp(() => import('./app.tsx'));
@@ -762,4 +763,31 @@ it('switches the open picker when clicking a different thread chip in a split pa
   // Clicking the same chip toggles it closed.
   fireEvent.click(btnB);
   await waitFor(() => expect(overlay.queryByRole('dialog')).toBeNull());
+});
+
+it('renders the AWS SVG mark and truncates long profile names from the middle', async () => {
+  expect(splitMiddle('acme-dev')).toEqual(['acme-dev', '']);
+  expect(splitMiddle('sandbox-integration-dev/ReadOnlyAccess')).toEqual(['sandbox-integration-dev', '/ReadOnlyAccess']);
+  expect(splitMiddle('sandbox-integration-dev/AdministratorAccess')).toEqual(['sandbox-integration-dev/Admin', 'istratorAccess']);
+  expect(splitMiddle('very-long-account-name-without-slash')).toEqual(['very-long-account-name-w', 'ithout-slash']);
+
+  const h = handlers({
+    profiles: [
+      { name: 'sandbox-integration-dev/ReadOnlyAccess', region: 'eu-west-1', status: 'ok', verified: true },
+    ],
+    error: null,
+  });
+  h.rpc.setChoice({ choice: { profile: 'sandbox-integration-dev/ReadOnlyAccess', region: null } });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, { rpc: h.rpc });
+  const chip = renderSlot(headerChip, { threadId: 't40', projectId: 'p1', isCompactViewport: false }, { rpc: h.rpc });
+
+  const button = await chip.findByRole('button', { name: /sandbox-integration-dev\/ReadOnlyAccess/ });
+  expect(button.querySelector('svg .aws-chip-smile')).toBeTruthy();
+  expect(button.querySelector('.aws-mid-head')?.textContent).toBe('sandbox-integration-dev');
+  expect(button.querySelector('.aws-mid-tail')?.textContent).toBe('/ReadOnlyAccess');
+
+  fireEvent.click(button);
+  const option = await overlay.findByRole('option', { name: /sandbox-integration-dev\/ReadOnlyAccess/ });
+  expect(option.querySelector('.aws-mid-head')?.textContent).toBe('sandbox-integration-dev');
+  expect(option.querySelector('.aws-mid-tail')?.textContent).toBe('/ReadOnlyAccess');
 });

@@ -1,8 +1,10 @@
 import { useEffect } from 'react';
-import { experimental_Icon as Icon, useRpc } from '@get-bb/plugin-sdk/app';
+import { useRpc } from '@get-bb/plugin-sdk/app';
 import { Chip, ChipDot, ChipValue, type ChipTone, type DotTone } from '@bb-plugins/chip';
 import type { ThreadHeaderChipProps } from '@bb-plugins/chip/header';
 import type { rpcContract } from './contracts.ts';
+import { AwsMark } from './mark.tsx';
+import { MiddleEllipsis } from './middle-ellipsis.tsx';
 import { loadState, loadThread, registerChip, setClient, snapshot, toggleFromChip, useAws } from './store.ts';
 
 /**
@@ -62,18 +64,24 @@ export function AwsChip({ threadId, isCompactViewport }: ThreadHeaderChipProps) 
 
   return (
     <Chip
+      className="aws-chip"
       data-aws-chip={threadId}
       expanded={open?.threadId === threadId}
       tone={chipTone}
       aria-label={label}
       title={`${label} (⌥W)`}
-      icon={<Icon name="Cloud01" />}
+      icon={<AwsMark />}
       onClick={event => toggleFromChip(threadId, event.detail === 0 ? 'keyboard' : 'pointer', event.currentTarget)}
     >
       {!isCompactViewport && (
-        <ChipValue>
-          {profileName}
-          {regionOverride && <span className="aws-chip-region"> · {regionOverride}</span>}
+        <ChipValue className="aws-chip-value">
+          <span className="aws-chip-text">
+            <MiddleEllipsis text={profileName} />
+            {regionOverride && <>
+              <span className="aws-chip-sep" aria-hidden="true">·</span>
+              <span className="aws-chip-region">{regionOverride}</span>
+            </>}
+          </span>
         </ChipValue>
       )}
       {signInCode && <code className="aws-chip-code">{signInCode}</code>}

@@ -11,7 +11,7 @@
     "name": "AWS",
     "description": "Choose the AWS profile a thread may use. BB serves short-lived credentials from Granted; agents never sign in.",
     "branding": {
-      "icon": "Cloud01"
+      "icon": "./icons/aws.svg"
     },
     "server": "./server.ts",
     "skills": [],

@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 import { ChipPopover } from '@bb-plugins/chip';
 import type { PluginRpcClient } from '@get-bb/plugin-sdk/app';
 import type { rpcContract, StateView, ThreadView } from './contracts.ts';
+import { MiddleEllipsis } from './middle-ellipsis.tsx';
 import { applyChoice, visibleChip, type Anchor } from './store.ts';
 
 type Rpc = PluginRpcClient<typeof rpcContract>;
@@ -248,7 +249,7 @@ export function AwsPicker({ rpc, threadId, state, thread, loadError, anchor, ins
             onMouseDown={event => event.preventDefault()} onMouseMove={event => hover(event, i)}
             // A tap or quick click can arrive without a hover, so the clicked row becomes the highlighted one.
             onClick={() => { setIndex(i); void pick(row); }}>
-            <span className="aws-row-label" title={row.label}>{row.label}</span>
+            <span className="aws-row-label" title={row.label}><MiddleEllipsis text={row.label} /></span>
             <span className="aws-row-aside" data-warn={row.warn && saving?.profile !== row.profile ? '' : undefined}>
               {saving?.profile === row.profile ? (row.profile ? 'checking…' : 'saving…') : row.aside}{row.profile === current && ' ✓'}
             </span>

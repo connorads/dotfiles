@@ -17,6 +17,9 @@
   .aws-panel .aws-fields { flex-wrap: wrap; }
   /* No hover shows a title on touch, and the role at the end of a name tells siblings apart: wrap, never cut. */
   .aws-panel .aws-row-label { white-space: normal; overflow-wrap: anywhere; }
+  .aws-panel .aws-row-label .aws-mid { display: inline; overflow: visible; }
+  .aws-panel .aws-row-label .aws-mid-head,
+  .aws-panel .aws-row-label .aws-mid-tail { white-space: normal; overflow: visible; text-overflow: clip; }
   /* A grid list sizes each row before its label wraps, so wrapped rows would overlap. */
   .aws-panel .aws-rows { display: block; }
 }
@@ -79,7 +82,18 @@
 .aws-problem .aws-error { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .aws-problem button { flex-shrink: 0; }
 
-.aws-chip-region { color: var(--muted-foreground); font-weight: 440; }
+.aws-mid { display: inline-flex; min-width: 0; max-width: 100%; overflow: hidden; }
+.aws-mid-head { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aws-mid-tail { flex: 0 0 auto; white-space: nowrap; }
+
+.aws-chip .bbp-chip-icon { width: 20px; height: 14px; }
+.aws-chip .bbp-chip-icon > svg { width: 20px; height: 13px; }
+.aws-chip-smile { fill: #ff9900; }
+.aws-chip[data-tone="danger"] .aws-chip-smile { fill: currentColor; }
+.aws-chip-value { min-width: 0; }
+.aws-chip-text { display: flex; align-items: baseline; min-width: 0; max-width: 100%; }
+.aws-chip-sep { flex: none; margin: 0 4px; color: var(--muted-foreground); font-weight: 440; }
+.aws-chip-region { flex: none; color: var(--muted-foreground); font-weight: 440; }
 .aws-chip-code {
   flex: none; font: 600 11px/1 var(--font-mono); letter-spacing: 0.05em;
   color: var(--warning-text, var(--warning));
