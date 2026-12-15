@@ -1,11 +1,13 @@
 import { useEffect, useRef } from 'react';
 import { definePluginApp, useRealtime, useRealtimeConnectionState, useRpc } from '@get-bb/plugin-sdk/app';
 import { registerThreadHeaderChip } from '@bb-plugins/chip/header';
+import { ApprovalCard } from './approval-card.tsx';
 import { STATE_CHANGED, THREAD_CHANGED, type rpcContract } from './contracts.ts';
 import { ExecutorChip } from './chip.tsx';
 import { DraftConnection } from './draft.tsx';
 import { ExecutorPopover } from './popover.tsx';
 import { ExecutorSettings } from './settings.tsx';
+import { APPROVAL_RENDERER_ID } from './src/approval.ts';
 import { checkOne, close, loadChoice, loadOwner, refresh, setClient, toggle, useExecutor } from './store.ts';
 import './app.css';
 
@@ -73,6 +75,7 @@ export default definePluginApp(app => {
   app.slots.experimental_appOverlay({ id: 'popover', component: Overlay });
   registerThreadHeaderChip(app, { id: 'chip', title: 'Executor connection', component: ExecutorChip });
   app.slots.settingsSection({ id: 'connections', component: Settings });
+  app.slots.pendingInteraction({ id: APPROVAL_RENDERER_ID, component: ApprovalCard });
   app.composer.customize({ id: 'connection', scopes: ['new-thread'], actions: [{ id: 'connection', component: DraftConnection }] });
   app.commands.register({
     id: 'toggle', title: 'Choose Executor connection', defaultShortcut: { key: 'e', alt: true },

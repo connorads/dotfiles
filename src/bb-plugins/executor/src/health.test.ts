@@ -99,6 +99,12 @@ test("parses skills({}) apps, prefers display name over opaque app_ UUIDs, and m
     ],
     toolCount: 3772,
     unavailableCount: 1,
+    appNames: {
+      "app_11111111-1111-1111-1111-111111111111": "FreeAgent",
+      freeagent: "FreeAgent",
+      "app_22222222-2222-2222-2222-222222222222": "Google",
+      google: "Google",
+    },
   });
   assert.equal(conciseReason("AppEvaluationFailed (HTTP 502): Bad gateway. Recovery: retry"), "HTTP 502: Bad gateway.");
   assert.deepEqual(skillsProbeArgs([{ name: "skills", inputSchema: { type: "object", properties: { app: { type: "string" } } } }]), {});

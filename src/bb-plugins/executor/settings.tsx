@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import { UrlLink } from '@get-bb/plugin-sdk/app';
 import { Button } from './components/ui/button.tsx';
 import { Input } from './components/ui/input.tsx';
-import type { ConnectionView, ProjectView, ScopedChoiceView, SignInView } from './contracts.ts';
+import type { AlwaysGrantView, ConnectionView, ProjectView, ScopedChoiceView, SignInView } from './contracts.ts';
 import { ShimmerText } from './shimmer.tsx';
 import { SignInPanel } from './sign-in.tsx';
 import {
@@ -124,6 +124,8 @@ export function ExecutorSettings() {
       globalDefault={globalDefault}
       projects={projects}
     />}
+
+    {(view.grants?.length ?? 0) > 0 && <AllowedToolsSection grants={view.grants} />}
 
     <AddConnection count={view.connections.length} />
   </div>;
@@ -381,4 +383,56 @@ function AddConnection({ count }: { count: number }) {
     </label>
     {problem && <p className="mt-1 text-xs text-destructive" role="alert">{problem}</p>}
   </form>;
+}
+
+function AllowedToolsSection({ grants }: { grants: readonly AlwaysGrantView[] }) {
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function revoke(grant: AlwaysGrantView) {
+    const id = `${grant.connectionId}:${grant.key}`;
+    if (removing === id) return;
+    setRemoving(id);
+    setError(null);
+    try {
+      await rpc().call('revokeGrant', { connectionId: grant.connectionId, key: grant.key });
+      await refresh();
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      setRemoving(null);
+    }
+  }
+
+  return <section className="ex-grants-section border-t border-border/60 pt-4 space-y-2" aria-label="Allowed tools">
+    <div>
+      <h3 className="text-sm font-medium text-foreground">Allowed tools</h3>
+      <p className="mt-0.5 text-xs text-muted-foreground">
+        Tools saved with Always allow run without opening an approval card. Remove a rule to ask again.
+      </p>
+    </div>
+    <ul className="ex-settings-list" aria-label="Saved tool approvals">
+      {grants.map(grant => {
+        const id = `${grant.connectionId}:${grant.key}`;
+        const busy = removing === id;
+        const label = grant.scope === 'app' ? `All ${grant.appName} tools` : `${grant.appName} / ${grant.tool ?? grant.key}`;
+        return <li key={id} className="ex-connection-row px-3 py-2">
+          <div className="ex-grant-row">
+            <div className="min-w-0 flex-1">
+              <span className="ex-badge ex-badge-conn">{grant.connectionName}</span>{' '}
+              <span className="text-xs font-medium text-foreground">{grant.appName}</span>
+              {grant.scope === 'app'
+                ? <span className="text-xs text-muted-foreground"> — all tools</span>
+                : <><span className="text-xs text-muted-foreground"> / </span><code className="ex-approval-tool">{grant.tool}</code></>}
+            </div>
+            <Button size="sm" variant="ghost" aria-label={`Remove ${label}`} aria-disabled={busy || undefined}
+              onClick={() => void revoke(grant)}>
+              {busy ? 'Removing…' : 'Remove'}
+            </Button>
+          </div>
+        </li>;
+      })}
+    </ul>
+    {error && <p className="text-xs text-destructive" role="alert">{error}</p>}
+  </section>;
 }

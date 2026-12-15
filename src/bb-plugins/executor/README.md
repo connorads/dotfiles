@@ -94,11 +94,28 @@ flowchart LR
 
 ## Approvals
 
-Approval delivery is optional per connection. Existing URLs use Executor's
-model mode. The agent presents an approval request and submits your answer
-with `executor_resume`.
+Approval delivery is optional per connection.
 
-For browser delivery:
+### Inline BB approval cards (default `model` mode)
+
+Existing URLs use Executor's `model` mode. The plugin hides `executor_resume`
+from the agent and intercepts `approval-required` and `input-required` pauses
+internally:
+
+- **Inline composer card:** When an Executor tool pauses for approval, BB shows
+  an inline card above the composer with the connection, app, tool, linked
+  account and bounded arguments. Choose **`1` Allow once**, **`2` This thread**,
+  **`3` Always: `<tool>`**, **`4` Always: all `<app>`**, or **`Esc` Deny** (with
+  an optional steering note).
+- **Approval memory:** Thread grants clear when the thread switches connections,
+  is archived or deleted, or after 14 days. Persistent **Always allow** rules
+  apply per connection and can be removed under **Settings → Executor → Allowed
+  tools**.
+- **Form prompts:** Tools that pause with `input-required` render their form
+  fields inside the same inline card and forward the submitted values to
+  Executor in the same turn.
+
+### Browser delivery (`elicitation_mode=browser`)
 
 1. Copy the scoped connection URL from Executor's Connect page.
 2. Append `&elicitation_mode=browser` when the URL already has a query, or

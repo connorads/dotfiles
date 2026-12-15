@@ -42,6 +42,7 @@ function stateOf(partial: Partial<StateView>): StateView {
     signIns: [],
     errors: {},
     toolsReady: true,
+    grants: [],
     ...partial,
   };
 }
@@ -1150,4 +1151,127 @@ it('project defaults: chip, draft, popover p shortcut and settings Projects tabl
   const globalSelect = settings.getByRole('combobox', { name: 'Global default' });
   fireEvent.change(globalSelect, { target: { value: 'off' } });
   await waitFor(() => expect(settings.rpcCalls.find(c => c.method === 'setDefault')?.input).toEqual({ choice: { kind: 'off' } }));
+});
+
+it('approval card: renders tool arguments and submits keyboard and button choices', async () => {
+  const submitted: unknown[] = [];
+  const registration = app.pendingInteractions.find(p => p.id === 'executor-approval');
+  expect(registration).toBeTruthy();
+
+  const card = renderSlot(registration!, {
+    interaction: {
+      id: 'int-1',
+      rendererId: 'executor-approval',
+      title: 'Allow Google / gmail.draft?',
+      payload: {
+        kind: 'approval',
+        connectionId: 'work',
+        connectionName: 'Work',
+        appId: 'app_mail',
+        appName: 'Google',
+        tool: 'gmail.draft',
+        accounts: ['sam@northwind.test'],
+        arguments: { to: ['alex@northwind.test'], body: 'Tuesday works.' },
+      },
+    },
+    submit: async (value: unknown) => { submitted.push(value); },
+    cancel: async () => { submitted.push('cancelled'); },
+  } as never, {});
+
+  expect(card.getByText('Google')).toBeTruthy();
+  expect(card.getByText('gmail.draft')).toBeTruthy();
+  expect(card.getByText('sam@northwind.test')).toBeTruthy();
+  expect(card.getByText('Tuesday works.')).toBeTruthy();
+
+  fireEvent.keyDown(window, { key: '3' });
+  await waitFor(() => expect(submitted).toEqual([{ action: 'always-allow', scope: 'tool' }]));
+  card.unmount();
+
+  // Deny with optional note.
+  const denied: unknown[] = [];
+  const card2 = renderSlot(registration!, {
+    interaction: {
+      id: 'int-2',
+      rendererId: 'executor-approval',
+      title: 'Allow Google / gmail.send?',
+      payload: {
+        kind: 'approval',
+        connectionId: 'work',
+        connectionName: 'Work',
+        appId: 'app_mail',
+        appName: 'Google',
+        tool: 'gmail.send',
+        arguments: { subject: 'Follow-up' },
+      },
+    },
+    submit: async (value: unknown) => { denied.push(value); },
+    cancel: async () => {},
+  } as never, {});
+
+  fireEvent.click(card2.getByRole('button', { name: 'Note…' }));
+  fireEvent.change(card2.getByPlaceholderText(/Optional note/), { target: { value: 'Save as draft instead' } });
+  fireEvent.click(card2.getByRole('button', { name: 'Send denial' }));
+  await waitFor(() => expect(denied).toEqual([{ action: 'deny', note: 'Save as draft instead' }]));
+});
+
+it('approval card: renders input form fields and submits typed values', async () => {
+  const submitted: unknown[] = [];
+  const registration = app.pendingInteractions.find(p => p.id === 'executor-approval');
+  expect(registration).toBeTruthy();
+
+  const card = renderSlot(registration!, {
+    interaction: {
+      id: 'int-form',
+      rendererId: 'executor-approval',
+      title: 'Input needed for Billing / refund.create',
+      payload: {
+        kind: 'input',
+        connectionId: 'work',
+        connectionName: 'Work',
+        appId: 'app_billing',
+        appName: 'Billing',
+        tool: 'refund.create',
+        message: 'Choose a refund reason',
+        fields: [
+          { name: 'reason', type: 'string', title: 'Reason', required: true, enum: ['duplicate', 'damaged'] },
+          { name: 'notify', type: 'boolean', title: 'Notify customer', required: false, default: true },
+        ],
+      },
+    },
+    submit: async (value: unknown) => { submitted.push(value); },
+    cancel: async () => {},
+  } as never, {});
+
+  fireEvent.change(card.getByLabelText(/Reason/), { target: { value: 'damaged' } });
+  fireEvent.click(card.getByLabelText(/Notify customer/));
+  fireEvent.click(card.getByRole('button', { name: 'Submit' }));
+  await waitFor(() => expect(submitted).toEqual([{ action: 'submit', content: { reason: 'damaged', notify: false } }]));
+});
+
+it('settings: lists saved Always allow grants and removes one via revokeGrant', async () => {
+  let grants = [{
+    connectionId: 'work',
+    connectionName: 'Work',
+    key: 'tool:app_mail:gmail.draft',
+    scope: 'tool' as const,
+    appId: 'app_mail',
+    appName: 'Google',
+    tool: 'gmail.draft',
+    createdAt: 1_700_000_000_000,
+  }];
+  const settings = renderSlot(app.settingsSections[0]!, {}, {
+    rpc: {
+      state: () => stateOf({ connections: [connection('work', 'Work', { isDefault: true })], grants }),
+      revokeGrant: () => { grants = []; return null; },
+    },
+  });
+
+  expect(await settings.findByText('Allowed tools')).toBeTruthy();
+  expect(settings.getByText('gmail.draft')).toBeTruthy();
+  fireEvent.click(settings.getByRole('button', { name: 'Remove Google / gmail.draft' }));
+  await waitFor(() => expect(settings.rpcCalls.find(c => c.method === 'revokeGrant')?.input).toEqual({
+    connectionId: 'work',
+    key: 'tool:app_mail:gmail.draft',
+  }));
+  await waitFor(() => expect(settings.queryByText('Allowed tools')).toBeNull());
 });

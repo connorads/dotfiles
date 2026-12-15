@@ -1,11 +1,16 @@
 import { UnauthorizedError, type CallToolResult, type Tool } from "@modelcontextprotocol/client";
 import type { ConnectionHealthView, OwnerResolutionView, ProjectView, ScopedChoiceView, StateView } from "../contracts.ts";
+import {
+  parsePendingInteraction, ThreadApprovalQueue,
+  type ApprovalResponse, type ParsedPendingInteraction,
+} from "./approval.ts";
 import { ExecutorConnection } from "./connection.ts";
 import {
   approvalMode, ConnectionSchema, parseConnectionUrl, resolveHierarchy, slugFor,
   type ApprovalMode, type Connection, type ResolvedChoice, type ScopedChoice, type ThreadChoice,
 } from "./connections.ts";
 import type { CredentialStore } from "./credentials.ts";
+import { ApprovalGrantStore, appGrantKey, toolGrantKey } from "./grants.ts";
 import { hostFor, mergeInventories, parseSearchInventory, parseSkillsInventory, searchProbeArgs, skillsProbeArgs, unknownHealth, webUrlFor } from "./health.ts";
 import {
   discover, exchangeCode, OAuthError, pollDevice, readCallback, refresh, registerClient, revoke, startBrowser, startDevice,
@@ -77,6 +82,15 @@ function parseStoredScopedChoice(raw: unknown): ScopedChoice | null {
   return null;
 }
 
+export type InteractionDecision = ApprovalResponse | { action: "timeout" };
+
+export type InteractionPromptHandler = (
+  pending: ParsedPendingInteraction,
+  meta: { connectionId: string; connectionName: string; appName: string },
+) => Promise<InteractionDecision>;
+
+const MAX_INTERACTION_ROUNDS = 20;
+
 export class ExecutorService {
   readonly #deps: ServiceDeps;
   readonly #now: () => number;
@@ -86,6 +100,9 @@ export class ExecutorService {
   readonly #projects: Map<string, ScopedChoice>;
   readonly #owners: Map<string, string>;
   readonly #threadProjects: Map<string, string>;
+  readonly #grants: ApprovalGrantStore;
+  readonly #approvalQueue = new ThreadApprovalQueue();
+  readonly #appNames = new Map<string, Map<string, string>>();
   #signedIn: Set<string>;
   #tools: ToolCaches;
   readonly #signIns = new Map<string, SignIn>();
@@ -104,6 +121,7 @@ export class ExecutorService {
     projects: Map<string, ScopedChoice>;
     owners: Map<string, string>;
     threadProjects: Map<string, string>;
+    grants: ApprovalGrantStore;
     signedIn: Set<string>;
     tools: ToolCaches;
   }) {
@@ -115,6 +133,7 @@ export class ExecutorService {
     this.#projects = loaded.projects;
     this.#owners = loaded.owners;
     this.#threadProjects = loaded.threadProjects;
+    this.#grants = loaded.grants;
     this.#signedIn = loaded.signedIn;
     this.#tools = loaded.tools;
   }
@@ -146,6 +165,8 @@ export class ExecutorService {
       const projectId = await deps.kv.get<string>(key);
       if (projectId) threadProjects.set(key.slice(THREAD_PROJECT_PREFIX.length), projectId);
     }
+    const grants = new ApprovalGrantStore(deps.kv, deps.now ? { now: deps.now } : {});
+    await grants.load();
     const vault = await deps.credentials.snapshot();
     const signedIn = new Set(Object.keys(vault.grants).filter((id) => connections.some((c) => c.id === id)));
     // Each mode owns a cache key; the model key also serves saved model connections.
@@ -154,7 +175,7 @@ export class ExecutorService {
     const browser = await deps.kv.get<ToolCache>("tools:browser");
     if (model) tools.model = model;
     if (browser) tools.browser = browser;
-    return new ExecutorService(deps, { connections, defaultChoice, choices, projects, owners, threadProjects, signedIn, tools });
+    return new ExecutorService(deps, { connections, defaultChoice, choices, projects, owners, threadProjects, grants, signedIn, tools });
   }
 
   get tools(): ToolCaches {
@@ -211,6 +232,10 @@ export class ExecutorService {
             }),
       errors: Object.fromEntries(this.#errors),
       toolsReady: Object.keys(this.#tools).length > 0,
+      grants: this.#grants.listAlways().map((g) => ({
+        ...g,
+        connectionName: this.#connections.find((c) => c.id === g.connectionId)?.name ?? g.connectionId,
+      })),
     };
   }
 
@@ -242,6 +267,8 @@ export class ExecutorService {
         await this.#deps.kv.delete(PROJECT_PREFIX + projectId);
       }
     }
+    await this.#grants.clearConnection(id);
+    this.#appNames.delete(id);
     this.#errors.delete(id);
     this.#health.delete(id);
     this.#deps.changed();
@@ -296,6 +323,16 @@ export class ExecutorService {
       this.#choices.set(threadId, choice);
       await this.#deps.kv.set(THREAD_PREFIX + threadId, choice);
     }
+    await this.#grants.clearThread(threadId);
+  }
+
+  async clearThreadGrants(threadId: string): Promise<void> {
+    await this.#grants.clearThread(threadId);
+  }
+
+  async revokeGrant(connectionId: string, key: string): Promise<void> {
+    await this.#grants.revokeAlways(connectionId, key);
+    this.#deps.changed();
   }
 
   /** Resolves thread → owner (parent/workflow) → project default → global default. */
@@ -447,13 +484,17 @@ export class ExecutorService {
     threadId: string,
     tool: { name: string; mode: ApprovalMode },
     args: Record<string, unknown>,
-    { signal, projectId }: { signal: AbortSignal; projectId?: string | null },
+    {
+      signal,
+      projectId,
+      onInteraction,
+    }: { signal: AbortSignal; projectId?: string | null; onInteraction?: InteractionPromptHandler },
   ): Promise<CallToolResult> {
     const connection = this.#connectionForThread(threadId, projectId);
     if (approvalMode(connection.url) !== tool.mode) {
       throw new UserFacingError("The Executor approval mode changed. Use the tools for the selected connection in a new turn.");
     }
-    const result = await this.#withAuthRetry(connection, (client) => client.callTool(tool.name, args, signal));
+    let result = await this.#withAuthRetry(connection, (client) => client.callTool(tool.name, args, signal));
     const prev = this.#health.get(connection.id);
     const hadError = this.#errors.delete(connection.id);
     if (!prev || prev.state === "unknown" || prev.state === "unreachable" || prev.state === "reauth") {
@@ -467,7 +508,111 @@ export class ExecutorService {
     } else if (hadError) {
       this.#deps.changed();
     }
+
+    if (tool.mode !== "model") return result;
+
+    for (let round = 0; round < MAX_INTERACTION_ROUNDS; round++) {
+      const pending = parsePendingInteraction(result);
+      if (!pending) return result;
+      const appName = this.#appNameFor(connection.id, pending.appId);
+      if (pending.kind === "approval" && this.#grants.isAllowed(threadId, connection.id, pending.appId, pending.tool)) {
+        result = await this.#resumeModel(connection, pending.requestId, { action: "accept", content: {} }, signal);
+        continue;
+      }
+      if (!onInteraction) return result;
+
+      const decision = await this.#approvalQueue.enqueue(threadId, async (): Promise<InteractionDecision> => {
+        if (pending.kind === "approval" && this.#grants.isAllowed(threadId, connection.id, pending.appId, pending.tool)) {
+          return { action: "allow-once" };
+        }
+        const reply = await onInteraction(pending, {
+          connectionId: connection.id,
+          connectionName: connection.name,
+          appName,
+        });
+        if (pending.kind === "approval") {
+          if (reply.action === "allow-thread") {
+            const key = reply.scope === "app" ? appGrantKey(pending.appId) : toolGrantKey(pending.appId, pending.tool);
+            await this.#grants.grantThread(threadId, connection.id, key);
+          } else if (reply.action === "always-allow") {
+            await this.#grants.grantAlways({
+              connectionId: connection.id,
+              appId: pending.appId,
+              appName,
+              tool: pending.tool,
+              scope: reply.scope,
+            });
+            this.#deps.changed();
+          }
+        }
+        return reply;
+      });
+
+      if (decision.action === "allow-once" || decision.action === "allow-thread" || decision.action === "always-allow") {
+        result = await this.#resumeModel(connection, pending.requestId, { action: "accept", content: {} }, signal);
+        continue;
+      }
+      if (decision.action === "submit") {
+        result = await this.#resumeModel(connection, pending.requestId, { action: "accept", content: decision.content }, signal);
+        continue;
+      }
+      if (decision.action === "deny") {
+        result = await this.#resumeModel(connection, pending.requestId, { action: "decline" }, signal);
+        const note = decision.note?.trim();
+        if (note && !parsePendingInteraction(result)) {
+          return {
+            content: [{
+              type: "text",
+              text: JSON.stringify({
+                status: "denied",
+                app: appName,
+                tool: pending.tool,
+                message: `The user declined ${appName} / ${pending.tool}.`,
+                note,
+                outcome: result.structuredContent ?? null,
+              }),
+            }],
+          };
+        }
+        continue;
+      }
+      // Cancelled or timed out: notify Executor best-effort so the pending run closes cleanly.
+      await this.#resumeModel(connection, pending.requestId, { action: "cancel" }, signal).catch(() => undefined);
+      return {
+        content: [{
+          type: "text",
+          text: JSON.stringify({
+            status: decision.action === "timeout" ? "timed-out" : "cancelled",
+            app: appName,
+            tool: pending.tool,
+            message: decision.action === "timeout"
+              ? `Approval for ${appName} / ${pending.tool} timed out. Earlier calls in the program may already have run; check state before retrying.`
+              : `Approval for ${appName} / ${pending.tool} was cancelled. Earlier calls in the program may already have run; check state before retrying.`,
+          }),
+        }],
+      };
+    }
+
     return result;
+  }
+
+  #resumeModel(
+    connection: Connection,
+    requestId: string,
+    response: { action: "accept"; content: Record<string, unknown> } | { action: "decline" } | { action: "cancel" },
+    signal: AbortSignal,
+  ): Promise<CallToolResult> {
+    return this.#withAuthRetry(connection, (client) => client.callTool("resume", { requestId, response }, signal));
+  }
+
+  #appNameFor(connectionId: string, appId: string): string {
+    return this.#appNames.get(connectionId)?.get(appId) ?? appId;
+  }
+
+  #rememberAppNames(connectionId: string, appNames: Record<string, string>): void {
+    const names = this.#appNames.get(connectionId) ?? new Map<string, string>();
+    for (const [key, val] of Object.entries(appNames)) names.set(key, val);
+    this.#appNames.set(connectionId, names);
   }
 
   /** Each approval mode owns its schemas and instructions. Never copy a model resume into browser mode. */
@@ -570,6 +715,7 @@ export class ExecutorService {
           apps = inventory.apps;
           toolCount = inventory.toolCount;
           unavailableCount = inventory.unavailableCount;
+          if (inventory.appNames) this.#rememberAppNames(connection.id, inventory.appNames);
         }
       } catch (error) {
         if (error instanceof UserFacingError) return;

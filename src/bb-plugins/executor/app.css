@@ -401,4 +401,87 @@
   .ex-row, .ex-project-action { min-height: 44px; }
   .ex-button, .ex-input, .ex-select { height: 44px; }
   .ex-input { font-size: 16px; }
+  .ex-approval-btn { min-height: 44px; }
+  .ex-approval-btn kbd { display: none; }
+}
+
+/* Inline approval & form elicitation card (matches claude-connectors approval card styling). */
+.ex-approval {
+  display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--border);
+  border-radius: var(--radius, 10px); background: var(--card, var(--popover));
+  color: var(--foreground); font: 13px/1.4 var(--font-sans);
+}
+.ex-approval-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.ex-approval-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.ex-approval-app { font-weight: 600; color: var(--foreground); }
+.ex-approval-tool { font: 600 12.5px/1.2 var(--font-mono); color: var(--foreground); overflow-wrap: anywhere; }
+.ex-approval-account { font-size: 11.5px; color: var(--muted-foreground); }
+.ex-approval-muted { color: var(--muted-foreground); }
+.ex-approval-desc { margin: -2px 0 0; color: var(--muted-foreground); font-size: 12px; }
+.ex-badge {
+  display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px;
+  font: 550 10.5px/1.4 var(--font-sans); letter-spacing: .01em;
+}
+.ex-badge-conn { background: var(--secondary); color: var(--muted-foreground); }
+.ex-badge-write {
+  background: color-mix(in oklab, var(--warning, #eab308) 14%, transparent);
+  color: var(--warning-foreground, var(--warning, #ca8a04));
+}
+.ex-badge-input {
+  background: color-mix(in oklab, var(--brand, var(--primary)) 14%, transparent);
+  color: var(--brand, var(--primary));
+}
+.ex-approval-args {
+  display: grid; gap: 5px; max-height: 168px; overflow-y: auto; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 7px;
+  background: var(--surface-recessed, color-mix(in oklab, var(--secondary) 55%, transparent));
+  font-size: 12px;
+}
+.ex-approval-arg { display: grid; grid-template-columns: minmax(76px, 120px) 1fr; gap: 8px; align-items: baseline; }
+.ex-approval-arg-k { color: var(--muted-foreground); font: 500 11.5px/1.3 var(--font-mono); overflow-wrap: anywhere; }
+.ex-approval-arg-v { color: var(--foreground); overflow-wrap: anywhere; white-space: pre-wrap; }
+.ex-approval-arg-pre {
+  margin: 0; font: 400 11.5px/1.35 var(--font-mono); color: var(--foreground);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.ex-approval-truncated { padding-top: 2px; font-style: italic; font-size: 11.5px; }
+.ex-approval-fields { display: grid; gap: 8px; }
+.ex-approval-field { display: grid; gap: 4px; }
+.ex-approval-field-label { font-size: 11.5px; font-weight: 500; color: var(--muted-foreground); }
+.ex-approval-checkbox { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--foreground); }
+.ex-approval-error { margin: 0; }
+.ex-approval-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ex-approval-deny-group { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.ex-approval-btn {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 10px;
+  border: 1px solid var(--border); border-radius: 7px; background: var(--secondary); color: var(--foreground);
+  font: 500 12px/1 var(--font-sans); cursor: pointer; transition: background-color .12s, border-color .12s, filter .12s;
+}
+.ex-approval-btn:hover:not(:disabled) { background: var(--state-hover, var(--accent)); }
+.ex-approval-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ex-approval-btn:disabled { opacity: .6; cursor: progress; }
+.ex-approval-btn kbd {
+  display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 3px;
+  border: 1px solid currentColor; opacity: .7; font: 500 10px/1 var(--font-mono);
+}
+.ex-approval-btn-primary {
+  background: var(--brand, var(--primary)); border-color: transparent;
+  color: var(--primary-foreground, var(--background)); font-weight: 600;
+}
+.ex-approval-btn-primary:hover:not(:disabled) { background: var(--brand, var(--primary)); filter: brightness(1.08); }
+.ex-approval-btn-ghost { background: transparent; color: var(--muted-foreground); }
+.ex-approval-btn-deny { background: transparent; color: var(--muted-foreground); }
+.ex-approval-btn-deny:hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--destructive-text, var(--destructive)) 45%, var(--border));
+  background: color-mix(in oklab, var(--destructive-text, var(--destructive)) 10%, transparent);
+  color: var(--destructive-text, var(--destructive));
+}
+.ex-approval-note { display: flex; gap: 6px; align-items: center; }
+.ex-approval-note-input { flex: 1 1 auto; }
+.ex-grant-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+@media (max-width: 640px) {
+  .ex-approval-arg { grid-template-columns: 1fr; gap: 2px; }
+  .ex-approval-deny-group { margin-left: 0; }
+  .ex-approval-btn kbd { display: none; }
 }

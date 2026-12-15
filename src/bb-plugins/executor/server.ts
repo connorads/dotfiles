@@ -1,10 +1,17 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { rpcContract, STATE_CHANGED, THREAD_CHANGED, threadChoice } from "./contracts.ts";
+import {
+  APPROVAL_RENDERER_ID, approvalResponseSchema, boundApprovalArgs, DEFAULT_APPROVAL_TIMEOUT_MS,
+  describeApprovalSubmission, type ApprovalPayload, type ParsedPendingInteraction,
+} from "./src/approval.ts";
 import { CallCancelledError } from "./src/connection.ts";
 import { ownerOf, type ApprovalMode } from "./src/connections.ts";
 import { CredentialStore, vaultSettingSchema } from "./src/credentials.ts";
 import type { FetchLike } from "./src/oauth.ts";
-import { describe, ExecutorService, UserFacingError, type ToolCache, type ToolCaches } from "./src/service.ts";
+import {
+  describe, ExecutorService, UserFacingError,
+  type InteractionDecision, type ToolCache, type ToolCaches,
+} from "./src/service.ts";
 import { bindTools, errorResult, toBbResult } from "./src/tools.ts";
 
 const MAX_INSTRUCTIONS = 4096;
@@ -92,6 +99,9 @@ async function load(bb: BbPluginApi, options: Options) {
     }
     return { action: "proceed" };
   });
+  bb.events.on("thread.archived", ({ thread }) => { void service.clearThreadGrants(thread.id); });
+  bb.events.on("thread.deleted", ({ thread }) => { void service.clearThreadGrants(thread.id); });
+
   bb.agents.configure((ctx) => {
     const mode = service.modeFor(ctx.thread.id, ctx.project?.id ?? null);
     return { tools: mode ? toolNames[mode] : [], skills: [], instructions: mode ? instructions[mode] : "" };
@@ -123,6 +133,10 @@ async function load(bb: BbPluginApi, options: Options) {
       bb.realtime.publish(THREAD_CHANGED, { threadId });
       return null;
     },
+    revokeGrant: async ({ connectionId, key }) => {
+      await service.revokeGrant(connectionId, key);
+      return null;
+    },
   });
 
   // A top-level browser navigation sends no Origin header, which "local" accepts; the
@@ -149,7 +163,16 @@ function registerTools(bb: BbPluginApi, service: ExecutorService, cache: ToolCac
       presentation: { label: { pending: `Running Executor ${upstream.name}`, completed: `Ran Executor ${upstream.name}` } },
       async execute(params, ctx) {
         try {
-          return toBbResult(await service.call(ctx.threadId, { name: upstream.name, mode }, asArguments(params), { signal: ctx.signal, projectId: ctx.projectId ?? null }));
+          return toBbResult(await service.call(ctx.threadId, { name: upstream.name, mode }, asArguments(params), {
+            signal: ctx.signal,
+            projectId: ctx.projectId ?? null,
+            ...(mode === "model"
+              ? {
+                  onInteraction: (pending, meta) =>
+                    promptForInteraction(bb, { threadId: ctx.threadId, pending, meta, signal: ctx.signal }),
+                }
+              : {}),
+          }));
         } catch (error) {
           if (error instanceof CallCancelledError || error instanceof UserFacingError) return errorResult(error.message);
           return errorResult(`Executor ${upstream.name} failed: ${describe(error)}`);
@@ -160,10 +183,88 @@ function registerTools(bb: BbPluginApi, service: ExecutorService, cache: ToolCac
   return bindings.map((b) => b.bbName);
 }
 
+async function promptForInteraction(
+  bb: BbPluginApi,
+  {
+    threadId,
+    pending,
+    meta,
+    signal,
+  }: {
+    threadId: string;
+    pending: ParsedPendingInteraction;
+    meta: { connectionId: string; connectionName: string; appName: string };
+    signal: AbortSignal;
+  },
+): Promise<InteractionDecision> {
+  const payload: ApprovalPayload = pending.kind === "approval"
+    ? (() => {
+        const preview = boundApprovalArgs(pending.input);
+        return {
+          kind: "approval",
+          connectionId: meta.connectionId,
+          connectionName: meta.connectionName,
+          appId: pending.appId,
+          appName: meta.appName,
+          tool: pending.tool,
+          ...(pending.accounts.length > 0 ? { accounts: pending.accounts } : {}),
+          ...(pending.expiresAt !== undefined ? { expiresAt: pending.expiresAt } : {}),
+          ...(pending.message ? { message: pending.message } : {}),
+          arguments: preview.arguments,
+          ...(preview.truncated ? { truncated: true } : {}),
+        };
+      })()
+    : {
+        kind: "input",
+        connectionId: meta.connectionId,
+        connectionName: meta.connectionName,
+        appId: pending.appId,
+        appName: meta.appName,
+        tool: pending.tool,
+        ...(pending.accounts.length > 0 ? { accounts: pending.accounts } : {}),
+        ...(pending.expiresAt !== undefined ? { expiresAt: pending.expiresAt } : {}),
+        message: pending.message,
+        fields: pending.fields,
+      };
+
+  const remainingMs = pending.expiresAt !== undefined ? pending.expiresAt - Date.now() : DEFAULT_APPROVAL_TIMEOUT_MS;
+  const timeoutMs = Math.max(1_000, Math.min(DEFAULT_APPROVAL_TIMEOUT_MS, remainingMs));
+
+  const title = pending.kind === "approval"
+    ? `Allow ${meta.appName} / ${pending.tool}?`
+    : `Input needed for ${meta.appName} / ${pending.tool}`;
+
+  const reply = await bb.ui.requestInput({
+    threadId,
+    rendererId: APPROVAL_RENDERER_ID,
+    title,
+    payload,
+    timeoutMs,
+    presentation: {
+      label: {
+        pending: pending.kind === "approval"
+          ? `Waiting to approve ${meta.appName}/${pending.tool}`
+          : `Waiting for input on ${meta.appName}/${pending.tool}`,
+        completed: `Reviewed ${meta.appName}/${pending.tool}`,
+      },
+    },
+    describeSubmission: (value) => describeApprovalSubmission(meta.appName, pending.tool, value),
+  }, { signal });
+
+  if (reply.outcome !== "submitted") {
+    return reply.reason === "timeout" ? { action: "timeout" } : { action: "cancel" };
+  }
+  const parsed = approvalResponseSchema.safeParse(reply.value);
+  if (!parsed.success) return { action: "deny" };
+  return parsed.data;
+}
+
 function agentInstructions(server: string | null, mode: ApprovalMode): string {
   const prefix = mode === "browser" ? "executor_browser_" : "executor_";
   const lead = `Executor tools carry the \`${prefix}\` prefix. The person picks which Executor connection this thread uses.`
-    + (mode === "browser" ? " Show approvalUrl for approval or input. The person answers in their signed-in browser. Call executor_browser_resume with requestId only; never submit a decision yourself." : "");
+    + (mode === "browser"
+      ? " Show approvalUrl for approval or input. The person answers in their signed-in browser. Call executor_browser_resume with requestId only; never submit a decision yourself."
+      : " Tool approvals and input forms are handled inline by BB automatically when you call executor_call or executor_execute; invoke tools directly rather than asking for approval in chat, and ignore any upstream mention of calling resume.");
   const text = server ? `${lead}\n\n${server}` : lead;
   if (text.length <= MAX_INSTRUCTIONS) return text;
   const note = `\n\n[Truncated. Call ${prefix}skills for the full guide.]`;

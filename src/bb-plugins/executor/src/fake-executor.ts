@@ -34,8 +34,10 @@ export function fakeExecutor(options: { autoApprove?: boolean; guardDevice?: boo
   let currentConnection: string | null = null;
   let browserMode = false;
   let resumeDescription = "Resume a program.";
+  let executeDescription = "Run a program.";
   let instructions: string | undefined;
   let extraResumeField = false;
+  let extraExecuteField = false;
   let browserOffline = false;
   let allOffline = false;
   let rejectMcp = false;
@@ -51,7 +53,48 @@ export function fakeExecutor(options: { autoApprove?: boolean; guardDevice?: boo
   } | null = null;
   let effects = 0;
   let approval: { answer?: "accept" | "decline" } | undefined;
+  type ModelPause =
+    | {
+        kind: "approval";
+        app: string;
+        tool: string;
+        input: Record<string, unknown>;
+        next?: () => { requestId: string; payload: Record<string, unknown> };
+      }
+    | {
+        kind: "input";
+        app: string;
+        tool: string;
+      };
+  const modelPauses = new Map<string, ModelPause>();
+  const resumeActions: Array<{ requestId: string; action: string; content?: Record<string, unknown> }> = [];
   const pending = () => structured({ status: "approval-required", requestId: "apr_fixture", approvalUrl: `${FAKE_ORIGIN}/approve/apr_fixture` });
+
+  const makeModelApproval = (
+    app: string,
+    tool: string,
+    input: Record<string, unknown>,
+    next?: () => { requestId: string; payload: Record<string, unknown> },
+  ) => {
+    const requestId = nextId("apr");
+    modelPauses.set(requestId, { kind: "approval", app, tool, input, ...(next ? { next } : {}) });
+    return {
+      requestId,
+      payload: {
+        status: "approval-required",
+        requestId,
+        invocation: {
+          app,
+          tool,
+          input,
+          accounts: { app: {}, user: { primary: { id: "acc_1", provider: "google", method: "oauth", label: "sam@northwind.test" } } },
+        },
+        elicitation: { message: `Approve ${tool}` },
+        expiresAt: Date.now() + 15 * 60_000,
+      },
+    };
+  };
+  const nextId = (prefix: string) => `${prefix}_${++counter}`;
 
   const handler = createMcpHandler(() => {
     const server = new McpServer({ name: "fake-executor", version: "0.0.0" }, { instructions: instructions ?? (browserMode ? "Show approvalUrl. Resume with requestId only." : FAKE_INSTRUCTIONS) });
@@ -68,11 +111,47 @@ export function fakeExecutor(options: { autoApprove?: boolean; guardDevice?: boo
           remaining: searchInventory.remaining ?? 0,
         } : {}),
       }));
-    server.registerTool("execute", { description: "Run a program.", inputSchema: z.object({ code: z.string() }) },
+    server.registerTool("execute", {
+      description: executeDescription,
+      inputSchema: z.object({ code: z.string(), ...(extraExecuteField ? { label: z.string().optional() } : {}) }),
+    },
       async ({ code }, ctx) => {
         if (browserMode && code === "needs-approval") {
           approval = {};
           return pending();
+        }
+        if (!browserMode && code.startsWith("model-approval:")) {
+          const [, app = "app_mail", tool = "gmail.draft", body = "Hello"] = code.split(":");
+          return structured(makeModelApproval(app, tool, { to: ["alex@northwind.test"], body }).payload);
+        }
+        if (!browserMode && code === "model-multi") {
+          return structured(
+            makeModelApproval("app_mail", "gmail.draft", { body: "First draft" }, () =>
+              makeModelApproval("app_mail", "gmail.send", { body: "Send it" }),
+            ).payload,
+          );
+        }
+        if (!browserMode && code === "model-input") {
+          const requestId = nextId("elc");
+          modelPauses.set(requestId, { kind: "input", app: "app_billing", tool: "refund.create" });
+          return structured({
+            status: "input-required",
+            requestId,
+            tool: { app: "app_billing", tool: "refund.create" },
+            elicitation: {
+              mode: "form",
+              message: "Select refund reason",
+              requestedSchema: {
+                type: "object",
+                properties: {
+                  reason: { type: "string", title: "Reason", enum: ["duplicate", "damaged"] },
+                  notify: { type: "boolean", title: "Notify customer", default: true },
+                },
+                required: ["reason"],
+              },
+            },
+            expiresAt: Date.now() + 15 * 60_000,
+          });
         }
         if (code === "fail") return { content: [{ type: "text", text: "boom" }], isError: true };
         if (code === "hang") {
@@ -83,14 +162,41 @@ export function fakeExecutor(options: { autoApprove?: boolean; guardDevice?: boo
       });
     server.registerTool("resume", {
       description: resumeDescription,
-      inputSchema: browserMode ? z.object({ requestId: z.string() }) : z.object({ requestId: z.string(), response: z.object({ action: z.string() }), ...(extraResumeField ? {note: z.string().optional()} : {}) }),
-    }, async () => {
-      if (!approval) return structured({ status: "unavailable" });
-      if (!approval.answer) return pending();
-      const accepted = approval.answer === "accept";
-      approval = undefined;
-      if (accepted) effects++;
-      return structured({ status: "completed", execution: { ok: accepted } });
+      inputSchema: browserMode
+        ? z.object({ requestId: z.string() })
+        : z.object({
+            requestId: z.string(),
+            response: z.object({ action: z.string(), content: z.record(z.string(), z.unknown()).optional() }),
+            ...(extraResumeField ? { note: z.string().optional() } : {}),
+          }),
+    }, async (args) => {
+      if (browserMode) {
+        if (!approval) return structured({ status: "unavailable" });
+        if (!approval.answer) return pending();
+        const accepted = approval.answer === "accept";
+        approval = undefined;
+        if (accepted) effects++;
+        return structured({ status: "completed", execution: { ok: accepted } });
+      }
+      const { requestId, response } = args as { requestId: string; response?: { action: string; content?: Record<string, unknown> } };
+      const pause = modelPauses.get(requestId);
+      if (!pause || !response) return structured({ status: "unavailable", requestId, reason: "not-found" });
+      modelPauses.delete(requestId);
+      resumeActions.push({ requestId, action: response.action, ...(response.content ? { content: response.content } : {}) });
+      if (response.action === "accept") {
+        effects++;
+        if (pause.kind === "approval" && pause.next) {
+          return structured(pause.next().payload);
+        }
+        return structured({
+          status: "completed",
+          execution: { ok: true, result: pause.kind === "input" ? (response.content ?? {}) : { tool: pause.tool, input: pause.input } },
+        });
+      }
+      if (response.action === "decline") {
+        return structured({ status: "completed", execution: { ok: false, error: { kind: "ApprovalDenied", message: "Declined by user" } } });
+      }
+      return structured({ status: "unavailable", requestId, reason: "ended" });
     });
     server.registerTool("chart", { description: "Return an image.", inputSchema: z.object({}) },
       async () => ({ content: [{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }] }));
@@ -224,9 +330,12 @@ export function fakeExecutor(options: { autoApprove?: boolean; guardDevice?: boo
     answerApproval(answer: "accept" | "decline") { if (!approval) throw new Error("No pending review"); approval.answer = answer; },
     expireApproval() { approval = undefined; },
     effects: () => effects,
+    resumeActions: () => resumeActions,
     setResumeDescription(value: string) { resumeDescription = value; },
+    setExecuteDescription(value: string) { executeDescription = value; },
     setInstructions(value: string) { instructions = value; },
     addResumeField() { extraResumeField = true; },
+    addExecuteField() { extraExecuteField = true; },
     setBrowserOffline() { browserOffline = true; },
     setOffline(value: boolean) { allOffline = value; },
     setRejectMcp(value: boolean) { rejectMcp = value; },

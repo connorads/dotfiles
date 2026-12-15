@@ -67,6 +67,18 @@ export const signInView = z.discriminatedUnion("kind", [
 ]);
 export type SignInView = z.infer<typeof signInView>;
 
+export const alwaysGrantView = z.object({
+  connectionId: z.string(),
+  connectionName: z.string(),
+  key: z.string(),
+  scope: z.enum(["tool", "app"]),
+  appId: z.string(),
+  appName: z.string(),
+  tool: z.string().nullable(),
+  createdAt: z.number(),
+});
+export type AlwaysGrantView = z.infer<typeof alwaysGrantView>;
+
 export const stateView = z.object({
   connections: z.array(connectionView),
   defaultChoice: scopedChoiceView.nullable(),
@@ -75,6 +87,7 @@ export const stateView = z.object({
   /** Last failure per connection, cleared by the next success. */
   errors: z.record(z.string(), z.string()),
   toolsReady: z.boolean(),
+  grants: z.array(alwaysGrantView).default([]),
 });
 export type StateView = z.infer<typeof stateView>;
 
@@ -112,6 +125,7 @@ export const rpcContract = defineRpcContract({
   threadChoice: { input: z.object({ threadId: z.string() }), output: threadChoice },
   threadOwner: { input: z.object({ threadId: z.string(), projectId: z.string().nullable().optional() }), output: ownerResolutionView.nullable() },
   setThreadChoice: { input: z.object({ threadId: z.string(), choice: threadChoice }), output: z.null() },
+  revokeGrant: { input: z.object({ connectionId: z.string(), key: z.string() }), output: z.null() },
 });
 
 /** Realtime event telling windows to refetch `state`. */

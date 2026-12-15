@@ -13,12 +13,17 @@ export function bbToolName(upstream: string, mode: "model" | "browser" = "model"
 
 export type ToolBinding = { bbName: string; upstream: Tool };
 
-/** Pairs each upstream tool with its BB name; drops later duplicates. */
+/**
+ * Pairs each upstream tool with its BB name; drops later duplicates.
+ * In `model` mode, `resume` is intercepted by the plugin via inline BB approval cards
+ * and withheld from the LLM so the model cannot self-approve paused calls.
+ */
 export function bindTools(tools: readonly Tool[], mode: "model" | "browser"): { bindings: ToolBinding[]; skipped: string[] } {
   const seen = new Set<string>();
   const bindings: ToolBinding[] = [];
   const skipped: string[] = [];
   for (const upstream of tools) {
+    if (mode === "model" && upstream.name === "resume") continue;
     const bbName = bbToolName(upstream.name, mode);
     if (seen.has(bbName)) {
       skipped.push(upstream.name);

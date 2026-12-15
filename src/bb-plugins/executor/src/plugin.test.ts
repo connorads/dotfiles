@@ -114,7 +114,7 @@ test("browser sign-in stores the grant, learns the tools and asks for one reload
   await t.connect("Coding", "c_1");
   assert.equal(t.reloads(), 1);
   await t.reload();
-  assert.deepEqual(await t.tools(), ["executor_search", "executor_execute", "executor_resume", "executor_chart", "executor_whoami"]);
+  assert.deepEqual(await t.tools(), ["executor_search", "executor_execute", "executor_chart", "executor_whoami"]);
   const config = await t.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext());
   assert.match(config.instructions ?? "", new RegExp(FAKE_INSTRUCTIONS));
   await t.harness.lifecycle.dispose();
@@ -319,7 +319,8 @@ test("model and browser connections retain separate tools, instructions and OAut
     await t.reload();
     await t.rpc("setThreadChoice", {threadId: "model", choice: {kind: "connection", id: model}});
     await t.rpc("setThreadChoice", {threadId: "browser", choice: {kind: "connection", id: browser}});
-    assert.ok((await t.tools("model")).includes("executor_resume"));
+    assert.ok((await t.tools("model")).includes("executor_execute"));
+    assert.ok(!(await t.tools("model")).includes("executor_resume"));
     assert.ok(!(await t.tools("model")).includes("executor_browser_resume"));
     assert.ok((await t.tools("browser")).includes("executor_browser_resume"));
     assert.ok(!(await t.tools("browser")).includes("executor_resume"));
@@ -331,7 +332,7 @@ test("model and browser connections retain separate tools, instructions and OAut
     assert.deepEqual((browserTool.inputSchema as {required: string[]}).required, ["requestId"]);
     const rawState = await t.state();
     assert.match(rawState.connections.find(c => c.id === browser)?.url ?? "", /connection=c_browser&elicitation_mode=browser/);
-    const stale = await t.harness.behavior.callAgentTool("executor_resume", {requestId: "apr_fixture", response: {action: "accept"}}, {threadId: "browser"});
+    const stale = await t.harness.behavior.callAgentTool("executor_execute", {code: "ok"}, {threadId: "browser"});
     assert.ok(typeof stale !== "string" && stale.isError);
     const wrong = await t.harness.behavior.callAgentTool("executor_browser_resume", {requestId: "apr_fixture"}, {threadId: "model"});
     assert.ok(typeof wrong !== "string" && wrong.isError);
@@ -376,12 +377,12 @@ test("a same-name tool description change refreshes registration once", async ()
     await t.connect("Model", "c_model");
     await t.reload();
     const before = t.reloads();
-    t.executor.setResumeDescription("Updated resume instructions.");
+    t.executor.setExecuteDescription("Updated execute instructions.");
     await t.reload();
     for (let i = 0; i < 200 && t.reloads() === before; i++) await new Promise(resolve => setTimeout(resolve, 2));
     assert.equal(t.reloads(), before + 1);
     await t.reload();
-    assert.equal(t.harness.inspection.registrations.agentTools.find(tool => tool.name === "executor_resume")?.description, "Updated resume instructions.");
+    assert.equal(t.harness.inspection.registrations.agentTools.find(tool => tool.name === "executor_execute")?.description, "Updated execute instructions.");
     assert.equal(t.reloads(), before + 1);
   } finally { await t.harness.lifecycle.dispose(); }
 });
@@ -394,15 +395,15 @@ test("schema-only and instruction-only changes reload the matching registration"
     await t.reload();
     for (const change of ["schema", "instructions"] as const) {
       const before = t.reloads();
-      if (change === "schema") t.executor.addResumeField();
+      if (change === "schema") t.executor.addExecuteField();
       else t.executor.setInstructions("Updated server-only instructions.");
       await t.reload();
       for (let i = 0; i < 200 && t.reloads() === before; i++) await new Promise(resolve => setTimeout(resolve, 2));
       assert.equal(t.reloads(), before + 1);
       await t.reload();
       if (change === "schema") {
-        const schema = t.harness.inspection.registrations.agentTools.find(tool => tool.name === "executor_resume")?.inputSchema as {properties: Record<string, unknown>};
-        assert.ok(Object.hasOwn(schema.properties, "note"));
+        const schema = t.harness.inspection.registrations.agentTools.find(tool => tool.name === "executor_execute")?.inputSchema as {properties: Record<string, unknown>};
+        assert.ok(Object.hasOwn(schema.properties, "label"));
       } else {
         const configuration = await t.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext());
         assert.match(configuration.instructions ?? "", /Updated server-only instructions/);
@@ -418,14 +419,14 @@ test("a failed browser refresh keeps cached browser tools and refreshed model to
     const browser = await t.connect("Browser", "c_browser", "browser");
     await t.reload();
     t.executor.setBrowserOffline();
-    t.executor.setResumeDescription("Refreshed while browser is unavailable.");
+    t.executor.setExecuteDescription("Refreshed while browser is unavailable.");
     const before = t.reloads();
     await t.reload();
     for (let i = 0; i < 200 && t.reloads() === before; i++) await new Promise(resolve => setTimeout(resolve, 2));
     assert.equal(t.reloads(), before + 1);
     await t.reload();
     assert.equal(await t.whoami("model"), "c_model");
-    assert.equal(t.harness.inspection.registrations.agentTools.find(tool => tool.name === "executor_resume")?.description, "Refreshed while browser is unavailable.");
+    assert.equal(t.harness.inspection.registrations.agentTools.find(tool => tool.name === "executor_execute")?.description, "Refreshed while browser is unavailable.");
     await t.rpc("setThreadChoice", {threadId: "browser", choice: {kind: "connection", id: browser}});
     assert.ok((await t.tools("browser")).includes("executor_browser_resume"));
   } finally { await t.harness.lifecycle.dispose(); }
@@ -595,5 +596,160 @@ test("project defaults override global default, support off, survive reload, and
       makePluginAgentConfigurationContext({ thread: { id: "thr-other" } as never, project: { id: "proj-other" } as never }),
     )).tools;
     assert.deepEqual(otherTools, []);
+  } finally { await t.harness.lifecycle.dispose(); }
+});
+
+async function waitForInteraction(harness: Awaited<ReturnType<typeof setup>>["harness"]) {
+  for (let i = 0; i < 200; i++) {
+    const pending = harness.inspection.pendingInteractions[0];
+    if (pending) return pending;
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+  assert.fail("Expected a pending BB interaction card");
+}
+
+test("model-mode approvals open an inline BB card, remember grants, survive reload, and revoke cleanly", async () => {
+  const t = await setup();
+  try {
+    t.executor.setSkillsInventory({
+      skills: [{ name: "mail", app: { id: "app_mail", name: "Google", slug: "google" } }],
+      unavailableApps: [],
+    });
+    const work = await t.connect("Work", "c_work");
+    await t.reload();
+    await t.rpc("check", { id: work, force: true });
+
+    // 1. Allow once prompts and resumes with accept, without remembering for next call.
+    const first = t.harness.behavior.callAgentTool("executor_execute", { code: "model-approval:app_mail:gmail.draft:First" }, { threadId: "thr-1" });
+    const card1 = await waitForInteraction(t.harness);
+    assert.equal(card1.rendererId, "executor-approval");
+    assert.equal(card1.title, "Allow Google / gmail.draft?");
+    assert.equal((card1.payload as { appName: string }).appName, "Google");
+    t.harness.behavior.submitInteraction(card1.id, { action: "allow-once" });
+    const res1 = await first;
+    assert.ok(typeof res1 !== "string" && !res1.isError);
+    assert.equal(t.executor.effects(), 1);
+
+    // 2. Always allow tool saves grant in state and skips prompts on subsequent calls & after reload.
+    const second = t.harness.behavior.callAgentTool("executor_execute", { code: "model-approval:app_mail:gmail.draft:Second" }, { threadId: "thr-1" });
+    const card2 = await waitForInteraction(t.harness);
+    t.harness.behavior.submitInteraction(card2.id, { action: "always-allow", scope: "tool" });
+    const res2 = await second;
+    assert.ok(typeof res2 !== "string" && !res2.isError);
+    assert.equal(t.executor.effects(), 2);
+
+    const grants = (await t.state()).grants;
+    assert.equal(grants.length, 1);
+    assert.equal(grants[0]?.appName, "Google");
+    assert.equal(grants[0]?.tool, "gmail.draft");
+
+    // Auto-resumes without prompting, even on a different thread and after reload.
+    await t.reload();
+    const third = await t.harness.behavior.callAgentTool("executor_execute", { code: "model-approval:app_mail:gmail.draft:Third" }, { threadId: "thr-2" });
+    assert.ok(typeof third !== "string" && !third.isError);
+    assert.equal(t.harness.inspection.pendingInteractions.length, 0);
+    assert.equal(t.executor.effects(), 3);
+
+    // Revoking the grant restores prompting.
+    await t.rpc("revokeGrant", { connectionId: work, key: grants[0]!.key });
+    assert.equal((await t.state()).grants.length, 0);
+    const fourth = t.harness.behavior.callAgentTool("executor_execute", { code: "model-approval:app_mail:gmail.draft:Fourth" }, { threadId: "thr-2" });
+    const card4 = await waitForInteraction(t.harness);
+    t.harness.behavior.submitInteraction(card4.id, { action: "allow-once" });
+    await fourth;
+    assert.equal(t.executor.effects(), 4);
+  } finally { await t.harness.lifecycle.dispose(); }
+});
+
+test("multi-step execute auto-resumes granted tools and still prompts on ungranted tools", async () => {
+  const t = await setup();
+  try {
+    await t.connect("Work", "c_work");
+    await t.reload();
+
+    // Grant gmail.draft for this thread, leaving gmail.send ungranted.
+    const setupCall = t.harness.behavior.callAgentTool("executor_execute", { code: "model-approval:app_mail:gmail.draft:Seed" }, { threadId: "thr-multi" });
+    const seedCard = await waitForInteraction(t.harness);
+    t.harness.behavior.submitInteraction(seedCard.id, { action: "allow-thread", scope: "tool" });
+    await setupCall;
+
+    // Multi-step pauses on gmail.draft (auto-accepted) then gmail.send (prompts inline).
+    const multi = t.harness.behavior.callAgentTool("executor_execute", { code: "model-multi" }, { threadId: "thr-multi" });
+    const sendCard = await waitForInteraction(t.harness);
+    assert.equal((sendCard.payload as { tool: string }).tool, "gmail.send");
+    t.harness.behavior.submitInteraction(sendCard.id, { action: "allow-once" });
+    const multiRes = await multi;
+    assert.ok(typeof multiRes !== "string" && !multiRes.isError);
+    assert.equal(t.executor.effects(), 3);
+  } finally { await t.harness.lifecycle.dispose(); }
+});
+
+test("parallel approvals coalesce when the first grants always-allow", async () => {
+  const t = await setup();
+  try {
+    await t.connect("Work", "c_work");
+    await t.reload();
+
+    const p1 = t.harness.behavior.callAgentTool("executor_execute", { code: "model-approval:app_mail:gmail.draft:A" }, { threadId: "thr-par" });
+    const p2 = t.harness.behavior.callAgentTool("executor_execute", { code: "model-approval:app_mail:gmail.draft:B" }, { threadId: "thr-par" });
+
+    const firstCard = await waitForInteraction(t.harness);
+    t.harness.behavior.submitInteraction(firstCard.id, { action: "always-allow", scope: "tool" });
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.ok(typeof r1 !== "string" && !r1.isError);
+    assert.ok(typeof r2 !== "string" && !r2.isError);
+    assert.equal(t.executor.effects(), 2);
+    assert.equal(t.harness.inspection.pendingInteractions.length, 0);
+  } finally { await t.harness.lifecycle.dispose(); }
+});
+
+test("denying with a note and cancelling send decline/cancel to Executor with zero effects", async () => {
+  const t = await setup();
+  try {
+    await t.connect("Work", "c_work");
+    await t.reload();
+
+    const denied = t.harness.behavior.callAgentTool("executor_execute", { code: "model-approval:app_mail:gmail.send:Nope" }, { threadId: "thr-deny" });
+    const denyCard = await waitForInteraction(t.harness);
+    t.harness.behavior.submitInteraction(denyCard.id, { action: "deny", note: "Save as a draft instead" });
+    const denyRes = await denied;
+    assert.ok(typeof denyRes !== "string" && !denyRes.isError);
+    const denyJson = JSON.parse((denyRes.content[0] as { text: string }).text);
+    assert.equal(denyJson.status, "denied");
+    assert.equal(denyJson.note, "Save as a draft instead");
+    assert.equal(t.executor.effects(), 0);
+    assert.equal(t.executor.resumeActions().at(-1)?.action, "decline");
+
+    const cancelled = t.harness.behavior.callAgentTool("executor_execute", { code: "model-approval:app_mail:gmail.send:Cancel" }, { threadId: "thr-deny" });
+    const cancelCard = await waitForInteraction(t.harness);
+    t.harness.behavior.cancelInteraction(cancelCard.id);
+    const cancelRes = await cancelled;
+    assert.ok(typeof cancelRes !== "string" && !cancelRes.isError);
+    const cancelJson = JSON.parse((cancelRes.content[0] as { text: string }).text);
+    assert.equal(cancelJson.status, "cancelled");
+    assert.equal(t.executor.effects(), 0);
+    assert.equal(t.executor.resumeActions().at(-1)?.action, "cancel");
+  } finally { await t.harness.lifecycle.dispose(); }
+});
+
+test("input-required opens a form card and forwards submitted content to resume", async () => {
+  const t = await setup();
+  try {
+    await t.connect("Work", "c_work");
+    await t.reload();
+
+    const call = t.harness.behavior.callAgentTool("executor_execute", { code: "model-input" }, { threadId: "thr-form" });
+    const formCard = await waitForInteraction(t.harness);
+    const payload = formCard.payload as { kind: string; fields: Array<{ name: string }> };
+    assert.equal(payload.kind, "input");
+    assert.deepEqual(payload.fields.map((f) => f.name), ["reason", "notify"]);
+
+    t.harness.behavior.submitInteraction(formCard.id, { action: "submit", content: { reason: "duplicate", notify: false } });
+    const res = await call;
+    assert.ok(typeof res !== "string" && !res.isError);
+    const body = JSON.parse((res.content[0] as { text: string }).text);
+    assert.equal(body.status, "completed");
+    assert.deepEqual(body.execution.result, { reason: "duplicate", notify: false });
   } finally { await t.harness.lifecycle.dispose(); }
 });

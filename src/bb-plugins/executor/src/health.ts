@@ -72,6 +72,7 @@ export type ParsedInventory = {
   apps: ConnectionAppView[];
   toolCount: number | null;
   unavailableCount: number;
+  appNames?: Record<string, string>;
 };
 
 /**
@@ -85,14 +86,18 @@ export function parseSkillsInventory(result: CallToolResult): ParsedInventory | 
 
   const apps: ConnectionAppView[] = [];
   const byKey = new Map<string, ConnectionAppView>();
+  const appNames: Record<string, string> = {};
 
   if (Array.isArray(payload["skills"])) {
     for (const entry of payload["skills"]) {
       if (!isRecord(entry)) continue;
       const appObj = isRecord(entry["app"]) ? entry["app"] : null;
+      const id = stringOf(appObj?.["id"]);
       const name = stringOf(appObj?.["name"]) ?? stringOf(appObj?.["slug"]) ?? stringOf(entry["app"]);
       const slug = stringOf(appObj?.["slug"]);
       if (!name || isOpaqueId(name)) continue;
+      if (id) appNames[id] = name;
+      if (slug) appNames[slug] = name;
       const key = (slug ?? name).toLowerCase();
       if (byKey.has(key) || byKey.has(name.toLowerCase())) continue;
       const item: ConnectionAppView = { app: name, account: null, ok: true, reason: null };
@@ -120,7 +125,7 @@ export function parseSkillsInventory(result: CallToolResult): ParsedInventory | 
     }
   }
 
-  return { apps, toolCount: null, unavailableCount };
+  return { apps, toolCount: null, unavailableCount, ...(Object.keys(appNames).length > 0 ? { appNames } : {}) };
 }
 
 /**
@@ -190,10 +195,12 @@ export function mergeInventories(...parts: Array<ParsedInventory | null | undefi
   if (valid.length === 0) return null;
 
   const merged = new Map<string, ConnectionAppView>();
+  const appNames: Record<string, string> = {};
   let toolCount: number | null = null;
 
   for (const part of valid) {
     if (part.toolCount !== null) toolCount = part.toolCount;
+    if (part.appNames) Object.assign(appNames, part.appNames);
     for (const app of part.apps) {
       const key = app.app.toLowerCase();
       const existing = merged.get(key);
@@ -214,7 +221,7 @@ export function mergeInventories(...parts: Array<ParsedInventory | null | undefi
     return a.app.localeCompare(b.app);
   });
   const unavailableCount = apps.filter((a) => !a.ok).length;
-  return { apps, toolCount, unavailableCount };
+  return { apps, toolCount, unavailableCount, ...(Object.keys(appNames).length > 0 ? { appNames } : {}) };
 }
 
 /** Picks minimal read-only arguments for Executor's `search` tool, or null if unsupported. */
