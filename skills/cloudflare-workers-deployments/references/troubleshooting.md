@@ -14,6 +14,7 @@ Use this reference for common failures seen while setting up Workers Builds.
 - [First Deploy Returns 404](#first-deploy-returns-404)
 - [workers.dev Shows Disabled](#workersdev-shows-disabled)
 - [`Resource not found`](#resource-not-found)
+- [Build Token Deleted Or Rolled](#build-token-deleted-or-rolled)
 - [Empty Worker Project](#empty-worker-project)
 - [Build Cache Problems](#build-cache-problems)
 - [CLI Shape Mismatch](#cli-shape-mismatch)
@@ -36,6 +37,7 @@ Two fixes:
   runs the same pnpm major the lockfile was built with. Also cures the corepack
   [`Invalid package manager specification`](#invalid-package-manager-specification)
   error, and avoids turning a single-package repo into a spurious workspace.
+
 - **Declare a package** (only when you genuinely want a workspace): add a
   non-empty `packages` field.
 
@@ -146,6 +148,30 @@ Then call Builds endpoints with `<worker-tag>`, not `<worker-name>`.
 
 If the error appears during auth, confirm `CF_API_TOKEN` is user-scoped. The
 Builds API rejects account-scoped tokens.
+
+## Build Token Deleted Or Rolled
+
+Log line (before cloning the repository):
+`Failed: The build token selected for this build has been deleted or rolled and cannot be used for this build.`
+
+Two causes:
+
+- **Stale build token.** The trigger's `build_token_uuid` points at a revoked
+  or rolled user token. Select or create an active build token in Worker
+  Settings -> Build -> API token.
+- **`CLOUDFLARE_API_TOKEN` overridden with an Account API Token.** Workers
+  Builds runs `/user/tokens/verify` on `CLOUDFLARE_API_TOKEN` during pre-flight
+  init; an Account API Token fails that user-scoped endpoint and surfaces this
+  exact error even on a freshly created build token (verified 2026-12-15).
+
+Fix for the override collision:
+
+1. Delete `CLOUDFLARE_API_TOKEN` from the trigger's environment variables
+   (`cf builds triggers environment-variables delete CLOUDFLARE_API_TOKEN --trigger-uuid <uuid> --force`).
+2. Add any extra scopes (such as Access or Zone Read for Alchemy) directly to
+   the trigger's native user build token under Profile -> API Tokens, or store
+   the Account token under a different variable name and remap it inside the
+   deploy script.
 
 ## Empty Worker Project
 

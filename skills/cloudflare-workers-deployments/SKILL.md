@@ -21,7 +21,7 @@ description: >
 Use this skill for Cloudflare Workers deployment work, especially when the user
 wants the Cloudflare-hosted Git build pipeline rather than a local deploy.
 
-## Two Project Shapes
+## Project Shapes
 
 The project's config file decides the deploy tool. Check it before anything
 else:
@@ -32,6 +32,10 @@ else:
 - `wrangler.jsonc` / `wrangler.toml` / `wrangler.json` -> a Wrangler project.
   Deploy with `wrangler deploy`. Converting it is `cf migrate`, a separate
   change the user decides on.
+- `alchemy.run.ts` -> an Alchemy stack. Deploy via `alchemy deploy` with
+  remote state (`Cloudflare.state()`). See `references/portable-cf-config.md`
+  for `cf` vs Alchemy and `references/workers-builds.md` (Alchemy On Workers
+  Builds) before wiring CI.
 
 Never run `cf dev`, `cf build` or `cf deploy` in a Wrangler project, and
 never add a Wrangler config to a `cf` project. Wrangler stays the tool for

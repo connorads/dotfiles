@@ -14,6 +14,7 @@ all angle-bracket placeholders before running commands.
 - [Set Up Builds With Previews](#set-up-builds-with-previews)
 - [Fallback: Repo Connection And Triggers](#fallback-repo-connection-and-triggers)
 - [Update Triggers And Build Variables](#update-triggers-and-build-variables)
+- [Alchemy On Workers Builds](#alchemy-on-workers-builds)
 - [Trigger And Monitor Builds](#trigger-and-monitor-builds)
 - [Build Image, Installs, And Cache](#build-image-installs-and-cache)
 - [Verify Deployment](#verify-deployment)
@@ -114,12 +115,9 @@ For other package managers, use the project-native command explicitly:
 - yarn: `yarn run deploy`
 - bun: `bun run deploy`
 
-If a `pnpm-workspace.yaml` exists, include a non-empty `packages` field:
-
-```yaml
-packages:
-  - .
-```
+If a settings-only `pnpm-workspace.yaml` triggers a missing-`packages` error,
+pin `packageManager` and `PNPM_VERSION` rather than turning a single-package
+repo into a workspace; see `troubleshooting.md#packages-field-missing-or-empty`.
 
 Workers Builds configuration is separate from Wrangler custom-build settings.
 Check current docs before relying on Wrangler `custom_builds`.
@@ -148,7 +146,8 @@ Discover the `cf` surface live; it changes between releases. Verified on cf
 For the remaining REST calls (Worker create, domain and route reads, and a
 direct Builds API call when `cf` fails; see `troubleshooting.md`):
 
-- Use `CF_API_TOKEN`.
+- Use `CF_API_TOKEN` for raw REST snippets (`cf` CLI itself reads
+  `CLOUDFLARE_API_TOKEN`).
 - The token must be user-scoped. Worker create needs Workers Scripts Write.
   A direct Builds API call needs Workers Builds Configuration Edit.
 - Do not read or print the local Cloudflare CLI OAuth session token.
@@ -352,6 +351,13 @@ Primary CLI path (cf v0.15.0, 2026-10). One `cf builds workers create` call
 creates the repo connection and two triggers: production on `<branch>`, and
 "Deploy non-production branches" on `*`.
 
+For a single production-only trigger with no previews, `cf builds workers
+create` with `"previews_enabled": false` and no `previews_base_config` returns
+`400 [12002] Invalid request body` even when `--dry-run` passes (verified
+2026-12-15 on `cf@1.0.0-beta.28`). Use
+[Fallback: Repo Connection And Triggers](#fallback-repo-connection-and-triggers)
+instead.
+
 Before the write, show the user and get explicit confirmation:
 
 - Cloudflare account and Worker name/tag.
@@ -494,13 +500,44 @@ takes it as a positional:
 cf builds triggers environment-variables list --trigger-uuid <trigger-uuid>
 cf builds triggers environment-variables upsert <trigger-uuid> \
   --body '{"NODE_VERSION":{"value":"<node-version>","is_secret":false}}'
+cf builds triggers environment-variables delete <KEY> \
+  --trigger-uuid <trigger-uuid> --force
 ```
 
 `upsert` leaves unspecified keys alone. `list` does not return secret values.
+Pass `--force` to `delete`; without it `cf` hangs on an interactive prompt.
 
 Deploy hooks (`cf builds deploy-hooks`) are another trigger mechanism. Treat
 the hook URL itself as a secret credential: do not print it, commit it, or
 paste it into logs.
+
+## Alchemy On Workers Builds
+
+Alchemy stacks (`alchemy.run.ts`) run cleanly inside Workers Builds without
+GitHub Actions tokens:
+
+- **Remote state first.** Switch `Alchemy.localState()` to `Cloudflare.state()`
+  and adopt existing live resources before wiring CI. `alchemy state migrate`
+  does not migrate local state to `Cloudflare.state()`; run
+  `alchemy state bootstrap --no-input`, inspect
+  `alchemy deploy --stage <stage> --adopt --dry-run --no-input`, then adopt.
+- **Single production trigger.** Use `repos connections upsert` +
+  `triggers create` for Access-protected or fixed-host stacks (`branch_includes:
+  ["<production-branch>"]`, no previews), with `SKIP_DEPENDENCY_INSTALL=true`,
+  `CLOUDFLARE_ACCOUNT_ID`, `NODE_VERSION`, `PNPM_VERSION`,
+  `build_command: "pnpm install --frozen-lockfile && pnpm run build"`, and
+  `deploy_command: "pnpm run deploy"` (`alchemy deploy --stage <stage> --yes --no-input`).
+- **Do not override `CLOUDFLARE_API_TOKEN` with an Account API Token.**
+  Workers Builds verifies `CLOUDFLARE_API_TOKEN` against `/user/tokens/verify`
+  before cloning (see `troubleshooting.md#build-token-deleted-or-rolled`).
+  Either add the extra Alchemy permissions directly to the trigger's native
+  user build token in Profile -> API Tokens, or store an Account token under
+  another variable name and remap it inside the deploy script.
+- **Native build token scopes.** A Dashboard-created Workers Builds token
+  already includes `Secrets Store: Edit`, `Workers Scripts: Edit`, `Workers R2
+  Storage: Edit`, and `Account Settings: Read` (verified 2026-12-15). For
+  Cloudflare Access stacks, add `Access: Apps and Policies: Edit`, `Access:
+  Organizations, Identity Providers, and Groups: Read`, and `Zone: Read`.
 
 ## Trigger And Monitor Builds
 
