@@ -210,17 +210,17 @@ url = "https://github.com/aubepkg/aube/releases/download/v2.11.3/aube-v2.11.3-aa
 signer = "sigstore-oidc:https://github.com/aubepkg/aube/.github/workflows/release.yml"
 
 [[tools.aws]]
-version = "2.43.6"
+version = "2.43.7"
 backend = "aqua:aws/aws-cli"
 
 [tools.aws."platforms.linux-arm64"]
-url = "https://awscli.amazonaws.com/awscli-exe-linux-aarch64-2.43.6.zip"
+url = "https://awscli.amazonaws.com/awscli-exe-linux-aarch64-2.43.7.zip"
 
 [tools.aws."platforms.linux-x64"]
-url = "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.43.6.zip"
+url = "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.43.7.zip"
 
 [tools.aws."platforms.macos-arm64"]
-url = "https://awscli.amazonaws.com/AWSCLIV2-2.43.6.pkg"
+url = "https://awscli.amazonaws.com/AWSCLIV2-2.43.7.pkg"
 
 [[tools.bats]]
 version = "1.14.0"
@@ -275,23 +275,23 @@ version = "0.7.0"
 backend = "cargo:build-wrap"
 
 [[tools.claude]]
-version = "2.1.346"
+version = "2.1.347"
 backend = "aqua:anthropics/claude-code"
 
 [tools.claude."platforms.linux-arm64"]
-checksum = "sha256:e586b14e6a44af84be0b100b4409324c37e8e4064c94e9c00757725e0c850373"
-url = "https://github.com/anthropics/claude-code/releases/download/v2.1.346/claude-linux-arm64.tar.gz"
-url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/866310705"
+checksum = "sha256:0a0f45935fb7b0795153ddf80af9793e950217634bd7ac59d4309967e49cd75b"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.347/claude-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/880670348"
 
 [tools.claude."platforms.linux-x64"]
-checksum = "sha256:60f9a09285b5e4cc8dad9c9851a59ddd9d51012f6cb5b6fa0e2584fc29f1ad6e"
-url = "https://github.com/anthropics/claude-code/releases/download/v2.1.346/claude-linux-x64.tar.gz"
-url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/866312469"
+checksum = "sha256:d80db2dba58bf15b0860b4f003581a3ad7e102e64932140b26be7711c91fd462"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.347/claude-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/880671366"
 
 [tools.claude."platforms.macos-arm64"]
-checksum = "sha256:aade56f4eceeaa1c89e9c252389695d822300924fec57d026c6cc096cca78cea"
-url = "https://github.com/anthropics/claude-code/releases/download/v2.1.346/claude-darwin-arm64.tar.gz"
-url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/866309543"
+checksum = "sha256:1a4aa87e2f80de662363c4e05162f1603674abf5a8baa65667671839dacd8d3d"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.347/claude-darwin-arm64.tar.gz"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/880668771"
 
 [[tools.codex]]
 version = "0.177.4"
@@ -632,7 +632,7 @@ version = "0.0.62"
 backend = "npm:@anthropic-ai/sandbox-runtime"
 
 [[tools."npm:@earendil-works/pi-coding-agent"]]
-version = "1.9.0"
+version = "1.9.1"
 backend = "npm:@earendil-works/pi-coding-agent"
 
 [[tools."npm:@elevenlabs/cli"]]
@@ -640,7 +640,7 @@ version = "1.17.1"
 backend = "npm:@elevenlabs/cli"
 
 [[tools."npm:@getpaseo/cli"]]
-version = "0.20.3"
+version = "0.21.1"
 backend = "npm:@getpaseo/cli"
 
 [tools."npm:@getpaseo/cli".options]
@@ -681,7 +681,7 @@ version = "1.15.0"
 backend = "npm:apify-cli"
 
 [[tools."npm:bb-app"]]
-version = "0.51.0"
+version = "0.52.0"
 backend = "npm:bb-app"
 
 [tools."npm:bb-app".options]
@@ -748,7 +748,7 @@ version = "7.0.2009"
 backend = "npm:oxlint-tsgolint"
 
 [[tools."npm:playwright"]]
-version = "1.65.2"
+version = "1.66.0"
 backend = "npm:playwright"
 
 [[tools."npm:portless"]]
@@ -784,7 +784,7 @@ version = "7.0.2"
 backend = "npm:typescript"
 
 [[tools."npm:vercel"]]
-version = "68.10.0"
+version = "69.0.0"
 backend = "npm:vercel"
 
 [[tools."npm:vgpu"]]
@@ -792,7 +792,7 @@ version = "0.6.0"
 backend = "npm:vgpu"
 
 [[tools."npm:wrangler"]]
-version = "4.173.0"
+version = "4.173.1"
 backend = "npm:wrangler"
 
 [[tools.oxlint]]
@@ -917,22 +917,22 @@ url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/857795071"
 provenance = "github-attestations"
 
 [[tools.python]]
-version = "3.14.10"
+version = "3.14.11"
 backend = "core:python"
 
 [tools.python."platforms.linux-arm64"]
-checksum = "sha256:c621a9b25eeca6cd6f5d0d7c5b555c3a5d6035703986b0e14625cc181e83a34c"
-url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.14.10+20261201-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz"
+checksum = "sha256:e3f52f9be7062b915c5c45d3d7f91dd757f3e28c9ad4e76d19f8fc75b0c8797e"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.14.11+20261211-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz"
 provenance = "github-attestations"
 
 [tools.python."platforms.linux-x64"]
-checksum = "sha256:5fb0ad8fb10728de5e0edc7d70b816263cbeed6760cea9d0bcd9846fd2039589"
-url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.14.10+20261201-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+checksum = "sha256:aaa35bdf0d0e1319bebdeb87b480c990ad47aecf3d76ac20bcfcb4f482907aaa"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.14.11+20261211-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
 provenance = "github-attestations"
 
 [tools.python."platforms.macos-arm64"]
-checksum = "sha256:3106ec6408d5b9ebbb759ca09a1206e5191223d571af57de5fb34fe8c30fa703"
-url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.14.10+20261201-aarch64-apple-darwin-install_only_stripped.tar.gz"
+checksum = "sha256:fc033ff8bcac2d58601590d86883d681631f3482132c143672e7fc3179954c47"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.14.11+20261211-aarch64-apple-darwin-install_only_stripped.tar.gz"
 provenance = "github-attestations"
 
 [[tools.ruff]]
@@ -1086,23 +1086,23 @@ url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/860951007"
 provenance = "github-attestations"
 
 [[tools.vale]]
-version = "3.30.0"
+version = "3.31.0"
 backend = "aqua:vale-cli/vale"
 
 [tools.vale."platforms.linux-arm64"]
-checksum = "sha256:0ca729cfa7bf51f92033c7524a1c8ec9dfe8f6636935de0dc87d8a77ff5b0584"
-url = "https://github.com/vale-cli/vale/releases/download/v3.30.0/vale_3.30.0_Linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/vale-cli/vale/releases/assets/837117324"
+checksum = "sha256:629043e627a97d05001d1a81bf5dde2b8aa338428d126b233c070273a4f61be0"
+url = "https://github.com/vale-cli/vale/releases/download/v3.31.0/vale_3.31.0_Linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/vale-cli/vale/releases/assets/865956522"
 
 [tools.vale."platforms.linux-x64"]
-checksum = "sha256:7405d6da97dc2484650a96fefad003f844ff968def2d7a816e6953f001ab4819"
-url = "https://github.com/vale-cli/vale/releases/download/v3.30.0/vale_3.30.0_Linux_64-bit.tar.gz"
-url_api = "https://api.github.com/repos/vale-cli/vale/releases/assets/837117322"
+checksum = "sha256:78a1eb4c3ba135e90867cad31d4c3833aa14fb996a1ac1c8c15b1bdadf95c407"
+url = "https://github.com/vale-cli/vale/releases/download/v3.31.0/vale_3.31.0_Linux_64-bit.tar.gz"
+url_api = "https://api.github.com/repos/vale-cli/vale/releases/assets/865956519"
 
 [tools.vale."platforms.macos-arm64"]
-checksum = "sha256:c8680746aef073cbb35d84b4e56de5c0d62d03e6d8b7eb6335410c145731cfdc"
-url = "https://github.com/vale-cli/vale/releases/download/v3.30.0/vale_3.30.0_macOS_arm64.tar.gz"
-url_api = "https://api.github.com/repos/vale-cli/vale/releases/assets/837117328"
+checksum = "sha256:4571cb8807e5fd5e008f1ac2c57ef390c699dd73936024328383952e8fc37e20"
+url = "https://github.com/vale-cli/vale/releases/download/v3.31.0/vale_3.31.0_macOS_arm64.tar.gz"
+url_api = "https://api.github.com/repos/vale-cli/vale/releases/assets/865956518"
 
 [[tools.zizmor]]
 version = "1.33.1"
