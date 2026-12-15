@@ -21,7 +21,11 @@ export const stateView = z.object({
   profiles: z.array(z.object({
     name: z.string(),
     region: z.string().nullable(),
-    status: z.enum(['ok', 'sign-in', 'signing-in']),
+    status: z.enum(['ok', 'sign-in', 'signing-in', 'error']),
+    /** True when the broker currently holds valid cached credentials for this profile. */
+    verified: z.boolean().optional(),
+    /** Last non-sign-in credential error message while `status === 'error'`. */
+    error: z.string().nullable().optional(),
     /** Active sign-in verification details while `status === 'signing-in'`. */
     signIn: signInPrompt.nullable().optional(),
   })),

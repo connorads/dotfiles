@@ -55,9 +55,19 @@ export default async function load(bb: BbPluginApi) {
         return {
           profiles: list.map(p => {
             const signIn = service.signingIn.get(p.name) ?? null;
+            const error = service.lastError.get(p.name) ?? null;
+            const status = signIn
+              ? 'signing-in' as const
+              : service.signInNeeded.has(p.name)
+                ? 'sign-in' as const
+                : error
+                  ? 'error' as const
+                  : 'ok' as const;
             return {
               name: p.name, region: p.region,
-              status: signIn ? 'signing-in' as const : service.signInNeeded.has(p.name) ? 'sign-in' as const : 'ok' as const,
+              status,
+              verified: status === 'ok' && service.isVerified(p.name),
+              error,
               signIn,
             };
           }),

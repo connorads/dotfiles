@@ -3,20 +3,24 @@ import { act, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, expect, it } from 'vitest';
 import { loadPluginApp, renderSlot } from '@get-bb/plugin-sdk/testing/app';
 import type { PluginCommandRegistration } from '@get-bb/plugin-sdk/app';
+import type { ThreadHeaderChip } from '@bb-plugins/chip/header';
 import { CHANGED, type ChoiceOutcome, type StateView, type ThreadView } from './contracts.ts';
+import { resetStore } from './store.ts';
 
 const app = await loadPluginApp(() => import('./app.tsx'));
-// SAFETY: the collector includes commands at runtime but omits them from CapturedPluginApp's declared Pick.
+// SAFETY: the collector includes commands and threadHeaderActions at runtime.
 const command = (app as unknown as { commandPaletteActions: PluginCommandRegistration[] }).commandPaletteActions
   .find(row => row.id === 'choose')!;
+const headerChip = (app as unknown as { threadHeaderActions: ThreadHeaderChip[] }).threadHeaderActions
+  .find(row => row.id === 'chip')!;
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
   HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
 });
-// The open thread is module state that outlives a render, so a test that fails while open must not leave it open.
+// Module store outlives a render, so reset it after every test.
 afterEach(() => {
-  if (document.querySelector('dialog[open]')) act(() => { void command.run({ threadId: 'close' } as never); });
+  act(() => { resetStore(); });
   cleanup();
 });
 
@@ -642,4 +646,120 @@ it('shows the AWS SSO verification code and link as soon as Granted emits them',
   await waitFor(() => expect(overlay.queryByLabelText('Verification code')).toBeNull());
   expect(overlay.getByText('Signed in to acme-prod/ReadOnly.')).toBeTruthy();
   act(() => { void command.run({ threadId: 't34' } as never); });
+});
+
+it('hides the header chip when Off and shows it once an AWS profile is selected', async () => {
+  const h = handlers({
+    profiles: [
+      { name: 'acme-dev', region: 'eu-west-1', status: 'ok', verified: true },
+      { name: 'acme-prod/ReadOnly', region: null, status: 'sign-in' },
+    ],
+    error: null,
+  });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, { rpc: h.rpc });
+  const chip = renderSlot(headerChip, { threadId: 't35', projectId: 'p1', isCompactViewport: false }, { rpc: h.rpc });
+  await waitFor(() => expect(chip.rpcCalls.some(c => c.method === 'thread')).toBe(true));
+  expect(chip.queryByRole('button')).toBeNull();
+
+  act(() => { void command.run({ threadId: 't35' } as never); });
+  fireEvent.change(await overlay.findByLabelText('Region override'), { target: { value: 'us-east-1' } });
+  fireEvent.click(await overlay.findByRole('option', { name: /acme-dev/ }));
+
+  const button = await chip.findByRole('button', { name: /AWS: acme-dev \(us-east-1\) · credentials ready/ });
+  expect(button.textContent).toContain('acme-dev');
+  expect(button.textContent).toContain('us-east-1');
+  expect(button.getAttribute('data-tone')).toBeNull();
+  expect(button.querySelector('.bbp-chip-dot[data-tone="ok"]')).toBeTruthy();
+
+  // Clicking the chip opens the picker; picking Off hides the chip again.
+  fireEvent.click(button);
+  await overlay.findByRole('dialog', { name: 'AWS profile' });
+  expect(button.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.click(await overlay.findByRole('option', { name: /Off/ }));
+  await waitFor(() => expect(chip.queryByRole('button')).toBeNull());
+});
+
+it('shows warn tone and the live verification code inside the header chip while signing in', async () => {
+  const h = handlers({
+    profiles: [
+      { name: 'acme-prod/ReadOnly', region: 'eu-west-1', status: 'sign-in' },
+    ],
+    error: null,
+  });
+  h.rpc.setChoice({ choice: { profile: 'acme-prod/ReadOnly', region: null } });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, { rpc: h.rpc });
+  const chip = renderSlot(headerChip, { threadId: 't36', projectId: 'p1', isCompactViewport: true }, { rpc: h.rpc });
+
+  const button = await chip.findByRole('button', { name: /AWS: acme-prod\/ReadOnly \(eu-west-1\) · sign-in needed/ });
+  expect(button.getAttribute('data-tone')).toBe('warn');
+  expect(button.querySelector('.bbp-chip-dot[data-tone="warn"]')).toBeTruthy();
+  // Compact viewport omits ChipValue.
+  expect(button.querySelector('.bbp-chip-value')).toBeNull();
+
+  h.setState({
+    profiles: [
+      {
+        name: 'acme-prod/ReadOnly',
+        region: 'eu-west-1',
+        status: 'signing-in',
+        signIn: { code: 'QWER-TYUI', url: 'https://device.sso.eu-west-1.amazonaws.com/?user_code=QWER-TYUI' },
+      },
+    ],
+    error: null,
+  });
+  await overlay.emitRealtime(CHANGED, {});
+  await waitFor(() => expect(button.querySelector('.aws-chip-code')?.textContent).toBe('QWER-TYUI'));
+  expect(button.getAttribute('aria-label')).toContain('code QWER-TYUI');
+});
+
+it('shows danger tone on an errored profile chip and reveals the error when opened', async () => {
+  const h = handlers({
+    profiles: [
+      { name: 'static', region: null, status: 'error', error: 'static returns long-lived IAM user keys.' },
+    ],
+    error: null,
+  });
+  h.rpc.setChoice({ choice: { profile: 'static', region: null } });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, { rpc: h.rpc });
+  const chip = renderSlot(headerChip, { threadId: 't37', projectId: 'p1', isCompactViewport: false }, { rpc: h.rpc });
+
+  const button = await chip.findByRole('button', { name: /AWS: static · static returns long-lived IAM user keys\./ });
+  expect(button.getAttribute('data-tone')).toBe('danger');
+  expect(button.querySelector('.bbp-chip-dot[data-tone="danger"]')).toBeTruthy();
+
+  fireEvent.click(button);
+  expect((await overlay.findByRole('alert')).textContent).toBe('static returns long-lived IAM user keys.');
+  expect(overlay.queryByRole('button', { name: 'Sign in with Granted' })).toBeNull();
+});
+
+it('switches the open picker when clicking a different thread chip in a split pane', async () => {
+  const threads: Record<string, ThreadView> = {
+    t38: { choice: { profile: 'acme-dev', region: null }, region: 'eu-west-1', lastFetch: null },
+    t39: { choice: { profile: 'acme-prod/ReadOnly', region: null }, region: null, lastFetch: null },
+  };
+  const rpc = {
+    ...handlers().rpc,
+    thread: (input: unknown) => threads[(input as { threadId: string }).threadId]!,
+  };
+  const overlay = renderSlot(app.appOverlays[0]!, {}, { rpc });
+  const chipA = renderSlot(headerChip, { threadId: 't38', projectId: 'p1', isCompactViewport: false }, { rpc });
+  const chipB = renderSlot(headerChip, { threadId: 't39', projectId: 'p1', isCompactViewport: false }, { rpc });
+
+  const btnA = await chipA.findByRole('button', { name: /AWS: acme-dev/ });
+  const btnB = await chipB.findByRole('button', { name: /AWS: acme-prod\/ReadOnly/ });
+
+  fireEvent.click(btnA);
+  const dialog = await overlay.findByRole('dialog', { name: 'AWS profile' });
+  await waitFor(() => expect(dialog.querySelector('.aws-header')?.textContent).toContain('acme-dev'));
+  expect(btnA.getAttribute('aria-expanded')).toBe('true');
+  expect(btnB.getAttribute('aria-expanded')).toBe('false');
+
+  fireEvent.click(btnB);
+  await waitFor(() => expect(overlay.getByRole('dialog', { name: 'AWS profile' }).querySelector('.aws-header')?.textContent).toContain('acme-prod/ReadOnly'));
+  expect(btnA.getAttribute('aria-expanded')).toBe('false');
+  expect(btnB.getAttribute('aria-expanded')).toBe('true');
+
+  // Clicking the same chip toggles it closed.
+  fireEvent.click(btnB);
+  await waitFor(() => expect(overlay.queryByRole('dialog')).toBeNull());
 });

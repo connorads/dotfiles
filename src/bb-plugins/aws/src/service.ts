@@ -57,11 +57,14 @@ export class AwsService {
   readonly #now: () => number;
   /** Profiles that need an interactive sign-in, with Granted's message. */
   readonly signInNeeded = new Map<string, string>();
+  /** Profiles whose last credential check failed for a non-sign-in reason (e.g. static IAM keys). */
+  readonly lastError = new Map<string, string>();
   /** Profiles currently waiting on an interactive browser sign-in, with any parsed code/URL. */
   readonly signingIn = new Map<string, SignInPrompt>();
   readonly lastFetch = new Map<string, Fetch>();
   /** Profiles chosen or served recently, with when. `keepWarm` mints these ahead of requests. */
   readonly #inUse = new Map<string, number>();
+  readonly #verifiedNotified = new Set<string>();
   readonly #pendingSignIns = new Map<string, Promise<{ ok: true } | { ok: false; message: string }>>();
 
   constructor(deps: ServiceDeps) {
@@ -102,7 +105,12 @@ export class AwsService {
     }
   }
 
-  /** Mints or checks a profile without opening a browser, updating `signInNeeded`. */
+  /** True when the broker currently holds valid cached credentials for this profile. */
+  isVerified(profile: string): boolean {
+    return this.#deps.broker.hasValidCredentials(profile);
+  }
+
+  /** Mints or checks a profile without opening a browser, updating `signInNeeded` and `lastError`. */
   async check(profile: string): Promise<MintResult> {
     this.#inUse.set(profile, this.#now());
     const result = await this.#deps.broker.get(profile);
@@ -111,25 +119,28 @@ export class AwsService {
   }
 
   #record(profile: string, result: MintResult) {
-    const previous = this.signInNeeded.get(profile);
+    const prevSignIn = this.signInNeeded.get(profile);
+    const prevError = this.lastError.get(profile);
     if (result.ok) {
-      if (previous !== undefined) {
-        this.signInNeeded.delete(profile);
-        this.#deps.onChange?.();
-      }
-      return;
-    }
-    if (result.reason === 'sign-in') {
-      if (previous !== result.message) {
-        this.signInNeeded.set(profile, result.message);
-        this.#deps.onChange?.();
-      }
-      return;
-    }
-    if (previous !== undefined) {
+      const changed = prevSignIn !== undefined || prevError !== undefined || !this.#verifiedNotified.has(profile);
       this.signInNeeded.delete(profile);
-      this.#deps.onChange?.();
+      this.lastError.delete(profile);
+      this.#verifiedNotified.add(profile);
+      if (changed) this.#deps.onChange?.();
+      return;
     }
+    const wasVerified = this.#verifiedNotified.delete(profile);
+    if (result.reason === 'sign-in') {
+      const changed = wasVerified || prevError !== undefined || prevSignIn !== result.message;
+      this.lastError.delete(profile);
+      this.signInNeeded.set(profile, result.message);
+      if (changed) this.#deps.onChange?.();
+      return;
+    }
+    const changed = wasVerified || prevSignIn !== undefined || prevError !== result.message;
+    this.signInNeeded.delete(profile);
+    this.lastError.set(profile, result.message);
+    if (changed) this.#deps.onChange?.();
   }
 
   /** The thread's region override, else its profile's region. */
@@ -186,6 +197,8 @@ export class AwsService {
         });
         if (!result.ok) return { ok: false, message: result.message };
         this.signInNeeded.delete(profile);
+        this.lastError.delete(profile);
+        this.#verifiedNotified.add(profile);
         return { ok: true };
       } finally {
         this.signingIn.delete(profile);

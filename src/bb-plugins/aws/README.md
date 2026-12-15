@@ -7,6 +7,9 @@ Agents never sign in to AWS and never read `~/.aws`.
 ## Use
 
 1. In a thread, press `⌥W` or run **Choose AWS profile** from the palette.
+   Once a profile is active, a header pill shows the profile name, any region
+   override, auth status dot and active SSO verification code. Threads set to
+   **Off** hide the pill. Click the pill to reopen the picker anchored below it.
 2. Type to filter the profiles in `~/.aws/config`. Press Enter or click to choose.
    **Off** removes AWS access for the thread.
 3. Optionally type a region. It overrides the profile's region for this thread.

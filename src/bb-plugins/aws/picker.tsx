@@ -2,11 +2,13 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 import { ChipPopover } from '@bb-plugins/chip';
 import type { PluginRpcClient } from '@get-bb/plugin-sdk/app';
 import type { rpcContract, StateView, ThreadView } from './contracts.ts';
+import { applyChoice, visibleChip, type Anchor } from './store.ts';
 
 type Rpc = PluginRpcClient<typeof rpcContract>;
 type Row = { profile: string | null; label: string; aside: string; warn: boolean };
 
 const REGION = /^[a-z]{2}(-[a-z0-9]+)+-\d+$/;
+const noChip = () => null;
 
 function ago(at: number, now: number): string {
   const mins = Math.round((now - at) / 60_000);
@@ -19,7 +21,7 @@ export function rowsFor(state: StateView, filter: string): Row[] {
     .filter(p => p.name.toLowerCase().includes(query))
     .map((p): Row => ({
       profile: p.name, label: p.name,
-      aside: p.status === 'signing-in' ? 'signing in…' : p.status === 'sign-in' ? 'sign in' : p.region ?? '',
+      aside: p.status === 'signing-in' ? 'signing in…' : p.status === 'sign-in' ? 'sign in' : p.status === 'error' ? 'error' : p.region ?? '',
       warn: p.status !== 'ok',
     }));
   const off: Row = { profile: null, label: 'Off', aside: 'no AWS credentials', warn: false };
@@ -28,8 +30,9 @@ export function rowsFor(state: StateView, filter: string): Row[] {
 
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 
-export function AwsPicker({ rpc, threadId, state, thread, loadError, refresh, onClose }: {
+export function AwsPicker({ rpc, threadId, state, thread, loadError, anchor, instant, fromChip, refresh, onClose }: {
   rpc: Rpc; threadId: string; state: StateView | null; thread: ThreadView | null; loadError: string | null;
+  anchor: Anchor; instant: boolean; fromChip: boolean;
   refresh: () => Promise<void>; onClose: () => void;
 }) {
   const [filter, setFilter] = useState('');
@@ -105,7 +108,9 @@ export function AwsPicker({ rpc, threadId, state, thread, loadError, refresh, on
     setRegionError(null);
     setSaving(row);
     try {
-      const outcome = await rpc.call('setChoice', { threadId, choice: { profile: row.profile, region: override || null } });
+      const nextChoice = { profile: row.profile, region: override || null };
+      const outcome = await rpc.call('setChoice', { threadId, choice: nextChoice });
+      applyChoice(threadId, nextChoice);
       if (!alive.current) return;
       if (outcome.status === 'ok') {
         onClose();
@@ -166,10 +171,12 @@ export function AwsPicker({ rpc, threadId, state, thread, loadError, refresh, on
   }
 
   const selected = current ? state?.profiles.find(p => p.name === current) : undefined;
-  const needsSignIn = !!selected && selected.status !== 'ok';
+  const needsSignIn = !!selected && (selected.status === 'sign-in' || selected.status === 'signing-in');
   const waiting = signingIn || selected?.status === 'signing-in';
   const signInCode = selected?.signIn?.code ?? null;
   const signInUrl = selected?.signIn?.url ?? null;
+  const profileError = selected?.status === 'error' ? (selected.error ?? 'Could not get credentials for this profile.') : null;
+  const shownError = error ?? profileError;
   // Picking a profile that needs a sign-in keeps the picker open; on a short window the box with the next step
   // renders below the fold. The box grows while it waits and when the device verification code arrives.
   useEffect(() => {
@@ -193,7 +200,7 @@ export function AwsPicker({ rpc, threadId, state, thread, loadError, refresh, on
   const problem = (text: string, ref?: Ref<HTMLDivElement>) => <div ref={ref} className="aws-problem">
     <p key={retries} className="aws-error" role="alert">{text}</p>{retryButton}
   </div>;
-  return <ChipPopover aria-label="AWS profile" trigger={() => null} anchor={null} width={420} instant
+  return <ChipPopover aria-label="AWS profile" trigger={fromChip ? () => visibleChip(threadId) : noChip} anchor={anchor} width={420} instant={instant}
     panelClassName="aws-panel" onKeyDown={onKeyDown} onClose={onClose}>
     <header className="aws-header">
       <h2>AWS profile</h2>
@@ -275,8 +282,8 @@ export function AwsPicker({ rpc, threadId, state, thread, loadError, refresh, on
       </div>}
       {!needsSignIn && signedIn && signedIn === current && <p className="aws-signed-in">Signed in to {current}.</p>}
     </div>
-    {error && <p ref={errorRef} className="aws-error" role="alert">{error}</p>}
-    {state && !state.error && loadError && !error && problem(`Could not refresh AWS profiles: ${loadError}`, refreshErrorRef)}
+    {shownError && <p ref={errorRef} className="aws-error" role="alert">{shownError}</p>}
+    {state && !state.error && loadError && !shownError && problem(`Could not refresh AWS profiles: ${loadError}`, refreshErrorRef)}
     <footer className="aws-footer">
       <span className="aws-keys"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>↵</kbd> choose <kbd>esc</kbd> close</span>
       <span>Applies to this thread's next AWS call. Agents cannot sign in.</span>

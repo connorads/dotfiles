@@ -81,6 +81,12 @@ export class Broker {
     this.#now = now;
   }
 
+  /** True when cached credentials exist and remain outside the refresh margin. */
+  hasValidCredentials(profile: string): boolean {
+    const cached = this.#cache.get(profile);
+    return !!cached && cached.expiresAt - REFRESH_MARGIN_MS > this.#now();
+  }
+
   async get(profile: string): Promise<MintResult> {
     const cached = this.#cache.get(profile);
     if (cached && cached.expiresAt - REFRESH_MARGIN_MS > this.#now()) return { ok: true, credentials: cached };

@@ -168,15 +168,32 @@ test('a failure is repeated without running Granted again, with colour codes rem
 });
 
 test('refuses long-lived IAM user keys', async () => {
-  const { service } = setup();
+  let changes = 0;
+  const { service } = setup(undefined, () => NOW, () => { changes++; });
   const token = await service.token('t1');
   const outcome = await service.setChoice('t1', { profile: 'static', region: null });
   assert.equal(outcome.status, 'failed');
   assert.match(outcome.status === 'failed' ? outcome.message : '', /long-lived IAM user keys/);
+  assert.match(service.lastError.get('static') ?? '', /long-lived IAM user keys/);
+  assert.equal(service.isVerified('static'), false);
+  assert.ok(changes >= 2, 'notifies for the saved choice and the recorded error');
   const served = await service.serve('t1', token);
   assert.equal(served.status, 502);
   assert.match(served.status === 502 ? served.body.message : '', /long-lived IAM user keys/);
   assert.doesNotMatch(JSON.stringify(served.body), /AKIA/);
+});
+
+test('tracks verified credentials and notifies once when a profile becomes verified', async () => {
+  let changes = 0;
+  const { service } = setup(undefined, () => NOW, () => { changes++; });
+  assert.equal(service.isVerified('dev'), false);
+  const res = await service.check('dev');
+  assert.equal(res.ok, true);
+  assert.equal(service.isVerified('dev'), true);
+  assert.equal(changes, 1);
+  // Repeating a verified check does not emit redundant change notifications.
+  await service.check('dev');
+  assert.equal(changes, 1);
 });
 
 test('choosing an expired profile reports sign-in immediately and notifies listeners', async () => {

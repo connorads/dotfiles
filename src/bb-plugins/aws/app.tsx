@@ -1,54 +1,66 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { definePluginApp, useRealtime, useRpc } from '@get-bb/plugin-sdk/app';
-import { CHANGED, type rpcContract, type StateView, type ThreadView } from './contracts.ts';
+import { useCallback, useEffect, useRef } from 'react';
+import { definePluginApp, useRealtime, useRealtimeConnectionState, useRpc } from '@get-bb/plugin-sdk/app';
+import { registerThreadHeaderChip } from '@bb-plugins/chip/header';
+import { CHANGED, type rpcContract } from './contracts.ts';
+import { AwsChip } from './chip.tsx';
 import { AwsPicker } from './picker.tsx';
+import {
+  close, refreshActive, refreshPicker, setClient, toggleFromCommand, useAws,
+} from './store.ts';
 import './app.css';
 
-/** The thread the picker is open for, or null when closed. */
-let openFor: string | null = null;
-const listeners = new Set<() => void>();
-const setOpen = (threadId: string | null) => { openFor = threadId; listeners.forEach(listener => listener()); };
-const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
-
 function Overlay() {
-  const threadId = useSyncExternalStore(subscribe, () => openFor);
   const rpc = useRpc<typeof rpcContract>();
-  const [state, setState] = useState<StateView | null>(null);
-  const [thread, setThread] = useState<ThreadView | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  /** Numbers each load, so only the latest one lands: a slow reply for another thread cannot fill the picker. */
-  const latest = useRef(0);
-  /** Never rejects: a failed load shows in the picker with a retry. */
+  setClient(rpc);
+  const { state, stateError, threads, threadErrors, open } = useAws();
+
+  useRealtime(CHANGED, () => { void refreshActive(); });
+
+  // Realtime is not replayed, so resync active chips and any open picker on reconnect or focus.
+  const connection = useRealtimeConnectionState();
+  const previous = useRef(connection);
+  useEffect(() => {
+    if (connection === 'connected' && previous.current !== 'connected') void refreshActive();
+    previous.current = connection;
+  }, [connection]);
+  useEffect(() => {
+    const onFocus = () => { void refreshActive(); };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, []);
+
+  const threadId = open?.threadId ?? null;
   const refresh = useCallback(async () => {
     if (!threadId) return;
-    const load = ++latest.current;
-    try {
-      const [nextState, nextThread] = await Promise.all([rpc.call('state', null), rpc.call('thread', { threadId })]);
-      if (load !== latest.current) return;
-      setState(nextState);
-      setThread(nextThread);
-      setLoadError(null);
-    } catch (cause) {
-      if (load !== latest.current) return;
-      setLoadError(cause instanceof Error ? cause.message : String(cause));
-    }
-  }, [rpc, threadId]);
-  useRealtime(CHANGED, () => { void refresh(); });
-  useEffect(() => {
-    setState(null); setThread(null); setLoadError(null); void refresh();
-    // Closing or switching thread drops loads still in flight, so they cannot fill the next picker.
-    return () => { latest.current++; };
-  }, [refresh]);
-  if (!threadId) return null;
-  return <AwsPicker rpc={rpc} threadId={threadId} state={state} thread={thread} loadError={loadError}
-    refresh={refresh} onClose={() => setOpen(null)} />;
+    await refreshPicker(threadId);
+  }, [threadId]);
+
+  if (!open) return null;
+  const thread = threads.get(open.threadId) ?? null;
+  const loadError = stateError ?? threadErrors.get(open.threadId) ?? null;
+  return (
+    <AwsPicker
+      key={open.id}
+      rpc={rpc}
+      threadId={open.threadId}
+      state={state}
+      thread={thread}
+      loadError={loadError}
+      anchor={open.anchor}
+      instant={open.instant}
+      fromChip={open.fromChip}
+      refresh={refresh}
+      onClose={close}
+    />
+  );
 }
 
 export default definePluginApp(app => {
   app.slots.experimental_appOverlay({ id: 'picker', component: Overlay });
+  registerThreadHeaderChip(app, { id: 'chip', title: 'AWS profile', component: AwsChip });
   app.commands.register({
     id: 'choose', title: 'Choose AWS profile', defaultShortcut: { key: 'w', alt: true },
     // A thread's agent reads its credentials live, so the choice needs a thread, not a draft.
-    run: ({ threadId }) => setOpen(openFor ? null : threadId ?? null),
+    run: ({ threadId }) => toggleFromCommand(threadId ?? null),
   });
 });

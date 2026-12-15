@@ -52,7 +52,7 @@
 
 .aws-signin {
   display: grid; gap: 8px; margin: 8px 12px; padding: 10px 12px; border-radius: 8px; font-size: var(--text-sm, 13px);
-  border: 1px solid color-mix(in srgb, var(--warning, var(--border)) 45%, var(--border));
+  border: 1px solid color-mix(in oklab, var(--warning, var(--border)) 45%, var(--border));
   background: var(--surface-recessed, transparent); color: var(--foreground);
 }
 .aws-signin-text { margin: 0; line-height: 1.4; }
@@ -78,6 +78,12 @@
 .aws-problem { display: flex; align-items: center; gap: 8px; padding: 0 14px 6px 0; }
 .aws-problem .aws-error { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .aws-problem button { flex-shrink: 0; }
+
+.aws-chip-region { color: var(--muted-foreground); font-weight: 440; }
+.aws-chip-code {
+  flex: none; font: 600 11px/1 var(--font-mono); letter-spacing: 0.05em;
+  color: var(--warning-text, var(--warning));
+}
 
 .aws-footer {
   display: grid; gap: 4px; padding: 8px 14px;
