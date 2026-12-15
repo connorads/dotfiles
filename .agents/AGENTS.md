@@ -5,7 +5,9 @@
 Show findings before asking me to choose. Ask early if a missing fact changes the investigation or the goal.
 Lead with the answer.
 Use concise British English and active voice. Keep one idea per sentence. Limit instructions to 20 words and descriptions to 25.
-Use hyphens and short sentences. Avoid em and en dashes, parenthetical asides, mid-sentence colons, repeated labels and generic caveats.
+Use hyphens and short sentences. Avoid em and en dashes, parenthetical asides and mid-sentence colons.
+Never use `**Label:**` colon prefixes on bullets. Use plain bullets or `**Label.**` followed by new detail.
+Stop after making a direct case. Never append a closing caveat, "when X flips" or counterargument section. State any scope limit once inline.
 Diagram structures and flows with three or more parts. Use ASCII in terminals and Mermaid in docs and PRs.
 Number short steps. Restate prerequisites. Use short headings between lists. Keep decision bullets to one line.
 Bold only key numbers or verdicts. Use light emoji for triage. Show environment variables in `.env` blocks.
@@ -59,7 +61,7 @@ Use `verification` for ambiguous evidence, local stand-ins and writing per-repo 
 Keep docs and code consistent. Write standing rules in the present tense. Record history and rationale in commits or ADRs. Supersede changed ADRs.
 In a config file (`.config/mise/config.toml`, `.config/nix/**`) the default home for the why is the commit message. A comment is earned only by a trap: an external fact the line cannot express, which would cause a wrong action if unknown. Restating the setting, naming what the change replaced, or repeating what `AGENTS.md` already says all fail that test. Section banners and file headers are navigation, not comments.
 Encode rules in types, linters, tests or hooks where practical. Use `mechanical-enforcement` for selection and `hk` for wiring.
-Send external sources to the KB inbox. Propose durable skill changes as a diff. Only trivial verified facts may be applied directly. Always propose new skills and trigger changes first.
+Send external source URLs to `~/git/kb/inbox/`. Never write raw agent notes straight into `~/git/kb/notes/`. Propose durable skill changes as a diff. Only trivial verified facts may be applied directly. Always propose new skills and trigger changes first.
 
 ## Git
 
