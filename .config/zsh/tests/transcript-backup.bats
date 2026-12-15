@@ -54,7 +54,10 @@ remote_archive() {
 }
 
 restore_listing() {
-  age -d -i "$BATS_TEST_TMPDIR/identity" "$(remote_archive)" | zstd -dq | tar -tf - | sort
+  local arc
+  while IFS= read -r arc; do
+    age -d -i "$BATS_TEST_TMPDIR/identity" "$arc" | zstd -dq | tar -tf -
+  done < <(find "$TRANSCRIPT_BACKUP_REMOTE" -name '*.tar.zst.age' -type f | sort) | sort
 }
 
 @test "backs up idle sessions, verifies them, then deletes the originals" {
@@ -299,4 +302,179 @@ PY
   [ "$count" -ge 2 ]
   [ ! -e "$P/$UUID_A.jsonl" ]
   [ ! -e "$HOME/.codex/archived_sessions/rollout-2026-01-01T00-00-00-x.jsonl" ]
+}
+
+create_agy_session() {
+  local uid=$1 steps_n=$2 mtime=$3 with_transcript=${4:-1}
+  local root="$HOME/.gemini/antigravity-cli"
+  mkdir -p "$root/conversations" "$root/brain/$uid" "$root/annotations"
+  python3 - "$root/conversations/$uid.db" "$steps_n" <<'PY'
+import sqlite3, sys
+conn = sqlite3.connect(sys.argv[1])
+conn.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY)")
+for i in range(int(sys.argv[2])):
+    conn.execute("INSERT INTO steps VALUES (?)", (i,))
+conn.commit()
+conn.close()
+PY
+  if [ "$with_transcript" -eq 1 ]; then
+    mkdir -p "$root/brain/$uid/.system_generated/logs" \
+      "$root/brain/$uid/.system_generated/messages" \
+      "$root/brain/$uid/.system_generated/steps/1" \
+      "$root/brain/$uid/.system_generated/tasks" \
+      "$root/brain/$uid/scratch"
+    printf '{"role":"user","text":"hello %s"}\n' "$uid" >"$root/brain/$uid/.system_generated/logs/transcript.jsonl"
+    printf '{"role":"user","text":"full %s"}\n' "$uid" >"$root/brain/$uid/.system_generated/logs/transcript_full.jsonl"
+    printf '{"msg":1}\n' >"$root/brain/$uid/.system_generated/messages/m1.json"
+    printf '# Plan %s\n' "$uid" >"$root/brain/$uid/walkthrough.md"
+    printf 'big tool output\n' >"$root/brain/$uid/.system_generated/steps/1/output.txt"
+    printf 'bg log\n' >"$root/brain/$uid/.system_generated/tasks/t1.log"
+    printf 'scratch\n' >"$root/brain/$uid/scratch/tmp.py"
+    printf 'note: "%s"\n' "$uid" >"$root/annotations/$uid.pbtxt"
+  fi
+  find "$root/conversations/$uid.db" "$root/brain/$uid" "$root/annotations" -maxdepth 6 \
+    \( -name "$uid*" -o -path "$root/brain/$uid/*" -o -path "$root/brain/$uid" \) \
+    -exec touch -t "$mtime" {} + 2>/dev/null || true
+}
+
+@test "archives durable Antigravity transcripts and artefacts, skips spill, and prunes verified DBs" {
+  local agy_id="99999999-9999-4999-8999-999999999991"
+  create_agy_session "$agy_id" 2 "$OLD" 1
+
+  run "$TB"
+  [ "$status" -eq 0 ]
+
+  run restore_listing
+  [ "$status" -eq 0 ]
+  [[ "$output" == *".gemini/antigravity-cli/brain/$agy_id/.system_generated/logs/transcript.jsonl"* ]]
+  [[ "$output" == *".gemini/antigravity-cli/brain/$agy_id/.system_generated/logs/transcript_full.jsonl"* ]]
+  [[ "$output" == *".gemini/antigravity-cli/brain/$agy_id/.system_generated/messages/m1.json"* ]]
+  [[ "$output" == *".gemini/antigravity-cli/brain/$agy_id/walkthrough.md"* ]]
+  [[ "$output" == *".gemini/antigravity-cli/annotations/$agy_id.pbtxt"* ]]
+  [[ "$output" != *".gemini/antigravity-cli/conversations/$agy_id.db"* ]]
+  [[ "$output" != *".system_generated/steps/"* ]]
+  [[ "$output" != *".system_generated/tasks/"* ]]
+  [[ "$output" != *"/scratch/"* ]]
+
+  [ ! -e "$HOME/.gemini/antigravity-cli/conversations/$agy_id.db" ]
+  [ ! -e "$HOME/.gemini/antigravity-cli/brain/$agy_id" ]
+  [ ! -e "$HOME/.gemini/antigravity-cli/annotations/$agy_id.pbtxt" ]
+}
+
+@test "evicts BB-archived Antigravity sessions after 7 days while protecting live, pinned, recent-archived and subagents" {
+  local ten_days three_days
+  ten_days=$(python3 -c 'import time; print(time.strftime("%Y%m%d%H%M", time.localtime(time.time() - 10*86400)))')
+  three_days=$(python3 -c 'import time; print(time.strftime("%Y%m%d%H%M", time.localtime(time.time() - 3*86400)))')
+
+  local id_live="aaaa0001-1111-4111-8111-111111111111"
+  local id_live_sub="aaaa0002-1111-4111-8111-111111111111"
+  local id_pinned="aaaa0003-1111-4111-8111-111111111111"
+  local id_recent_arch="aaaa0004-1111-4111-8111-111111111111"
+  local id_old_arch="aaaa0005-1111-4111-8111-111111111111"
+  local id_old_arch_sub="aaaa0006-1111-4111-8111-111111111111"
+  local id_standalone_10d="aaaa0007-1111-4111-8111-111111111111"
+
+  create_agy_session "$id_live" 2 "$OLD" 1
+  create_agy_session "$id_live_sub" 2 "$OLD" 1
+  create_agy_session "$id_pinned" 2 "$ten_days" 1
+  create_agy_session "$id_recent_arch" 2 "$three_days" 1
+  create_agy_session "$id_old_arch" 2 "$ten_days" 1
+  create_agy_session "$id_old_arch_sub" 2 "$ten_days" 1
+  create_agy_session "$id_standalone_10d" 2 "$ten_days" 1
+
+  mkdir -p "$HOME/.gemini/antigravity-cli/brain/$id_live/.system_generated/subagents" \
+    "$HOME/.gemini/antigravity-cli/brain/$id_old_arch/.system_generated/subagents"
+  printf '{"conversationId":"%s"}\n' "$id_live_sub" \
+    >"$HOME/.gemini/antigravity-cli/brain/$id_live/.system_generated/subagents/$id_live_sub.json"
+  printf '{"conversationId":"%s"}\n' "$id_old_arch_sub" \
+    >"$HOME/.gemini/antigravity-cli/brain/$id_old_arch/.system_generated/subagents/$id_old_arch_sub.json"
+  touch -t "$OLD" "$HOME/.gemini/antigravity-cli/brain/$id_live/.system_generated/subagents/$id_live_sub.json"
+  touch -t "$ten_days" "$HOME/.gemini/antigravity-cli/brain/$id_old_arch/.system_generated/subagents/$id_old_arch_sub.json"
+
+  python3 - "$HOME/.bb/bb.db" "$id_live" "$id_pinned" "$id_recent_arch" "$id_old_arch" <<'PY'
+import os, sqlite3, sys, time
+db, live, pinned, recent_arch, old_arch = sys.argv[1:]
+os.makedirs(os.path.dirname(db), exist_ok=True)
+now_ms = int(time.time() * 1000)
+day_ms = 86400 * 1000
+conn = sqlite3.connect(db)
+conn.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, archived_at INTEGER, pinned_at INTEGER, deleted_at INTEGER)")
+conn.execute("CREATE TABLE events (thread_id TEXT, provider_thread_id TEXT)")
+rows = [
+    ("thr_live", None, None, None, live),
+    ("thr_pinned", now_ms - 10 * day_ms, now_ms - 12 * day_ms, None, pinned),
+    ("thr_recent", now_ms - 3 * day_ms, None, None, recent_arch),
+    ("thr_old", now_ms - 10 * day_ms, None, None, old_arch),
+]
+for tid, arch, pin, dele, sid in rows:
+    conn.execute("INSERT INTO threads VALUES (?, ?, ?, ?)", (tid, arch, pin, dele))
+    conn.execute("INSERT INTO events VALUES (?, ?)", (tid, sid))
+conn.commit()
+PY
+
+  run "$TB"
+  [ "$status" -eq 0 ]
+
+  [ -e "$HOME/.gemini/antigravity-cli/conversations/$id_live.db" ]
+  [ -e "$HOME/.gemini/antigravity-cli/conversations/$id_live_sub.db" ]
+  [ -e "$HOME/.gemini/antigravity-cli/conversations/$id_pinned.db" ]
+  [ -e "$HOME/.gemini/antigravity-cli/conversations/$id_recent_arch.db" ]
+  [ -e "$HOME/.gemini/antigravity-cli/conversations/$id_standalone_10d.db" ]
+  [ ! -e "$HOME/.gemini/antigravity-cli/conversations/$id_old_arch.db" ]
+  [ ! -e "$HOME/.gemini/antigravity-cli/conversations/$id_old_arch_sub.db" ]
+  [ ! -e "$HOME/.gemini/antigravity-cli/brain/$id_old_arch" ]
+  [ ! -e "$HOME/.gemini/antigravity-cli/brain/$id_old_arch_sub" ]
+}
+
+@test "keeps Antigravity session intact when a new .db-wal appears during upload" {
+  local agy_id="99999999-9999-4999-8999-999999999992"
+  create_agy_session "$agy_id" 2 "$OLD" 1
+
+  fake_rclone <<'EOF'
+#!/bin/sh
+[ "$1" = copyto ] && printf 'wal-bytes\n' >"$AGY_WAL_FILE"
+exec "$REAL_RCLONE_BIN" "$@"
+EOF
+  export AGY_WAL_FILE="$HOME/.gemini/antigravity-cli/conversations/$agy_id.db-wal"
+
+  run "$TB"
+  [ "$status" -eq 0 ]
+  run restore_listing
+  [ "$status" -eq 0 ]
+  [[ "$output" == *".gemini/antigravity-cli/brain/$agy_id/.system_generated/logs/transcript.jsonl"* ]]
+  [ -e "$HOME/.gemini/antigravity-cli/conversations/$agy_id.db" ]
+  [ -e "$HOME/.gemini/antigravity-cli/conversations/$agy_id.db-wal" ]
+  [ -e "$HOME/.gemini/antigravity-cli/brain/$agy_id/.system_generated/logs/transcript.jsonl" ]
+  [ -e "$HOME/.gemini/antigravity-cli/brain/$agy_id/walkthrough.md" ]
+}
+
+@test "skips 0-step Antigravity probes and backs up non-empty DBs that lack JSONL transcripts" {
+  local probe_id="99999999-9999-4999-8999-999999999993"
+  local no_log_id="99999999-9999-4999-8999-999999999994"
+  create_agy_session "$probe_id" 0 "$OLD" 0
+  create_agy_session "$no_log_id" 3 "$OLD" 0
+
+  run "$TB"
+  [ "$status" -eq 0 ]
+
+  run restore_listing
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"$probe_id"* ]]
+  [[ "$output" == *".gemini/antigravity-cli/conversations/$no_log_id.db"* ]]
+
+  [ -e "$HOME/.gemini/antigravity-cli/conversations/$probe_id.db" ]
+  [ ! -e "$HOME/.gemini/antigravity-cli/conversations/$no_log_id.db" ]
+}
+
+@test "--no-prune uploads Antigravity transcripts without deleting local DBs or brain dirs" {
+  local agy_id="99999999-9999-4999-8999-999999999995"
+  create_agy_session "$agy_id" 2 "$OLD" 1
+
+  run "$TB" --no-prune
+  [ "$status" -eq 0 ]
+  run restore_listing
+  [ "$status" -eq 0 ]
+  [[ "$output" == *".gemini/antigravity-cli/brain/$agy_id/.system_generated/logs/transcript.jsonl"* ]]
+  [ -e "$HOME/.gemini/antigravity-cli/conversations/$agy_id.db" ]
+  [ -e "$HOME/.gemini/antigravity-cli/brain/$agy_id/walkthrough.md" ]
 }

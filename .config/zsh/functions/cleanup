@@ -5,17 +5,17 @@
 #            --pip, --uv, --cargo, --cargo-target, --rustup, --nvim, --browsers,
 #            --playwright, --chrome, --temp, --docker, --nix, --mise,
 #            --mise-cache, --codex, --brew, --go, --bb-thread-storage,
-#            --claude-temp, --worktree-build, --volumes
+#            --antigravity, --claude-temp, --worktree-build, --volumes
 emulate -L zsh
 setopt extended_glob
 
 typeset -ga CLEANUP_ALL_TARGETS CLEANUP_DEFAULT_TARGETS CLEANUP_SELECTED_TARGETS
-CLEANUP_ALL_TARGETS=(bun pnpm yarn aube node-gyp npm pip uv cargo cargo-target rustup nvim browsers playwright chrome temp docker nix mise mise-cache codex brew go bb-thread-storage claude-temp worktree-build)
+CLEANUP_ALL_TARGETS=(bun pnpm yarn aube node-gyp npm pip uv cargo cargo-target rustup nvim browsers playwright chrome temp docker nix mise mise-cache codex brew go bb-thread-storage antigravity claude-temp worktree-build)
 # DEFAULT set EXPLICITLY (not a copy of ALL) so rustup and cargo-target are
 # excluded from auto-run: auto-uninstalling toolchains is a tooling state
 # change, not a cache flush, and cargo-target reaches into working repos and
 # costs a full recompile to restore.
-CLEANUP_DEFAULT_TARGETS=(bun pnpm yarn aube node-gyp npm pip uv cargo nvim browsers playwright chrome temp docker nix mise mise-cache codex brew go bb-thread-storage)
+CLEANUP_DEFAULT_TARGETS=(bun pnpm yarn aube node-gyp npm pip uv cargo nvim browsers playwright chrome temp docker nix mise mise-cache codex brew go bb-thread-storage antigravity)
 CLEANUP_SELECTED_TARGETS=()
 
 # Roots scanned for Rust build dirs. Space-separated; override to scan elsewhere.
@@ -38,6 +38,9 @@ typeset -g CLEANUP_WORKTREE_ROOT="${CLEANUP_WORKTREE_ROOT:-$HOME/.trees}"
 typeset -g CLEANUP_BB_DIR="${CLEANUP_BB_DIR:-$HOME/.bb}"
 typeset -g CLEANUP_BB_THREAD_STORAGE_DAYS="${CLEANUP_BB_THREAD_STORAGE_DAYS:-7}"
 typeset -g CLEANUP_BB_PROPOSAL_LEDGER="${CLEANUP_BB_PROPOSAL_LEDGER:-$HOME/git/dream/ledger.json}"
+typeset -g CLEANUP_ANTIGRAVITY_DIR="${CLEANUP_ANTIGRAVITY_DIR:-${ANTIGRAVITY_HOME:-$HOME/.gemini/antigravity-cli}}"
+typeset -g CLEANUP_ANTIGRAVITY_SPILL_DAYS="${CLEANUP_ANTIGRAVITY_SPILL_DAYS:-7}"
+typeset -g CLEANUP_ANTIGRAVITY_STANDALONE_DAYS="${CLEANUP_ANTIGRAVITY_STANDALONE_DAYS:-14}"
 typeset -g CLEANUP_UV_CACHE_DIR=""
 typeset -g CLEANUP_PROBE_FAILED=0
 typeset -ga CLEANUP_PROBE_FAILED_TARGETS=()
@@ -70,6 +73,7 @@ CLEANUP_LABELS=(
   brew "Homebrew download cache"
   go "Go build and module caches"
   bb-thread-storage "Archived BB thread storage"
+  antigravity "Antigravity empty probes and archived spill"
   claude-temp "Inactive Claude scratch sessions"
   worktree-build "Unused worktree build artefacts"
 )
@@ -98,6 +102,7 @@ CLEANUP_DEFAULT_FLAGS=(
   brew 1
   go 1
   bb-thread-storage 1
+  antigravity 1
   claude-temp 0
   worktree-build 0
 )
@@ -119,7 +124,7 @@ Usage:
 Targets:
   bun, pnpm, yarn, aube, node-gyp, npm, pip, uv, cargo, cargo-target, rustup,
   nvim, browsers, playwright, chrome, temp, docker, nix, mise, mise-cache,
-  codex, brew, go, bb-thread-storage, claude-temp, worktree-build
+  codex, brew, go, bb-thread-storage, antigravity, claude-temp, worktree-build
 
 Notes:
   - Plain cleanup executes the default safe set (rustup and cargo-target are
@@ -128,6 +133,10 @@ Notes:
     with CLEANUP_BB_THREAD_STORAGE_DAYS) and orphaned thr_* dirs (>1h old),
     preserving live threads, pinned threads, pending proposal threads in
     CLEANUP_BB_PROPOSAL_LEDGER, and any top-level keep/ entry.
+  - antigravity removes empty 0-step ACP probe DBs (>1h old, no brain files or
+    WAL) and disposable brain spill (steps/, tasks/, scratch/) for BB threads
+    archived >7d ago or standalone sessions idle >14d, preserving live/pinned
+    threads, subagents, non-empty DBs, logs and authored artefacts.
   - cargo-target scans $CLEANUP_CARGO_ROOTS and reclaims Rust build dirs;
     rebuildable, but the next build recompiles from scratch.
   - claude-temp is opt-in. It removes scratch directories older than 60 minutes
@@ -365,6 +374,196 @@ for name in sorted(os.listdir(ts_root)):
             print(os.path.join(path, child))
     else:
         print(path)
+PY
+}
+
+_cleanup_antigravity_candidates() {
+  local agy_root="$CLEANUP_ANTIGRAVITY_DIR"
+  local bb_db="$CLEANUP_BB_DIR/bb.db"
+  [[ -d "$agy_root/conversations" ]] || return 0
+  command -v python3 >/dev/null 2>&1 || {
+    print -u2 "error: python3 required to inspect Antigravity state"
+    return 1
+  }
+  if [[ "$CLEANUP_ANTIGRAVITY_SPILL_DAYS" != <-> ]]; then
+    print -u2 "error: invalid CLEANUP_ANTIGRAVITY_SPILL_DAYS '$CLEANUP_ANTIGRAVITY_SPILL_DAYS'"
+    return 1
+  fi
+  if [[ "$CLEANUP_ANTIGRAVITY_STANDALONE_DAYS" != <-> ]]; then
+    print -u2 "error: invalid CLEANUP_ANTIGRAVITY_STANDALONE_DAYS '$CLEANUP_ANTIGRAVITY_STANDALONE_DAYS'"
+    return 1
+  fi
+
+  python3 - "$agy_root" "$bb_db" "$CLEANUP_ANTIGRAVITY_SPILL_DAYS" "$CLEANUP_ANTIGRAVITY_STANDALONE_DAYS" <<'PY'
+import os
+import re
+import sqlite3
+import sys
+import time
+
+agy_root, bb_db, spill_days_raw, standalone_days_raw = sys.argv[1:5]
+spill_days = int(spill_days_raw)
+standalone_days = int(standalone_days_raw)
+now_s = time.time()
+probe_cutoff = now_s - 3600
+uuid_re = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+def to_seconds(val):
+    if val is None:
+        return None
+    v = float(val)
+    return v / 1000.0 if v > 1e12 else v
+
+live_or_pinned = set()
+bb_archived = {}
+bb_deleted = {}
+if os.path.exists(bb_db):
+    try:
+        conn = sqlite3.connect(f"file:{bb_db}?mode=ro", uri=True, timeout=5.0)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(threads)")}
+        pin_col = "t.pinned_at" if "pinned_at" in cols else "NULL"
+        for arch, pin, dele, sid in conn.execute(
+            f"SELECT t.archived_at, {pin_col}, t.deleted_at, e.provider_thread_id "
+            "FROM threads t JOIN events e ON e.thread_id = t.id "
+            "WHERE e.provider_thread_id IS NOT NULL AND e.provider_thread_id != ''"
+        ):
+            s = sid.lower()
+            if (arch is None and dele is None) or pin is not None:
+                live_or_pinned.add(s)
+            elif dele is not None:
+                ts = to_seconds(dele)
+                bb_deleted[s] = max(bb_deleted.get(s, 0.0), ts)
+            elif arch is not None:
+                ts = to_seconds(arch)
+                bb_archived[s] = max(bb_archived.get(s, 0.0), ts)
+        conn.close()
+    except Exception as exc:
+        sys.stderr.write(f"error: cannot read BB database {bb_db}: {exc}\n")
+        sys.exit(1)
+
+for s in live_or_pinned:
+    bb_archived.pop(s, None)
+    bb_deleted.pop(s, None)
+
+conv_dir = os.path.join(agy_root, "conversations")
+brain_dir = os.path.join(agy_root, "brain")
+ann_dir = os.path.join(agy_root, "annotations")
+
+parent_of = {}
+if os.path.isdir(brain_dir):
+    for uid in os.listdir(brain_dir):
+        sd = os.path.join(brain_dir, uid, ".system_generated", "subagents")
+        if not os.path.isdir(sd):
+            continue
+        for fn in os.listdir(sd):
+            if fn.endswith(".json"):
+                cid = fn[:-5].lower()
+                if uuid_re.match(cid):
+                    parent_of[cid] = uid.lower()
+
+def brain_has_files(bp):
+    if not os.path.isdir(bp):
+        return False
+    for dp, _dns, fns in os.walk(bp, followlinks=False):
+        if fns:
+            return True
+    return False
+
+def count_steps(db_path):
+    try:
+        c = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=1.0)
+        try:
+            row = c.execute("SELECT COUNT(*) FROM steps").fetchone()
+            return int(row[0]) if row else 0
+        finally:
+            c.close()
+    except Exception:
+        return None
+
+def dir_has_files_and_older(path, cutoff_s):
+    has_any = False
+    for dp, _dns, fns in os.walk(path, followlinks=False):
+        for fn in fns:
+            has_any = True
+            fp = os.path.join(dp, fn)
+            try:
+                if os.lstat(fp).st_mtime > cutoff_s:
+                    return False
+            except OSError:
+                return False
+    return has_any
+
+for fn in sorted(os.listdir(conv_dir)):
+    if not fn.endswith(".db"):
+        continue
+    uid = fn[:-3]
+    uid_l = uid.lower()
+    if not uuid_re.match(uid_l):
+        continue
+
+    cur = uid_l
+    seen = set()
+    is_protected = False
+    while True:
+        if cur in live_or_pinned:
+            is_protected = True
+            break
+        nxt = parent_of.get(cur)
+        if not nxt or nxt in seen:
+            break
+        seen.add(cur)
+        cur = nxt
+    if is_protected:
+        continue
+
+    db_path = os.path.join(conv_dir, fn)
+    try:
+        db_st = os.lstat(db_path)
+    except OSError:
+        continue
+    bp = os.path.join(brain_dir, uid)
+    has_wal_or_shm = os.path.lexists(db_path + "-wal") or os.path.lexists(db_path + "-shm")
+    has_ann = os.path.lexists(os.path.join(ann_dir, uid + ".pbtxt"))
+
+    # 1. Empty 0-step ACP probe DB (>1h old, no WAL/SHM, no annotation, no files in brain)
+    if (
+        db_st.st_mtime <= probe_cutoff
+        and not has_wal_or_shm
+        and not has_ann
+        and not brain_has_files(bp)
+    ):
+        if count_steps(db_path) == 0:
+            print(db_path)
+            if os.path.isdir(bp) and not os.path.islink(bp):
+                print(bp)
+            continue
+
+    # 2. Disposable spill inside brain/<uuid>/ for aged BB-archived or standalone idle sessions
+    if not os.path.isdir(bp) or os.path.islink(bp):
+        continue
+    root_id = cur
+    if root_id in bb_deleted:
+        grace = 3600
+        if bb_deleted[root_id] > now_s - grace:
+            continue
+    elif root_id in bb_archived:
+        grace = spill_days * 86400
+        if bb_archived[root_id] > now_s - grace:
+            continue
+    else:
+        grace = standalone_days * 86400
+
+    cutoff_s = now_s - grace
+    if db_st.st_mtime > cutoff_s:
+        continue
+    for rel_spill in (
+        os.path.join(".system_generated", "steps"),
+        os.path.join(".system_generated", "tasks"),
+        "scratch",
+    ):
+        sp = os.path.join(bp, rel_spill)
+        if os.path.isdir(sp) and not os.path.islink(sp) and dir_has_files_and_older(sp, cutoff_s):
+            print(sp)
 PY
 }
 
@@ -951,6 +1150,18 @@ _cleanup_probe_target() {
       command="rm -rf aged archived BB thread-storage entries"
     fi
     ;;
+  antigravity)
+    if [[ ! -d "$CLEANUP_ANTIGRAVITY_DIR/conversations" ]]; then
+      applicable=0
+    else
+      candidates=("${(@f)$(_cleanup_antigravity_candidates)}") || return 1
+      candidates=("${(@)candidates:#}")
+      kb=$(_cleanup_kb_sum "${candidates[@]}")
+      ((${#candidates[@]} > 0)) || applicable=0
+      detail="Root: $CLEANUP_ANTIGRAVITY_DIR; ${#candidates[@]} path(s); 0-step probes >1h and spill >${CLEANUP_ANTIGRAVITY_SPILL_DAYS}d BB-archived / >${CLEANUP_ANTIGRAVITY_STANDALONE_DAYS}d standalone (non-empty DBs, logs and artefacts preserved)"
+      command="rm -rf Antigravity empty probes and aged spill"
+    fi
+    ;;
   claude-temp)
     candidates=("${(@f)$(_cleanup_claude_temp_candidates)}") || return 1
     candidates=("${(@)candidates:#}")
@@ -1162,6 +1373,13 @@ _cleanup_run_target() {
     # unarchived or pinned during a confirmation prompt stays protected.
     # Use xargs -0 so thousands of aged thread dirs never hit ARG_MAX.
     candidates=("${(@f)$(_cleanup_bb_thread_storage_candidates)}") || return 1
+    candidates=("${(@)candidates:#}")
+    ((${#candidates[@]} > 0)) || return 0
+    print -rN -- "${candidates[@]}" | xargs -0 rm -rf --
+    ;;
+  antigravity)
+    # Refresh Antigravity and BB state immediately before deletion.
+    candidates=("${(@f)$(_cleanup_antigravity_candidates)}") || return 1
     candidates=("${(@)candidates:#}")
     ((${#candidates[@]} > 0)) || return 0
     print -rN -- "${candidates[@]}" | xargs -0 rm -rf --
@@ -1396,7 +1614,7 @@ while [[ $# -gt 0 ]]; do
     _cleanup_add_target "$2" || return 1
     shift 2
     ;;
-  --bun | --pnpm | --yarn | --aube | --node-gyp | --npm | --pip | --uv | --cargo | --cargo-target | --rustup | --nvim | --browsers | --playwright | --chrome | --temp | --docker | --nix | --mise | --mise-cache | --codex | --brew | --go | --bb-thread-storage | --claude-temp | --worktree-build)
+  --bun | --pnpm | --yarn | --aube | --node-gyp | --npm | --pip | --uv | --cargo | --cargo-target | --rustup | --nvim | --browsers | --playwright | --chrome | --temp | --docker | --nix | --mise | --mise-cache | --codex | --brew | --go | --bb-thread-storage | --antigravity | --claude-temp | --worktree-build)
     _cleanup_add_target "${1#--}" || return 1
     shift
     ;;

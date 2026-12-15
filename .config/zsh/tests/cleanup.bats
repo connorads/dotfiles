@@ -1320,3 +1320,165 @@ PY
   grep -F 'cannot read proposal ledger' <<<"$output"
   [ -d "$HOME/.bb/thread-storage/thr_old_arch" ]
 }
+
+setup_antigravity_fixture() {
+  local root="$HOME/.gemini/antigravity-cli"
+  mkdir -p "$root/conversations" "$root/brain" "$root/annotations" "$HOME/.bb"
+  python3 - "$root" "$HOME/.bb/bb.db" <<'PY'
+import os, sqlite3, sys, time
+
+root, bb_db = sys.argv[1], sys.argv[2]
+now = time.time()
+day = 86400
+
+def make_db(uid, steps_n, age_s, wal=False):
+    dbp = os.path.join(root, "conversations", f"{uid}.db")
+    c = sqlite3.connect(dbp)
+    c.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY)")
+    for i in range(steps_n):
+        c.execute("INSERT INTO steps VALUES (?)", (i,))
+    c.commit()
+    c.close()
+    mt = now - age_s
+    os.utime(dbp, (mt, mt))
+    if wal:
+        wp = dbp + "-wal"
+        open(wp, "w").write("wal")
+        os.utime(wp, (mt, mt))
+    bp = os.path.join(root, "brain", uid)
+    os.makedirs(bp, exist_ok=True)
+    os.utime(bp, (mt, mt))
+    return bp, mt
+
+def add_session_files(bp, mt):
+    for rel, content in [
+        (".system_generated/logs/transcript.jsonl", '{"ok":true}\n'),
+        (".system_generated/steps/1/out.txt", "spill steps\n"),
+        (".system_generated/tasks/t1.log", "spill tasks\n"),
+        ("scratch/tmp.py", "spill scratch\n"),
+        ("walkthrough.md", "# kept\n"),
+    ]:
+        fp = os.path.join(bp, rel)
+        os.makedirs(os.path.dirname(fp), exist_ok=True)
+        with open(fp, "w") as fh:
+            fh.write(content)
+        os.utime(fp, (mt, mt))
+
+# 1. Empty 0-step probes
+make_db("00000000-0000-4000-8000-000000000001", 0, 7200)          # old empty -> remove
+make_db("00000000-0000-4000-8000-000000000002", 0, 600)           # fresh empty -> keep
+make_db("00000000-0000-4000-8000-000000000003", 0, 7200, wal=True) # wal present -> keep
+bp_nonempty_brain, mt_nb = make_db("00000000-0000-4000-8000-000000000004", 0, 7200)
+with open(os.path.join(bp_nonempty_brain, "note.md"), "w") as fh:
+    fh.write("authored\n")
+os.utime(os.path.join(bp_nonempty_brain, "note.md"), (mt_nb, mt_nb))
+make_db("00000000-0000-4000-8000-000000000005", 2, 7200)          # non-empty DB -> keep
+
+# 2. Sessions with spill
+sessions = [
+    ("10000000-0000-4000-8000-000000000001", 10 * day),  # live BB
+    ("10000000-0000-4000-8000-000000000002", 10 * day),  # live BB subagent
+    ("10000000-0000-4000-8000-000000000003", 10 * day),  # pinned BB
+    ("10000000-0000-4000-8000-000000000004", 3 * day),   # recent archived BB
+    ("10000000-0000-4000-8000-000000000005", 10 * day),  # old archived BB -> prune spill
+    ("10000000-0000-4000-8000-000000000006", 10 * day),  # old archived BB subagent -> prune spill
+    ("10000000-0000-4000-8000-000000000007", 10 * day),  # standalone 10d -> keep spill
+    ("10000000-0000-4000-8000-000000000008", 20 * day),  # standalone 20d -> prune spill
+]
+for uid, age_s in sessions:
+    bp, mt = make_db(uid, 2, age_s)
+    add_session_files(bp, mt)
+
+for parent, child, age_s in [
+    ("10000000-0000-4000-8000-000000000001", "10000000-0000-4000-8000-000000000002", 10 * day),
+    ("10000000-0000-4000-8000-000000000005", "10000000-0000-4000-8000-000000000006", 10 * day),
+]:
+    sd = os.path.join(root, "brain", parent, ".system_generated", "subagents")
+    os.makedirs(sd, exist_ok=True)
+    fp = os.path.join(sd, f"{child}.json")
+    open(fp, "w").write(f'{{"conversationId":"{child}"}}\n')
+    mt = now - age_s
+    os.utime(fp, (mt, mt))
+
+now_ms = int(now * 1000)
+day_ms = 86400 * 1000
+conn = sqlite3.connect(bb_db)
+conn.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, archived_at INTEGER, pinned_at INTEGER, deleted_at INTEGER)")
+conn.execute("CREATE TABLE events (thread_id TEXT, provider_thread_id TEXT)")
+bb_rows = [
+    ("thr_live", None, None, None, "10000000-0000-4000-8000-000000000001"),
+    ("thr_pinned", now_ms - 10 * day_ms, now_ms - 12 * day_ms, None, "10000000-0000-4000-8000-000000000003"),
+    ("thr_recent", now_ms - 3 * day_ms, None, None, "10000000-0000-4000-8000-000000000004"),
+    ("thr_old", now_ms - 10 * day_ms, None, None, "10000000-0000-4000-8000-000000000005"),
+]
+for tid, arch, pin, dele, sid in bb_rows:
+    conn.execute("INSERT INTO threads VALUES (?, ?, ?, ?)", (tid, arch, pin, dele))
+    conn.execute("INSERT INTO events VALUES (?, ?)", (tid, sid))
+conn.commit()
+PY
+}
+
+@test "antigravity removes old 0-step probes and aged spill while preserving live, pinned, DBs, logs and artefacts" {
+  setup_antigravity_fixture
+  local root="$HOME/.gemini/antigravity-cli"
+
+  run zsh --no-rcs "$CLEANUP" --yes --antigravity
+
+  [ "$status" -eq 0 ]
+  # Empty probes
+  [ ! -e "$root/conversations/00000000-0000-4000-8000-000000000001.db" ]
+  [ ! -e "$root/brain/00000000-0000-4000-8000-000000000001" ]
+  [ -f "$root/conversations/00000000-0000-4000-8000-000000000002.db" ]
+  [ -f "$root/conversations/00000000-0000-4000-8000-000000000003.db" ]
+  [ -f "$root/conversations/00000000-0000-4000-8000-000000000004.db" ]
+  [ -f "$root/conversations/00000000-0000-4000-8000-000000000005.db" ]
+
+  # Aged archived BB + subagent + standalone 20d: spill gone, durable data kept
+  for uid in \
+    10000000-0000-4000-8000-000000000005 \
+    10000000-0000-4000-8000-000000000006 \
+    10000000-0000-4000-8000-000000000008; do
+    [ ! -e "$root/brain/$uid/.system_generated/steps" ]
+    [ ! -e "$root/brain/$uid/.system_generated/tasks" ]
+    [ ! -e "$root/brain/$uid/scratch" ]
+    [ -f "$root/conversations/$uid.db" ]
+    [ -f "$root/brain/$uid/.system_generated/logs/transcript.jsonl" ]
+    [ -f "$root/brain/$uid/walkthrough.md" ]
+  done
+
+  # Live, live subagent, pinned, recent archived, standalone 10d: spill preserved
+  for uid in \
+    10000000-0000-4000-8000-000000000001 \
+    10000000-0000-4000-8000-000000000002 \
+    10000000-0000-4000-8000-000000000003 \
+    10000000-0000-4000-8000-000000000004 \
+    10000000-0000-4000-8000-000000000007; do
+    [ -f "$root/brain/$uid/.system_generated/steps/1/out.txt" ]
+    [ -f "$root/brain/$uid/.system_generated/tasks/t1.log" ]
+    [ -f "$root/brain/$uid/scratch/tmp.py" ]
+  done
+}
+
+@test "antigravity dry-run reports candidates without deleting them" {
+  setup_antigravity_fixture
+  local root="$HOME/.gemini/antigravity-cli"
+
+  run zsh --no-rcs "$CLEANUP" --dry-run --json --antigravity
+
+  [ "$status" -eq 0 ]
+  grep -F '"id":"antigravity"' <<<"$output"
+  grep -F '"default":true' <<<"$output"
+  [ -f "$root/conversations/00000000-0000-4000-8000-000000000001.db" ]
+  [ -f "$root/brain/10000000-0000-4000-8000-000000000005/.system_generated/steps/1/out.txt" ]
+}
+
+@test "antigravity fails closed when bb.db is unreadable" {
+  setup_antigravity_fixture
+  printf 'corrupt\n' >"$HOME/.bb/bb.db"
+
+  run zsh --no-rcs "$CLEANUP" --yes --antigravity
+
+  [ "$status" -ne 0 ]
+  grep -F 'cannot read BB database' <<<"$output"
+  [ -f "$HOME/.gemini/antigravity-cli/conversations/00000000-0000-4000-8000-000000000001.db" ]
+}

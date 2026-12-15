@@ -3,14 +3,14 @@
 emulate -L zsh
 setopt err_return pipe_fail extended_glob
 
-local days=${TRANSCRIPT_BACKUP_DAYS:-14} dry_run=0 prune=1
+local days=${TRANSCRIPT_BACKUP_DAYS:-14} bb_archived_days=${TRANSCRIPT_BACKUP_BB_ARCHIVED_DAYS:-7} dry_run=0 prune=1
 while (($#)); do
   case $1 in
   --dry-run) dry_run=1 ;;
   --no-prune) prune=0 ;;
   -h | --help)
     print "usage: transcript-backup [--dry-run] [--no-prune]"
-    print "Backs up Claude and Codex sessions idle for ${days}+ days, then deletes originals that verify."
+    print "Backs up Claude, Codex and Antigravity sessions (idle ${days}+ days, or ${bb_archived_days}+ days after BB archive), then deletes originals that verify."
     return 0
     ;;
   *)
@@ -24,6 +24,7 @@ done
 local cfg=${XDG_CONFIG_HOME:-$HOME/.config}/transcript-backup
 local recipients=${TRANSCRIPT_BACKUP_RECIPIENTS:-$cfg/recipients.txt}
 local bb_db=${TRANSCRIPT_BACKUP_BB_DB:-$HOME/.bb/bb.db}
+local agy_home=${ANTIGRAVITY_HOME:-$HOME/.gemini/antigravity-cli}
 local state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/transcript-backup
 local uuid_re='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 local codex_uuid_re='([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$'
@@ -40,8 +41,9 @@ done
   return 1
 }
 
-# Unarchived BB threads may stay open indefinitely; protect their Claude and
-# Codex sessions. Fail closed if bb.db exists but cannot be queried.
+# Unarchived or pinned BB threads may stay open indefinitely; protect their
+# Claude, Codex and Antigravity sessions. Fail closed if bb.db exists but cannot
+# be queried.
 local -A protected
 local sid
 if [[ -e $bb_db ]]; then
@@ -55,10 +57,12 @@ if [[ -e $bb_db ]]; then
 import sqlite3, sys
 try:
     conn = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True, timeout=5.0)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(threads)")}
+    pin_cond = " OR t.pinned_at IS NOT NULL" if "pinned_at" in cols else ""
     for (sid,) in conn.execute(
         "SELECT DISTINCT e.provider_thread_id FROM threads t "
         "JOIN events e ON e.thread_id = t.id "
-        "WHERE t.archived_at IS NULL AND t.deleted_at IS NULL "
+        f"WHERE ((t.archived_at IS NULL AND t.deleted_at IS NULL){pin_cond}) "
         "AND e.provider_thread_id IS NOT NULL AND e.provider_thread_id != ''"
     ):
         print(sid)
@@ -96,7 +100,255 @@ for f in ${CODEX_HOME:-$HOME/.codex}/{sessions,archived_sessions}/**/rollout-*.j
   files+=($f)
 done
 
-if ((! $#files)); then
+# Antigravity CLI sessions: archive durable readable text (transcripts,
+# messages, subagent links, authored artefacts and annotations) and prune
+# verified DBs + spill. BB-archived sessions use bb_archived_days (7d);
+# standalone sessions use days (14d). Empty 0-step probes are left for cleanup.
+local agy_manifest=""
+if [[ -d $agy_home/conversations ]]; then
+  command -v python3 >/dev/null || {
+    print -u2 "transcript-backup: python3 not found (needed to inspect $agy_home)"
+    return 1
+  }
+  agy_manifest=$(
+    python3 - "$HOME" "$agy_home" "$bb_db" "$days" "$bb_archived_days" <<'PY'
+import json, os, re, sqlite3, sys, time
+
+home, agy_home, bb_db, standalone_days, bb_arch_days = (
+    sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
+)
+now_s = time.time()
+uuid_re = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+def to_seconds(val):
+    if val is None:
+        return None
+    v = float(val)
+    return v / 1000.0 if v > 1e12 else v
+
+live_or_pinned = set()
+bb_archived = {}
+bb_deleted = {}
+if os.path.exists(bb_db):
+    try:
+        conn = sqlite3.connect(f"file:{bb_db}?mode=ro", uri=True, timeout=5.0)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(threads)")}
+        pin_col = "t.pinned_at" if "pinned_at" in cols else "NULL"
+        for arch, pin, dele, sid in conn.execute(
+            f"SELECT t.archived_at, {pin_col}, t.deleted_at, e.provider_thread_id "
+            "FROM threads t JOIN events e ON e.thread_id = t.id "
+            "WHERE e.provider_thread_id IS NOT NULL AND e.provider_thread_id != ''"
+        ):
+            s = sid.lower()
+            if (arch is None and dele is None) or pin is not None:
+                live_or_pinned.add(s)
+            elif dele is not None:
+                ts = to_seconds(dele)
+                bb_deleted[s] = max(bb_deleted.get(s, 0.0), ts)
+            elif arch is not None:
+                ts = to_seconds(arch)
+                bb_archived[s] = max(bb_archived.get(s, 0.0), ts)
+        conn.close()
+    except Exception as exc:
+        sys.stderr.write(f"transcript-backup: cannot read BB database {bb_db}: {exc}\n")
+        sys.exit(1)
+
+for s in live_or_pinned:
+    bb_archived.pop(s, None)
+    bb_deleted.pop(s, None)
+
+conv_dir = os.path.join(agy_home, "conversations")
+brain_dir = os.path.join(agy_home, "brain")
+ann_dir = os.path.join(agy_home, "annotations")
+
+parent_of = {}
+if os.path.isdir(brain_dir):
+    for uid in os.listdir(brain_dir):
+        sd = os.path.join(brain_dir, uid, ".system_generated", "subagents")
+        if not os.path.isdir(sd):
+            continue
+        for fn in os.listdir(sd):
+            if fn.endswith(".json"):
+                cid = fn[:-5].lower()
+                if uuid_re.match(cid):
+                    parent_of[cid] = uid.lower()
+
+def stat_sig(path):
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    return [st.st_size, st.st_mtime_ns]
+
+def count_steps(db_path):
+    try:
+        c = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=1.0)
+        try:
+            row = c.execute("SELECT COUNT(*) FROM steps").fetchone()
+            return int(row[0]) if row else 0
+        finally:
+            c.close()
+    except Exception:
+        return None
+
+def is_spill_rel(rel_parts):
+    if not rel_parts:
+        return False
+    if rel_parts[0] == "scratch":
+        return True
+    if rel_parts[0] == ".system_generated" and len(rel_parts) >= 2 and rel_parts[1] in ("steps", "tasks"):
+        return True
+    return False
+
+units = []
+for fn in sorted(os.listdir(conv_dir)):
+    if not fn.endswith(".db"):
+        continue
+    uid = fn[:-3]
+    uid_l = uid.lower()
+    if not uuid_re.match(uid_l):
+        continue
+
+    cur = uid_l
+    seen = set()
+    is_protected = False
+    while True:
+        if cur in live_or_pinned:
+            is_protected = True
+            break
+        nxt = parent_of.get(cur)
+        if not nxt or nxt in seen:
+            break
+        seen.add(cur)
+        cur = nxt
+    if is_protected:
+        continue
+
+    root_id = cur
+    if root_id in bb_deleted:
+        grace = 3600
+        if bb_deleted[root_id] > now_s - grace:
+            continue
+    elif root_id in bb_archived:
+        grace = bb_arch_days * 86400
+        if bb_archived[root_id] > now_s - grace:
+            continue
+    else:
+        grace = standalone_days * 86400
+
+    cutoff_ns = int((now_s - grace) * 1_000_000_000)
+
+    db_trio = {}
+    recent = False
+    for ext in (".db", ".db-wal", ".db-shm"):
+        p = os.path.join(conv_dir, uid + ext)
+        sig = stat_sig(p)
+        db_trio[p] = sig
+        if sig is not None and sig[1] > cutoff_ns:
+            recent = True
+            break
+    if recent or db_trio[os.path.join(conv_dir, uid + ".db")] is None:
+        continue
+
+    durable = []
+    has_nonempty_transcript = False
+    spill_dirs = []
+    bp = os.path.join(brain_dir, uid)
+    if os.path.isdir(bp):
+        for rel_spill in (
+            os.path.join(".system_generated", "steps"),
+            os.path.join(".system_generated", "tasks"),
+            "scratch",
+        ):
+            sp = os.path.join(bp, rel_spill)
+            if os.path.isdir(sp) and not os.path.islink(sp):
+                spill_dirs.append(sp)
+        for dp, dns, fns in os.walk(bp, followlinks=False):
+            rel_dir = os.path.relpath(dp, bp)
+            parts = [] if rel_dir == "." else rel_dir.split(os.sep)
+            spill = is_spill_rel(parts)
+            for name in sorted(fns):
+                fp = os.path.join(dp, name)
+                if os.path.islink(fp):
+                    continue
+                sig = stat_sig(fp)
+                if sig is None:
+                    continue
+                if sig[1] > cutoff_ns:
+                    recent = True
+                    break
+                if not spill:
+                    durable.append((fp, sig[0], sig[1]))
+                    if (
+                        len(parts) == 2
+                        and parts[0] == ".system_generated"
+                        and parts[1] == "logs"
+                        and name.startswith("transcript")
+                        and name.endswith(".jsonl")
+                        and sig[0] > 0
+                    ):
+                        has_nonempty_transcript = True
+            if recent:
+                break
+    if recent:
+        continue
+
+    ann_p = os.path.join(ann_dir, uid + ".pbtxt")
+    ann_sig = stat_sig(ann_p)
+    if ann_sig is not None:
+        if ann_sig[1] > cutoff_ns:
+            continue
+        durable.append((ann_p, ann_sig[0], ann_sig[1]))
+
+    if not has_nonempty_transcript:
+        steps_n = count_steps(os.path.join(conv_dir, uid + ".db"))
+        if steps_n is None:
+            continue
+        if steps_n == 0 and not durable:
+            # Empty 0-step ACP probe: owned by `cleanup --antigravity`.
+            continue
+        # Non-empty DB without JSONL transcript: archive DB trio as fallback so
+        # no conversation history is ever pruned unbacked.
+        for p, sig in db_trio.items():
+            if sig is not None:
+                durable.append((p, sig[0], sig[1]))
+
+    if not durable:
+        continue
+
+    home_prefix = home.rstrip("/") + "/"
+    rel_durable = []
+    valid = True
+    for fp, sz, mt_ns in durable:
+        if not fp.startswith(home_prefix):
+            valid = False
+            break
+        rel_durable.append([fp, fp[len(home_prefix):], sz, mt_ns])
+    if not valid:
+        continue
+
+    units.append({
+        "uid": uid,
+        "durable": rel_durable,
+        "bytes": sum(item[2] for item in rel_durable),
+        "db_trio": db_trio,
+        "spill_dirs": spill_dirs,
+        "brain_dir": bp if os.path.isdir(bp) else None,
+    })
+
+json.dump(units, sys.stdout)
+PY
+  ) || return 1
+fi
+
+local agy_count=0 agy_file_count=0 agy_total_bytes=0
+if [[ -n $agy_manifest && $agy_manifest != "[]" ]]; then
+  local agy_stats
+  agy_stats=$(python3 -c 'import json,sys; u=json.load(sys.stdin); print(len(u), sum(len(x["durable"]) for x in u), sum(x["bytes"] for x in u))' <<<"$agy_manifest")
+  read -r agy_count agy_file_count agy_total_bytes <<<"$agy_stats"
+fi
+
+if ((! $#files && ! agy_count)); then
   print "transcript-backup: nothing to back up"
   return 0
 fi
@@ -114,8 +366,17 @@ for f in $files; do
 done
 
 if ((dry_run)); then
-  print -l -- $rel
-  print "transcript-backup: ${#files} files, $((total / 1048576))M would be backed up"
+  (($#rel)) && print -l -- $rel
+  if ((agy_count)); then
+    python3 -c 'import json,sys
+for u in json.load(sys.stdin):
+    for item in u["durable"]:
+        print(item[1])
+' <<<"$agy_manifest"
+  fi
+  local all_files=$((${#files} + agy_file_count))
+  local all_bytes=$((total + agy_total_bytes))
+  print "transcript-backup: ${all_files} files, $((all_bytes / 1048576))M would be backed up"
   return 0
 fi
 
@@ -132,13 +393,38 @@ fi
 local stage
 stage=$(mktemp -d "${TMPDIR:-/tmp}/transcript-backup.XXXXXX")
 # EXIT, not `always`: run as a script, a top-level return skips `always`.
-trap "rm -f -- ${(q)stage}/list ${(q)stage}/archive; rmdir -- ${(q)stage} 2>/dev/null" EXIT
+trap "rm -f -- ${(q)stage}/list ${(q)stage}/archive ${(q)stage}/agy-manifest.json ${(q)stage}/agy-batch.json; rmdir -- ${(q)stage} 2>/dev/null" EXIT
 
 local batch_bytes=$((${TRANSCRIPT_BACKUP_BATCH_MB:-1500} * 1048576))
 local -a batch_files batch_rel
 local batch_total=0 deleted=0 kept=0
 local idx=1 nfiles=$#files
 local sha name sha1 got bf
+
+_tb_upload_and_verify() {
+  local list_file=$1 count=$2 bytes=$3
+  tar -C $HOME --null -T $list_file -cf - | zstd -6 -T0 -q | age -R $recipients >$stage/archive
+
+  sha=$(shasum -a 256 $stage/archive | cut -d' ' -f1)
+  name="$(date -u +%Y/%m)/$(date -u +%Y%m%dT%H%M%SZ)-${HOST%%.*}-${sha[1,12]}.tar.zst.age"
+
+  # Archive names are unique, so skip destination existence checks and upload in
+  # a single stream to avoid extra post-copy requests.
+  rclone copyto --no-check-dest --multi-thread-streams 0 --drive-chunk-size 128M -v --stats 30s $stage/archive "$remote/$name"
+  # Verify stored SHA-1 from the remote listing without downloading the archive.
+  sha1=$(shasum -a 1 $stage/archive | cut -d' ' -f1)
+  got=$(rclone lsjson --hash --hash-type sha1 --files-only "$remote/${name:h}" --include "/${name:t}" |
+    jq -r '.[0].Hashes.sha1 // empty')
+  if [[ -z $got || $got != $sha1 ]]; then
+    print -u2 "transcript-backup: verification failed for $name; nothing deleted"
+    return 1
+  fi
+  rm -f -- $stage/archive $list_file
+
+  mkdir -p $state_dir
+  print -r -- "$(date -u +%FT%TZ)"$'\037'"$name"$'\037'"$sha"$'\037'"${count}"$'\037'"${bytes}" >>$state_dir/ledger
+  print "transcript-backup: uploaded $name (${count} files, $((bytes / 1048576))M)"
+}
 
 while ((idx <= nfiles)); do
   batch_files=()
@@ -156,27 +442,7 @@ while ((idx <= nfiles)); do
   done
 
   print -rN -- $batch_rel >$stage/list
-  tar -C $HOME --null -T $stage/list -cf - | zstd -6 -T0 -q | age -R $recipients >$stage/archive
-
-  sha=$(shasum -a 256 $stage/archive | cut -d' ' -f1)
-  name="$(date -u +%Y/%m)/$(date -u +%Y%m%dT%H%M%SZ)-${HOST%%.*}-${sha[1,12]}.tar.zst.age"
-
-  # Archive names are unique, so skip destination existence checks and upload in
-  # a single stream to avoid extra post-copy requests.
-  rclone copyto --no-check-dest --multi-thread-streams 0 --drive-chunk-size 128M -v --stats 30s $stage/archive "$remote/$name"
-  # Verify stored SHA-1 from the remote listing without downloading the archive.
-  sha1=$(shasum -a 1 $stage/archive | cut -d' ' -f1)
-  got=$(rclone lsjson --hash --hash-type sha1 --files-only "$remote/${name:h}" --include "/${name:t}" |
-    jq -r '.[0].Hashes.sha1 // empty')
-  if [[ -z $got || $got != $sha1 ]]; then
-    print -u2 "transcript-backup: verification failed for $name; nothing deleted"
-    return 1
-  fi
-  rm -f -- $stage/archive $stage/list
-
-  mkdir -p $state_dir
-  print -r -- "$(date -u +%FT%TZ)"$'\037'"$name"$'\037'"$sha"$'\037'"${#batch_files}"$'\037'"$batch_total" >>$state_dir/ledger
-  print "transcript-backup: uploaded $name (${#batch_files} files, $((batch_total / 1048576))M)"
+  _tb_upload_and_verify "$stage/list" "${#batch_files}" "$batch_total" || return 1
 
   if ((prune)); then
     # Delete only what is byte-for-byte the file we archived: a session resumed
@@ -191,6 +457,112 @@ while ((idx <= nfiles)); do
     done
   fi
 done
+
+if ((agy_count)); then
+  print -r -- "$agy_manifest" >$stage/agy-manifest.json
+  local agy_idx=0
+  while ((agy_idx < agy_count)); do
+    local batch_meta
+    batch_meta=$(
+      python3 - "$stage/agy-manifest.json" "$agy_idx" "$batch_bytes" "$stage/list" "$stage/agy-batch.json" <<'PY'
+import json, sys
+manifest_path, start_idx, batch_bytes, list_path, batch_json_path = (
+    sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[5]
+)
+units = json.load(open(manifest_path, encoding="utf-8"))
+chosen = []
+total = 0
+file_count = 0
+i = start_idx
+while i < len(units):
+    u = units[i]
+    if batch_bytes > 0 and chosen and total + u["bytes"] > batch_bytes:
+        break
+    chosen.append(u)
+    total += u["bytes"]
+    file_count += len(u["durable"])
+    i += 1
+
+with open(list_path, "wb") as lf:
+    for u in chosen:
+        for item in u["durable"]:
+            lf.write(item[1].encode("utf-8") + b"\x00")
+with open(batch_json_path, "w", encoding="utf-8") as bf:
+    json.dump(chosen, bf)
+print(i, file_count, total)
+PY
+    ) || return 1
+    local next_agy_idx agy_b_files agy_b_bytes
+    read -r next_agy_idx agy_b_files agy_b_bytes <<<"$batch_meta"
+    _tb_upload_and_verify "$stage/list" "$agy_b_files" "$agy_b_bytes" || return 1
+
+    if ((prune)); then
+      local prune_res agy_del agy_kept
+      prune_res=$(
+        python3 - "$stage/agy-batch.json" <<'PY'
+import json, os, shutil, sys
+
+def stat_sig(path):
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    return [st.st_size, st.st_mtime_ns]
+
+units = json.load(open(sys.argv[1], encoding="utf-8"))
+deleted = 0
+kept = 0
+for u in units:
+    # Verify every durable file and the entire .db/.db-wal/.db-shm trio stayed
+    # unchanged (no newly created -wal from a resumed session).
+    unchanged = True
+    for fp, _rel, sz, mt_ns in u["durable"]:
+        if stat_sig(fp) != [sz, mt_ns]:
+            unchanged = False
+            break
+    if unchanged:
+        for dbp, expected_sig in u["db_trio"].items():
+            if stat_sig(dbp) != expected_sig:
+                unchanged = False
+                break
+    if not unchanged:
+        kept += len(u["durable"])
+        continue
+
+    for fp, _rel, _sz, _mt_ns in u["durable"]:
+        try:
+            os.unlink(fp)
+            deleted += 1
+        except FileNotFoundError:
+            pass
+    for dbp in u["db_trio"]:
+        try:
+            os.unlink(dbp)
+        except FileNotFoundError:
+            pass
+    for sp in u["spill_dirs"]:
+        if os.path.isdir(sp) and not os.path.islink(sp):
+            shutil.rmtree(sp, ignore_errors=True)
+    bp = u.get("brain_dir")
+    if bp and os.path.isdir(bp):
+        for dp, _dns, _fns in os.walk(bp, topdown=False, followlinks=False):
+            try:
+                os.rmdir(dp)
+            except OSError:
+                pass
+
+print(deleted, kept)
+PY
+      ) || return 1
+      read -r agy_del agy_kept <<<"$prune_res"
+      deleted=$((deleted + agy_del))
+      kept=$((kept + agy_kept))
+    fi
+    rm -f -- $stage/agy-batch.json
+    agy_idx=$next_agy_idx
+  done
+  rm -f -- $stage/agy-manifest.json
+fi
 
 ((prune)) || return 0
 
