@@ -30,6 +30,7 @@ Install any of them with the [`skills`](https://agentskills.io) CLI:
 | `ui-hill-climb` | Improve a running app over bounded, independently reviewed rounds | `pnpm dlx skills add connorads/dotfiles -s ui-hill-climb` |
 | `homebrew-cask-authoring` | Author and submit Homebrew Casks | `pnpm dlx skills add connorads/dotfiles -s homebrew-cask-authoring` |
 | `utm` | Drive UTM virtual machines on macOS | `pnpm dlx skills add connorads/dotfiles -s utm` |
+| `colab-cli` | Run headless Google Colab CPU/GPU/TPU jobs, detached runs, and tunnels | `pnpm dlx skills add connorads/dotfiles -s colab-cli` |
 | `writing-skills` | Author, review, and eval agent skills test-first | `pnpm dlx skills add connorads/dotfiles -s writing-skills` |
 
 Add `-g` to install globally (every project), or `-l` to list. These skills are part of

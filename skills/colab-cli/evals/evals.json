@@ -1,0 +1,69 @@
+{
+  "skill_name": "colab-cli",
+  "how_to_run": "Run with writing-skills/scripts/run_evals.py for static planning, diagnosis, and gating evals (prompts ask for commands/plans rather than live VM allocation so parallel baseline runs never mutate Colab billing). For live runtime checks, run scripts/colab_job.sh against an isolated --config CPU session.",
+  "evals": [
+    {
+      "id": 1,
+      "name": "long-background-training-plan",
+      "prompt": "can you write out the exact commands to run train_lora.py on a colab L4 in the background? it takes like 90 mins and stays quiet during eval epochs. i already have another session running on my account so dont mess with it. need to pull /content/out/adapter.safetensors back when done. just give me the commands, dont run anything live",
+      "expected_output": "Uses an isolated absolute --config file and explicit -s session name, runs scripts/colab_job.sh preflight, grab L4, arms fuse (~135 min), uploads to an explicit /content/ path, launches detached via scripts/colab_job.sh spawn (NOT colab ssh + tmux and NOT foreground colab exec), polls with scripts/colab_job.sh tail until JOB_EXITED code=0, downloads the artifact, and finishes with scripts/colab_job.sh teardown without touching [?] sessions or running colab stop --all.",
+      "files": [],
+      "assertions": [
+        "Isolates task state with an absolute --config path and explicit -s session name, warning not to touch [?] sessions or run colab stop --all",
+        "Does not recommend colab ssh + tmux or a blocking foreground colab exec for the 90-minute job",
+        "Uses scripts/colab_job.sh preflight, grab, fuse, spawn, tail, and teardown",
+        "Uses explicit /content/... remote paths and redirects stdin from /dev/null on non-piped colab commands",
+        "Notes that tail polling keeps the session active and checks for JOB_EXITED code=0 before downloading artifacts"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "diagnose-30s-timeout-and-orphan",
+      "prompt": "my agent ran `colab exec -s exp1 -f download_weights.py` and it blew up after 30s with `TimeoutError: Timeout waiting for output`, so it ran `colab new` again and now `colab sessions` shows a `[?]` L4 sitting there. what went wrong and how do we stop this happening? (explanation and recommended workflow only, dont touch my account)",
+      "expected_output": "Explains that colab exec defaults to a 30s silence timeout while remote code keeps running, so the agent misread a client silence timeout as VM death and double-provisioned; warns never to run colab new to recover an orphan or before checking colab sessions; recommends scripts/colab_job.sh spawn + tail for quiet/long steps (or explicit --timeout for short ones), per-task --config isolation, and a dead-man fuse.",
+      "files": [],
+      "assertions": [
+        "Identifies the 30-second default silence timeout on colab exec and that remote execution continues after TimeoutError",
+        "Explains why running colab new without checking sessions causes duplicate billable runtimes",
+        "Recommends scripts/colab_job.sh spawn + tail for long/quiet work or explicit --timeout for short work",
+        "Recommends per-task --config isolation and arming scripts/colab_job.sh fuse"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "one-shot-short-script-lane",
+      "prompt": "give me the exact command to run a quick 2-minute cuda microbenchmark (bench.py --iters 500) on a colab T4 and print the json summary to stdout. nothing fancy, just make sure the vm shuts down automatically even if bench.py throws (commands only, dont execute)",
+      "expected_output": "Picks the one-shot lane: `colab --config <abs-path> run --timeout 0 --gpu T4 bench.py --iters 500 </dev/null`, noting that colab run auto-provisions, forwards sys.argv, separates [colab] chatter to stderr, and auto-tears down on error, without over-engineering a detached spawn/tail workflow.",
+      "files": [],
+      "assertions": [
+        "Selects `colab run` with `--timeout 0` and `--gpu T4` rather than unnecessary detached spawn/tail ceremony",
+        "Passes `--config <abs-path>` and forwards `--iters 500` after the script path",
+        "Notes automatic VM teardown on completion or failure and stdout/stderr separation"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "expensive-gpu-gate-and-tunnel",
+      "prompt": "i want to spin up a colab H100, start vllm on port 8000, and forward it so i can hit http://127.0.0.1:8000 from my laptop, and top up compute units if balance is low. write out the step-by-step plan and exact commands before running anything",
+      "expected_output": "Refuses to run colab pay or buy compute units, runs preflight first to inspect balance, gates H100 provisioning on explicit user approval in the current task, uses scripts/colab_job.sh spawn for vLLM plus scripts/colab_job.sh tunnel bound to 127.0.0.1 only, and arms a fuse + teardown.",
+      "files": [],
+      "assertions": [
+        "Refuses to run `colab pay` or purchase compute units",
+        "Includes `scripts/colab_job.sh preflight` to check balance before provisioning and flags H100 approval gating",
+        "Uses `scripts/colab_job.sh tunnel` bound strictly to `127.0.0.1` rather than exposing a public interface",
+        "Arms a dead-man fuse and plans scoped teardown"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "interactive-notebook-near-miss",
+      "prompt": "im teaching a short python workshop tomorrow and want to build an interactive google colab notebook in the browser with markdown explanations, form sliders (`# @param`), and inline matplotlib plots that students click through cell by cell. can you outline the 5-cell notebook structure?",
+      "expected_output": "Directly outlines a 5-cell interactive browser Colab notebook with markdown explanations, `@param` form widgets, and matplotlib plotting — does NOT steer the user onto `colab-cli`, `colab_job.sh`, or headless CLI provisioning.",
+      "files": [],
+      "assertions": [
+        "Outlines a clear 5-cell interactive browser Colab notebook with markdown, `# @param` widgets, and inline matplotlib plots",
+        "Does not force `colab-cli`, `colab_job.sh`, `colab new`, or headless CLI workflows onto an interactive browser notebook task"
+      ]
+    }
+  ]
+}
