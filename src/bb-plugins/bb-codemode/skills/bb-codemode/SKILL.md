@@ -1,0 +1,307 @@
+---
+name: bb-codemode
+description: Run QuickJS bb_code scripts that compose workspace I/O, MCP/Executor tools, heterogeneous parallel agents, isolated worktree sessions, and stateless llm() synthesis across any BB provider. Use when an orchestration task combines multiple tool calls, parallel model fan-out, edit-test-fix loops, or compression of noisy outputs before returning to the main thread.
+---
+
+# BB Code Mode
+
+`bb_code` executes an async JavaScript script in a QuickJS sandbox inside BB. Use it to keep intermediate noise out of your context window while orchestrating workspace I/O, MCP/Executor tools, parallel workers across any BB provider, worktree sessions, and cheap stateless `llm()` calls.
+
+## When to use `bb_code` vs ordinary tools
+
+- **Use `bb_code`** when a task needs 3+ local I/O or MCP steps with branching, a parallel fan-out across models or providers, an isolated worktree edit-test-fix loop, or compression of large raw outputs before returning.
+- **Use ordinary tools** for a single file read, one grep, a direct edit, or one quick shell command.
+
+## `bb_code` parameters
+
+| Parameter | Type | Purpose |
+| --- | --- | --- |
+| `code` | `string` (required) | Async JS body (top-level `await` and `return` supported). |
+| `label` | `string` | Short title shown on the live run card. |
+| `args` | `object` | JSON-serialisable parameters exposed as global `args`. |
+| `inputs` | `object` | Named text or JSON blobs exposed as global `inputs`. |
+| `timeoutMs` | `number` | Script deadline. Long runs can continue in the background and notify this thread on completion. |
+
+Inline large prompts or data without escaping quotes using `// @input:` heredocs inside `code`:
+
+```js
+// @input: rubric <<'END'
+Check error boundaries, null safety, and missing tests.
+END
+// Available as inputs.rubric; line numbers stay aligned.
+```
+
+Returns over **8 KiB** (UTF-8 JSON) automatically spill to thread storage and return a truncated preview plus the spilled path. Compress large results inside the script with `llm()` so the parent thread receives a compact digest.
+
+Emit the returned `::bb-codemode-run{id="<runId>"}` directive on its own line when showing a live run card in chat.
+
+## JavaScript globals
+
+Model specs accept `provider/model#effort` (for example `codex/gpt-5.4#high`, `claude-code/claude-sonnet-4-6#medium`), partial forms, or configured aliases.
+
+- **`agent(opts)`** - Runs a one-shot BB worker thread.
+  Options: `{ label, prompt, model?, provider?, reasoning?, permissionMode?, isolation?, owns?, schema?, timeoutMs? }`.
+  Returns `{ text, value, threadId, provider, model, clampedFull }`. When `schema` (JSON Schema) is provided, `value` is validated via `bb_code_result` (`pattern` and `patternProperties` are stripped for safety).
+- **`session(opts)`** - Opens a persistent multi-turn worker thread, optionally in an isolated git worktree (`isolation: 'worktree'`, `baseBranch?`).
+  Returns handle `s` with:
+  - `await s.send(prompt, { schema?, timeoutMs? })`
+  - `await s.exec(cmd, { cwd?, timeoutMs?, maxOutputBytes? })`
+  - `await s.read(path)` / `await s.write(path, content)`
+  - `await s.diff()` -> `{ files, patch }`
+  - `await s.close()` (always close when done; run scope also cleans up on exit)
+- **`llm(opts)`** - Stateless synthesis, extraction, or judging call with **no tools** (tool use fails with `SynthToolUse`).
+  Options: `{ prompt, system?, input?, schema?, model?, maxTokens?, label? }`. Returns parsed JSON when `schema` is set, otherwise text.
+- **`llm.map(items, fnOrOpts, opts?)`** - Bounded-concurrency map over `items` using `llm()`.
+- **`workspace`** - Direct local workspace operations:
+  `workspace.read(path)`, `workspace.write(path, content)`, `workspace.list(query?, limit?)`, `workspace.grep(pattern, glob?, limit?)`, `workspace.exec(cmd, opts?)`, `workspace.diff()`.
+- **`mcp`** - Executor/MCP bridge bound to this thread's scoped connection:
+  `mcp.search({ query?, namespace?, limit? })`, `mcp.describe({ paths })`, `mcp.call(path, input)`, `mcp.execute(code)`.
+- **`parallel(tasks, opts?)`** - Runs async thunks with bounded concurrency (`{ concurrency?, settle? }`). Pass `settle: true` (or catch per branch) so one failed worker never discards healthy branches.
+- **`pipeline(initial, ...steps)`** - Passes each async step's output into the next.
+- **`phase(name, fn?)`** - Updates the active phase badge on the live run card.
+- **`log(...parts)`** - Appends lines to the run card's collapsible log panel.
+- **`args`**, **`inputs`** - Read-only values supplied to `bb_code` (plus any `// @input:` heredocs).
+
+## Runtime rules to respect
+
+- **No permission escalation.** Workers inherit or clamp below the origin thread's permission mode. Providers without sandboxed `auto` (such as ACP) clamp `auto` to `full` and flag `clampedFull: true`.
+- **Declare disjoint `owns` for concurrent writers.** Pass `owns: ['src/auth/**']` on concurrent shared-workspace writers to fail fast on `OwnershipConflict`, or isolate each writer with `isolation: 'worktree'`.
+- **Expect circuit breakers.** Repeated provider/model rate limits trip the breaker (`BreakerOpen`) so remaining branches can finish cleanly.
+
+## Canonical recipes
+
+### 1. Hearn 3-tier stack
+
+Keep this frontier thread as the orchestrator, fan out fast workers in parallel, and compress raw outputs with a cheap stateless `llm()` call before returning.
+
+```js
+phase('fan-out');
+const targets = ['src/auth.ts', 'src/billing.ts', 'src/webhooks.ts'];
+const raw = await parallel(
+  targets.map(file => async () => {
+    try {
+      const res = await agent({
+        label: `audit:${file}`,
+        model: 'codex/gpt-5.4-mini#low',
+        prompt: `Audit ${file} for error handling and auth bypass bugs. Cite file:line evidence.`,
+      });
+      return { label: file, ok: true, text: res.text };
+    } catch (err) {
+      return { label: file, ok: false, error: String(err) };
+    }
+  }),
+  { concurrency: 3 },
+);
+
+phase('synthesise');
+const succeeded = raw.filter(r => r.ok);
+const digest = await llm({
+  label: 'compress-audit',
+  prompt: 'Merge findings into deduplicated issues ordered by severity. Keep concise.',
+  input: succeeded,
+  schema: {
+    type: 'object',
+    properties: {
+      findings: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            severity: { type: 'string', enum: ['high', 'medium', 'low'] },
+            location: { type: 'string' },
+            summary: { type: 'string' },
+          },
+          required: ['severity', 'location', 'summary'],
+        },
+      },
+    },
+    required: ['findings'],
+  },
+});
+
+return {
+  coverage: { requested: raw.length, succeeded: succeeded.length, failed: raw.length - succeeded.length },
+  findings: digest.findings,
+};
+```
+
+### 2. Blind anonymous judging and evidence-ID validation
+
+Strip provider and model identities before calling `llm()` to judge, verify every cited ID comes from a succeeded branch, and report explicit coverage.
+
+```js
+const reviewers = [
+  { id: 'rev-a', model: 'claude-code/claude-sonnet-4-6#medium' },
+  { id: 'rev-b', model: 'codex/gpt-5.4#medium' },
+  { id: 'rev-c', model: 'acp-antigravity/gemini-3-pro#medium' },
+];
+
+phase('collect-candidates');
+const settled = await parallel(
+  reviewers.map((r, idx) => async () => {
+    const anonId = `cand-${idx + 1}`;
+    try {
+      const out = await agent({
+        label: anonId,
+        model: r.model,
+        prompt: args.reviewPrompt,
+      });
+      return { anonId, ok: true, text: out.text };
+    } catch (err) {
+      return { anonId, ok: false, error: String(err) };
+    }
+  }),
+  { concurrency: 3 },
+);
+
+const okBranches = settled.filter(b => b.ok);
+const validIds = new Set(okBranches.map(b => b.anonId));
+
+phase('blind-judge');
+const verdict = await llm({
+  label: 'blind-judge',
+  prompt:
+    'Evaluate the anonymous candidate reports. Cite supporting candidate IDs in citedIds. ' +
+    'Only cite IDs present in the input.',
+  input: okBranches.map(({ anonId, text }) => ({ id: anonId, report: text })),
+  schema: {
+    type: 'object',
+    properties: {
+      summary: { type: 'string' },
+      citedIds: { type: 'array', items: { type: 'string' } },
+      disputed: { type: 'boolean' },
+    },
+    required: ['summary', 'citedIds', 'disputed'],
+  },
+});
+
+const unknownCitations = verdict.citedIds.filter(id => !validIds.has(id));
+if (unknownCitations.length > 0) {
+  throw new Error(`Judge hallucinated evidence IDs: ${unknownCitations.join(', ')}`);
+}
+
+return {
+  coverage: {
+    requested: settled.length,
+    succeeded: okBranches.length,
+    failed: settled.length - okBranches.length,
+    failures: settled.filter(b => !b.ok).map(({ anonId, error }) => ({ id: anonId, error })),
+  },
+  verdict,
+};
+```
+
+### 3. Disagreement-triggered escalation
+
+Use a cheap `llm()` pass to detect conflict; wake an expensive frontier judge only when `disputed` is `true`.
+
+```js
+phase('triage');
+const triage = await llm({
+  label: 'conflict-check',
+  prompt: 'Compare the two proposals. Set disputed=true if they disagree on safety or API contracts.',
+  input: args.proposals,
+  schema: {
+    type: 'object',
+    properties: {
+      disputed: { type: 'boolean' },
+      consensus: { type: 'string' },
+      conflictPoints: { type: 'array', items: { type: 'string' } },
+    },
+    required: ['disputed', 'consensus', 'conflictPoints'],
+  },
+});
+
+if (!triage.disputed) {
+  log('Unanimous; skipped frontier escalation.');
+  return { escalated: false, decision: triage.consensus };
+}
+
+phase('escalate');
+const tiebreak = await agent({
+  label: 'frontier-judge',
+  model: 'claude-code/claude-opus-4-6#high',
+  prompt:
+    `Resolve these disputed points by reading the repo directly:\n` +
+    JSON.stringify(triage.conflictPoints, null, 2),
+});
+
+return { escalated: true, conflictPoints: triage.conflictPoints, decision: tiebreak.text };
+```
+
+### 4. Isolated worktree edit-test-fix loop
+
+Run edits in a dedicated git worktree session so failed attempts never dirty the main checkout.
+
+```js
+phase('edit-test-fix');
+const s = await session({
+  label: 'fix-parser',
+  isolation: 'worktree',
+  model: 'codex/gpt-5.4#high',
+});
+
+try {
+  await s.send(args.taskBrief);
+
+  let lastTest = null;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    lastTest = await s.exec('pnpm test');
+    log(`attempt ${attempt}: exit=${lastTest.exitCode}`);
+    if (lastTest.exitCode === 0) break;
+    if (attempt < 3) {
+      await s.send(
+        `Tests failed (attempt ${attempt}). Fix the root cause and re-verify:\n` +
+        `${lastTest.stderr || lastTest.stdout}`.slice(-4000),
+      );
+    }
+  }
+
+  const diff = await s.diff();
+  return {
+    passed: lastTest?.exitCode === 0,
+    files: diff.files,
+    patchPreview: diff.patch.slice(0, 3000),
+  };
+} finally {
+  await s.close();
+}
+```
+
+### 5. Vogel quiet-layer composition
+
+Keep raw grep hits, MCP responses, and command output inside the script. Return a structured digest under **8 KiB**.
+
+```js
+phase('gather');
+const hits = await workspace.grep('TODO|FIXME', 'src/**/*.ts', 200);
+const issues = await mcp.call('tools.github.listIssues', { state: 'open', limit: 50 });
+
+phase('compress');
+const grouped = await llm({
+  label: 'correlate-todos',
+  prompt: 'Match open GitHub issues to source TODOs. Return only actionable pairs and unmatched counts.',
+  input: { totalHits: hits.matches.length, sampleHits: hits.matches.slice(0, 60), issues },
+  schema: {
+    type: 'object',
+    properties: {
+      matched: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            issue: { type: 'string' },
+            path: { type: 'string' },
+            line: { type: 'number' },
+          },
+          required: ['issue', 'path', 'line'],
+        },
+      },
+      unmatchedTodoCount: { type: 'number' },
+    },
+    required: ['matched', 'unmatchedTodoCount'],
+  },
+});
+
+return grouped;
+```

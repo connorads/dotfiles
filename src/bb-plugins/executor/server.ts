@@ -1,13 +1,14 @@
-import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import type { BbPluginApi, ExperimentalPluginRpcHandlerContext } from "@get-bb/plugin-sdk";
 import { rpcContract, STATE_CHANGED, THREAD_CHANGED, threadChoice } from "./contracts.ts";
 import {
-  APPROVAL_RENDERER_ID, approvalResponseSchema, boundApprovalArgs, DEFAULT_APPROVAL_TIMEOUT_MS,
-  describeApprovalSubmission, type ApprovalPayload, type ParsedPendingInteraction,
+  approvalResponseSchema, describeApprovalSubmission, interactionPromptFor,
+  type InteractionMeta, type ParsedPendingInteraction,
 } from "./src/approval.ts";
 import { CallCancelledError } from "./src/connection.ts";
 import { ownerOf, type ApprovalMode } from "./src/connections.ts";
 import { CredentialStore, vaultSettingSchema } from "./src/credentials.ts";
 import { resolveCallbackTarget, type FetchLike } from "./src/oauth.ts";
+import { ScriptCalls, toInteractionDecision, toScriptDone } from "./src/script-calls.ts";
 import {
   describe, ExecutorService, UserFacingError,
   type InteractionDecision, type ToolCache, type ToolCaches,
@@ -23,6 +24,8 @@ type Options = {
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   /** Replaces the self-reload that registers a newly known tool list. */
   reload?: () => void;
+  /** Shortens script-call hold and idle windows for tests. */
+  scriptCalls?: { holdMs?: number; idleMs?: number };
 };
 
 export function createPlugin(options: Options = {}) {
@@ -77,8 +80,10 @@ async function load(bb: BbPluginApi, options: Options) {
     }),
     ...(options.sleep ? { sleep: options.sleep } : {}),
   });
+  const scriptCalls = new ScriptCalls(options.scriptCalls);
   bb.onDispose(() => {
     disposed = true;
+    scriptCalls.dispose();
     return service.close();
   });
 
@@ -143,6 +148,26 @@ async function load(bb: BbPluginApi, options: Options) {
       await service.revokeGrant(connectionId, key);
       return null;
     },
+    scriptCallStart: async ({ threadId, projectId, toolName, args }, ctx) =>
+      scriptCalls.start(scriptCaller(ctx), async ({ signal, onInteraction }) => {
+        if (service.modeFor(threadId, projectId) === "browser") {
+          return { status: "done", ok: false, error: "Script calls need an Executor connection that approves in BB. This thread uses browser approval." };
+        }
+        try {
+          return toScriptDone(await service.call(threadId, { name: toolName, mode: "model" }, args, { signal, projectId, onInteraction }));
+        } catch (error) {
+          if (error instanceof CallCancelledError || error instanceof UserFacingError) return { status: "done", ok: false, error: error.message };
+          return { status: "done", ok: false, error: `Executor ${toolName} failed: ${describe(error)}` };
+        }
+      }),
+    scriptCallRespond: async ({ callId, decision }, ctx) => {
+      const owner = scriptCaller(ctx);
+      // Rejects bad input values before the paused call is touched, so it stays answerable.
+      toInteractionDecision(decision);
+      return scriptCalls.respond(owner, callId, decision);
+    },
+    scriptCallWait: async ({ callId }, ctx) => scriptCalls.wait(scriptCaller(ctx), callId),
+    scriptCallCancel: async ({ callId }, ctx) => ({ cancelled: scriptCalls.cancel(scriptCaller(ctx), callId) }),
   });
 
   // A top-level browser navigation sends no Origin header, which "local" accepts; the
@@ -199,61 +224,18 @@ async function promptForInteraction(
   }: {
     threadId: string;
     pending: ParsedPendingInteraction;
-    meta: { connectionId: string; connectionName: string; appName: string };
+    meta: InteractionMeta;
     signal: AbortSignal;
   },
 ): Promise<InteractionDecision> {
-  const payload: ApprovalPayload = pending.kind === "approval"
-    ? (() => {
-        const preview = boundApprovalArgs(pending.input);
-        return {
-          kind: "approval",
-          connectionId: meta.connectionId,
-          connectionName: meta.connectionName,
-          appId: pending.appId,
-          appName: meta.appName,
-          tool: pending.tool,
-          ...(pending.accounts.length > 0 ? { accounts: pending.accounts } : {}),
-          ...(pending.expiresAt !== undefined ? { expiresAt: pending.expiresAt } : {}),
-          ...(pending.message ? { message: pending.message } : {}),
-          arguments: preview.arguments,
-          ...(preview.truncated ? { truncated: true } : {}),
-        };
-      })()
-    : {
-        kind: "input",
-        connectionId: meta.connectionId,
-        connectionName: meta.connectionName,
-        appId: pending.appId,
-        appName: meta.appName,
-        tool: pending.tool,
-        ...(pending.accounts.length > 0 ? { accounts: pending.accounts } : {}),
-        ...(pending.expiresAt !== undefined ? { expiresAt: pending.expiresAt } : {}),
-        message: pending.message,
-        fields: pending.fields,
-      };
-
-  const remainingMs = pending.expiresAt !== undefined ? pending.expiresAt - Date.now() : DEFAULT_APPROVAL_TIMEOUT_MS;
-  const timeoutMs = Math.max(1_000, Math.min(DEFAULT_APPROVAL_TIMEOUT_MS, remainingMs));
-
-  const title = pending.kind === "approval"
-    ? `Allow ${meta.appName} / ${pending.tool}?`
-    : `Input needed for ${meta.appName} / ${pending.tool}`;
-
+  const prompt = interactionPromptFor(pending, meta);
   const reply = await bb.ui.requestInput({
     threadId,
-    rendererId: APPROVAL_RENDERER_ID,
-    title,
-    payload,
-    timeoutMs,
-    presentation: {
-      label: {
-        pending: pending.kind === "approval"
-          ? `Waiting to approve ${meta.appName}/${pending.tool}`
-          : `Waiting for input on ${meta.appName}/${pending.tool}`,
-        completed: `Reviewed ${meta.appName}/${pending.tool}`,
-      },
-    },
+    rendererId: prompt.rendererId,
+    title: prompt.title,
+    payload: prompt.payload,
+    timeoutMs: prompt.timeoutMs,
+    presentation: { label: { pending: prompt.pendingLabel, completed: prompt.completedLabel } },
     describeSubmission: (value) => describeApprovalSubmission(meta.appName, pending.tool, value),
   }, { signal });
 
@@ -263,6 +245,15 @@ async function promptForInteraction(
   const parsed = approvalResponseSchema.safeParse(reply.value);
   if (!parsed.success) return { action: "deny" };
   return parsed.data;
+}
+
+/**
+ * Script calls can approve Executor pauses, so only plugins may drive them. Agents and the
+ * CLI reach RPC as `client` and must never approve their own calls.
+ */
+function scriptCaller(ctx: ExperimentalPluginRpcHandlerContext): string {
+  if (ctx.experimental_caller.kind !== "plugin") throw new UserFacingError("Script calls are only available to BB plugins.");
+  return ctx.experimental_caller.pluginId;
 }
 
 function agentInstructions(server: string | null, mode: ApprovalMode): string {

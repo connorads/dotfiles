@@ -1,5 +1,6 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { approvalPayloadSchema } from "./src/approval.ts";
 
 export const connectionAppView = z.object({
   app: z.string(),
@@ -103,6 +104,44 @@ export const threadChoice = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("off") }),
 ]);
 
+export const scriptToolName = z.enum(["search", "describe", "call", "execute"]);
+export type ScriptToolName = z.infer<typeof scriptToolName>;
+
+/** One paused Executor call, in the payload shape the `executor-approval` renderer draws. */
+export const scriptInteraction = z.object({
+  kind: z.enum(["approval", "input"]),
+  title: z.string(),
+  rendererId: z.string(),
+  payload: approvalPayloadSchema,
+  timeoutMs: z.number(),
+});
+export type ScriptInteraction = z.infer<typeof scriptInteraction>;
+
+export const scriptCallDone = z.union([
+  z.object({ status: z.literal("done"), ok: z.literal(true), value: z.unknown() }),
+  z.object({ status: z.literal("done"), ok: z.literal(false), error: z.string() }),
+]);
+export type ScriptCallDone = z.infer<typeof scriptCallDone>;
+
+/**
+ * `running` means the call is still working after the hold window, kept under BB's
+ * 75-second RPC timeout. Call `scriptCallWait` with the same `callId` to keep waiting.
+ */
+export const scriptCallOutcome = z.union([
+  scriptCallDone,
+  z.object({ status: z.literal("needs-input"), callId: z.string(), interaction: scriptInteraction }),
+  z.object({ status: z.literal("running"), callId: z.string() }),
+]);
+export type ScriptCallOutcome = z.infer<typeof scriptCallOutcome>;
+
+export const scriptCallDecision = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("approve"), scope: z.enum(["once", "session"]) }),
+  z.object({ kind: z.literal("deny") }),
+  z.object({ kind: z.literal("submit"), values: z.record(z.string(), z.unknown()) }),
+  z.object({ kind: z.literal("cancel") }),
+]);
+export type ScriptCallDecision = z.infer<typeof scriptCallDecision>;
+
 const id = z.object({ id: z.string() });
 
 export const rpcContract = defineRpcContract({
@@ -146,6 +185,24 @@ export const rpcContract = defineRpcContract({
   threadOwner: { input: z.object({ threadId: z.string(), projectId: z.string().nullable().optional() }), output: ownerResolutionView.nullable() },
   setThreadChoice: { input: z.object({ threadId: z.string(), choice: threadChoice }), output: z.null() },
   revokeGrant: { input: z.object({ connectionId: z.string(), key: z.string() }), output: z.null() },
+  /** Plugin callers only. Never blocks on a person: pauses return `needs-input` at once. */
+  scriptCallStart: {
+    input: z.object({
+      threadId: z.string(),
+      projectId: z.string().nullable(),
+      toolName: scriptToolName,
+      args: z.record(z.string(), z.unknown()),
+    }),
+    output: scriptCallOutcome,
+  },
+  /** Answers the `needs-input` the same plugin last received for `callId`. */
+  scriptCallRespond: {
+    input: z.object({ callId: z.string(), decision: scriptCallDecision }),
+    output: scriptCallOutcome,
+  },
+  /** Keeps waiting on a `running` call, or returns its current `needs-input` again. */
+  scriptCallWait: { input: z.object({ callId: z.string() }), output: scriptCallOutcome },
+  scriptCallCancel: { input: z.object({ callId: z.string() }), output: z.object({ cancelled: z.boolean() }) },
 });
 
 /** Realtime event telling windows to refetch `state`. */

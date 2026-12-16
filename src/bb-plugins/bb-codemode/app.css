@@ -1,0 +1,569 @@
+/*
+ * Code Mode live run card.
+ * Neutral chrome matching BB's design tokens; colour carries run and call state only.
+ */
+.cm-card {
+  --cm-running: var(--bb-accent, var(--timeline-accent, oklch(71% 0.14 250)));
+  --cm-succeeded: var(--bb-success, var(--diff-added, oklch(68% 0.16 148)));
+  --cm-failed: var(--bb-danger, var(--diff-removed, oklch(65% 0.19 24)));
+  --cm-warning: var(--bb-warning, oklch(76% 0.15 72));
+  --cm-hairline: var(--border-hairline, var(--border));
+  --cm-well: var(--surface-recessed, color-mix(in oklch, var(--foreground) 4%, transparent));
+  --cm-hover: color-mix(in oklch, var(--foreground) 6%, transparent);
+  --cm-press: color-mix(in oklch, var(--foreground) 10%, transparent);
+
+  display: block;
+  max-width: 680px;
+  margin: 6px 0;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--popover, var(--background));
+  box-shadow:
+    0 1px 2px -1px rgb(0 0 0 / 8%),
+    0 0 0 0.5px var(--cm-hairline);
+  color: var(--foreground);
+  font-size: 13px;
+}
+
+.cm-card button {
+  font: inherit;
+  cursor: default;
+}
+
+.cm-card :focus-visible {
+  outline: 1.5px solid var(--ring, var(--foreground));
+  outline-offset: 1px;
+}
+
+.cm-note {
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.cm-note[data-tone='error'] {
+  color: var(--cm-failed);
+}
+
+/* --------------------------------- header --------------------------------- */
+
+.cm-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 12px 8px;
+}
+
+.cm-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--cm-well);
+  box-shadow: inset 0 0 0 0.5px var(--cm-hairline);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 530;
+  text-transform: lowercase;
+  white-space: nowrap;
+}
+
+.cm-status-pill[data-status='running'] {
+  background: color-mix(in oklch, var(--cm-running) 14%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--cm-running) 40%, transparent);
+  color: var(--cm-running);
+}
+
+.cm-status-pill[data-status='succeeded'] {
+  background: color-mix(in oklch, var(--cm-succeeded) 13%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--cm-succeeded) 38%, transparent);
+  color: var(--cm-succeeded);
+}
+
+.cm-status-pill[data-status='failed'] {
+  background: color-mix(in oklch, var(--cm-failed) 14%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--cm-failed) 42%, transparent);
+  color: var(--cm-failed);
+}
+
+.cm-status-pill[data-status='interrupted'] {
+  background: color-mix(in oklch, var(--cm-warning) 14%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--cm-warning) 42%, transparent);
+  color: var(--cm-warning);
+}
+
+.cm-title {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 530;
+  letter-spacing: -0.005em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cm-phase {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  max-width: 180px;
+  padding: 0 6px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--cm-well);
+  box-shadow: inset 0 0 0 0.5px var(--cm-hairline);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cm-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+  flex: none;
+}
+
+.cm-timers {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cm-timer-quiet {
+  opacity: 0.8;
+}
+
+.cm-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: color-mix(in oklch, var(--cm-failed) 12%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--cm-failed) 38%, transparent);
+  color: var(--cm-failed);
+  font-size: 11.5px;
+  font-weight: 530;
+}
+
+.cm-stop:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--cm-failed) 20%, transparent);
+}
+
+.cm-stop:active:not(:disabled) {
+  background: color-mix(in oklch, var(--cm-failed) 28%, transparent);
+}
+
+.cm-stop:disabled {
+  opacity: 0.5;
+}
+
+.cm-stop svg {
+  width: 11px;
+  height: 11px;
+}
+
+/* ------------------------------- status dot ------------------------------- */
+
+.cm-dot {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 8px;
+  height: 8px;
+  flex: none;
+}
+
+.cm-dot-core {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--muted-foreground);
+}
+
+.cm-dot[data-state='running'] .cm-dot-core {
+  background: var(--cm-running);
+  box-shadow: none;
+}
+
+.cm-dot[data-state='retrying'] .cm-dot-core,
+.cm-dot[data-state='interrupted'] .cm-dot-core {
+  background: var(--cm-warning);
+  box-shadow: none;
+}
+
+.cm-dot[data-state='succeeded'] .cm-dot-core {
+  background: var(--cm-succeeded);
+  box-shadow: none;
+}
+
+.cm-dot[data-state='failed'] .cm-dot-core {
+  background: var(--cm-failed);
+  box-shadow: none;
+}
+
+.cm-dot[data-state='stopped'] .cm-dot-core,
+.cm-dot[data-state='cancelled'] .cm-dot-core,
+.cm-dot[data-state='unknown'] .cm-dot-core {
+  opacity: 0.5;
+}
+
+.cm-dot-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--cm-running);
+  animation: cm-pulse 1.8s cubic-bezier(0.2, 0, 0, 1) infinite;
+}
+
+.cm-dot[data-state='retrying'] .cm-dot-ring {
+  background: var(--cm-warning);
+}
+
+@keyframes cm-pulse {
+  from {
+    opacity: 0.55;
+    transform: scale(0.75);
+  }
+
+  70%,
+  to {
+    opacity: 0;
+    transform: scale(2.4);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-dot-ring {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+/* ------------------------------- call list -------------------------------- */
+
+.cm-calls {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  box-shadow: inset 0 0.5px 0 var(--cm-hairline);
+}
+
+.cm-call {
+  display: grid;
+  gap: 3px;
+  padding: 6px 12px;
+}
+
+.cm-call[data-kind='session_send'] {
+  padding-inline-start: 24px;
+}
+
+.cm-calls li + li {
+  box-shadow: inset 0 0.5px 0 var(--cm-hairline);
+}
+
+.cm-call-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.cm-kind-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--muted-foreground);
+}
+
+.cm-call-label {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cm-call-runtime {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--cm-well);
+  box-shadow: inset 0 0 0 0.5px var(--cm-hairline);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.cm-call-runtime-icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+.cm-call-runtime-part + .cm-call-runtime-part::before {
+  content: '·';
+  margin-inline-end: 4px;
+  opacity: 0.6;
+}
+
+.cm-call-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+  flex: none;
+}
+
+.cm-call-duration {
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cm-thread-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+
+.cm-thread-btn:hover {
+  background: var(--cm-hover);
+  color: var(--foreground);
+}
+
+.cm-thread-btn:active {
+  background: var(--cm-press);
+}
+
+.cm-thread-btn svg {
+  width: 11px;
+  height: 11px;
+}
+
+.cm-call-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding-inline-start: 20px;
+}
+
+.cm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--cm-well);
+  box-shadow: inset 0 0 0 0.5px var(--cm-hairline);
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.cm-badge svg {
+  width: 10px;
+  height: 10px;
+  flex: none;
+}
+
+.cm-badge[data-tone='warning'] {
+  background: color-mix(in oklch, var(--cm-warning) 14%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--cm-warning) 44%, transparent);
+  color: var(--cm-warning);
+  font-weight: 530;
+}
+
+.cm-badge[data-tone='danger'] {
+  background: color-mix(in oklch, var(--cm-failed) 14%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--cm-failed) 44%, transparent);
+  color: var(--cm-failed);
+  font-weight: 530;
+}
+
+.cm-badge[data-mono='true'] {
+  font-family: var(--font-mono, monospace);
+}
+
+.cm-call-error {
+  margin: 0;
+  padding-inline-start: 20px;
+  color: var(--cm-failed);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+/* ----------------------------- error & footer ----------------------------- */
+
+.cm-error-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0;
+  padding: 7px 12px;
+  box-shadow: inset 0 0.5px 0 color-mix(in oklch, var(--cm-failed) 32%, transparent);
+  background: color-mix(in oklch, var(--cm-failed) 10%, transparent);
+  color: var(--cm-failed);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.cm-error-banner svg {
+  width: 13px;
+  height: 13px;
+  margin-top: 2px;
+  flex: none;
+}
+
+.cm-foot {
+  display: grid;
+  gap: 6px;
+  padding: 7px 12px;
+  box-shadow: inset 0 0.5px 0 var(--cm-hairline);
+  background: var(--cm-well);
+}
+
+.cm-foot-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cm-spilled {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+
+.cm-spilled code {
+  overflow: hidden;
+  font-family: var(--font-mono, monospace);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cm-logs {
+  margin: 0;
+}
+
+.cm-logs summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  margin-inline-start: -6px;
+  border-radius: 4px;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  list-style: none;
+  cursor: default;
+}
+
+.cm-logs summary::-webkit-details-marker {
+  display: none;
+}
+
+.cm-logs summary::after {
+  content: ' ›';
+}
+
+.cm-logs[open] summary::after {
+  content: ' ⌄';
+}
+
+.cm-logs summary:hover {
+  background: var(--cm-hover);
+  color: var(--foreground);
+}
+
+.cm-log-list {
+  margin: 5px 0 0;
+  padding: 7px 9px;
+  max-height: 180px;
+  overflow-y: auto;
+  border-radius: 6px;
+  background: var(--popover, var(--background));
+  box-shadow: inset 0 0 0 0.5px var(--cm-hairline);
+  color: var(--foreground);
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cm-meta {
+  margin: 0;
+  padding: 6px 12px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.cm-approval-form {
+  display: grid;
+  gap: 8px;
+  padding: 8px 12px 10px;
+}
+
+.cm-approval-field {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.cm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px 10px;
+}
+
+.cm-actions button {
+  padding: 4px 10px;
+  border: 1px solid var(--cm-hairline);
+  border-radius: 6px;
+  background: var(--popover, var(--background));
+  color: var(--foreground);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cm-actions button:hover:not(:disabled) {
+  background: var(--cm-hover);
+}

@@ -304,6 +304,56 @@ export function boundApprovalArgs(input: unknown): { arguments: Record<string, J
   return { arguments: compact, truncated: true };
 }
 
+export type InteractionMeta = { connectionId: string; connectionName: string; appName: string };
+
+/** Everything a person needs to answer one paused Executor call, in the shape the approval card renders. */
+export type InteractionPrompt = {
+  kind: "approval" | "input";
+  title: string;
+  rendererId: typeof APPROVAL_RENDERER_ID;
+  payload: ApprovalPayload;
+  timeoutMs: number;
+  pendingLabel: string;
+  completedLabel: string;
+};
+
+export function interactionPromptFor(pending: ParsedPendingInteraction, meta: InteractionMeta, now = Date.now()): InteractionPrompt {
+  const base = {
+    connectionId: meta.connectionId,
+    connectionName: meta.connectionName,
+    appId: pending.appId,
+    appName: meta.appName,
+    tool: pending.tool,
+    ...(pending.accounts.length > 0 ? { accounts: pending.accounts } : {}),
+    ...(pending.expiresAt !== undefined ? { expiresAt: pending.expiresAt } : {}),
+  };
+  const payload: ApprovalPayload = pending.kind === "approval"
+    ? (() => {
+        const preview = boundApprovalArgs(pending.input);
+        return {
+          kind: "approval",
+          ...base,
+          ...(pending.message ? { message: pending.message } : {}),
+          arguments: preview.arguments,
+          ...(preview.truncated ? { truncated: true } : {}),
+        };
+      })()
+    : { kind: "input", ...base, message: pending.message, fields: pending.fields };
+  const remainingMs = pending.expiresAt !== undefined ? pending.expiresAt - now : DEFAULT_APPROVAL_TIMEOUT_MS;
+  const name = `${meta.appName}/${pending.tool}`;
+  return {
+    kind: pending.kind,
+    title: pending.kind === "approval"
+      ? `Allow ${meta.appName} / ${pending.tool}?`
+      : `Input needed for ${meta.appName} / ${pending.tool}`,
+    rendererId: APPROVAL_RENDERER_ID,
+    payload,
+    timeoutMs: Math.max(1_000, Math.min(DEFAULT_APPROVAL_TIMEOUT_MS, remainingMs)),
+    pendingLabel: pending.kind === "approval" ? `Waiting to approve ${name}` : `Waiting for input on ${name}`,
+    completedLabel: `Reviewed ${name}`,
+  };
+}
+
 export function describeApprovalSubmission(
   appName: string,
   tool: string,
