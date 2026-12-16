@@ -95,11 +95,20 @@ function ruleRoot(rule: string): string {
   return (rule.endsWith("/**") ? rule.slice(0, -3) : rule).replace(/\/+$/, "");
 }
 
+export interface ReadRules {
+  readonly denyRead: readonly string[];
+  readonly allowRead: readonly string[];
+}
+
 /** True when `candidate` is read-denied (denyRead wins unless a more specific allowRead applies). */
-export function isReadDenied(candidate: string, policy: ResolvedSandboxPolicy): boolean {
-  const denyReadScore = bestMatchLength(candidate, policy.filesystem.denyRead);
-  const allowReadScore = bestMatchLength(candidate, policy.filesystem.allowRead);
+export function isReadDeniedBy(candidate: string, rules: ReadRules): boolean {
+  const denyReadScore = bestMatchLength(candidate, rules.denyRead);
+  const allowReadScore = bestMatchLength(candidate, rules.allowRead);
   return denyReadScore >= 0 && denyReadScore >= allowReadScore;
+}
+
+export function isReadDenied(candidate: string, policy: ResolvedSandboxPolicy): boolean {
+  return isReadDeniedBy(candidate, policy.filesystem);
 }
 
 /** Returns a denyRead rule strictly inside `dir` that allowRead does not re-open, if any. */
@@ -149,10 +158,29 @@ export function extractFileToolPath(
 ): string | null {
   if (!READ_TOOLS.has(toolName) && !WRITE_TOOLS.has(toolName)) return null;
   const raw = input["path"] ?? input["file_path"];
-  if (typeof raw === "string" && raw.trim().length > 0) return raw.trim();
+  // Pi resolves the path untrimmed, so the gate must too.
+  if (typeof raw === "string" && raw.trim().length > 0) return raw;
   // grep/find/ls default to cwd when path is omitted.
   if (toolName === "grep" || toolName === "find" || toolName === "ls") return cwd;
   return null;
+}
+
+export type FileToolTarget =
+  | { readonly ok: true; readonly lexical: string; readonly canonical: string }
+  | { readonly ok: false; readonly lexical: string; readonly reason: string };
+
+/** Lexical and canonical path a file tool call acts on, or null for tools without a path. */
+export function resolveFileToolTarget(
+  toolName: string,
+  input: Record<string, unknown>,
+  cwd: string,
+  policy: ResolvedSandboxPolicy,
+): FileToolTarget | null {
+  const rawPath = extractFileToolPath(toolName, input, cwd);
+  if (rawPath === null) return null;
+  const lexical = resolveToolPath(rawPath, cwd, policy.homeDir);
+  const canonical = canonicalizeTarget(lexical);
+  return canonical.ok ? { ok: true, lexical, canonical: canonical.path } : { ok: false, lexical, reason: canonical.reason };
 }
 
 /**
@@ -172,19 +200,16 @@ export function evaluateFileTool(
   cwd: string,
   policy: ResolvedSandboxPolicy,
 ): FileGateVerdict {
-  const rawPath = extractFileToolPath(toolName, input, cwd);
-  if (rawPath === null) return { decision: "allow" };
-
-  const lexical = resolveToolPath(rawPath, cwd, policy.homeDir);
-  const canonicalResult = canonicalizeTarget(lexical);
-  if (!canonicalResult.ok) {
+  const target = resolveFileToolTarget(toolName, input, cwd, policy);
+  if (target === null) return { decision: "allow" };
+  if (!target.ok) {
     return {
       decision: "hard-deny",
-      resolvedPath: lexical,
-      reason: `Blocked: ambiguous path resolution (${canonicalResult.reason})`,
+      resolvedPath: target.lexical,
+      reason: `Blocked: ambiguous path resolution (${target.reason})`,
     };
   }
-  const resolved = canonicalResult.path;
+  const { lexical, canonical: resolved } = target;
   const aliases = resolved === lexical ? [resolved] : [lexical, resolved];
 
   // Check read rules on both read and write tools (edit reads before writing).

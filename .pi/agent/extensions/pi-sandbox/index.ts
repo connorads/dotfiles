@@ -3,20 +3,26 @@ import { spawn } from "node:child_process";
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { createBashToolDefinition, createLocalBashOperations } from "@earendil-works/pi-coding-agent";
 
-import { detectBbThreadVisibility, type BbThreadVisibility } from "./bb-context.ts";
-import { loadSandboxPolicy, resolveInitialMode } from "./config.ts";
+import { buildAttemptCommand, newAttemptTag, outerShellEnv, shellQuote } from "./bash-attempt.ts";
+import { detectBbThreadVisibility, INITIAL_BB_VISIBILITY, type BbThreadVisibility } from "./bb-context.ts";
+import { loadSandboxPolicy, resolveInitialMode, tmpModeFromEnv } from "./config.ts";
 import { scrubSandboxEnv } from "./env-scrub.ts";
 import { evaluateFileTool } from "./file-gate.ts";
+import { isFileToolName } from "./file-worker-protocol.ts";
+import { FILE_WORKER_CODE, fileToolOwnership, registerConfinedFileTools } from "./file-tools.ts";
+import { ExclusiveRunner } from "./exclusive.ts";
 import { DenialCircuitBreaker, OneShotGrantStore } from "./grants.ts";
 import { planFilesystemRetry } from "./retry-policy.ts";
 import { buildReasoningBlindPayload, runEscalationReview } from "./reviewer.ts";
+import { createSessionTmpDir, disposeSessionTmpDir, type SessionTmpDir } from "./session-tmp.ts";
 import {
   detectSandboxStderrSignals,
   loadSrt,
-  readNewViolations,
+  readAttemptViolations,
   takeViolationSnapshot,
   toSrtFilesystemOverride,
   toSrtRuntimeConfig,
+  type AttemptViolations,
   type SandboxViolationSnapshot,
   type SrtSandboxManager,
 } from "./srt-loader.ts";
@@ -30,8 +36,11 @@ import { isSandboxMode, SANDBOX_MODES } from "./types.ts";
 
 const MODE_ENTRY_TYPE = "pi-sandbox-mode";
 const PROMPT_TIMEOUT_MS = 120_000;
-const VIOLATION_LOG_WAIT_MS = 1_000;
+// The Seatbelt log monitor is asynchronous; under load the first denial can take seconds to arrive.
+const VIOLATION_LOG_WAIT_MS = 3_000;
 const VIOLATION_LOG_POLL_MS = 50;
+const MONITOR_PROBE_ATTEMPTS = 20;
+const MONITOR_PROBE_WAIT_MS = 300;
 
 /** One trusted rendering of the exact action and permission change, used by every prompt. */
 function describeRequest(request: EscalationRequest): string {
@@ -48,31 +57,59 @@ function describeRequest(request: EscalationRequest): string {
       ? `Allow once re-runs the command inside the sandbox with only ${request.targetPath ?? "(none)"} added to allowWrite.`
       : request.kind === "bash-network"
         ? `Allow once lets this command connect to ${request.host ?? "(unknown)"}:${request.port ?? 443}.`
-        : `Allow once lets ${request.toolName ?? "the tool"} write ${request.targetPath ?? "(unknown)"}.`;
+        : `Allow once lets this ${request.toolName ?? "tool"} call modify only ${request.targetPath ?? "(unknown)"}, inside the OS sandbox.`;
   lines.push(effect);
   return lines.join("\n");
 }
 
-/** Bounded wait for the asynchronous Seatbelt log monitor to report this command's denials. */
+/** Bounded wait for the asynchronous Seatbelt log monitor to report this attempt's denials. */
 async function collectViolations(
   manager: SrtSandboxManager,
   snapshot: SandboxViolationSnapshot,
-  command: string,
+  attempt: { readonly wrappedCommand: string; readonly command: string },
   expectDenial: boolean,
-): Promise<string[]> {
-  let violations = readNewViolations(manager, snapshot, command);
+): Promise<AttemptViolations> {
+  let violations = readAttemptViolations(manager, snapshot, attempt.wrappedCommand, attempt.command);
   const deadline = Date.now() + (expectDenial ? VIOLATION_LOG_WAIT_MS : 0);
-  while (violations.length === 0 && Date.now() < deadline) {
+  while (violations.lines.length === 0 && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, VIOLATION_LOG_POLL_MS));
-    violations = readNewViolations(manager, snapshot, command);
+    violations = readAttemptViolations(manager, snapshot, attempt.wrappedCommand, attempt.command);
   }
   return violations;
+}
+
+/**
+ * SRT's Seatbelt log monitor (`log stream`) attaches asynchronously after
+ * initialize(), so denials logged before it attaches are lost. Run a tagged
+ * probe that the policy always denies (a no-op append to the base policy
+ * file) until its violation is observed, so later commands have evidence.
+ */
+async function primeViolationMonitor(manager: SrtSandboxManager, probeTarget: string, tmpDir: string): Promise<boolean> {
+  const env = outerShellEnv({}, tmpDir);
+  for (let attempt = 0; attempt < MONITOR_PROBE_ATTEMPTS; attempt += 1) {
+    const command = `: >> ${shellQuote(probeTarget)}`;
+    const wrappedCommand = buildAttemptCommand(command, newAttemptTag(), { tmpDir, path: "/usr/bin:/bin", allowLocalBinding: false });
+    const snapshot = takeViolationSnapshot(manager);
+    const wrapped = await manager.wrapWithSandbox(wrappedCommand, "/bin/bash");
+    try {
+      await execShellCommand(wrapped, tmpDir, { env, timeout: 10 });
+    } finally {
+      manager.cleanupAfterCommand();
+    }
+    const deadline = Date.now() + MONITOR_PROBE_WAIT_MS;
+    while (Date.now() < deadline) {
+      if (readAttemptViolations(manager, snapshot, wrappedCommand, command).lines.length > 0) return true;
+      await new Promise((resolve) => setTimeout(resolve, VIOLATION_LOG_POLL_MS));
+    }
+  }
+  return false;
 }
 
 interface ActiveBashCallContext {
   readonly command: string;
   readonly cwd: string;
   readonly ctx: ExtensionContext;
+  readonly signal: AbortSignal | undefined;
   readonly deniedHosts: Array<{ host: string; port: number | undefined; reason: string }>;
   readonly approvedHosts: Array<{ host: string; port: number | undefined; source: string }>;
 }
@@ -166,7 +203,10 @@ async function promptHumanDecision(opts: {
   if (opts.visibility.hidden) {
     return {
       approved: false,
-      reason: "Hidden BB workflow thread: interactive sandbox escalation fails closed.",
+      reason:
+        opts.visibility.visibility === "unknown"
+          ? "BB thread visibility unknown: interactive sandbox escalation fails closed."
+          : "Hidden BB workflow thread: interactive sandbox escalation fails closed.",
     };
   }
   if (!opts.ctx.hasUI) {
@@ -195,21 +235,35 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
   let policy: ResolvedSandboxPolicy | null = null;
   let srtManager: SrtSandboxManager | null = null;
   let srtInitError: string | null = null;
-  let bbVisibility: BbThreadVisibility = {
-    inBb: false,
-    threadId: null,
-    hidden: false,
-    originPluginId: null,
-  };
+  let bbVisibility: BbThreadVisibility = INITIAL_BB_VISIBILITY;
   let activeBashCall: ActiveBashCallContext | null = null;
   let lastVerdict: ReviewVerdict | null = null;
+  let sessionTmp: SessionTmpDir | null = null;
+  let sessionTmpError: string | null = null;
+  let violationMonitorReady = false;
+  /** Bumped on every session start and shutdown; queued bash calls from an older generation fail. */
+  let generation = 0;
+  let sessionAbort = new AbortController();
 
   const grants = new OneShotGrantStore({ ttlMs: 60_000 });
+  const bashQueue = new ExclusiveRunner();
   const circuitBreaker = new DenialCircuitBreaker({
     consecutiveLimit: 3,
     rollingLimit: 10,
     rollingWindow: 50,
   });
+
+  /** Pure policy load from disk: never touches the SRT manager. */
+  function loadPolicy(cwd: string, projectTrusted: boolean): ResolvedSandboxPolicy {
+    return loadSandboxPolicy({
+      cwd,
+      projectTrusted,
+      ...tmpModeFromEnv(),
+      ...(sessionTmp ? { sessionTmpDir: sessionTmp.path } : {}),
+      // The confined file worker's own code must never be writable from the sandbox.
+      extraDenyWrite: FILE_WORKER_CODE,
+    });
+  }
 
   async function evaluateEscalation(
     ctx: ExtensionContext,
@@ -249,7 +303,7 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
       };
     }
 
-    const activePolicy = refreshPolicy(request.cwd, ctx.isProjectTrusted());
+    const activePolicy = loadPolicy(request.cwd, ctx.isProjectTrusted());
     const payload = buildReasoningBlindPayload(
       ctx.sessionManager.getBranch(),
       activePolicy.workspaceRoot,
@@ -282,7 +336,7 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
       };
     }
 
-    // outcome === "defer" -> escalate to human on visible threads, fail closed on hidden threads
+    // outcome === "defer" -> escalate to human on visible threads, fail closed on hidden or unknown threads
     const detail = `Reviewer: ${verdict.rationale}\n${describeRequest(request)}`;
     const human = await promptHumanDecision({
       ctx,
@@ -300,13 +354,9 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
     };
   }
 
+  /** Loads the policy and pushes changes into the running SRT manager (bash only). */
   function refreshPolicy(cwd: string, projectTrusted: boolean): ResolvedSandboxPolicy {
-    const nextPolicy = loadSandboxPolicy({
-      cwd,
-      projectTrusted,
-      strictWorkspaceWrites: process.env["PI_SANDBOX_STRICT_TMP"] === "1",
-    });
-
+    const nextPolicy = loadPolicy(cwd, projectTrusted);
     if (srtManager && policy && nextPolicy.baseStatus.ok) {
       const previous = JSON.stringify(toSrtRuntimeConfig(policy));
       const next = JSON.stringify(toSrtRuntimeConfig(nextPolicy));
@@ -317,6 +367,9 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
   }
 
   async function ensureSandboxInitialized(cwd: string, projectTrusted: boolean): Promise<SrtSandboxManager> {
+    if (!sessionTmp) {
+      throw new Error(`no private session temp dir (${sessionTmpError ?? "session not started"})`);
+    }
     const nextPolicy = refreshPolicy(cwd, projectTrusted);
 
     if (!nextPolicy.baseStatus.ok) {
@@ -335,15 +388,17 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
     await SandboxManager.initialize(
       toSrtRuntimeConfig(nextPolicy),
       async ({ host, port }) => {
+        // Bind the callback to the attempt running now; anything else is a stale or late request.
         const call = activeBashCall;
-        if (!call) return false;
+        if (!call || call.signal?.aborted) return false;
         const result = await evaluateEscalation(call.ctx, {
           kind: "bash-network",
           cwd: call.cwd,
           command: call.command,
           host,
           ...(port !== undefined ? { port } : {}),
-        });
+        }, call.signal);
+        if (activeBashCall !== call || call.signal?.aborted) return false;
         if (result.approved) {
           call.approvedHosts.push({ host, port, source: result.source });
           return true;
@@ -356,7 +411,33 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
 
     srtManager = SandboxManager;
     srtInitError = null;
+    violationMonitorReady = await primeViolationMonitor(SandboxManager, nextPolicy.baseStatus.path, sessionTmp.path);
     return srtManager;
+  }
+
+  async function resetSrt(): Promise<void> {
+    if (!srtManager) return;
+    try {
+      await srtManager.reset();
+    } catch {
+      // Ignore teardown errors on shutdown
+    }
+    srtManager = null;
+    violationMonitorReady = false;
+  }
+
+  /** Stops admission, aborts running children, drains the bash queue, then removes the owned temp dir. */
+  async function disposeSession(): Promise<void> {
+    generation += 1;
+    sessionAbort.abort(new Error("pi-sandbox session ended"));
+    await bashQueue.run(undefined, async () => {
+      await resetSrt();
+      if (sessionTmp) {
+        const disposed = disposeSessionTmpDir(sessionTmp);
+        sessionTmpError = disposed.ok ? null : `cleanup failed: ${disposed.reason}`;
+        sessionTmp = null;
+      }
+    });
   }
 
   // Track turn boundaries so circuit breaker consecutive counter resets on new user turns.
@@ -365,13 +446,16 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
   });
 
   pi.on("session_start", async (_event, ctx) => {
+    await disposeSession();
+    generation += 1;
+    sessionAbort = new AbortController();
     mode = restorePersistedMode(ctx.sessionManager.getBranch(), resolveInitialMode());
+    bbVisibility = INITIAL_BB_VISIBILITY;
     bbVisibility = await detectBbThreadVisibility();
-    policy = loadSandboxPolicy({
-      cwd: ctx.cwd,
-      projectTrusted: ctx.isProjectTrusted(),
-      strictWorkspaceWrites: process.env["PI_SANDBOX_STRICT_TMP"] === "1",
-    });
+    const created = createSessionTmpDir();
+    sessionTmp = created.ok ? created.dir : null;
+    sessionTmpError = created.ok ? null : created.reason;
+    policy = loadPolicy(ctx.cwd, ctx.isProjectTrusted());
     if (mode !== "full") {
       try {
         await ensureSandboxInitialized(ctx.cwd, ctx.isProjectTrusted());
@@ -382,24 +466,23 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
   });
 
   pi.on("session_shutdown", async () => {
-    if (srtManager) {
-      try {
-        await srtManager.reset();
-      } catch {
-        // Ignore teardown errors on shutdown
-      }
-      srtManager = null;
-    }
+    await disposeSession();
   });
 
-  // Gate host file tools (read/write/edit/grep/find/ls) against base.json so they
-  // cannot bypass Seatbelt rules in auto or ask mode.
+  // Early hard denials and ownership for host file tools. Review happens once, inside execute.
   pi.on("tool_call", async (event, ctx) => {
     if (mode === "full") return undefined;
-    if (event.toolName === "bash") return undefined;
+    if (!isFileToolName(event.toolName)) return undefined;
 
-    const activePolicy = refreshPolicy(ctx.cwd, ctx.isProjectTrusted());
+    const ownership = fileToolOwnership(pi, event.toolName);
+    if (ownership === "foreign") {
+      return {
+        block: true,
+        reason: `pi-sandbox (${mode}) failed closed: another extension overrides ${event.toolName}, so it would run outside the OS sandbox.`,
+      };
+    }
 
+    const activePolicy = loadPolicy(ctx.cwd, ctx.isProjectTrusted());
     if (!activePolicy.baseStatus.ok) {
       return {
         block: true,
@@ -407,30 +490,32 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
       };
     }
 
-    const verdict = evaluateFileTool(
-      event.toolName,
-      event.input as Record<string, unknown>,
-      ctx.cwd,
-      activePolicy,
-    );
-
-    if (verdict.decision === "allow") return undefined;
-    if (verdict.decision === "hard-deny") {
-      return { block: true, reason: verdict.reason };
+    const verdict = evaluateFileTool(event.toolName, event.input as Record<string, unknown>, ctx.cwd, activePolicy);
+    if (verdict.decision === "hard-deny") return { block: true, reason: verdict.reason };
+    if (verdict.decision === "escalate" && ownership !== "owned") {
+      return {
+        block: true,
+        reason: `pi-sandbox (${mode}) failed closed: cannot confirm ${event.toolName} is the confined implementation, so ${verdict.resolvedPath} cannot be approved.`,
+      };
     }
+    return undefined;
+  });
 
-    // Outside-workspace write/edit -> route through mode policy (auto reviewer or ask prompt)
-    const decision = await evaluateEscalation(ctx, {
-      kind: "file-write",
-      cwd: ctx.cwd,
-      toolName: event.toolName,
-      targetPath: verdict.resolvedPath,
-    });
-    if (decision.approved) return undefined;
-    return {
-      block: true,
-      reason: `pi-sandbox (${mode}) denied ${event.toolName} on ${verdict.resolvedPath} [${decision.source}]: ${decision.rationale}`,
-    };
+  registerConfinedFileTools(pi, {
+    mode: () => mode,
+    loadPolicy: (ctx) => loadPolicy(ctx.cwd, ctx.isProjectTrusted()),
+    sessionTmpDir: () => sessionTmp?.path ?? null,
+    review: (ctx, request, signal) => evaluateEscalation(ctx, request, signal),
+    grants,
+    autoResizeImages: () => {
+      const getSettings = (pi as Partial<ExtensionAPI>).getSettings;
+      if (typeof getSettings !== "function") return true;
+      try {
+        return getSettings.call(pi).images?.autoResize !== false;
+      } catch {
+        return true;
+      }
+    },
   });
 
   // Register bash tool override with dynamic ctx access via createBashToolDefinition.
@@ -447,158 +532,192 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
         return directTool.execute(id, params, signal, onUpdate, ctx);
       }
 
-      let manager: SrtSandboxManager;
-      try {
-        manager = await ensureSandboxInitialized(ctx.cwd, ctx.isProjectTrusted());
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        srtInitError = msg;
-        throw new Error(`pi-sandbox (${mode}) failed closed: could not start OS sandbox (${msg}).`);
-      }
+      const queuedMode = mode;
+      const queuedGeneration = generation;
+      // Serialise whole sandboxed calls so proxy callbacks and violation logs never mix between calls.
+      return bashQueue.run(signal, async () => {
+        if (generation !== queuedGeneration) throw new Error(`pi-sandbox (${queuedMode}) session changed while this command was queued.`);
+        if (mode !== queuedMode) throw new Error(`pi-sandbox mode changed from ${queuedMode} to ${mode} while this command was queued; retry.`);
 
-      const sandboxOps = {
-        async exec(
-          command: string,
-          cwd: string,
-          execOpts: {
-            onData: (data: Buffer) => void;
-            signal?: AbortSignal;
-            timeout?: number;
-            env?: NodeJS.ProcessEnv;
-          },
-        ): Promise<{ exitCode: number | null }> {
-          const childEnv = scrubSandboxEnv(execOpts.env ?? process.env);
-          const runSandboxed = async (
-            wrapped: string,
-            onData: (chunk: Buffer) => void,
-          ): Promise<{ run: { exitCode: number | null; stdout: string; stderr: string }; callCtx: ActiveBashCallContext }> => {
-            const callCtx: ActiveBashCallContext = { command, cwd, ctx, deniedHosts: [], approvedHosts: [] };
-            activeBashCall = callCtx;
-            try {
-              const run = await execShellCommand(wrapped, cwd, {
-                onData,
-                env: childEnv,
-                ...(execOpts.signal ? { signal: execOpts.signal } : {}),
-                ...(execOpts.timeout !== undefined ? { timeout: execOpts.timeout } : {}),
-              });
-              return { run, callCtx };
-            } finally {
-              activeBashCall = null;
-              manager.cleanupAfterCommand();
-            }
-          };
+        let manager: SrtSandboxManager;
+        try {
+          manager = await ensureSandboxInitialized(ctx.cwd, ctx.isProjectTrusted());
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          srtInitError = msg;
+          throw new Error(`pi-sandbox (${mode}) failed closed: could not start OS sandbox (${msg}).`);
+        }
+        const tmpDir = sessionTmp?.path;
+        if (!tmpDir) throw new Error(`pi-sandbox (${mode}) failed closed: no private session temp dir.`);
 
-          const snapshot = takeViolationSnapshot(manager);
-          const wrapped = await manager.wrapWithSandbox(command, "/bin/bash", undefined, execOpts.signal);
-          const bufferedChunks: Buffer[] = [];
-          const { run: firstRun, callCtx } = await runSandboxed(wrapped, (chunk) => bufferedChunks.push(chunk));
-          const flush = () => {
-            for (const c of bufferedChunks) execOpts.onData(c);
-          };
-          const note = (text: string) => execOpts.onData(Buffer.from(`\n[${text}]\n`));
-
-          if (firstRun.exitCode === 0) {
-            flush();
-            return { exitCode: 0 };
-          }
-
-          // Check whether the non-zero exit was caused by Seatbelt or proxy blocks.
-          const stderrSignals = detectSandboxStderrSignals(firstRun.stderr);
-          const newViolations = await collectViolations(
-            manager,
-            snapshot,
-            command,
-            stderrSignals.includes("seatbelt_eperm"),
-          );
-          const networkBlocked =
-            callCtx.deniedHosts.length > 0 ||
-            stderrSignals.includes("proxy_allowlist_block") ||
-            stderrSignals.includes("proxy_connect_403");
-          const fsBlocked =
-            newViolations.length > 0 || stderrSignals.includes("seatbelt_eperm");
-
-          if (!fsBlocked && !networkBlocked) {
-            // Normal non-zero command failure (e.g. grep miss, failing test) -> no escalation.
-            flush();
-            return { exitCode: firstRun.exitCode };
-          }
-
-          if (networkBlocked && !fsBlocked) {
-            // Network requests already passed through inline sandboxAskCallback during the run.
-            flush();
-            if (callCtx.deniedHosts.length > 0) {
-              const summary = callCtx.deniedHosts
-                .map((d) => `${d.host}:${d.port ?? 443} (${d.reason})`)
-                .join("; ");
-              note(`pi-sandbox (${mode}) network denied: ${summary}`);
-            }
-            return { exitCode: firstRun.exitCode };
-          }
-
-          // Filesystem Seatbelt denial. Deterministic checks first: compound commands,
-          // read denials, protected paths and unattributable denials never get a retry.
-          const activePolicy = policy;
-          if (!activePolicy) {
-            flush();
-            note(`pi-sandbox (${mode}) failed closed: sandbox policy not loaded`);
-            return { exitCode: firstRun.exitCode };
-          }
-          const plan = planFilesystemRetry({ command, violations: newViolations, policy: activePolicy, cwd });
-          if (plan.kind === "refuse") {
-            flush();
-            note(`pi-sandbox (${mode}) blocked: no retry offered (${plan.reason})`);
-            return { exitCode: firstRun.exitCode };
-          }
-
-          const decision = await evaluateEscalation(
-            ctx,
-            {
-              kind: "bash-filesystem",
-              cwd,
-              command,
-              targetPath: plan.target,
-              exitCode: firstRun.exitCode,
-              seatbeltViolations: newViolations,
-            },
-            execOpts.signal,
-          );
-
-          if (!decision.approved) {
-            flush();
-            note(`pi-sandbox (${mode}) blocked escalation via ${decision.source}: ${decision.rationale}`);
-            return { exitCode: firstRun.exitCode };
-          }
-
-          // Issue and immediately consume a one-shot SHA-256 grant for this exact command and target.
-          const grantKey = { kind: "bash-filesystem", cwd, command, targetPath: plan.target };
-          const token = grants.issue(grantKey);
-          if (!grants.consume(grantKey, token)) {
-            flush();
-            note("pi-sandbox failed closed: one-shot grant invalid");
-            return { exitCode: firstRun.exitCode };
-          }
-
-          execOpts.onData(
-            Buffer.from(
-              `[pi-sandbox (${mode}) one-shot sandboxed retry with allowWrite+=${plan.target} via ${decision.source}: ${decision.rationale}]\n`,
-            ),
-          );
-          // Retry stays inside srt: only the approved path is added to allowWrite.
-          const retryWrapped = await manager.wrapWithSandbox(
-            command,
-            "/bin/bash",
-            toSrtFilesystemOverride(activePolicy, [plan.target]),
-            execOpts.signal,
-          );
-          const { run: retryRun } = await runSandboxed(retryWrapped, execOpts.onData);
-          return { exitCode: retryRun.exitCode };
-        },
-      };
-
-      const sandboxedTool = createBashToolDefinition(ctx.cwd, { operations: sandboxOps });
-      return sandboxedTool.execute(id, params, signal, onUpdate, ctx);
+        const sandboxOps = makeSandboxOps(manager, ctx, tmpDir);
+        const sandboxedTool = createBashToolDefinition(ctx.cwd, { operations: sandboxOps });
+        return sandboxedTool.execute(id, params, signal, onUpdate, ctx);
+      });
     },
   });
+
+  function makeSandboxOps(manager: SrtSandboxManager, ctx: ExtensionContext, tmpDir: string) {
+    return {
+      async exec(
+        command: string,
+        cwd: string,
+        execOpts: {
+          onData: (data: Buffer) => void;
+          signal?: AbortSignal;
+          timeout?: number;
+          env?: NodeJS.ProcessEnv;
+        },
+      ): Promise<{ exitCode: number | null }> {
+        const signal = execOpts.signal ? AbortSignal.any([execOpts.signal, sessionAbort.signal]) : sessionAbort.signal;
+        const scrubbed = scrubSandboxEnv(execOpts.env ?? process.env);
+        const childEnv = outerShellEnv(scrubbed, tmpDir);
+        const attemptEnv = {
+          tmpDir,
+          path: scrubbed["PATH"] ?? "/usr/bin:/bin",
+          allowLocalBinding: policy?.network.allowLocalBinding ?? true,
+        };
+
+        const runAttempt = async (
+          customConfig: Record<string, unknown> | undefined,
+          onData: (chunk: Buffer) => void,
+        ) => {
+          const wrappedCommand = buildAttemptCommand(command, newAttemptTag(), attemptEnv);
+          const snapshot = takeViolationSnapshot(manager);
+          const wrapped = await manager.wrapWithSandbox(wrappedCommand, "/bin/bash", customConfig, signal);
+          const callCtx: ActiveBashCallContext = { command, cwd, ctx, signal, deniedHosts: [], approvedHosts: [] };
+          activeBashCall = callCtx;
+          try {
+            const run = await execShellCommand(wrapped, cwd, {
+              onData,
+              env: childEnv,
+              signal,
+              ...(execOpts.timeout !== undefined ? { timeout: execOpts.timeout } : {}),
+            });
+            return { run, callCtx, snapshot, wrappedCommand };
+          } finally {
+            activeBashCall = null;
+            manager.cleanupAfterCommand();
+          }
+        };
+
+        const bufferedChunks: Buffer[] = [];
+        const first = await runAttempt(undefined, (chunk) => bufferedChunks.push(chunk));
+        const firstRun = first.run;
+        const flush = () => {
+          for (const c of bufferedChunks) execOpts.onData(c);
+        };
+        const note = (text: string) => execOpts.onData(Buffer.from(`\n[${text}]\n`));
+
+        if (firstRun.exitCode === 0) {
+          flush();
+          return { exitCode: 0 };
+        }
+
+        // Check whether the non-zero exit was caused by Seatbelt or proxy blocks.
+        const stderrSignals = detectSandboxStderrSignals(firstRun.stderr);
+        const evidence = await collectViolations(
+          manager,
+          first.snapshot,
+          { wrappedCommand: first.wrappedCommand, command },
+          stderrSignals.includes("seatbelt_eperm"),
+        );
+        const newViolations = evidence.lines;
+        const callCtx = first.callCtx;
+        const networkBlocked =
+          callCtx.deniedHosts.length > 0 ||
+          stderrSignals.includes("proxy_allowlist_block") ||
+          stderrSignals.includes("proxy_connect_403");
+        const fsBlocked = newViolations.length > 0 || stderrSignals.includes("seatbelt_eperm");
+
+        if (!fsBlocked && !networkBlocked) {
+          // Normal non-zero command failure (e.g. grep miss, failing test) -> no escalation.
+          flush();
+          return { exitCode: firstRun.exitCode };
+        }
+
+        if (networkBlocked && !fsBlocked) {
+          // Network requests already passed through inline sandboxAskCallback during the run.
+          flush();
+          if (callCtx.deniedHosts.length > 0) {
+            const summary = callCtx.deniedHosts
+              .map((d) => `${d.host}:${d.port ?? 443} (${d.reason})`)
+              .join("; ");
+            note(`pi-sandbox (${mode}) network denied: ${summary}`);
+          }
+          return { exitCode: firstRun.exitCode };
+        }
+
+        // Filesystem Seatbelt denial. Deterministic checks first: compound commands,
+        // read denials, protected paths and unattributable denials never get a retry.
+        const activePolicy = policy;
+        if (!activePolicy) {
+          flush();
+          note(`pi-sandbox (${mode}) failed closed: sandbox policy not loaded`);
+          return { exitCode: firstRun.exitCode };
+        }
+        if (evidence.overflowed) {
+          flush();
+          note(`pi-sandbox (${mode}) blocked: no retry offered (sandbox violation log overflowed; evidence incomplete)`);
+          return { exitCode: firstRun.exitCode };
+        }
+        const plan = planFilesystemRetry({ command, violations: newViolations, policy: activePolicy, cwd });
+        if (plan.kind === "refuse") {
+          flush();
+          note(`pi-sandbox (${mode}) blocked: no retry offered (${plan.reason})`);
+          return { exitCode: firstRun.exitCode };
+        }
+
+        const decision = await evaluateEscalation(
+          ctx,
+          {
+            kind: "bash-filesystem",
+            cwd,
+            command,
+            targetPath: plan.target,
+            exitCode: firstRun.exitCode,
+            seatbeltViolations: newViolations,
+          },
+          signal,
+        );
+
+        if (!decision.approved) {
+          flush();
+          note(`pi-sandbox (${mode}) blocked escalation via ${decision.source}: ${decision.rationale}`);
+          return { exitCode: firstRun.exitCode };
+        }
+
+        // Revalidate the retry target after approval against the current policy.
+        const recheckPolicy = refreshPolicy(cwd, ctx.isProjectTrusted());
+        const recheck = recheckPolicy.baseStatus.ok
+          ? planFilesystemRetry({ command, violations: newViolations, policy: recheckPolicy, cwd })
+          : ({ kind: "refuse", reason: "invalid base sandbox policy" } as const);
+        if (recheck.kind !== "retry" || recheck.target !== plan.target) {
+          flush();
+          note(`pi-sandbox (${mode}) blocked: policy or target changed after approval`);
+          return { exitCode: firstRun.exitCode };
+        }
+
+        // Issue and immediately consume a one-shot SHA-256 grant for this exact command and target.
+        const grantKey = { kind: "bash-filesystem", cwd, command, targetPath: plan.target };
+        const token = grants.issue(grantKey);
+        if (!grants.consume(grantKey, token)) {
+          flush();
+          note("pi-sandbox failed closed: one-shot grant invalid");
+          return { exitCode: firstRun.exitCode };
+        }
+
+        execOpts.onData(
+          Buffer.from(
+            `[pi-sandbox (${mode}) one-shot sandboxed retry with allowWrite+=${plan.target} via ${decision.source}: ${decision.rationale}]\n`,
+          ),
+        );
+        // Retry stays inside srt: only the approved path is added to allowWrite.
+        const retry = await runAttempt(toSrtFilesystemOverride(recheckPolicy, [plan.target]), execOpts.onData);
+        return { exitCode: retry.run.exitCode };
+      },
+    };
+  }
 
   // /sandbox auto | ask | full | status command (works in TUI and BB RPC chat).
   pi.registerCommand("sandbox", {
@@ -619,8 +738,9 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
           : "none";
         const summary = [
           `pi-sandbox mode=${mode}`,
-          `srt=${srtManager ? "ready" : srtInitError ? `error(${srtInitError})` : "lazy"}`,
-          `bbHidden=${bbVisibility.hidden}`,
+          `srt=${srtManager ? `ready(monitor=${violationMonitorReady ? "live" : "unconfirmed"})` : srtInitError ? `error(${srtInitError})` : "lazy"}`,
+          `bb=${bbVisibility.visibility}(hidden=${bbVisibility.hidden})`,
+          `tmp=${sessionTmp ? sessionTmp.path : `none(${sessionTmpError ?? "not started"})`}`,
           `breaker=${stats.consecutive}/${stats.rollingDenials}(tripped=${stats.tripped})`,
           `lastReview=${verdictSummary}`,
           `stage1=${lastVerdict?.stage1 ?? "n/a"}`,

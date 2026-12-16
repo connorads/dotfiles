@@ -171,8 +171,42 @@ export interface LoadPolicyOptions {
   readonly extraDenyRead?: readonly string[];
   readonly extraDenyWrite?: readonly string[];
   readonly extraAllowWrite?: readonly string[];
-  /** When true, omit broad /tmp/** from allowWrite (useful in isolated tests). */
+  /** Forces private temp: shared temp roots are omitted even when `sharedTmp` is set. */
   readonly strictWorkspaceWrites?: boolean;
+  /** Restores shared temp write roots (/tmp, /private/tmp, host $TMPDIR) from the base policy. */
+  readonly sharedTmp?: boolean;
+  /** Canonical per-session temp dir, always writable when provided. */
+  readonly sessionTmpDir?: string;
+}
+
+/** SRT's default write roots for its own TMPDIR. Denied in private temp mode. */
+export const SHARED_CLAUDE_TMP_ROOTS: readonly string[] = ["/tmp/claude", "/private/tmp/claude"];
+
+function staticRoot(entry: string): string {
+  const beforeGlob = entry.split(/[*?[\]]/)[0] ?? "";
+  return beforeGlob.replace(/\/+$/, "") || "/";
+}
+
+function isSameOrAncestor(candidate: string, target: string): boolean {
+  if (candidate === "/") return true;
+  return target === candidate || target.startsWith(`${candidate}/`);
+}
+
+/**
+ * Drops allowWrite entries that would grant a shared temp root or anything
+ * broader than one (`/tmp/**`, `/private/**`, `$TMPDIR`, `/`), while keeping
+ * grants for specific subdirectories below them.
+ */
+export function omitSharedTmpGrants(allowWrite: readonly string[], sharedRoots: readonly string[]): string[] {
+  return allowWrite.filter((entry) => {
+    const root = staticRoot(entry);
+    return !sharedRoots.some((shared) => isSameOrAncestor(root, shared));
+  });
+}
+
+/** Reads the temp switches from Pi's own environment. */
+export function tmpModeFromEnv(env: NodeJS.ProcessEnv = process.env): { sharedTmp: boolean; strictWorkspaceWrites: boolean } {
+  return { sharedTmp: env["PI_SANDBOX_SHARED_TMP"] === "1", strictWorkspaceWrites: env["PI_SANDBOX_STRICT_TMP"] === "1" };
 }
 
 export function resolveInitialMode(env: NodeJS.ProcessEnv = process.env): SandboxMode {
@@ -236,16 +270,8 @@ export function loadSandboxPolicy(options: LoadPolicyOptions): ResolvedSandboxPo
 
   // Scope allowWrite strictly to the active workspace + Git worktree common-dir + caches.
   // Never blindly keep base.json's relative "." when cwd != process.cwd().
-  const baseAllowWrite = (base.filesystem?.allowWrite ?? []).filter((entry) => {
-    if (entry === "." || entry === "./**") return false;
-    if (
-      options.strictWorkspaceWrites &&
-      (entry === "/tmp/**" || entry === "/private/tmp/**" || entry === "$TMPDIR/**")
-    ) {
-      return false;
-    }
-    return true;
-  });
+  const baseAllowWrite = (base.filesystem?.allowWrite ?? []).filter((entry) => entry !== "." && entry !== "./**");
+  const privateTmp = options.strictWorkspaceWrites === true || options.sharedTmp !== true;
 
   const rawAllowWrite = [
     workspaceRoot,
@@ -259,9 +285,15 @@ export function loadSandboxPolicy(options: LoadPolicyOptions): ResolvedSandboxPo
     ...(options.extraAllowWrite ?? []),
   ];
 
-  const allowWrite = dedupe(
+  const expandedAllowWrite = dedupe(
     rawAllowWrite.flatMap((entry) => withCanonicalPair(expandPathPattern(entry, expandCtx))),
   );
+  const sharedTmpRoots = dedupe(["/tmp", "/private/tmp", tmpDir, safeRealpath(tmpDir)]);
+  const sessionGrants = options.sessionTmpDir ? [options.sessionTmpDir, `${options.sessionTmpDir}/**`] : [];
+  const allowWrite = dedupe([
+    ...(privateTmp ? omitSharedTmpGrants(expandedAllowWrite, sharedTmpRoots) : expandedAllowWrite),
+    ...sessionGrants,
+  ]);
 
   // Apply srt's mandatory protections everywhere, not only under process.cwd(),
   // and protect hooks/config of Git dirs that are themselves writable roots.
@@ -302,7 +334,7 @@ export function loadSandboxPolicy(options: LoadPolicyOptions): ResolvedSandboxPo
       denyRead,
       allowRead,
       allowWrite,
-      denyWrite: dedupe([...denyWrite, ...mandatoryDenyWrite]),
+      denyWrite: dedupe([...denyWrite, ...mandatoryDenyWrite, ...(privateTmp ? SHARED_CLAUDE_TMP_ROOTS : [])]),
     },
     ignoreViolations,
   };

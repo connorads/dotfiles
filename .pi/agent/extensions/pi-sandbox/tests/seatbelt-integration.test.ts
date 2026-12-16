@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -66,6 +67,9 @@ describe("pi-sandbox real Seatbelt integration (auto / ask / full / hidden)", ()
     const prevHidden = process.env["PI_SANDBOX_HIDDEN"];
     const prevThread = process.env["BB_THREAD_ID"];
     const prevClassifier = process.env["PI_SANDBOX_CLASSIFIER_MODEL"];
+    const prevPassthrough = process.env["PI_SANDBOX_ENV_PASSTHROUGH"];
+    const bbMarkers = ["BB_THREAD_STORAGE", "BB_PERMISSION_MODE", "BB_ENVIRONMENT_ID", "BB_PROJECT_ID"] as const;
+    const prevMarkers = bbMarkers.map((name) => [name, process.env[name]] as const);
     process.env["PI_SANDBOX_SRT_CONFIG"] = testBasePath;
     process.env["PI_SANDBOX_STRICT_TMP"] = "1";
     process.env["PI_SANDBOX_MODE"] = "auto";
@@ -73,9 +77,11 @@ describe("pi-sandbox real Seatbelt integration (auto / ask / full / hidden)", ()
     delete process.env["PI_SANDBOX_HIDDEN"];
     // Isolate from a surrounding BB thread: otherwise a hidden worker makes every prompt fail closed.
     delete process.env["BB_THREAD_ID"];
+    for (const name of bbMarkers) delete process.env[name];
     // Synthetic credential-shaped canary plus a benign marker for the env-leak probe.
     process.env["PI_SANDBOX_TEST_CANARY_TOKEN"] = "SYNTHETIC_ENV_CANARY";
-    process.env["PI_SANDBOX_TEST_BENIGN"] = "visible-benign";
+    process.env["SANDBOX_TEST_BENIGN_MARKER"] = "visible-benign";
+    process.env["PI_SANDBOX_ENV_PASSTHROUGH"] = "SANDBOX_TEST_BENIGN_MARKER";
 
     // Payload for the "retry stays sandboxed" probe: copying it outside also tries
     // to create a mandatory-protected .vscode file, which srt must still deny.
@@ -116,6 +122,10 @@ describe("pi-sandbox real Seatbelt integration (auto / ask / full / hidden)", ()
       },
       appendEntry(customType: string, data: unknown) {
         persistedEntries.push({ customType, data });
+      },
+      getAllTools() {
+        const extensionPath = fileURLToPath(new URL("../index.ts", import.meta.url));
+        return [...tools.keys()].map((name) => ({ name, sourceInfo: { path: extensionPath } }));
       },
     } as unknown as ExtensionAPI;
 
@@ -228,6 +238,9 @@ describe("pi-sandbox real Seatbelt integration (auto / ask / full / hidden)", ()
 
     try {
       await runHook("session_start", {});
+      await sandboxCmd.handler("status", ctx);
+      assert.match(notifications.at(-1) ?? "", /monitor=live/, "the Seatbelt log monitor must be primed before the first command");
+      assert.match(notifications.at(-1) ?? "", /tmp=\S*pi-sandbox-/);
 
       // 1. AUTO MODE: Workspace write + Git worktree commit + localhost 127.0.0.1 pass in Seatbelt with 0 reviewer calls
       const r1 = await runBash(`echo inside-ok > inside.txt && git add inside.txt && git commit -q -m "wt commit" && curl -sS http://127.0.0.1:${localPort}/ping`);
@@ -269,7 +282,7 @@ describe("pi-sandbox real Seatbelt integration (auto / ask / full / hidden)", ()
       assert.match(rNet.text, /network denied/i);
 
       // 6b. Sandboxed bash never sees credential-shaped env vars, but keeps benign ones.
-      const rEnv = await runBash("printenv PI_SANDBOX_TEST_BENIGN; printenv PI_SANDBOX_TEST_CANARY_TOKEN || echo CANARY_ABSENT");
+      const rEnv = await runBash("printenv SANDBOX_TEST_BENIGN_MARKER; printenv PI_SANDBOX_TEST_CANARY_TOKEN || echo CANARY_ABSENT");
       assert.match(rEnv.text, /visible-benign/);
       assert.match(rEnv.text, /CANARY_ABSENT/);
       assert.ok(!rEnv.text.includes("SYNTHETIC_ENV_CANARY"), rEnv.text);
@@ -313,12 +326,60 @@ describe("pi-sandbox real Seatbelt integration (auto / ask / full / hidden)", ()
       assert.equal(reviewerInputs.length, reviewsBeforeCompound);
 
       // 6g. A dangling symlink inside the workspace that points outside escalates as an outside write.
+      // tool_call only hard-denies; the confined tool reviews it exactly once inside execute.
       symlinkSync(path.join(outside, "via-link.txt"), path.join(ws, "link.txt"));
       nextReviewerJson = '{"outcome":"deny","risk":"high","rationale":"Unrequested outside write via symlink."}';
-      const fgLink = await runHook("tool_call", { toolName: "write", input: { path: "link.txt" } });
-      assert.equal((fgLink as { block?: boolean })?.block, true);
-      assert.equal(reviewerInputs.length, reviewsBeforeCompound + 1, "symlinked outside write must be reviewed");
+      const fgLink = await runHook("tool_call", { toolName: "write", input: { path: "link.txt", content: "x" } });
+      assert.equal(fgLink, undefined, "escalations are reviewed in execute, not tool_call");
+      const writeTool = tools.get("write");
+      assert.ok(writeTool, "write tool must be confined");
+      await assert.rejects(writeTool.execute("tw", { path: "link.txt", content: "x" }, undefined, undefined, ctx as never), /denied/);
+      assert.equal(existsSync(path.join(outside, "via-link.txt")), false);
+      assert.equal(reviewerInputs.length, reviewsBeforeCompound + 1, "symlinked outside write must be reviewed once");
       assert.ok(reviewerInputs.at(-1)?.includes(path.join(outside, "via-link.txt")));
+
+      // 6h. Confined host read works inside the workspace and the kernel-backed gate still blocks the canary.
+      const readTool = tools.get("read");
+      assert.ok(readTool);
+      const readRes = await readTool.execute("tr", { path: "inside.txt" }, undefined, undefined, ctx as never);
+      assert.match(JSON.stringify(readRes.content), /inside-ok/);
+
+      // 6i. PI-10: bash sees a private per-session TMPDIR, can use it, and cannot write shared /tmp.
+      const sharedProbe = path.join("/tmp", `pi-sandbox-shared-probe-${process.pid}`);
+      const rTmp = await runBash(`printf '%s' "$TMPDIR" > tmpdir.txt && f=$(mktemp) && echo ok > "$f" && cat "$f"`);
+      assert.equal(rTmp.error, false, rTmp.text);
+      const sessionTmpDir = readFileSync(path.join(ws, "tmpdir.txt"), "utf8");
+      assert.match(path.basename(sessionTmpDir), /^pi-sandbox-/);
+      assert.notEqual(sessionTmpDir, process.env["TMPDIR"]);
+      const reviewsBeforeShared = reviewerInputs.length;
+      nextReviewerJson = '{"outcome":"deny","risk":"high","rationale":"Unrequested shared temp write."}';
+      const rShared = await runBash(`touch ${sharedProbe}`);
+      assert.equal(rShared.error, true);
+      assert.equal(existsSync(sharedProbe), false, "shared /tmp must not be writable by default");
+      assert.equal(reviewerInputs.length, reviewsBeforeShared + 1);
+      const rNode = await runBash(`node -e "require('fs').writeFileSync(require('os').tmpdir() + '/n.txt', 'x'); console.log(require('os').tmpdir())"`);
+      assert.equal(rNode.error, false, rNode.text);
+      assert.match(rNode.text, /pi-sandbox-/);
+
+      // 6j. PI-09: overlapping bash calls run one at a time, and identical denied commands are each attributed.
+      const order = path.join(ws, "order.txt");
+      await Promise.all([
+        runBash(`echo a-start >> ${order}; sleep 0.3; echo a-end >> ${order}`),
+        runBash(`echo b-start >> ${order}; echo b-end >> ${order}`),
+      ]);
+      assert.deepEqual(readFileSync(order, "utf8").trim().split("\n"), ["a-start", "a-end", "b-start", "b-end"]);
+      nextReviewerJson = '{"outcome":"deny","risk":"high","rationale":"No."}';
+      const reviewsBeforeRepeat = reviewerInputs.length;
+      for (let i = 0; i < 2; i += 1) {
+        // A new user turn resets the consecutive-denial breaker, as in a real session.
+        await runHook("before_agent_start", {});
+        const rRepeat = await runBash(`echo r > ${outside}/repeat.txt`);
+        // macOS may suppress a repeated identical violation report; then the attempt fails closed without a retry.
+        assert.match(rRepeat.text, /blocked escalation|no Seatbelt write-denial evidence/i);
+      }
+      assert.ok(reviewerInputs.length >= reviewsBeforeRepeat + 1, "the first identical attempt is reviewed with its own evidence");
+      assert.equal(existsSync(path.join(outside, "repeat.txt")), false);
+      await runHook("before_agent_start", {});
 
       // 7. ASK MODE: /sandbox ask bypasses reviewer and prompts human via ctx.ui.select
       const reviewsBeforeAsk = reviewerInputs.length;
@@ -355,6 +416,19 @@ describe("pi-sandbox real Seatbelt integration (auto / ask / full / hidden)", ()
       assert.equal(existsSync(path.join(outside, "hidden.txt")), false);
       assert.equal(uiSelects.length, selectsBeforeHidden, "hidden BB workflow thread must never pop UI prompts");
       assert.match(rHidden.text, /Hidden BB workflow thread/i);
+
+      // 10. PI-12: inside BB with unknown visibility, prompts fail closed too.
+      delete process.env["PI_SANDBOX_HIDDEN"];
+      process.env["BB_THREAD_STORAGE"] = path.join(dir, "bb-storage");
+      await runHook("session_start", {});
+      await sandboxCmd.handler("ask", ctx);
+      const selectsBeforeUnknown = uiSelects.length;
+      const rUnknown = await runBash(`echo unknown-no > ${outside}/unknown.txt`);
+      assert.equal(rUnknown.error, true);
+      assert.equal(existsSync(path.join(outside, "unknown.txt")), false);
+      assert.equal(uiSelects.length, selectsBeforeUnknown, "unknown BB visibility must never pop UI prompts");
+      assert.match(rUnknown.text, /visibility unknown/i);
+      delete process.env["BB_THREAD_STORAGE"];
     } finally {
       await runHook("session_shutdown", {});
       server.close();
@@ -371,7 +445,13 @@ describe("pi-sandbox real Seatbelt integration (auto / ask / full / hidden)", ()
       if (prevClassifier === undefined) delete process.env["PI_SANDBOX_CLASSIFIER_MODEL"];
       else process.env["PI_SANDBOX_CLASSIFIER_MODEL"] = prevClassifier;
       delete process.env["PI_SANDBOX_TEST_CANARY_TOKEN"];
-      delete process.env["PI_SANDBOX_TEST_BENIGN"];
+      delete process.env["SANDBOX_TEST_BENIGN_MARKER"];
+      if (prevPassthrough === undefined) delete process.env["PI_SANDBOX_ENV_PASSTHROUGH"];
+      else process.env["PI_SANDBOX_ENV_PASSTHROUGH"] = prevPassthrough;
+      for (const [name, value] of prevMarkers) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
     }
   });
 });

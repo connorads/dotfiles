@@ -8,14 +8,19 @@ import type { ResolvedSandboxPolicy } from "./types.ts";
 export interface SrtViolation {
   readonly line: string;
   readonly command?: string;
+  readonly encodedCommand?: string;
   readonly timestamp?: Date;
 }
 
 export interface SrtViolationStore {
   getTotalCount(): number;
   getViolations(limit?: number): SrtViolation[];
+  getViolationsForCommand?(command: string): SrtViolation[];
   clear(): void;
 }
+
+/** SRT keeps only this many recent violations in memory. */
+export const SRT_VIOLATION_STORE_SIZE = 100;
 
 export interface SrtSandboxManager {
   isSupportedPlatform(): boolean;
@@ -166,14 +171,28 @@ export function takeViolationSnapshot(manager: SrtSandboxManager): SandboxViolat
   return { totalBefore: store.getTotalCount() };
 }
 
-export function readNewViolations(
+export interface AttemptViolations {
+  readonly lines: string[];
+  /** More violations arrived than the store retains: evidence may be incomplete. */
+  readonly overflowed: boolean;
+}
+
+/**
+ * Violations logged for exactly one tagged attempt. Lines from other
+ * attempts (including late logs from earlier commands) never match the tag.
+ */
+export function readAttemptViolations(
   manager: SrtSandboxManager,
   snapshot: SandboxViolationSnapshot,
-  command: string,
-): string[] {
+  attemptCommand: string,
+  originalCommand: string,
+): AttemptViolations {
   const store = manager.getSandboxViolationStore();
   const delta = store.getTotalCount() - snapshot.totalBefore;
-  if (delta <= 0) return [];
-  const recent = store.getViolations(delta);
-  return filterMeaningfulViolations(recent, command);
+  if (delta <= 0) return { lines: [], overflowed: false };
+  const overflowed = delta > SRT_VIOLATION_STORE_SIZE;
+  const tagged = store.getViolationsForCommand
+    ? store.getViolationsForCommand(attemptCommand)
+    : store.getViolations(Math.min(delta, SRT_VIOLATION_STORE_SIZE));
+  return { lines: filterMeaningfulViolations(tagged, originalCommand), overflowed };
 }

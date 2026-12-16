@@ -8,7 +8,7 @@ import type { Api, AssistantMessage, ClassifierApi, ClassifierModel, Model } fro
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 
 import { loadSandboxPolicy } from "../config.ts";
-import { scrubSandboxEnv } from "../env-scrub.ts";
+import { buildFileWorkerEnv, scrubSandboxEnv, trustedSearchPath } from "../env-scrub.ts";
 import { evaluateFileTool, type FileGateVerdict } from "../file-gate.ts";
 import piSandboxExtension from "../index.ts";
 import { planFilesystemRetry } from "../retry-policy.ts";
@@ -170,51 +170,120 @@ describe("config hardening", () => {
 });
 
 describe("env scrubbing", () => {
-  it("strips credential-shaped variables and keeps benign runtime variables", () => {
-    const benign: Record<string, string> = {
+  it("keeps only allowlisted runtime variables and safe prefixes", () => {
+    const allowed: Record<string, string> = {
       PATH: "/usr/bin",
       HOME: "/Users/x",
-      TMPDIR: "/tmp/x",
       LANG: "en_GB.UTF-8",
+      LC_ALL: "en_GB.UTF-8",
       TERM: "xterm",
       NODE_ENV: "test",
-      SSH_AUTH_SOCK: "/tmp/agent.sock",
       BB_THREAD_ID: "thr_1",
       GH_TELEMETRY: "false",
+      XDG_CONFIG_HOME: "/Users/x/.config",
+      MISE_DATA_DIR: "/Users/x/.local/share/mise",
+      PNPM_HOME: "/Users/x/pnpm",
+      GIT_AUTHOR_NAME: "Tester",
+      GIT_COMMITTER_EMAIL: "t@users.noreply.github.com",
     };
+    const dropped: Record<string, string> = {
+      TMPDIR: "/var/folders/shared",
+      SSH_AUTH_SOCK: "/tmp/agent.sock",
+      SOME_RANDOM_FLAG: "1",
+      BB_SERVER_URL: "http://127.0.0.1:1",
+      HTTPS_PROXY: "http://proxy",
+      JAVA_TOOL_OPTIONS: "-javaagent:x.jar",
+      CLAUDE_TMPDIR: "/tmp/claude",
+    };
+    const scrubbed = scrubSandboxEnv({ ...allowed, ...dropped }, {});
+    for (const [name, value] of Object.entries(allowed)) assert.equal(scrubbed[name], value, `${name} kept`);
+    for (const name of Object.keys(dropped)) assert.equal(scrubbed[name], undefined, `${name} dropped`);
+  });
+
+  it("always strips credential-shaped variables, even under allowed prefixes", () => {
     const sensitive: Record<string, string> = {
       OPENCODE_API_KEY: "s",
       TYPESAFE_API_KEY: "s",
       GH_TOKEN: "s",
       GITHUB_TOKEN: "s",
+      MISE_GITHUB_TOKEN: "s",
+      DENO_AUTH_TOKENS: "s",
       PROVIDER_API_KEY: "s",
       PROVIDER_AUTH_TOKEN: "s",
       OPENAI_API_KEY: "s",
-      OPENAI_ORG_ID: "s",
       GEMINI_API_KEY: "s",
-      CLOUDFLARE_ACCOUNT_ID: "s",
       FAL_KEY: "s",
-      FNOX_AGE_KEY: "s",
       AWS_ACCESS_KEY_ID: "s",
-      AWS_CONTAINER_AUTHORIZATION_TOKEN: "s",
       MY_SERVICE_SECRET: "s",
       DB_PASSWORD: "s",
-      SOME_UNKNOWN_TOKEN: "s",
       CLAUDE_CODE_MESSAGING_TOKEN: "s",
+      XDG_SESSION_COOKIE: "s",
+      PNPM_AUTH: "s",
+      BUN_REGISTRY_URL: "https://u:p@registry",
+      MISE_PRIVATE_KEY_PATH: "s",
+      XDG_SECRETSTORE: "s",
+      GIT_AUTHOR_CREDENTIALS: "s",
     };
-    const scrubbed = scrubSandboxEnv({ ...benign, ...sensitive }, {});
-    for (const [name, value] of Object.entries(benign)) assert.equal(scrubbed[name], value, `${name} kept`);
+    const scrubbed = scrubSandboxEnv(sensitive, {});
     for (const name of Object.keys(sensitive)) assert.equal(scrubbed[name], undefined, `${name} stripped`);
   });
 
-  it("allows explicit opt-in passthrough via PI_SANDBOX_ENV_PASSTHROUGH", () => {
+  it("rejects loader overrides, startup hooks, and sandbox controls even under allowed prefixes", () => {
+    const hooks: Record<string, string> = {
+      MISE_ENV_FILE: ".env",
+      MISE_ENV: "prod",
+      BUN_OPTIONS: "--preload x",
+      NODE_OPTIONS: "--require x",
+      NODE_PATH: "/x",
+      ENV: "/x/rc",
+      BASH_ENV: "/x/rc",
+      DYLD_INSERT_LIBRARIES: "/x.dylib",
+      LD_PRELOAD: "/x.so",
+      PI_SANDBOX_MODE: "full",
+    };
+    const scrubbed = scrubSandboxEnv(hooks, { PI_SANDBOX_ENV_PASSTHROUGH: Object.keys(hooks).join(",") });
+    for (const name of Object.keys(hooks)) assert.equal(scrubbed[name], undefined, `${name} rejected`);
+  });
+
+  it("passes through explicitly named benign variables but never sensitive ones", () => {
     const scrubbed = scrubSandboxEnv(
-      { GH_TOKEN: "x", OPENAI_API_KEY: "y", PATH: "/bin" },
-      { PI_SANDBOX_ENV_PASSTHROUGH: "GH_TOKEN, NOT_SET" },
+      { MY_BUILD_FLAG: "on", SSH_AUTH_SOCK: "/tmp/agent.sock", GH_TOKEN: "x", OPENAI_API_KEY: "y", PATH: "/bin", "BAD-NAME": "z" },
+      { PI_SANDBOX_ENV_PASSTHROUGH: " MY_BUILD_FLAG , SSH_AUTH_SOCK, GH_TOKEN, OPENAI_API_KEY, BAD-NAME, NOT_SET, MY_* " },
     );
-    assert.equal(scrubbed["GH_TOKEN"], "x");
+    assert.equal(scrubbed["MY_BUILD_FLAG"], "on");
+    assert.equal(scrubbed["SSH_AUTH_SOCK"], "/tmp/agent.sock");
+    assert.equal(scrubbed["GH_TOKEN"], undefined);
     assert.equal(scrubbed["OPENAI_API_KEY"], undefined);
+    assert.equal(scrubbed["BAD-NAME"], undefined);
     assert.equal(scrubbed["PATH"], "/bin");
+    assert.equal("NOT_SET" in scrubbed, false);
+  });
+
+  it("drops values that carry private keys or URL credentials under allowed names", () => {
+    const scrubbed = scrubSandboxEnv(
+      { XDG_DATA_HOME: "https://user:pw@example.com/x", MISE_CACHE_DIR: "-----BEGIN OPENSSH PRIVATE KEY-----\nabc" },
+      {},
+    );
+    assert.equal(scrubbed["XDG_DATA_HOME"], undefined);
+    assert.equal(scrubbed["MISE_CACHE_DIR"], undefined);
+  });
+
+  it("builds a minimal file-worker environment", () => {
+    const env = buildFileWorkerEnv({ path: "/usr/bin:/bin", home: "/Users/x", tmpDir: "/t/s", lang: "en_GB.UTF-8" });
+    assert.deepEqual(env, {
+      PATH: "/usr/bin:/bin",
+      HOME: "/Users/x",
+      LANG: "en_GB.UTF-8",
+      TMPDIR: "/t/s",
+      TMP: "/t/s",
+      TEMP: "/t/s",
+      PI_OFFLINE: "1",
+    });
+  });
+
+  it("keeps only absolute PATH entries outside writable roots for trusted lookups", () => {
+    const trusted = trustedSearchPath("/ws/node_modules/.bin:relative/bin:/usr/bin::/opt/homebrew/bin:/ws", ["/ws", "/ws/**"]);
+    assert.equal(trusted, "/usr/bin:/opt/homebrew/bin");
   });
 });
 
@@ -442,7 +511,8 @@ describe("reviewer hardening", () => {
     });
     await runEscalationReview({ registry: fake.registry, payload, stage1FailureCache: new Map(), classifierSpec: "off" });
     const sent = JSON.parse(fake.stage2Inputs[0] ?? "{}") as Record<string, Record<string, unknown>>;
-    assert.deepEqual(sent["trusted"]?.["userMessages"], ["write /out/a"]);
+    assert.equal(sent["trusted"]?.["latestUserMessage"], "write /out/a");
+    assert.deepEqual(sent["trusted"]?.["priorUserMessages"], []);
     assert.equal(sent["untrustedProposedAction"]?.["command"], "echo hi > /out/a");
     assert.equal(sent["trusted"]?.["command"], undefined);
   });

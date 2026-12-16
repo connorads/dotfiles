@@ -84,6 +84,7 @@ describe("config", () => {
       homeDir: "/Users/tester",
       tmpDir: "/var/tmp/test-tmp",
       projectTrusted: false,
+      sharedTmp: true,
     });
     assert.equal(untrusted.network.allowLocalBinding, true);
     assert.ok(!untrusted.network.allowedDomains.includes("evil.example"));

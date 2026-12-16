@@ -92,6 +92,10 @@ export interface ReasoningBlindPayload {
   readonly commandTruncated: boolean;
   /** True when any reviewed action field (command, targetPath, or host) was truncated. */
   readonly actionTruncated?: boolean;
+  /** Raw untrusted fields that contained hidden control, bidi or zero-width characters before sanitising. */
+  readonly hiddenCharacterFields?: readonly string[];
+  /** Raw host/targetPath fields with non-ASCII or punycode text not typed verbatim by the user. */
+  readonly unconfirmedNonAsciiFields?: readonly string[];
   readonly userMessages: readonly string[];
   readonly strippedEntryCounts: {
     readonly assistant: number;
