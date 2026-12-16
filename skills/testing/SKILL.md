@@ -266,8 +266,9 @@ forever. For stateful systems, generate a sequence of operations and check them
 against a simple in-memory model (model-based testing).
 
 See [property-based-testing.md](references/property-based-testing.md) for
-per-ecosystem frameworks (fast-check, Hypothesis, proptest, rapid/gopter),
-shrinking, stateful/model-based testing, CI integration, and pitfalls.
+per-ecosystem frameworks (fast-check, Hypothesis, proptest, rapid/gopter,
+Bombadil for browser/TUI state spaces), shrinking, stateful/model-based
+testing, CI integration, and pitfalls.
 
 ## Differential & Metamorphic Testing
 
@@ -391,8 +392,9 @@ time/network coupling (see Core Rules).
 ## References
 
 - [property-based-testing.md](references/property-based-testing.md) -
-  Per-ecosystem PBT frameworks, shrinking, stateful/model-based testing, CI
-  integration, and pitfalls.
+  Per-ecosystem PBT frameworks (including Bombadil for browser/TUI state
+  spaces), shrinking, stateful/model-based testing, CI integration, and
+  pitfalls.
 - [scenario-testing.md](references/scenario-testing.md) - Critical-journey
   selection, setup/cleanup through public surfaces, external fakes, accessible
   selectors, runtime policy, and anti-patterns for scenario/e2e suites.

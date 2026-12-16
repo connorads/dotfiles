@@ -98,6 +98,10 @@ triggers capacity or wraparound bugs):
   (and varying duty cycles), seeded for replayability.
 - Record which configurations triggered each failure; comparing active action
   sets across failing runs immediately narrows down which feature caused it.
+- For stateful web and terminal UIs,
+  [Bombadil](https://antithesishq.github.io/bombadil/) pairs `--swarm` action
+  omission with LTL invariants and trace shrinking; see the `testing` skill's
+  `references/property-based-testing.md` for spec patterns and traps.
 
 ## Oracle-free metamorphic relations
 

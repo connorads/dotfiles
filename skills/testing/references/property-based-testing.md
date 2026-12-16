@@ -40,8 +40,22 @@ Preserve the framework's complete replay data, not just its random seed.
 | **Python** | [Hypothesis](https://hypothesis.readthedocs.io/) | `@given`, strategies, `@example` for regressions; persists failing examples in `.hypothesis/` |
 | **Rust** | [proptest](https://github.com/proptest-rs/proptest) (Hypothesis-inspired) / quickcheck | `proptest!` macro; saves regressions to `proptest-regressions/` |
 | **Go** | [rapid](https://github.com/flyingmutant/rapid) (modern, fully automatic shrinking, generics) / [gopter](https://github.com/leanovate/gopter) (older, pre-generics, `interface{}`) / stdlib `testing/quick` (minimal) | Prefer rapid for new code; stable - backward-compatible within a major version |
+| **Web & Terminal UIs** | [Bombadil](https://antithesishq.github.io/bombadil/) | Autonomous browser/TUI explorer with TypeScript LTL properties (`always`, `eventually`, `next`), `--swarm` fuzzing, and trace shrinking (`bombadil --help` for flags) |
 
 PBT generators count toward normal coverage because the properties run as ordinary unit tests - co-locate them with the tier's other unit tests (`*.unit.spec.ts`, `_test.go`, etc.).
+
+## Stateful UI and TUI property testing (Bombadil)
+
+Use Bombadil for stateful SPAs and TUIs where async transitions (Web Workers, in-flight RPCs, modals, browser Back/Reload, viewport switches) interleave in ways scripted E2E journeys wait past. Keep binary/pixel checks, accessibility scans, and scripted happy paths in Playwright or Vitest browser tests.
+
+Observed traps when writing and running Bombadil specs:
+
+- **Zero-config baselines under-explore.** Default action generators wander static links and skip file inputs or domain workflows. Author a custom spec with domain LTL invariants (`extract`, `always`, `eventually().within(...)`), weighted action generators, fixture uploads (`SetFileInputFiles`), and filtered external/static links.
+- **`noHttpErrorCodes` ignores `fetch()` subrequests (as of Bombadil 0.8.x).** The built-in property monitors top-level document navigations only. Catch API 4xx/5xx failures via DOM error-state extractors or server logs.
+- **Calibrate `noResourceLeak` above pre-GC bursts.** Rapid DOM or canvas churn queues detached nodes and listeners until V8 or Oilpan GC runs. Check whether post-GC troughs drift upward across cycles before treating a short spike as a leak.
+- **Shrinking needs resettable state and serial calibration on async races.** `bombadil browser shrink` replays the trace multiple times, so a persistent local backend mutates across replays and breaks calibration unless reset between runs. For timing-sensitive UI races, shrink serially (`--calibration-runs 2`) rather than in parallel.
+- **Coverage misses Web Workers (as of Bombadil 0.8.x).** `--coverage-symbols` instruments main-thread scripts only.
+- **Graduate counterexamples and time-box runs.** Convert every confirmed shrunk trace into a deterministic Playwright or Vitest regression test. Run Bombadil time-boxed (`--time-limit`) in a dedicated or nightly job, never as a pre-commit gate.
 
 ## Integrating with coverage workflows & CI
 
