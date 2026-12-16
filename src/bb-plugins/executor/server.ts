@@ -7,7 +7,7 @@ import {
 import { CallCancelledError } from "./src/connection.ts";
 import { ownerOf, type ApprovalMode } from "./src/connections.ts";
 import { CredentialStore, vaultSettingSchema } from "./src/credentials.ts";
-import type { FetchLike } from "./src/oauth.ts";
+import { resolveCallbackTarget, type FetchLike } from "./src/oauth.ts";
 import {
   describe, ExecutorService, UserFacingError,
   type InteractionDecision, type ToolCache, type ToolCaches,
@@ -69,7 +69,12 @@ async function load(bb: BbPluginApi, options: Options) {
     toolsChanged: live((caches: ToolCaches) => {
       if (JSON.stringify(caches) !== toolsAtLoad) reload();
     }),
-    callbackUrl: () => `${bb.server.loopbackBaseUrl}/api/v1/plugins/${bb.pluginId}/http${CALLBACK_PATH}`,
+    callbackUrl: (browserOrigin) => resolveCallbackTarget({
+      loopbackBaseUrl: bb.server.loopbackBaseUrl,
+      appUrl: bb.server.experimental_appUrl,
+      callbackPath: `/api/v1/plugins/${bb.pluginId}/http${CALLBACK_PATH}`,
+      browserOrigin,
+    }),
     ...(options.sleep ? { sleep: options.sleep } : {}),
   });
   bb.onDispose(() => {
@@ -121,7 +126,8 @@ async function load(bb: BbPluginApi, options: Options) {
     remove: async ({ id }) => (await service.remove(id), null),
     setDefault: async (input) => (await service.setDefault("choice" in input ? input.choice : input.id), null),
     setProjectChoice: async ({ projectId, choice }) => (await service.setProjectChoice(projectId, choice), null),
-    signIn: async ({ id, method }) => (await service.signIn(id, method), null),
+    signIn: async ({ id, method, browserOrigin }) => (await service.signIn(id, method, browserOrigin), null),
+    completeBrowserSignIn: async ({ id, callbackUrl }) => service.completeBrowserSignInFromInput(id, callbackUrl),
     cancelSignIn: async ({ id }) => (service.cancelSignIn(id), null),
     signOut: async ({ id }) => (await service.signOut(id), null),
     check: async ({ id, force }) => (await service.check(id, { force }), null),
@@ -274,7 +280,7 @@ function agentInstructions(server: string | null, mode: ApprovalMode): string {
 function callbackPage(result: { ok: true; name: string } | { ok: false; message: string }): string {
   const escape = (text: string) => text.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
   const body = result.ok
-    ? `<h1>Signing in to ${escape(result.name)}</h1><p>You can close this tab and return to BB.</p>`
+    ? `<h1>Signing in to ${escape(result.name)}</h1><p>You can close this tab or switch back to BB.</p>`
     : `<h1>Sign-in did not finish</h1><p>${escape(result.message)}</p>`;
   return `<!doctype html><meta charset="utf-8"><title>Executor sign-in</title><style>body{font:15px system-ui;margin:15vh auto;max-width:28rem;padding:0 1rem}</style>${body}`;
 }

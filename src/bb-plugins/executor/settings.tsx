@@ -7,7 +7,7 @@ import { ShimmerText } from './shimmer.tsx';
 import { SignInPanel } from './sign-in.tsx';
 import {
   checkAll, checkOne, dotStateFor, globalDefaultOf, healthKind, message, refresh, rpc, setGlobalDefault,
-  setProjectChoice, timeAgo, useExecutor, useNow, type Choice,
+  setProjectChoice, startSignIn, timeAgo, useExecutor, useNow, type Choice,
 } from './store.ts';
 
 const STATUS: Record<ConnectionView['status'], string> = {
@@ -270,9 +270,9 @@ function ConnectionRow({ connection, signIn, error, now, onDone }: {
       </div>
       {connection.status === 'signed-out' &&
         <>
-          <Button size="sm" aria-disabled={waiting} onClick={() => run(() => rpc().call('signIn', { ...id, method: 'browser' }))}>Sign in</Button>
+          <Button size="sm" aria-disabled={waiting} onClick={() => run(() => startSignIn(connection.id, 'browser'))}>Sign in</Button>
           <Button size="sm" variant="ghost" aria-disabled={waiting}
-            onClick={() => run(() => rpc().call('signIn', { ...id, method: 'device' }))}>Use a code</Button>
+            onClick={() => run(() => startSignIn(connection.id, 'device'))}>Use a code</Button>
         </>}
       {connection.status === 'signed-in' &&
         <>
@@ -281,7 +281,7 @@ function ConnectionRow({ connection, signIn, error, now, onDone }: {
             <ShimmerText text={isChecking ? 'Checking…' : 'Check'} active={isChecking} />
           </Button>
           <Button size="sm" variant="ghost" aria-disabled={waiting}
-            onClick={() => run(() => rpc().call('signIn', { ...id, method: 'browser' }))}>Reconnect</Button>
+            onClick={() => run(() => startSignIn(connection.id, 'browser'))}>Reconnect</Button>
           <Button size="sm" variant="ghost" aria-disabled={waiting} onClick={() => run(() => rpc().call('signOut', id))}>Sign out</Button>
         </>}
       {!connection.isDefault &&
@@ -347,7 +347,7 @@ function AddConnection({ count }: { count: number }) {
       setUrl('');
       setBrowserApprovals(false);
       try {
-        await rpc().call('signIn', { id: result.id, method: 'browser' });
+        await startSignIn(result.id, 'browser');
       } catch (cause) {
         setProblem(`${named} was added, but its sign-in did not start. ${message(cause)} Use Sign in on its row.`);
       }

@@ -265,6 +265,8 @@
 }
 .ex-signin-line { margin: 0; font-size: var(--text-sm, 13px); color: var(--foreground); text-wrap: pretty; }
 .ex-signin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ex-signin-paste { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ex-signin-paste .ex-input { flex: 1 1 190px; min-width: 0; }
 .ex-signin .ex-error { padding: 0; }
 .ex-code { padding: 1px 6px; border-radius: 4px; background: var(--muted); font: 600 13px/1.4 var(--font-mono); letter-spacing: .06em; }
 .ex-button {

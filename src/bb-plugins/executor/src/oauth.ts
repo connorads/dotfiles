@@ -23,6 +23,93 @@ export type Endpoints = {
 /** How a client signs in: in a browser it returns to, or with a code typed anywhere. */
 export type SignInMethod = { kind: "browser"; redirectUri: string } | { kind: "device" };
 
+export type CallbackMode = "loopback" | "app-url";
+export type CallbackTarget = { redirectUri: string; mode: CallbackMode };
+
+/**
+ * Picks the OAuth redirect URI from server-owned bases only. Uses `appUrl`
+ * when it is a clean HTTPS base matching the browser's current origin so
+ * Tailscale/HTTPS sessions return automatically; otherwise stays on loopback.
+ */
+export function resolveCallbackTarget({
+  loopbackBaseUrl,
+  appUrl,
+  callbackPath,
+  browserOrigin,
+}: {
+  loopbackBaseUrl: string;
+  appUrl?: string | null;
+  callbackPath: string;
+  browserOrigin?: string | null;
+}): CallbackTarget {
+  const path = callbackPath.startsWith("/") ? callbackPath : `/${callbackPath}`;
+  const parsedApp = appUrl ? URL.parse(appUrl.trim()) : null;
+  const parsedBrowser = browserOrigin ? URL.parse(browserOrigin.trim()) : null;
+  if (
+    parsedApp
+    && parsedApp.protocol === "https:"
+    && !parsedApp.username
+    && !parsedApp.password
+    && !parsedApp.search
+    && !parsedApp.hash
+    && parsedBrowser
+    && parsedBrowser.origin === parsedApp.origin
+  ) {
+    const base = `${parsedApp.origin}${parsedApp.pathname.replace(/\/+$/, "")}`;
+    return { redirectUri: `${base}${path}`, mode: "app-url" };
+  }
+  return { redirectUri: `${loopbackBaseUrl.replace(/\/+$/, "")}${path}`, mode: "loopback" };
+}
+
+export type ParsedCallbackInput = { ok: true; params: URLSearchParams } | { ok: false; message: string };
+
+/**
+ * Extracts OAuth callback parameters from a pasted redirect URL or query string.
+ * Requires `state` plus `code` or `error` before touching any pending sign-in.
+ */
+export function parseCallbackInput(raw: string): ParsedCallbackInput {
+  let trimmed = raw.trim();
+  if (
+    trimmed.length >= 2
+    && ((trimmed.startsWith('"') && trimmed.endsWith('"'))
+      || (trimmed.startsWith("'") && trimmed.endsWith("'"))
+      || (trimmed.startsWith("<") && trimmed.endsWith(">")))
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  if (!trimmed) {
+    return { ok: false, message: "Paste the full redirect URL from your browser's address bar." };
+  }
+
+  let params: URLSearchParams | null = null;
+  const parsed = URL.parse(trimmed);
+  if (parsed) {
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return { ok: false, message: "Paste the http or https redirect URL from your browser's address bar." };
+    }
+    params = parsed.searchParams;
+  } else {
+    const withoutHash = trimmed.split("#", 1)[0] ?? "";
+    const queryIndex = withoutHash.indexOf("?");
+    if (queryIndex >= 0) {
+      params = new URLSearchParams(withoutHash.slice(queryIndex + 1));
+    } else if (withoutHash.includes("=")) {
+      params = new URLSearchParams(withoutHash);
+    }
+  }
+
+  if (!params) {
+    return { ok: false, message: "Paste the full redirect URL from your browser's address bar." };
+  }
+  if (!params.get("state")?.trim()) {
+    return { ok: false, message: "That link is missing its OAuth state. Copy the full URL from your browser's address bar after approving." };
+  }
+  if (!params.get("code")?.trim() && !params.get("error")?.trim()) {
+    return { ok: false, message: "That link has no authorization code. Finish approving in Executor, then copy the redirected URL." };
+  }
+  return { ok: true, params };
+}
+
 export type Tokens = { accessToken: string; refreshToken: string; expiresAt: number };
 
 export type DeviceStart = {

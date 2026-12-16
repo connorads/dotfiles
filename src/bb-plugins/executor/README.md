@@ -52,13 +52,16 @@ flowchart LR
 - **Connection**: a name and the MCP URL from Executor's Connect page. The
   plugin keeps its `connection` and optional `elicitation_mode=browser`
   parameters, which Executor binds the sign-in to.
-- **Sign-in**: OAuth authorization code with PKCE (S256). The browser returns
-  to BB's own loopback route, `/api/v1/plugins/executor/http/oauth/callback`,
-  which accepts a navigation with no `Origin` and checks a single-use `state`
-  and, per RFC 9207, the issuer. **Use a code** runs the device grant instead.
-  A gateway in front of an endpoint shows as a redirect, and the plugin names
-  it: a self-hosted Executor behind an access proxy may keep
-  `device-authorization` behind sign-in, which leaves only the browser flow.
+- **Sign-in**: OAuth authorization code with PKCE (S256). The callback uses
+  BB's HTTPS `BB_APP_URL` when the browser is opened on that same origin, and
+  otherwise uses BB's loopback route,
+  `/api/v1/plugins/executor/http/oauth/callback`. Both validate a single-use
+  `state` and, per RFC 9207, the issuer. When a remote browser cannot reach the
+  callback directly, the sign-in panel accepts the redirected URL (or query
+  string) pasted back into BB without burning the pending state on typos.
+  **Use a code** runs the device grant instead when the server exposes it; a
+  self-hosted Executor behind an access proxy may keep `device-authorization`
+  behind sign-in, in which case browser sign-in plus paste-back still works.
   Executor API keys are not used: they ignore connection limits.
 - **Choice inheritance**: threads resolve in this order: the thread's own pick,
   then its parent or BB workflow origin thread, then its project default, then

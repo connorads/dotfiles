@@ -10,13 +10,14 @@ const instant = async (_ms: number, signal: AbortSignal) => {
   await new Promise((resolve) => setImmediate(resolve));
 };
 
-async function setup(options: { autoApprove?: boolean; guardDevice?: boolean } = {}) {
+async function setup(options: { autoApprove?: boolean; guardDevice?: boolean; appUrl?: string | null } = {}) {
   const executor = fakeExecutor(options);
   let reloads = 0;
   const factory = () => createPlugin({ fetch: executor.fetch, sleep: instant, reload: () => reloads++ });
   const first = createFakePluginHost({
     pluginId: "executor",
     loopbackBaseUrl: "http://127.0.0.1:38886",
+    ...(options.appUrl !== undefined ? { appUrl: options.appUrl } : {}),
     sdk: {
       projects: {
         list: async () => [
@@ -751,5 +752,108 @@ test("input-required opens a form card and forwards submitted content to resume"
     const body = JSON.parse((res.content[0] as { text: string }).text);
     assert.equal(body.status, "completed");
     assert.deepEqual(body.execution.result, { reason: "duplicate", notify: false });
+  } finally { await t.harness.lifecycle.dispose(); }
+});
+
+test("remote browser sign-in completes via pasted callback URL without hitting loopback HTTP", async () => {
+  const t = await setup({ guardDevice: true });
+  try {
+    const added = await t.rpc<{ ok: true; id: string }>("add", { name: "Self-hosted", url: connectionUrl("c_remote") });
+    await t.rpc("signIn", { id: added.id, method: "browser", browserOrigin: "https://relay.northwind.test" });
+    const pending = await t.waitFor((s) => s.signIns.some((x) => x.id === added.id && x.kind === "browser"));
+    const signIn = pending.signIns.find((x) => x.id === added.id);
+    assert.ok(signIn?.kind === "browser");
+    assert.equal(signIn.redirectMode, "loopback");
+    assert.equal(new URL(signIn.url).searchParams.get("redirect_uri"), "http://127.0.0.1:38886/api/v1/plugins/executor/http/oauth/callback");
+
+    // Malformed paste must not burn the pending sign-in state.
+    const bad = await t.rpc<{ ok: boolean; message?: string }>("completeBrowserSignIn", { id: added.id, callbackUrl: "not-a-url" });
+    assert.equal(bad.ok, false);
+    assert.equal((await t.state()).signIns.length, 1);
+
+    const callbackUrl = t.executor.authorize(signIn.url, "approve");
+    const done = await t.rpc<{ ok: boolean }>("completeBrowserSignIn", { id: added.id, callbackUrl });
+    assert.deepEqual(done, { ok: true });
+    const after = await t.waitFor((s) => s.connections.find((c) => c.id === added.id)?.status === "signed-in" && s.toolsReady);
+    assert.equal(after.signIns.length, 0);
+    assert.equal(t.reloads(), 1);
+  } finally { await t.harness.lifecycle.dispose(); }
+});
+
+test("browser sign-in uses matched HTTPS BB_APP_URL and falls back to loopback when origins differ", async () => {
+  const t = await setup({ appUrl: "https://mini.northwind.test/" });
+  try {
+    const tailscale = await t.rpc<{ ok: true; id: string }>("add", { name: "Tailscale", url: connectionUrl("c_ts") });
+    const relay = await t.rpc<{ ok: true; id: string }>("add", { name: "Relay", url: connectionUrl("c_relay") });
+
+    // Matching origin gets app-url redirect; mismatched origin stays on loopback.
+    await t.rpc("signIn", { id: tailscale.id, method: "browser", browserOrigin: "https://mini.northwind.test" });
+    await t.rpc("signIn", { id: relay.id, method: "browser", browserOrigin: "https://relay.northwind.test" });
+
+    const pending = await t.waitFor((s) => s.signIns.length === 2);
+    const tsSignIn = pending.signIns.find((x) => x.id === tailscale.id);
+    const relaySignIn = pending.signIns.find((x) => x.id === relay.id);
+    assert.ok(tsSignIn?.kind === "browser" && relaySignIn?.kind === "browser");
+    assert.equal(tsSignIn.redirectMode, "app-url");
+    assert.equal(new URL(tsSignIn.url).searchParams.get("redirect_uri"), "https://mini.northwind.test/api/v1/plugins/executor/http/oauth/callback");
+    assert.equal(relaySignIn.redirectMode, "loopback");
+    assert.equal(new URL(relaySignIn.url).searchParams.get("redirect_uri"), "http://127.0.0.1:38886/api/v1/plugins/executor/http/oauth/callback");
+
+    // Pasting Tailscale's callback into Relay must fail without consuming either pending sign-in.
+    const tsCallback = t.executor.authorize(tsSignIn.url, "approve");
+    const wrongConn = await t.rpc<{ ok: boolean; message?: string }>("completeBrowserSignIn", { id: relay.id, callbackUrl: tsCallback });
+    assert.equal(wrongConn.ok, false);
+    assert.match(wrongConn.message ?? "", /Tailscale.*Relay/);
+    assert.equal((await t.state()).signIns.length, 2);
+
+    // Tailscale finishes via HTTP callback with its stored app-url redirect_uri; Relay finishes via paste-back.
+    const tsBack = new URL(tsCallback);
+    const page = await t.harness.behavior.fetchHttp("GET", `/oauth/callback${tsBack.search}`);
+    assert.equal(page.status, 200);
+    await t.waitFor((s) => s.connections.find((c) => c.id === tailscale.id)?.status === "signed-in");
+
+    const relayCallback = t.executor.authorize(relaySignIn.url, "approve");
+    const pasted = await t.rpc<{ ok: boolean }>("completeBrowserSignIn", { id: relay.id, callbackUrl: relayCallback });
+    assert.deepEqual(pasted, { ok: true });
+    await t.waitFor((s) => s.connections.find((c) => c.id === relay.id)?.status === "signed-in");
+  } finally { await t.harness.lifecycle.dispose(); }
+});
+
+test("pasted callback enforces issuer check, surfaces denial, and treats already-completed sign-in as ok", async () => {
+  const t = await setup();
+  try {
+    const forgedConn = await t.rpc<{ ok: true; id: string }>("add", { name: "Forged", url: connectionUrl("c_forged") });
+    await t.rpc("signIn", { id: forgedConn.id, method: "browser" });
+    const forgedPending = (await t.state()).signIns.find((x) => x.id === forgedConn.id);
+    assert.ok(forgedPending?.kind === "browser");
+    const forgedUrl = t.executor.authorize(forgedPending.url, "approve", "https://evil.test/api/auth");
+    const forgedRes = await t.rpc<{ ok: boolean; message?: string }>("completeBrowserSignIn", { id: forgedConn.id, callbackUrl: forgedUrl });
+    assert.equal(forgedRes.ok, false);
+    assert.match(forgedRes.message ?? "", /different server/);
+    assert.equal((await t.state()).connections.find((c) => c.id === forgedConn.id)?.status, "signed-out");
+
+    const deniedConn = await t.rpc<{ ok: true; id: string }>("add", { name: "Denied", url: connectionUrl("c_denied") });
+    await t.rpc("signIn", { id: deniedConn.id, method: "browser" });
+    const deniedPending = (await t.state()).signIns.find((x) => x.id === deniedConn.id);
+    assert.ok(deniedPending?.kind === "browser");
+    const deniedUrl = t.executor.authorize(deniedPending.url, "deny");
+    const deniedRes = await t.rpc<{ ok: boolean; message?: string }>("completeBrowserSignIn", { id: deniedConn.id, callbackUrl: deniedUrl });
+    assert.equal(deniedRes.ok, false);
+    assert.match(deniedRes.message ?? "", /declined/);
+
+    // Auto-callback finishes first; a subsequent paste on that connection returns ok cleanly.
+    const raced = await t.rpc<{ ok: true; id: string }>("add", { name: "Raced", url: connectionUrl("c_raced") });
+    await t.rpc("signIn", { id: raced.id, method: "browser" });
+    const racedPending = (await t.state()).signIns.find((x) => x.id === raced.id);
+    assert.ok(racedPending?.kind === "browser");
+    const racedUrl = t.executor.authorize(racedPending.url, "approve");
+    const page = await t.harness.behavior.fetchHttp("GET", `/oauth/callback${new URL(racedUrl).search}`);
+    assert.equal(page.status, 200);
+    const latePaste = await t.rpc<{ ok: boolean }>("completeBrowserSignIn", { id: raced.id, callbackUrl: racedUrl });
+    assert.deepEqual(latePaste, { ok: true });
+    await t.waitFor((s) => s.connections.find((c) => c.id === raced.id)?.status === "signed-in");
+
+    const missing = await t.rpc<{ ok: boolean; message?: string }>("completeBrowserSignIn", { id: "missing", callbackUrl: racedUrl });
+    assert.deepEqual(missing, { ok: false, message: "No such connection." });
   } finally { await t.harness.lifecycle.dispose(); }
 });

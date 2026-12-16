@@ -55,7 +55,13 @@ export const ownerResolutionView = z.discriminatedUnion("kind", [
 export type OwnerResolutionView = z.infer<typeof ownerResolutionView>;
 
 export const signInView = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("browser"), id: z.string(), url: z.string(), expiresAt: z.number() }),
+  z.object({
+    kind: z.literal("browser"),
+    id: z.string(),
+    url: z.string(),
+    expiresAt: z.number(),
+    redirectMode: z.enum(["loopback", "app-url"]).default("loopback"),
+  }),
   z.object({
     kind: z.literal("device"),
     id: z.string(),
@@ -117,7 +123,21 @@ export const rpcContract = defineRpcContract({
     input: z.object({ projectId: z.string(), choice: threadChoice }),
     output: z.null(),
   },
-  signIn: { input: z.object({ id: z.string(), method: z.enum(["browser", "device"]).default("browser") }), output: z.null() },
+  signIn: {
+    input: z.object({
+      id: z.string(),
+      method: z.enum(["browser", "device"]).default("browser"),
+      browserOrigin: z.string().max(256).optional(),
+    }),
+    output: z.null(),
+  },
+  completeBrowserSignIn: {
+    input: z.object({ id: z.string(), callbackUrl: z.string().max(8192) }),
+    output: z.discriminatedUnion("ok", [
+      z.object({ ok: z.literal(true) }),
+      z.object({ ok: z.literal(false), message: z.string() }),
+    ]),
+  },
   cancelSignIn: { input: id, output: z.null() },
   signOut: { input: id, output: z.null() },
   check: { input: z.object({ id: z.string(), force: z.boolean().default(true) }), output: z.null() },

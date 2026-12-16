@@ -64,6 +64,23 @@ export function setDraftProject(projectId: string | null) {
 
 export const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
+/** True when BB is opened from a non-loopback browser origin (e.g. Tailscale or BB Connect). */
+export function isRemoteBrowser(loc: Pick<Location, 'protocol' | 'hostname'> = window.location): boolean {
+  return (loc.protocol === 'http:' || loc.protocol === 'https:') && Boolean(loc.hostname) && !LOOPBACK_HOSTS.has(loc.hostname);
+}
+
+/** Starts OAuth sign-in, passing the current HTTPS origin so BB can match its configured `BB_APP_URL`. */
+export function startSignIn(
+  id: string,
+  method: 'browser' | 'device',
+  loc: Pick<Location, 'protocol' | 'origin'> = window.location,
+) {
+  const browserOrigin = method === 'browser' && loc.protocol === 'https:' ? loc.origin : undefined;
+  return rpc().call('signIn', browserOrigin ? { id, method, browserOrigin } : { id, method });
+}
+
 /** A failed read keeps the last view and the last load error, so a retry button stays where it is. */
 let reads = 0;
 export async function refresh() {

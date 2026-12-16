@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, waitFor } from '@testing-library/react';
-import { afterEach, beforeAll, expect, it } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { loadPluginApp, renderSlot } from '@get-bb/plugin-sdk/testing/app';
 import type { StateView } from './contracts.ts';
-import { close, toggle, resetDraft } from './store.ts';
+import { close, isRemoteBrowser, resetDraft, toggle } from './store.ts';
 
 const app = await loadPluginApp(() => import('./app.tsx'));
 
@@ -14,6 +14,7 @@ beforeAll(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   close();
   cleanup();
   resetDraft();
@@ -465,7 +466,7 @@ it('popover: a save that finishes after the popover closed leaves a reopened pop
 it('popover: Cancel sends one request while it waits and keeps focus', async () => {
   const pending = stateOf({
     connections: [connection('coding', 'Coding', { status: 'signing-in', isDefault: true })],
-    signIns: [{ kind: 'browser', id: 'coding', url: 'https://app.executor.sh/sign-in', expiresAt: Date.now() + 600_000 }],
+    signIns: [{ kind: 'browser', id: 'coding', url: 'https://app.executor.sh/sign-in', expiresAt: Date.now() + 600_000, redirectMode: 'loopback' }],
   });
   const overlay = renderSlot(app.appOverlays[0]!, {}, {
     rpc: { state: () => pending, threadChoice: () => ({ kind: 'default' }), cancelSignIn: () => new Promise(() => {}) },
@@ -1274,4 +1275,132 @@ it('settings: lists saved Always allow grants and removes one via revokeGrant', 
     key: 'tool:app_mail:gmail.draft',
   }));
   await waitFor(() => expect(settings.queryByText('Allowed tools')).toBeNull());
+});
+
+it('sign-in panel: collapses callback paste on localhost and completes sign-in when expanded', async () => {
+  let completedUrl = '';
+  const slot = renderSlot(app.settingsSections[0]!, {}, {
+    rpc: {
+      state: () => stateOf({
+        connections: [connection('coding', 'Coding', { status: 'signing-in', isDefault: true })],
+        signIns: [{
+          kind: 'browser',
+          id: 'coding',
+          url: 'https://auth.test/oauth2/authorize?state=s1',
+          expiresAt: Date.now() + 600_000,
+          redirectMode: 'loopback',
+        }],
+      }),
+      completeBrowserSignIn: input => {
+        const { callbackUrl } = input as { callbackUrl: string };
+        if (callbackUrl === 'bad') return { ok: false, message: 'Paste the full redirect URL.' };
+        completedUrl = callbackUrl;
+        return { ok: true };
+      },
+    },
+  });
+
+  expect(await slot.findByRole('link', { name: 'Open sign-in page' })).toBeTruthy();
+  expect(slot.queryByRole('textbox', { name: 'Callback URL' })).toBeNull();
+
+  fireEvent.click(slot.getByRole('button', { name: 'Paste callback URL' }));
+  const input = slot.getByRole('textbox', { name: 'Callback URL' });
+  fireEvent.change(input, { target: { value: 'bad' } });
+  fireEvent.click(slot.getByRole('button', { name: 'Complete sign-in' }));
+  expect((await slot.findByRole('alert')).textContent).toBe('Paste the full redirect URL.');
+
+  const goodUrl = 'http://127.0.0.1:38886/api/v1/plugins/executor/http/oauth/callback?code=c1&state=s1';
+  fireEvent.change(input, { target: { value: goodUrl } });
+  expect(slot.queryByRole('alert')).toBeNull();
+  fireEvent.click(slot.getByRole('button', { name: 'Complete sign-in' }));
+  await waitFor(() => expect(completedUrl).toBe(goodUrl));
+});
+
+it('sign-in panel: auto-expands callback paste on remote loopback, stays collapsed on matched app-url, and forwards https browserOrigin', async () => {
+  expect(isRemoteBrowser({ protocol: 'http:', hostname: 'localhost' })).toBe(false);
+  expect(isRemoteBrowser({ protocol: 'http:', hostname: '127.0.0.1' })).toBe(false);
+  expect(isRemoteBrowser({ protocol: 'https:', hostname: 'mini.northwind.test' })).toBe(true);
+
+  vi.stubGlobal('location', new URL('https://mini.northwind.test/settings'));
+
+  // 1. Starting browser sign-in from HTTPS sends browserOrigin so BB can match BB_APP_URL.
+  const startSlot = renderSlot(app.settingsSections[0]!, {}, {
+    rpc: {
+      state: () => stateOf({ connections: [connection('coding', 'Coding', { status: 'signed-out', isDefault: true })] }),
+      signIn: () => null,
+    },
+  });
+  fireEvent.click(await startSlot.findByRole('button', { name: 'Sign in' }));
+  await waitFor(() => expect(startSlot.rpcCalls.find(c => c.method === 'signIn')?.input).toEqual({
+    id: 'coding',
+    method: 'browser',
+    browserOrigin: 'https://mini.northwind.test',
+  }));
+  cleanup();
+
+  // 2. Remote + loopback redirectMode expands paste input immediately with remote instructions.
+  const loopbackSlot = renderSlot(app.settingsSections[0]!, {}, {
+    rpc: {
+      state: () => stateOf({
+        connections: [connection('coding', 'Coding', { status: 'signing-in', isDefault: true })],
+        signIns: [{
+          kind: 'browser',
+          id: 'coding',
+          url: 'https://auth.test/oauth2/authorize?state=s1',
+          expiresAt: Date.now() + 600_000,
+          redirectMode: 'loopback',
+        }],
+      }),
+    },
+  });
+  expect(await loopbackSlot.findByRole('textbox', { name: 'Callback URL' })).toBeTruthy();
+  expect(loopbackSlot.getByText(/paste the redirected localhost URL below/i)).toBeTruthy();
+  expect(loopbackSlot.queryByRole('button', { name: 'Paste callback URL' })).toBeNull();
+  cleanup();
+
+  // 3. Remote + app-url redirectMode keeps paste input collapsed behind toggle because redirect returns automatically.
+  const appUrlSlot = renderSlot(app.settingsSections[0]!, {}, {
+    rpc: {
+      state: () => stateOf({
+        connections: [connection('coding', 'Coding', { status: 'signing-in', isDefault: true })],
+        signIns: [{
+          kind: 'browser',
+          id: 'coding',
+          url: 'https://auth.test/oauth2/authorize?state=s2',
+          expiresAt: Date.now() + 600_000,
+          redirectMode: 'app-url',
+        }],
+      }),
+    },
+  });
+  expect(await appUrlSlot.findByText(/BB picks it up when you approve/)).toBeTruthy();
+  expect(appUrlSlot.queryByRole('textbox', { name: 'Callback URL' })).toBeNull();
+  expect(appUrlSlot.getByRole('button', { name: 'Paste callback URL' })).toBeTruthy();
+});
+
+it('popover: typing and pasting in the callback URL input do not trigger popover shortcuts or Add form', async () => {
+  vi.stubGlobal('location', new URL('https://relay.northwind.test/threads/t1'));
+  const pending = stateOf({
+    connections: [connection('coding', 'Coding', { status: 'signing-in', isDefault: true })],
+    signIns: [{
+      kind: 'browser',
+      id: 'coding',
+      url: 'https://auth.test/oauth2/authorize?state=s1',
+      expiresAt: Date.now() + 600_000,
+      redirectMode: 'loopback',
+    }],
+  });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, {
+    rpc: {
+      state: () => pending,
+      threadChoice: () => ({ kind: 'default' }),
+      completeBrowserSignIn: () => ({ ok: true }),
+    },
+  });
+  act(() => toggle('t-paste', 'keyboard'));
+  const input = await overlay.findByRole('textbox', { name: 'Callback URL' });
+  expect(fireEvent.keyDown(input, { key: 'a' })).toBe(true);
+  expect(overlay.queryByRole('textbox', { name: 'Connection URL' })).toBeNull();
+  fireEvent.paste(input, { clipboardData: { getData: () => 'https://mcp.executor.sh/mcp' } });
+  expect(overlay.queryByRole('textbox', { name: 'Connection URL' })).toBeNull();
 });

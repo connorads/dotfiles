@@ -10,7 +10,7 @@ import { ShimmerText } from './shimmer.tsx';
 import { SignInPanel } from './sign-in.tsx';
 import {
   checkAll, checkOne, choose, dismissUnsaved, dotStateFor, globalDefaultOf, healthKind, message, refresh, reportUnsaved,
-  resolve, rpc, setProjectChoice, timeAgo, useNow, visibleChip, type Anchor, type Choice,
+  resolve, setProjectChoice, startSignIn as requestSignIn, timeAgo, useNow, visibleChip, type Anchor, type Choice,
 } from './store.ts';
 
 type Row = {
@@ -172,7 +172,7 @@ export function ExecutorPopover({ view, loadError, threadId, projectId, choice, 
         return;
       }
       try {
-        await rpc().call('signIn', { id, method: 'browser' });
+        await requestSignIn(id, 'browser');
       } catch (cause) {
         setError(`The connection was added, but its sign-in did not start. ${message(cause)}`);
       }
@@ -218,7 +218,7 @@ export function ExecutorPopover({ view, loadError, threadId, projectId, choice, 
       try { await choose(threadId, row.choice); } catch { return; }
       if (row.connection?.status === 'signed-out') {
         try {
-          await rpc().call('signIn', { id: row.connection.id, method: 'browser' });
+          await requestSignIn(row.connection.id, 'browser');
         } catch (cause) {
           setError(`Could not start sign-in to ${row.connection.name}. ${message(cause)}`);
         }
@@ -235,7 +235,7 @@ export function ExecutorPopover({ view, loadError, threadId, projectId, choice, 
     setError(null);
     setActionBusy(`signin:${connection.id}`);
     try {
-      await rpc().call('signIn', { id: connection.id, method });
+      await requestSignIn(connection.id, method);
     } catch (cause) {
       setError(`Could not start sign-in to ${connection.name}. ${message(cause)}`);
     } finally {

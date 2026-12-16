@@ -13,8 +13,9 @@ import type { CredentialStore } from "./credentials.ts";
 import { ApprovalGrantStore, appGrantKey, toolGrantKey } from "./grants.ts";
 import { hostFor, mergeInventories, parseSearchInventory, parseSkillsInventory, searchProbeArgs, skillsProbeArgs, unknownHealth, webUrlFor } from "./health.ts";
 import {
-  discover, exchangeCode, OAuthError, pollDevice, readCallback, refresh, registerClient, revoke, startBrowser, startDevice,
-  type DeviceStart, type Endpoints, type FetchLike, type SignInMethod, type Tokens,
+  discover, exchangeCode, OAuthError, parseCallbackInput, pollDevice, readCallback, refresh, registerClient, revoke,
+  startBrowser, startDevice,
+  type CallbackMode, type CallbackTarget, type DeviceStart, type Endpoints, type FetchLike, type SignInMethod, type Tokens,
 } from "./oauth.ts";
 
 type Kv = {
@@ -36,8 +37,8 @@ export type ServiceDeps = {
   changed(): void;
   /** Runs when the tool list is first known or changes shape. */
   toolsChanged(caches: ToolCaches): void;
-  /** Where the browser returns after sign-in: BB's own loopback route. */
-  callbackUrl(): string;
+  /** Where the browser returns after sign-in: BB's matched app URL or loopback route. */
+  callbackUrl(browserOrigin?: string): CallbackTarget;
   now?: () => number;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 };
@@ -62,6 +63,7 @@ type SignIn =
       state: string;
       verifier: string;
       redirectUri: string;
+      redirectMode: CallbackMode;
       clientId: string;
       endpoints: Endpoints;
       expiresAt: number;
@@ -106,6 +108,7 @@ export class ExecutorService {
   #signedIn: Set<string>;
   #tools: ToolCaches;
   readonly #signIns = new Map<string, SignIn>();
+  readonly #completingBrowser = new Map<string, Promise<void>>();
   readonly #errors = new Map<string, string>();
   readonly #health = new Map<string, ConnectionHealthView>();
   readonly #checking = new Map<string, Promise<void>>();
@@ -221,7 +224,7 @@ export class ExecutorService {
       projects,
       signIns: [...this.#signIns].map(([id, pending]) =>
         pending.kind === "browser"
-          ? { kind: "browser" as const, id, url: pending.url, expiresAt: pending.expiresAt }
+          ? { kind: "browser" as const, id, url: pending.url, expiresAt: pending.expiresAt, redirectMode: pending.redirectMode }
           : {
               kind: "device" as const,
               id,
@@ -363,10 +366,11 @@ export class ExecutorService {
 
   /**
    * Starts a sign-in; progress and the result arrive through `state`.
-   * Browser sign-in returns to BB's loopback route; a code works when BB runs
-   * on another machine, if the server lets apps start one.
+   * Browser sign-in returns to BB's matched app URL or loopback route (with
+   * paste-back completion if the redirect cannot reach BB); a code works when
+   * the server exposes device authorization.
    */
-  async signIn(id: string, method: "browser" | "device"): Promise<void> {
+  async signIn(id: string, method: "browser" | "device", browserOrigin?: string): Promise<void> {
     const connection = this.#require(id);
     this.cancelSignIn(id);
     this.#errors.delete(id);
@@ -374,11 +378,11 @@ export class ExecutorService {
       const endpoints = await this.#endpointsFor(connection);
       const controller = new AbortController();
       if (method === "browser") {
-        const redirectUri = this.#deps.callbackUrl();
+        const { redirectUri, mode: redirectMode } = this.#deps.callbackUrl(browserOrigin);
         const clientId = await this.#clientFor(endpoints, { kind: "browser", redirectUri });
         const start = startBrowser(endpoints, clientId, redirectUri);
         const expiresAt = this.#now() + BROWSER_SIGN_IN_MS;
-        this.#signIns.set(id, { kind: "browser", ...start, redirectUri, clientId, endpoints, expiresAt, controller });
+        this.#signIns.set(id, { kind: "browser", ...start, redirectUri, redirectMode, clientId, endpoints, expiresAt, controller });
         const timer = setTimeout(() => this.#expire(id, controller), BROWSER_SIGN_IN_MS);
         controller.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
       } else {
@@ -414,13 +418,71 @@ export class ExecutorService {
       return { ok: false, message: describe(error) };
     }
     this.#deps.changed();
-    void exchangeCode(pending.endpoints, { clientId: pending.clientId, code, redirectUri: pending.redirectUri, verifier: pending.verifier }, this.#deps.fetch, this.#now())
+    const completion = exchangeCode(pending.endpoints, { clientId: pending.clientId, code, redirectUri: pending.redirectUri, verifier: pending.verifier }, this.#deps.fetch, this.#now())
       .then((tokens) => this.#signedInWith(connection, pending.endpoints, pending.clientId, tokens))
       .catch((error: unknown) => {
         this.#errors.set(id, describe(error));
         this.#deps.changed();
+      })
+      .finally(() => {
+        if (this.#completingBrowser.get(id) === completion) this.#completingBrowser.delete(id);
       });
+    this.#completingBrowser.set(id, completion);
     return { ok: true, name: connection.name };
+  }
+
+  /**
+   * Finishes a pending browser sign-in from a callback URL pasted into BB.
+   * Rejects malformed or mismatched input without burning the pending `state`.
+   */
+  async completeBrowserSignInFromInput(id: string, callbackUrl: string): Promise<{ ok: true } | { ok: false; message: string }> {
+    const connection = this.#connections.find((c) => c.id === id);
+    if (!connection) return { ok: false, message: "No such connection." };
+    const pending = this.#signIns.get(id);
+    if (!pending || pending.kind !== "browser") {
+      const inflight = this.#completingBrowser.get(id);
+      if (inflight) await inflight;
+      if (this.#signedIn.has(id) && !this.#signIns.has(id)) return { ok: true };
+      return { ok: false, message: "No browser sign-in is waiting for this connection. Start again from BB." };
+    }
+    const parsed = parseCallbackInput(callbackUrl);
+    if (!parsed.ok) return parsed;
+    const state = parsed.params.get("state");
+    if (state !== pending.state) {
+      const other = [...this.#signIns].find(([otherId, entry]) => otherId !== id && entry.kind === "browser" && entry.state === state);
+      if (other) {
+        const otherName = this.#connections.find((c) => c.id === other[0])?.name ?? other[0];
+        return { ok: false, message: `That link belongs to ${otherName}, not ${connection.name}.` };
+      }
+      return { ok: false, message: "That link does not match this sign-in. Copy the latest redirect URL or start again." };
+    }
+    pending.controller.abort();
+    this.#signIns.delete(id);
+    let code: string;
+    try {
+      ({ code } = readCallback(pending.endpoints, parsed.params));
+    } catch (error) {
+      const message = describe(error);
+      this.#errors.set(id, message);
+      this.#deps.changed();
+      return { ok: false, message };
+    }
+    this.#deps.changed();
+    try {
+      const tokens = await exchangeCode(
+        pending.endpoints,
+        { clientId: pending.clientId, code, redirectUri: pending.redirectUri, verifier: pending.verifier },
+        this.#deps.fetch,
+        this.#now(),
+      );
+      await this.#signedInWith(connection, pending.endpoints, pending.clientId, tokens);
+      return { ok: true };
+    } catch (error) {
+      const message = describe(error);
+      this.#errors.set(id, message);
+      this.#deps.changed();
+      return { ok: false, message };
+    }
   }
 
   cancelSignIn(id: string): void {
