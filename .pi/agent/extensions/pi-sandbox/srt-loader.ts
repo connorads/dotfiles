@@ -101,6 +101,27 @@ export function toSrtRuntimeConfig(policy: ResolvedSandboxPolicy): Record<string
   };
 }
 
+/**
+ * Per-call srt override for a targeted retry: the full configured filesystem
+ * policy plus exactly the extra allowWrite paths. srt replaces allowWrite with
+ * this list (keeping its runtime defaults) and still applies every deny.
+ * Network settings are untouched, so the proxy allowlist stays enforced.
+ */
+export function toSrtFilesystemOverride(
+  policy: ResolvedSandboxPolicy,
+  extraAllowWrite: readonly string[],
+): Record<string, unknown> {
+  return {
+    filesystem: {
+      denyRead: [...policy.filesystem.denyRead],
+      allowRead: [...policy.filesystem.allowRead],
+      allowWrite: [...policy.filesystem.allowWrite, ...extraAllowWrite],
+      // policy.denyWrite already carries `/`-anchored mandatory globs that cover the new path.
+      denyWrite: [...policy.filesystem.denyWrite],
+    },
+  };
+}
+
 const BENIGN_LINE_PATTERNS: readonly RegExp[] = [
   /sysctl-read kern\.iossupportversion/i,
   /system-info vfs\.disk-space/i,

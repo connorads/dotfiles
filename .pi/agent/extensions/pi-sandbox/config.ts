@@ -3,7 +3,14 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
-import type { BaseSrtFile, ProjectSandboxOverlay, ResolvedSandboxPolicy, SandboxMode } from "./types.ts";
+import type {
+  BasePolicyStatus,
+  BaseSrtFile,
+  ProjectSandboxOverlay,
+  ResolvedSandboxPolicy,
+  SandboxMode,
+} from "./types.ts";
+import { gitDirDenyWrites, mandatoryDenyWriteGlobs } from "./protected-paths.ts";
 import { isSandboxMode } from "./types.ts";
 
 export const DEFAULT_BASE_SRT_PATH = path.join(homedir(), ".config", "srt", "base.json");
@@ -66,6 +73,59 @@ function readJsonFile<T>(filePath: string): T | null {
   } catch {
     return null;
   }
+}
+
+export type ParsedBasePolicy =
+  | { readonly ok: true; readonly base: BaseSrtFile }
+  | { readonly ok: false; readonly reason: string };
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Reads and validates the base srt policy. A missing, malformed or incomplete
+ * base must not silently become an empty policy: callers fail closed instead.
+ * The minimum deny set is a non-empty denyRead and denyWrite list.
+ */
+export function readBasePolicy(filePath: string): ParsedBasePolicy {
+  if (!existsSync(filePath)) return { ok: false, reason: `base policy not found at ${filePath}` };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(filePath, "utf8"));
+  } catch (err) {
+    return { ok: false, reason: `base policy is not valid JSON (${err instanceof Error ? err.message : String(err)})` };
+  }
+  if (!isRecord(parsed)) return { ok: false, reason: "base policy must be a JSON object" };
+
+  const filesystem = parsed["filesystem"];
+  if (!isRecord(filesystem)) return { ok: false, reason: "base policy is missing a filesystem object" };
+  for (const key of ["denyRead", "denyWrite"] as const) {
+    const list = filesystem[key];
+    if (!isStringArray(list) || list.length === 0) {
+      return { ok: false, reason: `base policy filesystem.${key} must be a non-empty string array` };
+    }
+  }
+  for (const key of ["allowRead", "allowWrite"] as const) {
+    if (filesystem[key] !== undefined && !isStringArray(filesystem[key])) {
+      return { ok: false, reason: `base policy filesystem.${key} must be a string array` };
+    }
+  }
+  const network = parsed["network"];
+  if (network !== undefined) {
+    if (!isRecord(network)) return { ok: false, reason: "base policy network must be an object" };
+    for (const key of ["allowedDomains", "deniedDomains"] as const) {
+      if (network[key] !== undefined && !isStringArray(network[key])) {
+        return { ok: false, reason: `base policy network.${key} must be a string array` };
+      }
+    }
+  }
+  // SAFETY: the fields the policy loader reads were validated above.
+  return { ok: true, base: parsed as BaseSrtFile };
 }
 
 /**
@@ -135,7 +195,11 @@ export function loadSandboxPolicy(options: LoadPolicyOptions): ResolvedSandboxPo
   const expandCtx = { homeDir, cwd: workspaceRoot, tmpDir };
 
   const basePath = options.baseSrtPath ?? process.env["PI_SANDBOX_SRT_CONFIG"] ?? DEFAULT_BASE_SRT_PATH;
-  const base = readJsonFile<BaseSrtFile>(basePath) ?? {};
+  const parsedBase = readBasePolicy(basePath);
+  const base: BaseSrtFile = parsedBase.ok ? parsedBase.base : {};
+  const baseStatus: BasePolicyStatus = parsedBase.ok
+    ? { ok: true, path: basePath }
+    : { ok: false, path: basePath, reason: parsedBase.reason };
 
   // Only merge repo-local .pi/sandbox.json when Pi trusts the project.
   const projectOverlay = options.projectTrusted
@@ -151,10 +215,15 @@ export function loadSandboxPolicy(options: LoadPolicyOptions): ResolvedSandboxPo
     rawDenyRead.flatMap((entry) => withCanonicalPair(expandPathPattern(entry, expandCtx))),
   );
 
+  const gitWorktreeRoots = resolveGitWorktreeWriteRoots(workspaceRoot);
+
   const rawDenyWrite = [
     ...(base.filesystem?.denyWrite ?? []),
     ...(projectOverlay?.filesystem?.denyWrite ?? []),
     ...(options.extraDenyWrite ?? []),
+    // The agent must never be able to weaken its own policy from inside the sandbox.
+    path.join(workspaceRoot, ".pi", "sandbox.json"),
+    path.resolve(basePath),
   ];
   const denyWrite = dedupe(
     rawDenyWrite.flatMap((entry) => withCanonicalPair(expandPathPattern(entry, expandCtx))),
@@ -178,8 +247,6 @@ export function loadSandboxPolicy(options: LoadPolicyOptions): ResolvedSandboxPo
     return true;
   });
 
-  const gitWorktreeRoots = resolveGitWorktreeWriteRoots(workspaceRoot);
-
   const rawAllowWrite = [
     workspaceRoot,
     `${workspaceRoot}/**`,
@@ -195,6 +262,15 @@ export function loadSandboxPolicy(options: LoadPolicyOptions): ResolvedSandboxPo
   const allowWrite = dedupe(
     rawAllowWrite.flatMap((entry) => withCanonicalPair(expandPathPattern(entry, expandCtx))),
   );
+
+  // Apply srt's mandatory protections everywhere, not only under process.cwd(),
+  // and protect hooks/config of Git dirs that are themselves writable roots.
+  const gitDirs = dedupe(
+    gitWorktreeRoots
+      .map((entry) => (entry.endsWith("/**") ? entry.slice(0, -3) : entry))
+      .filter((entry) => !/[*?[\]]/.test(entry)),
+  );
+  const mandatoryDenyWrite = dedupe([...mandatoryDenyWriteGlobs(), ...gitDirs.flatMap(gitDirDenyWrites)]);
 
   const allowedDomains = dedupe([
     ...(base.network?.allowedDomains ?? []),
@@ -212,6 +288,8 @@ export function loadSandboxPolicy(options: LoadPolicyOptions): ResolvedSandboxPo
 
   return {
     workspaceRoot,
+    homeDir,
+    baseStatus,
     canonicalWorkspaceRoot,
     allowPty: base.allowPty ?? true,
     network: {
@@ -224,7 +302,7 @@ export function loadSandboxPolicy(options: LoadPolicyOptions): ResolvedSandboxPo
       denyRead,
       allowRead,
       allowWrite,
-      denyWrite,
+      denyWrite: dedupe([...denyWrite, ...mandatoryDenyWrite]),
     },
     ignoreViolations,
   };

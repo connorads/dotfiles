@@ -230,6 +230,7 @@ describe("reviewer", () => {
             type: "choice",
             probabilities: { allow: pAllow, deny: 0.05, uncertain: 1 - pAllow - 0.05 },
           },
+          suspicious: { type: "bool", probability: 0.01 },
         },
       }) as never,
       streamSimple: () => {
@@ -245,7 +246,11 @@ describe("reviewer", () => {
       },
     });
 
-    const payload = buildReasoningBlindPayload([], "/ws", {
+    // Stage 0 defers when no user message authorises the action, so the fixture includes one.
+    const entries = [
+      { type: "message", id: "u1", parentId: null, timestamp: "0", message: { role: "user", content: "Write ok to /out/file.txt", timestamp: 0 } },
+    ] as unknown as SessionEntry[];
+    const payload = buildReasoningBlindPayload(entries, "/ws", {
       kind: "bash-filesystem",
       cwd: "/ws",
       command: "echo ok > /out/file.txt",

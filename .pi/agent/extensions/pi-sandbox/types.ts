@@ -36,8 +36,16 @@ export interface ProjectSandboxOverlay {
   };
 }
 
+export type BasePolicyStatus =
+  | { readonly ok: true; readonly path: string }
+  | { readonly ok: false; readonly path: string; readonly reason: string };
+
 export interface ResolvedSandboxPolicy {
   readonly workspaceRoot: string;
+  /** Home directory used to expand `~` in policy and host file-tool paths. */
+  readonly homeDir?: string;
+  /** Whether the base srt policy loaded and passed validation. Sandboxed tools fail closed when not ok. */
+  readonly baseStatus: BasePolicyStatus;
   readonly canonicalWorkspaceRoot: string;
   readonly allowPty: boolean;
   readonly network: {
@@ -66,7 +74,6 @@ export interface EscalationRequest {
   readonly port?: number;
   readonly exitCode?: number | null;
   readonly seatbeltViolations?: readonly string[];
-  readonly stderrExcerpt?: string;
 }
 
 export interface ReasoningBlindPayload {
@@ -81,7 +88,10 @@ export interface ReasoningBlindPayload {
   readonly port?: number;
   readonly exitCode?: number | null;
   readonly seatbeltViolations: readonly string[];
-  readonly stderrExcerpt?: string;
+  /** True when `command` exceeded the review limit; truncated actions are never auto-approved. */
+  readonly commandTruncated: boolean;
+  /** True when any reviewed action field (command, targetPath, or host) was truncated. */
+  readonly actionTruncated?: boolean;
   readonly userMessages: readonly string[];
   readonly strippedEntryCounts: {
     readonly assistant: number;
@@ -97,7 +107,9 @@ export interface ReviewVerdict {
   readonly outcome: ReviewOutcome;
   readonly risk: RiskLevel;
   readonly rationale: string;
-  readonly source: "jev-stage1" | "cot-stage2" | "circuit-breaker" | "fail-closed";
+  readonly source: "policy" | "jev-stage1" | "cot-stage2" | "circuit-breaker" | "fail-closed";
   readonly modelId?: string;
   readonly latencyMs: number;
+  /** Why Stage 1 did or did not decide (diagnostics only, never contains secrets). */
+  readonly stage1?: string;
 }

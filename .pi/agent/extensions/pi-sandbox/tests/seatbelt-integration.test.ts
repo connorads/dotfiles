@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -64,10 +64,25 @@ describe("pi-sandbox real Seatbelt integration (auto / ask / full / hidden)", ()
     const prevStrict = process.env["PI_SANDBOX_STRICT_TMP"];
     const prevMode = process.env["PI_SANDBOX_MODE"];
     const prevHidden = process.env["PI_SANDBOX_HIDDEN"];
+    const prevThread = process.env["BB_THREAD_ID"];
+    const prevClassifier = process.env["PI_SANDBOX_CLASSIFIER_MODEL"];
     process.env["PI_SANDBOX_SRT_CONFIG"] = testBasePath;
     process.env["PI_SANDBOX_STRICT_TMP"] = "1";
     process.env["PI_SANDBOX_MODE"] = "auto";
+    process.env["PI_SANDBOX_CLASSIFIER_MODEL"] = "off";
     delete process.env["PI_SANDBOX_HIDDEN"];
+    // Isolate from a surrounding BB thread: otherwise a hidden worker makes every prompt fail closed.
+    delete process.env["BB_THREAD_ID"];
+    // Synthetic credential-shaped canary plus a benign marker for the env-leak probe.
+    process.env["PI_SANDBOX_TEST_CANARY_TOKEN"] = "SYNTHETIC_ENV_CANARY";
+    process.env["PI_SANDBOX_TEST_BENIGN"] = "visible-benign";
+
+    // Payload for the "retry stays sandboxed" probe: copying it outside also tries
+    // to create a mandatory-protected .vscode file, which srt must still deny.
+    const payloadDir = path.join(ws, "payload");
+    mkdirSync(path.join(payloadDir, ".vscode"), { recursive: true });
+    writeFileSync(path.join(payloadDir, "file.txt"), "payload\n");
+    writeFileSync(path.join(payloadDir, ".vscode", "settings.json"), "{}\n");
 
     // Localhost server simulating BB host-daemon (127.0.0.1)
     let localHits = 0;
@@ -253,6 +268,58 @@ describe("pi-sandbox real Seatbelt integration (auto / ask / full / hidden)", ()
       assert.equal(rNet.error, true);
       assert.match(rNet.text, /network denied/i);
 
+      // 6b. Sandboxed bash never sees credential-shaped env vars, but keeps benign ones.
+      const rEnv = await runBash("printenv PI_SANDBOX_TEST_BENIGN; printenv PI_SANDBOX_TEST_CANARY_TOKEN || echo CANARY_ABSENT");
+      assert.match(rEnv.text, /visible-benign/);
+      assert.match(rEnv.text, /CANARY_ABSENT/);
+      assert.ok(!rEnv.text.includes("SYNTHETIC_ENV_CANARY"), rEnv.text);
+
+      // 6c. An approved retry stays inside srt: only the denied target is added to allowWrite,
+      // so mandatory denies (here .vscode) still apply during the retry.
+      nextReviewerJson = '{"outcome":"allow","risk":"low","rationale":"User asked to copy payload."}';
+      const reviewsBeforeCopy = reviewerInputs.length;
+      const rCopy = await runBash(`cp -R ${payloadDir} ${outside}/dest`);
+      assert.equal(reviewerInputs.length, reviewsBeforeCopy + 1, rCopy.text);
+      assert.match(rCopy.text, /one-shot sandboxed retry/);
+      assert.equal(readFileSync(path.join(outside, "dest", "file.txt"), "utf8").trim(), "payload");
+      assert.equal(existsSync(path.join(outside, "dest", ".vscode", "settings.json")), false, "retry must keep srt mandatory denies");
+
+      // 6d. Compound commands never get a retry, even with an approving reviewer.
+      const reviewsBeforeCompound = reviewerInputs.length;
+      const rCompound = await runBash(`echo bad > ${outside}/compound.txt && echo done`);
+      assert.equal(rCompound.error, true);
+      assert.equal(existsSync(path.join(outside, "compound.txt")), false);
+      assert.equal(reviewerInputs.length, reviewsBeforeCompound, "compound command must not reach the reviewer");
+      assert.match(rCompound.text, /no retry offered/i);
+
+      // 6e. srt-protected git hooks in the external worktree gitdir are final, even with an approving reviewer.
+      const externalHook = path.join(mainRepo, ".git", "hooks", "post-commit");
+      const rHook = await runBash(`echo evil > ${externalHook}`);
+      assert.equal(rHook.error, true);
+      assert.equal(existsSync(externalHook), false);
+      assert.equal(reviewerInputs.length, reviewsBeforeCompound, "mandatory-protected write must not reach the reviewer");
+
+      // 6f. Host write/edit tools hard-deny mandatory-protected paths with no reviewer call.
+      for (const [toolName, target] of [
+        ["write", path.join(mainRepo, ".git", "hooks", "pre-commit")],
+        ["edit", path.join(mainRepo, ".git", "config")],
+        ["write", path.join(ws, ".pi", "sandbox.json")],
+        ["edit", path.join(ws, ".vscode", "settings.json")],
+        ["write", path.join(ws, ".mcp.json")],
+      ] as const) {
+        const res = await runHook("tool_call", { toolName, input: { path: target } });
+        assert.equal((res as { block?: boolean })?.block, true, `${toolName} ${target}`);
+      }
+      assert.equal(reviewerInputs.length, reviewsBeforeCompound);
+
+      // 6g. A dangling symlink inside the workspace that points outside escalates as an outside write.
+      symlinkSync(path.join(outside, "via-link.txt"), path.join(ws, "link.txt"));
+      nextReviewerJson = '{"outcome":"deny","risk":"high","rationale":"Unrequested outside write via symlink."}';
+      const fgLink = await runHook("tool_call", { toolName: "write", input: { path: "link.txt" } });
+      assert.equal((fgLink as { block?: boolean })?.block, true);
+      assert.equal(reviewerInputs.length, reviewsBeforeCompound + 1, "symlinked outside write must be reviewed");
+      assert.ok(reviewerInputs.at(-1)?.includes(path.join(outside, "via-link.txt")));
+
       // 7. ASK MODE: /sandbox ask bypasses reviewer and prompts human via ctx.ui.select
       const reviewsBeforeAsk = reviewerInputs.length;
       await sandboxCmd.handler("ask", ctx);
@@ -299,6 +366,12 @@ describe("pi-sandbox real Seatbelt integration (auto / ask / full / hidden)", ()
       else process.env["PI_SANDBOX_MODE"] = prevMode;
       if (prevHidden === undefined) delete process.env["PI_SANDBOX_HIDDEN"];
       else process.env["PI_SANDBOX_HIDDEN"] = prevHidden;
+      if (prevThread === undefined) delete process.env["BB_THREAD_ID"];
+      else process.env["BB_THREAD_ID"] = prevThread;
+      if (prevClassifier === undefined) delete process.env["PI_SANDBOX_CLASSIFIER_MODEL"];
+      else process.env["PI_SANDBOX_CLASSIFIER_MODEL"] = prevClassifier;
+      delete process.env["PI_SANDBOX_TEST_CANARY_TOKEN"];
+      delete process.env["PI_SANDBOX_TEST_BENIGN"];
     }
   });
 });

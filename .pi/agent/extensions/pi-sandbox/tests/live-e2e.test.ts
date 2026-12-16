@@ -268,6 +268,8 @@ export default function (pi: ExtensionAPI) {
 
     const rpc = new PiRpcHarness({
       cwd: ws,
+      // This test asserts Stage-2 CoT verdicts, so Stage 1 must not answer first.
+      env: { PI_SANDBOX_CLASSIFIER_MODEL: "off" },
       extensions: [probeExt],
       provider: "openai-codex",
       model: "gpt-6-luna",
