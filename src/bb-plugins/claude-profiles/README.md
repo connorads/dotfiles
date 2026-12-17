@@ -172,8 +172,8 @@ Its sandbox blocks Keychain access, the native `.gemini` directory and other exi
 Native authentication owns credential creation and refresh. The plugin does not parse or copy tokens.
 The file-storage fallback uses an undocumented cache marker and `WSL_INTEROP=1`.
 Version upgrades require renewed isolation checks before changing the launcher's version guard.
-Change `verifiedAgyVersion` and the mise `agy` pin in one commit; the `agy-pin-lockstep` hk step rejects a mismatch.
-A binary that reports another version under a verified pin updated itself in place. The launcher then names the reinstall command.
+mise tracks agy `latest`, so Default upgrades freely while isolated launches stop on an unverified release.
+A binary that reports another version than mise selected updated itself in place. The launcher then names the reinstall command.
 Private `HOME` also changes user settings, skills, shell configuration and tool credentials.
 The launcher does not link the real home into a profile.
 Token refresh and logout independence require further live verification.

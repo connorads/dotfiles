@@ -2,7 +2,8 @@ import { mkdir, lstat, stat, chmod, writeFile, utimes, readdir, symlink, unlink,
 import { join } from 'node:path';
 
 // Isolation relies on undocumented agy storage behaviour, so only a release checked
-// by hand may launch. The agy-pin-lockstep hk step holds mise's pin to this value.
+// by hand may launch. mise tracks agy latest, so a new release stops isolated
+// launches until it is re-verified.
 export const verifiedAgyVersion = '1.5.30';
 export function agyVersionProblem(installed: string, pinned: string) {
   if (installed === verifiedAgyVersion) return undefined;

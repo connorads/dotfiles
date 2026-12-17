@@ -117,10 +117,7 @@ and blocks the commit on disagreement), `pnpm-policy-contract`
 (`~/.hk-hooks/pnpm-policy-contract.py`: offline runtime contract against the
 installed `pnpm` binary proving `blockExoticSubdeps`, `ignoreScripts` and
 `minimumReleaseAge` hold whenever `.config/pnpm/config.yaml` or
-`.config/mise/mise.lock` changes), `agy-pin-lockstep`
-(`~/.hk-hooks/agy-pin-lockstep.py`: mise's `agy` pin must equal the
-`verifiedAgyVersion` the isolated-profile launcher accepts, so a pin bump
-without an isolation check fails at commit, not at launch).
+`.config/mise/mise.lock` changes).
 
 `link-check` validates local file destinations, including hidden first-party
 Markdown. It does not check external URLs, heading anchors or factual claims.
