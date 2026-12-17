@@ -563,6 +563,38 @@ local fast_steps = new Mapping<String, Step> {
                 expect { code = 1 }
             }
 
+            ["a type assertion fails"] {
+                run = "check"
+                write { ["{{tmp}}/probe.ts"] = "export const f = (x: unknown): string => x as string;\n" }
+                before = "mkdir -p .hk-hooks && cp {{root}}/.hk-hooks/oxlintrc.json .hk-hooks/ && cp {{root}}/.oxlintrc.json ."
+                files = List("{{tmp}}/probe.ts")
+                expect { code = 1 }
+            }
+
+            ["as const passes"] {
+                run = "check"
+                write { ["{{tmp}}/probe.ts"] = "export const modes = [\"a\", \"b\"] as const;\n" }
+                before = "mkdir -p .hk-hooks && cp {{root}}/.hk-hooks/oxlintrc.json .hk-hooks/ && cp {{root}}/.oxlintrc.json ."
+                files = List("{{tmp}}/probe.ts")
+                expect { code = 0 }
+            }
+
+            ["a bare ts-ignore fails"] {
+                run = "check"
+                write { ["{{tmp}}/probe.ts"] = "// @ts-ignore\nexport const x = 1;\n" }
+                before = "mkdir -p .hk-hooks && cp {{root}}/.hk-hooks/oxlintrc.json .hk-hooks/ && cp {{root}}/.oxlintrc.json ."
+                files = List("{{tmp}}/probe.ts")
+                expect { code = 1 }
+            }
+
+            ["a bare eslint-disable fails"] {
+                run = "check"
+                write { ["{{tmp}}/probe.ts"] = "/* eslint-disable */\nexport const x = 1;\n" }
+                before = "mkdir -p .hk-hooks && cp {{root}}/.hk-hooks/oxlintrc.json .hk-hooks/ && cp {{root}}/.oxlintrc.json ."
+                files = List("{{tmp}}/probe.ts")
+                expect { code = 1 }
+            }
+
             ["conforming code passes"] {
                 run = "check"
                 write { ["{{tmp}}/probe.ts"] = "export function f(a: number): number {\n  if (a > 4) return 5;\n  return 0;\n}\n" }

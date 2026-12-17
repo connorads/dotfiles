@@ -103,7 +103,7 @@ overridable with `HK_PRIVATE_TERMS_FILE`; warns and skips when the local file is
 absent, blocks staging `.config/hk/` even under `add -f`, and reports file and
 line numbers without echoing matched terms),
 `oxlint`
-(first-party JS/TS, correctness **and type-aware** rules, `--deny-warnings`;
+(first-party JS/TS, correctness, **type-aware** rules, suppression hygiene, default-on `consistent-type-assertions` outside tests and legacy opt-outs, and metric caps, `--deny-warnings`;
 vendored skills and eval-fixture/reference snippets excluded - see the
 type-aware section below), `ruff-check` +
 `ruff-format` (first-party Python lint + format, rule set `E,F,UP,B,SIM,I,RUF`;

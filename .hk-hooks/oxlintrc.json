@@ -6,9 +6,31 @@
   // client code too. Each metric rule is off by default and `-D` cannot set a
   // threshold, so a config file is the only way to run them.
   "extends": ["../.oxlintrc.json"],
+  "options": {
+    "typeAware": true,
+    "reportUnusedDisableDirectives": "error"
+  },
   "rules": {
     // `any` switches type checking off for every value it touches.
     "typescript/no-explicit-any": "error",
+    // Silent lies to the compiler; `as const` stays allowed.
+    "typescript/consistent-type-assertions": ["error", { "assertionStyle": "never" }],
+    // `@ts-ignore` and `@ts-nocheck` never expire; `@ts-expect-error` requires a reason.
+    "typescript/ban-ts-comment": [
+      "error",
+      {
+        "ts-ignore": true,
+        "ts-nocheck": true,
+        "ts-check": false,
+        "ts-expect-error": "allow-with-description",
+        "minimumDescriptionLength": 10
+      }
+    ],
+    // A bare `/* eslint-disable */` silences every rule in the file.
+    "unicorn/no-abusive-eslint-disable": "error",
+    // Prevents `"[object Object]"` from slipping into logs or IDs.
+    "typescript/no-base-to-string": "error",
+    "typescript/restrict-template-expressions": "error",
     // Deep nesting hides the path to each branch; flatten with early returns.
     "max-depth": ["error", { "max": 4 }],
     // Past four, callers swap same-typed positional args without an error;
@@ -37,6 +59,49 @@
       // `../skills/...` glob silently matches nothing; keep the `**/` prefix.
       "files": ["**/skills/canvas-film/assets/**"],
       "rules": { "max-params": "off" }
+    },
+    {
+      // Unit tests stub partial third-party SDK interfaces like BbPluginApi and fetch.
+      "files": ["**/*.test.{ts,tsx}", "**/*.spec.{ts,tsx}", "**/tests/**/*.{ts,tsx}"],
+      "rules": { "typescript/consistent-type-assertions": "off" }
+    },
+    {
+      // Legacy non-test packages with existing `as` casts (458 sites measured 2026-12-17).
+      // Shrink this list as packages are cleaned; never add a new package here.
+      "files": [
+        "**/.pi/agent/**",
+        "**/src/agent-guard/**",
+        "**/src/bb-plugins/agy-swarm/**",
+        "**/src/bb-plugins/auto-retitle/**",
+        "**/src/bb-plugins/aws/**",
+        "**/src/bb-plugins/bb-codemode/**",
+        "**/src/bb-plugins/bots/**",
+        "**/src/bb-plugins/cache-hits/**",
+        "**/src/bb-plugins/caffeine/**",
+        "**/src/bb-plugins/chip/**",
+        "**/src/bb-plugins/claude-connectors/**",
+        "**/src/bb-plugins/claude-experiments/**",
+        "**/src/bb-plugins/claude-profiles/**",
+        "**/src/bb-plugins/composer-keys/**",
+        "**/src/bb-plugins/cost/**",
+        "**/src/bb-plugins/diff-viewer/**",
+        "**/src/bb-plugins/executor/**",
+        "**/src/bb-plugins/fork/**",
+        "**/src/bb-plugins/git-glance/**",
+        "**/src/bb-plugins/lazygit/**",
+        "**/src/bb-plugins/machine-health/**",
+        "**/src/bb-plugins/markdown-details/**",
+        "**/src/bb-plugins/obsidian/**",
+        "**/src/bb-plugins/preferences/**",
+        "**/src/bb-plugins/skill-loader/**",
+        "**/src/bb-plugins/swarm/**",
+        "**/src/bb-plugins/terminal-tweaks/**",
+        "**/src/bb-plugins/vox-recorder/**",
+        "**/src/bb-plugins/workflow-timers/**",
+        "**/src/raycast/**",
+        "**/src/skl/**"
+      ],
+      "rules": { "typescript/consistent-type-assertions": "off" }
     }
   ]
 }
