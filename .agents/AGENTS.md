@@ -12,6 +12,8 @@ Diagram structures and flows with three or more parts. Use ASCII in terminals an
 Number short steps. Restate prerequisites. Use short headings between lists. Keep decision bullets to one line.
 Bold only key numbers or verdicts. Use light emoji for triage. Show environment variables in `.env` blocks.
 Every output outlives this thread. Make code, comments, commits, docs and messages stand alone for their reader. Drop references to prior chat or discarded detours they have not seen.
+When communicating with another person or agent, model their perspective. Check what they know, need to know, should not know and will infer.
+Separate context that helps draft a message from what belongs in it. Keep private context, motives, constraints and internal deliberations out by default.
 For prose under my name, including PR descriptions, use `~/git/voice/plugins/voice/skills/voice/SKILL.md`. Keep voice corrections there.
 
 ## Local tools
