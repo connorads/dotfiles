@@ -26,7 +26,7 @@ It is erasable TypeScript with only `node:` built-ins, so the same files run in 
 | `whatsapp_bypass` (`bb plugin rpc [call] whatsapp` mutating/privileged RPCs: `unlockChats`, `mintGrant`, `revokeGrant`, `openDraft`, `saveDraft`, `listDrafts`, `openWhatsAppApp`, `listAllGrants`, `revokeGrantById`; explicit `--help`/`-h`, `list`, `inspect` and read-only `gatewayHealth`/`threadState` RPCs pass) | deny | none |
 | `cua_automation` (`cua-driver` live GUI calls, `test`, `permissions grant`/`vnc`, `mcp`, `serve`, `revoke`; `cua-driver stop` hard-denies with no bypass; read-only introspection, `call get_guide` and `call end_session` pass) | deny | `CUA_OK=1` (none for `cua-driver stop`) |
 | `git_add_sweep` (`add -A`, `--all`, `.`) | deny | none |
-| `git_hook_bypass` (`--no-verify`, `-n` on commit, `HK`/`HUSKY` skip env, `core.hooksPath` write, `commit-tree`) | deny | none |
+| `git_hook_bypass` (`--no-verify`, `-n` on commit, `HK`/`HUSKY`/`LEFTHOOK`/`SKIP` hook-skip env, `core.hooksPath` flag/env/config mutation, `commit-tree`) | deny | none |
 | `worktree_wipe` (`reset --hard`/`--merge`, `clean -f`/`-x`, tree-wide `checkout`/`restore`, `stash drop`/`clear`; `dotfiles clean -f`/`-x` hard-denies) | ask, tier 2 | `WIPE_OK=1` (none for `dotfiles clean`) |
 | `github_mutation` (explicit write) | deny | `MUTATE_OK=1` |
 | `github_mutation` (implicit POST) | deny with retry guidance | none |

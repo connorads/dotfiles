@@ -18,7 +18,8 @@ import type { Ask, Decision, Deny } from "./policy.ts";
 export const WIPE_BYPASS_VAR = "WIPE_OK";
 
 const GIT_COMMANDS: ReadonlySet<string> = new Set(["git", "dotfiles"]);
-const HOOK_ENV_COMMANDS: ReadonlySet<string> = new Set(["git", "dotfiles", "hk", "dhk"]);
+const HOOK_ENV_COMMANDS: ReadonlySet<string> = new Set(["git", "dotfiles", "hk", "dhk", "lefthook", "pre-commit"]);
+const SKIP_ENV_COMMANDS: ReadonlySet<string> = new Set(["git", "dotfiles", "pre-commit"]);
 
 // git global options that take the next word as their value.
 const GIT_VALUE_OPTS: ReadonlySet<string> = new Set([
@@ -63,7 +64,9 @@ const CONFIG_MUTATE_FLAGS: ReadonlySet<string> = new Set([
   "--add",
   "--remove-section",
 ]);
-const CONFIG_VALUE_FLAGS: ReadonlySet<string> = new Set(["-f", "--file", "--blob", "--type"]);
+const CONFIG_MUTATE_SUBCOMMANDS: ReadonlySet<string> = new Set(["set", "unset"]);
+const CONFIG_READ_SUBCOMMANDS: ReadonlySet<string> = new Set(["get", "list"]);
+const CONFIG_VALUE_FLAGS: ReadonlySet<string> = new Set(["-f", "--file", "--blob", "--type", "--value"]);
 
 export const FORCE_PUSH_REASON =
   "force-pushes, which rewrites remote history. Ask the user to run the push.";
@@ -72,7 +75,7 @@ export const RM_REASON =
 export const ADD_SWEEP_REASON =
   "stages sweepingly (git add -A/--all/.), which picks up unintended changes. Stage explicit paths, or stage hunks with `git hunks add`.";
 export const HOOK_BYPASS_REASON =
-  "bypasses git/hk pre-commit or push hooks (--no-verify, HK/HUSKY skip env, core.hooksPath override, or commit-tree). Fix the underlying check instead of skipping gates.";
+  "bypasses git/hk/lefthook/husky/pre-commit hooks (--no-verify, hook skip env, core.hooksPath override, or commit-tree). Fix the underlying check instead of skipping gates.";
 export const DOTFILES_CLEAN_REASON =
   "runs `dotfiles clean` with -f/-x against the home-directory work-tree (~), which deletes untracked or ignored files across $HOME. Use `dotfiles clean -n` to inspect, or `trash` explicit paths.";
 export const APPROVAL_BYPASS_REASON =
@@ -193,6 +196,7 @@ function hasNoVerifyFlag(args: readonly string[]): boolean {
 
 function isHooksPathConfigWrite(args: readonly string[]): boolean {
   let mutatingFlag = false;
+  let removeSectionFlag = false;
   const positionals: string[] = [];
   let options = true;
   for (let i = 0; i < args.length; i += 1) {
@@ -203,13 +207,22 @@ function isHooksPathConfigWrite(args: readonly string[]): boolean {
     }
     if (options && arg.startsWith("-")) {
       if (CONFIG_MUTATE_FLAGS.has(arg)) mutatingFlag = true;
+      if (arg === "--remove-section") removeSectionFlag = true;
       if (CONFIG_VALUE_FLAGS.has(arg)) i += 1;
       continue;
     }
     positionals.push(arg);
   }
-  const key = (positionals[0] ?? "").toLowerCase();
-  if (key !== "core.hookspath") return false;
+  const first = (positionals[0] ?? "").toLowerCase();
+  if (CONFIG_READ_SUBCOMMANDS.has(first)) return false;
+  if (first === "remove-section" || removeSectionFlag) {
+    const target = (first === "remove-section" ? positionals[1] : positionals[0])?.toLowerCase();
+    return target === "core" || target === "core.hookspath";
+  }
+  if (CONFIG_MUTATE_SUBCOMMANDS.has(first)) {
+    return (positionals[1] ?? "").toLowerCase() === "core.hookspath";
+  }
+  if (first !== "core.hookspath") return false;
   return mutatingFlag || positionals.length >= 2;
 }
 
@@ -219,13 +232,31 @@ function isDisableValue(value: string | undefined): boolean {
   return norm === "0" || norm === "false";
 }
 
-function hasHookBypassEnv(env: ReadonlyMap<string, string>): boolean {
-  if (isDisableValue(env.get("HUSKY")) || isDisableValue(env.get("HK"))) return true;
-  const skipHook = env.get("HK_SKIP_HOOK");
-  if (skipHook !== undefined && skipHook.trim() !== "") return true;
-  const skipSteps = env.get("HK_SKIP_STEPS");
-  if (skipSteps !== undefined && skipSteps.trim() !== "") return true;
-  return false;
+function isNonEmpty(value: string | undefined): boolean {
+  return value !== undefined && value.trim() !== "";
+}
+
+const HOOKS_PATH_PARAM_RE = /(?:^|[\s'"])core\.hookspath(?=[='"\s]|$)/i;
+
+function hasGitHooksPathEnv(env: ReadonlyMap<string, string>): boolean {
+  for (const [key, value] of env) {
+    if (key.startsWith("GIT_CONFIG_KEY_") && value.trim().toLowerCase() === "core.hookspath") return true;
+  }
+  const params = env.get("GIT_CONFIG_PARAMETERS");
+  return params !== undefined && HOOKS_PATH_PARAM_RE.test(params);
+}
+
+function hasHookBypassEnv(env: ReadonlyMap<string, string>, name: string): boolean {
+  if (isDisableValue(env.get("HUSKY")) || isDisableValue(env.get("HK")) || isDisableValue(env.get("LEFTHOOK"))) {
+    return true;
+  }
+  if (SKIP_ENV_COMMANDS.has(name) && isNonEmpty(env.get("SKIP"))) return true;
+  for (const [key, value] of env) {
+    if (!isNonEmpty(value)) continue;
+    if (key.startsWith("HK_SKIP") || key.startsWith("LEFTHOOK_SKIP") || key.startsWith("HUSKY_SKIP")) return true;
+    if (key === "LEFTHOOK_EXCLUDE") return true;
+  }
+  return GIT_COMMANDS.has(name) && hasGitHooksPathEnv(env);
 }
 
 function deny(policy: "destructive" | "git_add_sweep" | "git_hook_bypass" | "approval_bypass", detail: string): Deny {
@@ -327,7 +358,7 @@ export function checkWorktreeWipe(
 
 export function checkDestructive(argv: readonly string[], env: ReadonlyMap<string, string> = new Map()): Deny | undefined {
   const name = commandName(argv[0]);
-  if (HOOK_ENV_COMMANDS.has(name) && hasHookBypassEnv(env)) return deny("git_hook_bypass", HOOK_BYPASS_REASON);
+  if (HOOK_ENV_COMMANDS.has(name) && hasHookBypassEnv(env, name)) return deny("git_hook_bypass", HOOK_BYPASS_REASON);
   if (GIT_COMMANDS.has(name)) {
     const rest = argv.slice(1);
     if (hasHooksPathOverride(rest)) return deny("git_hook_bypass", HOOK_BYPASS_REASON);
