@@ -83,6 +83,7 @@ local fast_steps = new Mapping<String, Step> {
             ".hk-hooks/codex-slot-read.sh",
             ".hk-hooks/oxlintrc.json",
             ".hk-hooks/quarantine-drift.py",
+            ".hk-hooks/pnpm-policy-contract.py",
             ".hk-hooks/agy-pin-lockstep.py",
             ".hk-hooks/tsv-separator-lint.py",
             ".hk-hooks/skills-no-local-paths.sh",
@@ -798,8 +799,7 @@ local fast_steps = new Mapping<String, Step> {
 
     // One policy value - the 4-day quarantine - is hand-spelled across the
     // package-manager config files and four time units. The checker normalises
-    // each spelling to days and fails the commit on disagreement; doc citations
-    // warn only.
+    // each spelling to days and fails the commit on disagreement.
     ["quarantine-drift"] {
         glob = List(
             ".npmrc",
@@ -854,6 +854,50 @@ local fast_steps = new Mapping<String, Step> {
                 files = List("{{tmp}}/.npmrc")
                 write { ["{{tmp}}/.npmrc"] = "min-release-age=4\n" }
                 before = "mkdir -p .hk-hooks && cp {{root}}/.hk-hooks/quarantine-drift.py .hk-hooks/"
+                expect { code = 0 }
+            }
+        }
+    }
+
+    // Live binary contract for pnpm: static YAML checks (and `pnpm config get`)
+    // stay green even if a major pnpm upgrade ignores a global key or flips a
+    // default. Runs offline against throwaway fixtures only when pnpm or its
+    // global config changes.
+    ["pnpm-policy-contract"] {
+        glob = List(
+            ".config/pnpm/config.yaml",
+            ".config/mise/mise.lock",
+            ".hk-hooks/pnpm-policy-contract.py"
+        )
+        check = "python3 .hk-hooks/pnpm-policy-contract.py"
+
+        tests {
+            ["config without ignoreScripts fails"] {
+                run = "check"
+                files = List("{{tmp}}/.config/pnpm/config.yaml")
+                write { ["{{tmp}}/.config/pnpm/config.yaml"] = "minimumReleaseAge: 5760\n" }
+                before = "mkdir -p .hk-hooks && cp {{root}}/.hk-hooks/pnpm-policy-contract.py .hk-hooks/"
+                expect {
+                    code = 1
+                    stderr = "ignoreScripts"
+                }
+            }
+
+            ["config with zeroed release age fails"] {
+                run = "check"
+                files = List("{{tmp}}/.config/pnpm/config.yaml")
+                write { ["{{tmp}}/.config/pnpm/config.yaml"] = "minimumReleaseAge: 0\nignoreScripts: true\n" }
+                before = "mkdir -p .hk-hooks && cp {{root}}/.hk-hooks/pnpm-policy-contract.py .hk-hooks/"
+                expect {
+                    code = 1
+                    stderr = "minimumReleaseAge"
+                }
+            }
+
+            ["tracked config passes"] {
+                run = "check"
+                files = List("{{tmp}}/.config/pnpm/config.yaml")
+                before = "mkdir -p .hk-hooks .config/pnpm && cp {{root}}/.hk-hooks/pnpm-policy-contract.py .hk-hooks/ && cp {{root}}/.config/pnpm/config.yaml .config/pnpm/"
                 expect { code = 0 }
             }
         }

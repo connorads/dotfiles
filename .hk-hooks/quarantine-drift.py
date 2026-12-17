@@ -11,11 +11,6 @@ To change the policy: set EXPECTED_DAYS, update every config, done - the
 checker tells you which files still disagree. To add a newly gated manager:
 append a row to CHECKS (path, key, one-capture regex, unit).
 
-A second, warn-only section greps the docs that cite literal values
-(docs/supply-chain.md) and warns when
-they no longer contain the current spellings - documentation staleness never
-blocks a commit.
-
 Exit codes: 0 = all configs agree, 1 = drift or an unparseable/missing config.
 
 Tests: bats ~/.config/zsh/tests/quarantine-drift.bats
@@ -56,12 +51,6 @@ CHECKS: list[tuple[str, str, str, str]] = [
     ),
 ]
 
-# Docs that cite literal quarantine values; derived spellings must appear or a
-# warning (never a failure) is printed.
-DOC_CITES = [
-    "docs/supply-chain.md",
-]
-
 
 def _resolve(rel: str) -> Path:
     """Prefer the cwd-relative path (pre-commit runs from $HOME), else $HOME."""
@@ -92,31 +81,8 @@ def check_configs() -> list[str]:
     return errors
 
 
-def warn_doc_cites() -> None:
-    spellings = [
-        str(EXPECTED_DAYS * UNIT_PER_DAY["minutes"]),
-        str(EXPECTED_DAYS * UNIT_PER_DAY["seconds"]),
-        f"P{EXPECTED_DAYS}D",
-    ]
-    for rel in DOC_CITES:
-        path = _resolve(rel)
-        try:
-            text = path.read_text()
-        except OSError:
-            print(f"quarantine-drift: warning: doc {rel} unreadable", file=sys.stderr)
-            continue
-        missing = [s for s in spellings if s not in text]
-        if missing:
-            print(
-                f"quarantine-drift: warning: {rel} no longer cites {', '.join(missing)}"
-                " - doc likely stale (warn-only)",
-                file=sys.stderr,
-            )
-
-
 def main() -> int:
     errors = check_configs()
-    warn_doc_cites()
     if errors:
         print(
             f"quarantine-drift: quarantine values disagree (expected {EXPECTED_DAYS} days):",

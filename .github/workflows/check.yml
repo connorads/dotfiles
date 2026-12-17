@@ -39,7 +39,7 @@ jobs:
           # (claude/codex/runtimes). pyrefly is skipped; its hk step
           # gracefully no-ops when absent.
           install_args: >-
-            hk pkl node shfmt shellcheck rumdl gitleaks oxlint
+            hk pkl node pnpm shfmt shellcheck rumdl gitleaks oxlint
             npm:oxlint-tsgolint ruff typos actionlint zizmor lychee vale
             ast-grep
         env:

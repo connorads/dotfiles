@@ -112,9 +112,12 @@ the global XDG default; same vendored/fixture exclude set as oxlint;
 `ruff-format` runs after `ruff-check` so import fixes land before the final
 formatter pass), `quarantine-drift`
 (`~/.hk-hooks/quarantine-drift.py`: the 4-day quarantine is hand-spelled in
-nine config files across four time units; the checker normalises each to days
-and blocks the commit on disagreement, with warn-only staleness checks on the
-docs that cite literal values), `agy-pin-lockstep`
+eleven config files across four time units; the checker normalises each to days
+and blocks the commit on disagreement), `pnpm-policy-contract`
+(`~/.hk-hooks/pnpm-policy-contract.py`: offline runtime contract against the
+installed `pnpm` binary proving `blockExoticSubdeps`, `ignoreScripts` and
+`minimumReleaseAge` hold whenever `.config/pnpm/config.yaml` or
+`.config/mise/mise.lock` changes), `agy-pin-lockstep`
 (`~/.hk-hooks/agy-pin-lockstep.py`: mise's `agy` pin must equal the
 `verifiedAgyVersion` the isolated-profile launcher accepts, so a pin bump
 without an isolation check fails at commit, not at launch).
