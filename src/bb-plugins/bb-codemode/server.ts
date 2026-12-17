@@ -394,8 +394,8 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
     try {
       const meta = await bb.sdk.threads.getPluginMetadata({ threadId });
       const data =
-        typeof meta.data === 'object' && meta.data !== null && !Array.isArray(meta.data)
-          ? (meta.data as Record<string, unknown>)
+        typeof meta === 'object' && meta !== null && !Array.isArray(meta)
+          ? (meta as Record<string, unknown>)
           : null;
       depth = threadDepthOf(data);
     } catch {

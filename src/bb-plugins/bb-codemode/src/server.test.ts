@@ -62,9 +62,8 @@ function makeFakeBb() {
     },
     sdk: {
       threads: {
-        getPluginMetadata: async ({ threadId }: { threadId: string }) => ({
-          data: metaByThread.get(threadId) ?? null,
-        }),
+        getPluginMetadata: async ({ threadId }: { threadId: string }) =>
+          metaByThread.get(threadId) ?? {},
       },
     },
   } as unknown as BbPluginApi;
