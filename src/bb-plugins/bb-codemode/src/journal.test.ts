@@ -83,7 +83,14 @@ const permuteKeys = (value: unknown, seed: number): unknown => {
   const rotated = keys.slice(seed % Math.max(1, keys.length)).concat(keys.slice(0, seed % Math.max(1, keys.length)));
   rotated.reverse();
   const out: Record<string, unknown> = {};
-  for (const key of rotated) out[key] = permuteKeys((value as Record<string, unknown>)[key], seed + 1);
+  for (const key of rotated) {
+    Object.defineProperty(out, key, {
+      value: permuteKeys((value as Record<string, unknown>)[key], seed + 1),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
   return out;
 };
 
