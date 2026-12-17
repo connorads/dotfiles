@@ -237,7 +237,7 @@ export function NoteView({
     if (!el) return false;
     el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     el.classList.remove('obs-heading-flash');
-    void el.offsetWidth;
+    el.getBoundingClientRect();
     el.classList.add('obs-heading-flash');
     return true;
   }, []);

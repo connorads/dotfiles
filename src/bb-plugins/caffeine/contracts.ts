@@ -31,12 +31,12 @@ export const actionResultSchema = z.discriminatedUnion('ok', [
 ]);
 
 // The pure core owns the types; these fail to compile if a schema drifts from them.
-type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
-const matches: [
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+type AssertAllTrue<T extends readonly true[]> = T;
+export type _SchemaMatches = AssertAllTrue<[
   Same<z.infer<typeof libStatusSchema>, LibStatus>, Same<z.infer<typeof viewSchema>, CaffeineView>,
   Same<z.infer<typeof detailsSchema>, Details>, Same<z.infer<typeof actionResultSchema>, ActionResult>,
-] = [true, true, true, true];
-void matches;
+]>;
 
 const empty = z.object({});
 /** Whole seconds; 0 is indefinite, and only `start` accepts it. */

@@ -71,14 +71,14 @@ const cleanupResult = z.object({ stopped: z.array(z.number()), stillRunning: z.a
 export const triageSampleSchema = z.object({ raw: rawGaugeSchema, apps: z.array(appGroup), threads: z.array(threadUsage), services: z.array(service), serviceError: z.string().nullable() });
 
 // The pure core owns the types; these fail to compile if a schema drifts from them.
-type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
-const matches: [
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+type AssertAllTrue<T extends readonly true[]> = T;
+export type _SchemaMatches = AssertAllTrue<[
   Same<z.infer<typeof rawGaugeSchema>, RawGauge>, Same<z.infer<typeof gaugeSchema>, Gauge>,
   Same<z.infer<typeof vitalsSchema>, Vitals>, Same<z.infer<typeof machineSchema>, Machine>,
   Same<z.infer<typeof appGroup>, AppGroup>, Same<z.infer<typeof threadUsage>, ThreadUsage>,
   Same<z.infer<typeof service>, Service>, Same<z.infer<typeof cleanupResult>, CleanupResult>,
-] = [true, true, true, true, true, true, true, true];
-void matches;
+]>;
 
 const terminateResult = z.discriminatedUnion('ok', [
   z.object({ ok: z.literal(true), outcome: z.enum(['exited', 'still-running']) }),
