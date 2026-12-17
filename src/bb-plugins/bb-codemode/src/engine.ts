@@ -40,6 +40,8 @@ import {
   reduceRunMachine,
   type RunMachineCall,
   type RunMachineState,
+  truncateUtf8,
+  utf8ByteLength,
 } from './core.ts';
 import {
   BreakerOpen,
@@ -242,6 +244,7 @@ interface DispatchCallSpec {
   readonly durability: CallDurability;
   readonly label: string;
   readonly argsHash?: string;
+  readonly inputJson?: string | null;
   readonly providerId?: string | null;
   readonly model?: string | null;
   readonly reasoningLevel?: string | null;
@@ -570,6 +573,34 @@ function listJournal(
     : Effect.succeed([]);
 }
 
+const MAX_JOURNAL_INPUT_BYTES = 8192;
+const MAX_CALL_LABEL_DETAIL_CHARS = 72;
+
+function formatCallLabel(prefix: string, detail: string | undefined, maxLen = MAX_CALL_LABEL_DETAIL_CHARS): string {
+  if (detail === undefined) return prefix;
+  const compact = detail.trim().replace(/\s+/g, ' ');
+  if (compact.length === 0) return prefix;
+  const clipped = compact.length > maxLen ? `${compact.slice(0, maxLen - 1)}…` : compact;
+  return `${prefix}: ${clipped}`;
+}
+
+function serializeJournalInput(value: unknown, maxBytes = MAX_JOURNAL_INPUT_BYTES): string | null {
+  try {
+    const raw = JSON.stringify(value === undefined ? null : value);
+    if (raw === undefined) return null;
+    const bytes = utf8ByteLength(raw);
+    if (bytes <= maxBytes) return raw;
+    const previewBudget = Math.max(256, maxBytes - 128);
+    return JSON.stringify({
+      _truncated: true,
+      bytes,
+      preview: truncateUtf8(raw, previewBudget),
+    });
+  } catch {
+    return null;
+  }
+}
+
 function serializeJournalResult(value: unknown): string {
   try {
     return JSON.stringify(value === undefined ? null : value) ?? 'null';
@@ -722,6 +753,7 @@ function dispatchCallWithSeq(
         label: spec.label,
         argsHash: spec.argsHash,
         status: 'running',
+        inputJson: spec.inputJson ?? null,
         resultJson: null,
         error: null,
         threadId: spec.threadId ?? null,
@@ -743,6 +775,7 @@ function recordCachedCall<A>(
     readonly durability: CallDurability;
     readonly label: string;
     readonly argsHash: string;
+    readonly inputJson?: string | null;
     readonly resultJson: string | null;
     readonly threadId: string | null;
     readonly providerId?: string | null;
@@ -798,6 +831,7 @@ function recordCachedCall<A>(
       label: args.label,
       argsHash: args.argsHash,
       status: 'succeeded',
+      inputJson: args.inputJson ?? null,
       resultJson: args.resultJson,
       error: null,
       threadId: args.threadId,
@@ -2052,6 +2086,13 @@ function runLlmEffect(ctx: RunContext, first: unknown, second: unknown) {
       durability: 'read',
       argsHash,
     });
+    const llmInputJson = serializeJournalInput({
+      prompt: opts.prompt,
+      system: opts.system ?? null,
+      input: opts.input ?? null,
+      model: effectiveModel ?? null,
+      hasSchema: opts.schema !== null,
+    });
     if (replayMatch?.hit === true) {
       return yield* recordCachedCall<JsonValue | string>(ctx, {
         seq,
@@ -2059,6 +2100,7 @@ function runLlmEffect(ctx: RunContext, first: unknown, second: unknown) {
         durability: 'read',
         label: opts.label,
         argsHash,
+        inputJson: llmInputJson,
         resultJson: replayMatch.resultJson,
         threadId: replayMatch.threadId,
         model: effectiveModel ?? null,
@@ -2070,6 +2112,7 @@ function runLlmEffect(ctx: RunContext, first: unknown, second: unknown) {
       durability: 'read',
       label: opts.label,
       argsHash,
+      inputJson: llmInputJson,
       model: effectiveModel ?? null,
     });
 
@@ -2134,6 +2177,7 @@ function wrapHostCall<A, E>(
         durability: meta.durability,
         argsHash,
       });
+      const inputJson = serializeJournalInput(meta.payload);
       if (replayMatch?.hit === true) {
         return yield* recordCachedCall<A>(ctx, {
           seq,
@@ -2141,6 +2185,7 @@ function wrapHostCall<A, E>(
           durability: meta.durability,
           label: meta.label,
           argsHash,
+          inputJson,
           resultJson: replayMatch.resultJson,
           threadId: replayMatch.threadId,
         });
@@ -2150,6 +2195,7 @@ function wrapHostCall<A, E>(
         durability: meta.durability,
         label: meta.label,
         argsHash,
+        inputJson,
       });
       const result = yield* effect.pipe(
         Effect.tapError((err) => failCallWithError(ctx, call.seq, err)),
@@ -2383,7 +2429,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
           {
             kind: 'workspace',
             durability: 'read',
-            label: 'workspace.list',
+            label: formatCallLabel('workspace.list', query),
             payload: { op: 'list', query: query ?? null, limit: limit ?? null },
           },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.list'), (target) =>
@@ -2397,7 +2443,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
           {
             kind: 'workspace',
             durability: 'read',
-            label: 'workspace.grep',
+            label: formatCallLabel('workspace.grep', glob ? `${pattern} (${glob})` : pattern),
             payload: { op: 'grep', pattern, glob: glob ?? null, limit: limit ?? null },
           },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.grep'), (target) =>
@@ -2412,7 +2458,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
           {
             kind: 'workspace',
             durability: 'mutation',
-            label: 'workspace.exec',
+            label: formatCallLabel('workspace.exec', cmd),
             payload: { op: 'exec', cmd, opts: parsed ?? null },
           },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.exec'), (target) =>
@@ -2446,7 +2492,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
           {
             kind: 'mcp',
             durability: 'read',
-            label: 'mcp.search',
+            label: formatCallLabel('mcp.search', query ?? namespace),
             payload: {
               op: 'search',
               query: query ?? null,
@@ -2475,7 +2521,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
           {
             kind: 'mcp',
             durability: 'read',
-            label: 'mcp.describe',
+            label: formatCallLabel('mcp.describe', paths.join(', ')),
             payload: { op: 'describe', paths },
           },
           ctx.deps.mcpBridge.describe({
@@ -2509,7 +2555,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
           {
             kind: 'mcp',
             durability: 'mutation',
-            label: 'mcp.execute',
+            label: formatCallLabel('mcp.execute', scriptCode),
             payload: { op: 'execute', code: scriptCode },
           },
           ctx.deps.mcpBridge.execute({

@@ -453,6 +453,7 @@ describe('SQLite Ledger', () => {
         label: 'plan',
         argsHash: 'h1',
         status: 'succeeded',
+        inputJson: null,
         resultJson: '{"steps":[1,2]}',
         error: null,
         threadId: 'thr_w1',
@@ -462,6 +463,44 @@ describe('SQLite Ledger', () => {
       expect(entries[1]).toMatchObject({ seq: 2, kind: 'llm', durability: 'read', resultJson: '"ok"', threadId: null });
       expect(entries[2]).toMatchObject({ seq: 3, kind: 'mcp', durability: 'mutation', status: 'failed', error: 'denied' });
       expect(Effect.runSync(ledger.listJournalEntries('missing'))).toEqual([]);
+    } finally {
+      second.close();
+    }
+  });
+
+  it('persists journal inputJson across reopen alongside resultJson', () => {
+    const dbPath = join(mkdtempSync(join(tmpdir(), 'bb-cm-input-')), 'ledger.sqlite');
+
+    const first = openFileDb(dbPath);
+    try {
+      const ledger = createSqliteLedger(first.sql, () => {});
+      Effect.runSync(ledger.createRun(run({ id: 'run_1' })));
+      Effect.runSync(
+        ledger.recordJournalEntry(
+          journalEntry({
+            seq: 1,
+            kind: 'workspace',
+            durability: 'mutation',
+            label: 'workspace.exec: git status',
+            inputJson: '{"op":"exec","cmd":"git status"}',
+            resultJson: '{"exitCode":0,"stdout":"clean","stderr":""}',
+          }),
+        ),
+      );
+    } finally {
+      first.close();
+    }
+
+    const second = openFileDb(dbPath);
+    try {
+      const ledger = createSqliteLedger(second.sql, () => {});
+      const entries = Effect.runSync(ledger.listJournalEntries('run_1'));
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({
+        label: 'workspace.exec: git status',
+        inputJson: '{"op":"exec","cmd":"git status"}',
+        resultJson: '{"exitCode":0,"stdout":"clean","stderr":""}',
+      });
     } finally {
       second.close();
     }

@@ -26,6 +26,7 @@ import type {
   CallKind,
   CallStatus,
   CallView,
+  JournalEntryRecord,
   RunStatus,
   RunSummary,
   RunView,
@@ -310,6 +311,75 @@ function useRun(runId: string) {
   useRealtime(RUN_CHANGED_CHANNEL, onRealtime);
 
   return { run, error, rpcRef, reload: load };
+}
+
+interface JournalState {
+  readonly entriesBySeq: ReadonlyMap<number, JournalEntryRecord>;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly reload: () => void;
+}
+
+function indexJournalEntries(
+  entries: ReadonlyArray<JournalEntryRecord>,
+): ReadonlyMap<number, JournalEntryRecord> {
+  const map = new Map<number, JournalEntryRecord>();
+  for (const entry of entries) map.set(entry.seq, entry);
+  return map;
+}
+
+function useRunJournal(
+  runId: string | null,
+  rpcRef: { current: ReturnType<typeof useRpc<typeof rpcContract>> },
+  enabled: boolean,
+  refreshKey: number,
+): JournalState {
+  const [entriesBySeq, setEntriesBySeq] = useState<ReadonlyMap<number, JournalEntryRecord>>(
+    () => new Map(),
+  );
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const latest = useRef(0);
+
+  const load = useCallback(() => {
+    if (!runId) return;
+    const seq = ++latest.current;
+    setLoading(true);
+    rpcRef.current.call('runJournal', { runId }).then(
+      result => {
+        if (seq !== latest.current) return;
+        setEntriesBySeq(indexJournalEntries(result.entries));
+        setError(null);
+        setLoading(false);
+      },
+      cause => {
+        if (seq !== latest.current) return;
+        setError(cause instanceof Error ? cause.message : String(cause));
+        setLoading(false);
+      },
+    );
+  }, [runId, rpcRef]);
+
+  useEffect(() => {
+    latest.current += 1;
+    setEntriesBySeq(new Map());
+    setError(null);
+    setLoading(false);
+  }, [runId]);
+
+  useEffect(() => {
+    if (!enabled || !runId) return;
+    load();
+  }, [enabled, runId, refreshKey, load]);
+
+  return { entriesBySeq, loading, error, reload: load };
+}
+
+function toggleSeqInSet(prev: ReadonlySet<number>, seq: number): ReadonlySet<number> {
+  const next = new Set(prev);
+  if (next.has(seq)) next.delete(seq);
+  else next.add(seq);
+  return next;
 }
 
 async function fetchActiveRunView(
@@ -806,6 +876,242 @@ function CallRuntimeMeta({
   );
 }
 
+function tryParseRecord(raw: string | null | undefined): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function formatDetailText(raw: string): string {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed === 'string') return parsed;
+    return JSON.stringify(parsed, null, 2);
+  } catch {
+    return raw;
+  }
+}
+
+function formatInputRecord(input: Record<string, unknown>): string {
+  if (input['_truncated'] === true && typeof input['preview'] === 'string') {
+    const bytes = typeof input['bytes'] === 'number' ? ` (${formatBytes(input['bytes'])})` : '';
+    return `${input['preview']}\n… truncated${bytes}`;
+  }
+  return JSON.stringify(input, null, 2);
+}
+
+interface CallInspectorContext {
+  readonly expandedSeqs: ReadonlySet<number>;
+  readonly journal: JournalState;
+  readonly copyState: { key: string; status: 'copied' | 'failed' } | null;
+  readonly onCopy: (key: string, text: string) => void;
+  readonly onToggleCall: (seq: number) => void;
+}
+
+function DetailSnippet({
+  title,
+  text,
+  copyKey,
+  tone,
+  copyState,
+  onCopy,
+}: {
+  title: string;
+  text: string;
+  copyKey: string;
+  tone?: 'danger';
+  copyState: { key: string; status: 'copied' | 'failed' } | null;
+  onCopy: (key: string, text: string) => void;
+}) {
+  const state = copyState?.key === copyKey ? copyState.status : null;
+  return (
+    <div className="cm-detail-block">
+      <div className="cm-detail-head">
+        <span className="cm-detail-label" data-tone={tone}>
+          {title}
+        </span>
+        <button type="button" className="cm-detail-copy" onClick={() => onCopy(copyKey, text)}>
+          <Icon name={state === 'copied' ? 'Check' : state === 'failed' ? 'X' : 'Copy'} aria-hidden />
+          {state === 'copied' ? 'Copied' : state === 'failed' ? 'Failed' : 'Copy'}
+        </button>
+      </div>
+      <pre className="cm-detail-pre">{text}</pre>
+    </div>
+  );
+}
+
+function ExecDetailBody({
+  call,
+  input,
+  result,
+  copyState,
+  onCopy,
+}: {
+  call: CallView;
+  input: Record<string, unknown> | null;
+  result: Record<string, unknown> | null;
+  copyState: { key: string; status: 'copied' | 'failed' } | null;
+  onCopy: (key: string, text: string) => void;
+}) {
+  const cmd = typeof input?.['cmd'] === 'string' ? input['cmd'] : null;
+  const opts =
+    input?.['opts'] !== null && typeof input?.['opts'] === 'object'
+      ? (input['opts'] as Record<string, unknown>)
+      : null;
+  const cwd = typeof opts?.['cwd'] === 'string' ? opts['cwd'] : null;
+  const exitCode = typeof result?.['exitCode'] === 'number' ? result['exitCode'] : null;
+  const timedOut = result?.['timedOut'] === true;
+  const truncated = result?.['truncated'] === true;
+  const stdout = typeof result?.['stdout'] === 'string' ? result['stdout'] : '';
+  const stderr = typeof result?.['stderr'] === 'string' ? result['stderr'] : '';
+  const hasOutput = stdout.trim().length > 0 || stderr.trim().length > 0;
+
+  return (
+    <>
+      {(cwd !== null || exitCode !== null || timedOut || truncated) && (
+        <div className="cm-detail-meta">
+          {cwd !== null && <span className="cm-detail-pill cm-mono">cwd: {cwd}</span>}
+          {exitCode !== null && (
+            <span className="cm-detail-pill" data-tone={exitCode === 0 ? 'succeeded' : 'danger'}>
+              exit {exitCode}
+            </span>
+          )}
+          {timedOut && (
+            <span className="cm-detail-pill" data-tone="warning">
+              timed out
+            </span>
+          )}
+          {truncated && <span className="cm-detail-pill">truncated</span>}
+        </div>
+      )}
+      {cmd !== null && (
+        <DetailSnippet
+          title="Command"
+          text={`$ ${cmd}`}
+          copyKey={`cmd:${call.id}`}
+          copyState={copyState}
+          onCopy={onCopy}
+        />
+      )}
+      {stdout.trim().length > 0 && (
+        <DetailSnippet
+          title="stdout"
+          text={stdout}
+          copyKey={`stdout:${call.id}`}
+          copyState={copyState}
+          onCopy={onCopy}
+        />
+      )}
+      {stderr.trim().length > 0 && (
+        <DetailSnippet
+          title="stderr"
+          text={stderr}
+          copyKey={`stderr:${call.id}`}
+          tone="danger"
+          copyState={copyState}
+          onCopy={onCopy}
+        />
+      )}
+      {result === null && (call.status === 'running' || call.status === 'retrying') && (
+        <p className="cm-detail-note">Command running…</p>
+      )}
+      {result !== null && !hasOutput && <p className="cm-detail-note">No stdout or stderr output.</p>}
+    </>
+  );
+}
+
+function CallDetailDrawer({
+  call,
+  inspector,
+}: {
+  call: CallView;
+  inspector: CallInspectorContext;
+}) {
+  const { journal, copyState, onCopy } = inspector;
+  const entry = journal.entriesBySeq.get(call.seq);
+
+  if (journal.loading && !entry) {
+    return <p className="cm-detail-note">Loading call details…</p>;
+  }
+  if (journal.error && !entry) {
+    return (
+      <div className="cm-detail-err">
+        <span>Could not load details: {journal.error}</span>
+        <button type="button" className="cm-detail-copy" onClick={journal.reload}>
+          Retry
+        </button>
+      </div>
+    );
+  }
+  if (!entry) {
+    return <p className="cm-detail-note">No recorded details for this call.</p>;
+  }
+
+  const parsedInput = tryParseRecord(entry.inputJson);
+  const parsedResult = tryParseRecord(entry.resultJson);
+  const isExec =
+    parsedInput?.['op'] === 'exec' ||
+    (parsedResult !== null && 'stdout' in parsedResult && 'exitCode' in parsedResult);
+
+  if (isExec) {
+    return (
+      <ExecDetailBody
+        call={call}
+        input={parsedInput}
+        result={parsedResult}
+        copyState={copyState}
+        onCopy={onCopy}
+      />
+    );
+  }
+
+  const inputText =
+    parsedInput !== null
+      ? call.kind === 'llm' && typeof parsedInput['prompt'] === 'string'
+        ? parsedInput['prompt']
+        : formatInputRecord(parsedInput)
+      : entry.inputJson
+        ? formatDetailText(entry.inputJson)
+        : null;
+  const outputText = entry.resultJson ? formatDetailText(entry.resultJson) : null;
+
+  return (
+    <>
+      {inputText !== null && (
+        <DetailSnippet
+          title={call.kind === 'llm' ? 'Prompt' : 'Input'}
+          text={inputText}
+          copyKey={`in:${call.id}`}
+          copyState={copyState}
+          onCopy={onCopy}
+        />
+      )}
+      {outputText !== null && (
+        <DetailSnippet
+          title="Output"
+          text={outputText}
+          copyKey={`out:${call.id}`}
+          copyState={copyState}
+          onCopy={onCopy}
+        />
+      )}
+      {outputText === null && (call.status === 'running' || call.status === 'retrying') && (
+        <p className="cm-detail-note">Waiting for output…</p>
+      )}
+      {inputText === null && outputText === null && (
+        <p className="cm-detail-note">No recorded input or output for this call.</p>
+      )}
+    </>
+  );
+}
+
 function CallRow({
   call,
   now,
@@ -813,6 +1119,7 @@ function CallRow({
   runEndFallback,
   providerRecord,
   onOpenThread,
+  inspector,
 }: {
   call: CallView;
   now: number;
@@ -820,18 +1127,21 @@ function CallRow({
   runEndFallback: number;
   providerRecord: ProviderRecord | null;
   onOpenThread: (threadId: string) => void;
+  inspector: CallInspectorContext;
 }) {
+  const detailId = useId();
   const active = !runSettled && (call.status === 'running' || call.status === 'retrying');
   const endMs = call.finishedAt ?? (runSettled ? runEndFallback : now);
   const durationMs = endMs - call.startedAt;
   const durationText = formatCallDuration(durationMs, active);
+  const detailOpen = !call.threadId && inspector.expandedSeqs.has(call.seq);
   const accessibleSummary = [
     kindLabel(call.kind),
     call.label,
     call.status,
     call.cached ? 'cached' : null,
     durationText,
-    call.threadId ? 'open worker thread' : null,
+    call.threadId ? 'open worker thread' : detailOpen ? 'hide details' : 'inspect details',
   ]
     .filter(Boolean)
     .join(', ');
@@ -854,7 +1164,15 @@ function CallRow({
         <span className="cm-call-duration" title={`Status: ${call.status}`}>
           {durationText}
         </span>
-        {call.threadId && <Icon name="ArrowUpRight" className="cm-call-jump-icon" aria-hidden />}
+        {call.threadId ? (
+          <Icon name="ArrowUpRight" className="cm-call-jump-icon" aria-hidden />
+        ) : (
+          <Icon
+            name="ChevronDown"
+            className={detailOpen ? 'cm-call-chevron cm-chevron-open' : 'cm-call-chevron'}
+            aria-hidden
+          />
+        )}
       </span>
     </>
   );
@@ -877,16 +1195,25 @@ function CallRow({
           {mainContent}
         </button>
       ) : (
-        <div className="cm-call-main">
-          <span className="cm-sr-only">
-            {kindLabel(call.kind)}, {call.status}
-            {call.cached === true ? ', cached' : ''}
-          </span>
+        <button
+          type="button"
+          className="cm-call-main cm-call-clickable"
+          aria-label={accessibleSummary}
+          aria-expanded={detailOpen}
+          aria-controls={detailOpen ? detailId : undefined}
+          onClick={() => inspector.onToggleCall(call.seq)}
+          title={detailOpen ? 'Hide call details' : 'Inspect call input and output'}
+        >
           {mainContent}
-        </div>
+        </button>
       )}
       <CallRuntimeMeta call={call} providerRecord={providerRecord} />
       {call.error && <p className="cm-call-error">{call.error}</p>}
+      {detailOpen && (
+        <div id={detailId} className="cm-call-detail">
+          <CallDetailDrawer call={call} inspector={inspector} />
+        </div>
+      )}
     </li>
   );
 }
@@ -898,6 +1225,7 @@ function PhaseSection({
   runEndFallback,
   providerMap,
   onOpenThread,
+  inspector,
   defaultOpen,
 }: {
   group: PhaseGroup;
@@ -906,6 +1234,7 @@ function PhaseSection({
   runEndFallback: number;
   providerMap: Map<string, ProviderRecord>;
   onOpenThread: (threadId: string) => void;
+  inspector: CallInspectorContext;
   defaultOpen: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -929,6 +1258,7 @@ function PhaseSection({
             runEndFallback={runEndFallback}
             providerRecord={call.providerId ? (providerMap.get(call.providerId) ?? null) : null}
             onOpenThread={onOpenThread}
+            inspector={inspector}
           />
         ))}
       </ol>
@@ -986,6 +1316,7 @@ function PhaseSection({
                 runEndFallback={runEndFallback}
                 providerRecord={call.providerId ? (providerMap.get(call.providerId) ?? null) : null}
                 onOpenThread={onOpenThread}
+                inspector={inspector}
               />
             ))}
           </ol>
@@ -1010,6 +1341,32 @@ function PhaseCallTree({
   onOpenThread: (threadId: string) => void;
   maxHeight?: number;
 }) {
+  const rpc = useRpc<typeof rpcContract>();
+  const rpcRef = useRef(rpc);
+  rpcRef.current = rpc;
+  const [expandedSeqs, setExpandedSeqs] = useState<ReadonlySet<number>>(() => new Set());
+  const { copyState, copy } = useCopyState();
+  const journal = useRunJournal(run.id, rpcRef, expandedSeqs.size > 0, run.updatedAt);
+
+  useEffect(() => {
+    setExpandedSeqs(new Set());
+  }, [run.id]);
+
+  const onToggleCall = useCallback((seq: number) => {
+    setExpandedSeqs(prev => toggleSeqInSet(prev, seq));
+  }, []);
+
+  const inspector = useMemo<CallInspectorContext>(
+    () => ({
+      expandedSeqs,
+      journal,
+      copyState,
+      onCopy: copy,
+      onToggleCall,
+    }),
+    [expandedSeqs, journal, copyState, copy, onToggleCall],
+  );
+
   if (groups.length === 0) {
     return (
       <p className="cm-empty-calls">
@@ -1032,6 +1389,7 @@ function PhaseCallTree({
           runEndFallback={runEndFallback}
           providerMap={providerMap}
           onOpenThread={onOpenThread}
+          inspector={inspector}
           defaultOpen
         />
       ))}

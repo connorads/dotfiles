@@ -109,6 +109,12 @@ export const LEDGER_MIGRATIONS: string[] = [
     run_id TEXT PRIMARY KEY REFERENCES cm_runs(id) ON DELETE CASCADE,
     result_json TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS cm_journal_input (
+    run_id TEXT NOT NULL REFERENCES cm_runs(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    input_json TEXT,
+    PRIMARY KEY (run_id, seq)
+  )`,
 ];
 
 const DEFAULT_LOG_THROTTLE_MS = 250;
@@ -165,6 +171,7 @@ interface JournalRow {
   label: string;
   args_hash: string;
   status: string;
+  input_json?: string | null;
   result_json: string | null;
   error: string | null;
   thread_id: string | null;
@@ -215,6 +222,7 @@ const toJournalEntry = (row: JournalRow): JournalEntryRecord => ({
   label: row.label,
   argsHash: row.args_hash,
   status: callStatusSchema.parse(row.status),
+  inputJson: row.input_json ?? null,
   resultJson: row.result_json,
   error: row.error,
   threadId: row.thread_id,
@@ -342,6 +350,11 @@ export function createSqliteLedger(
        args_hash = excluded.args_hash, status = excluded.status, result_json = excluded.result_json,
        error = excluded.error, thread_id = excluded.thread_id, updated_at = excluded.updated_at`,
   );
+  const upsertJournalInputStmt = db.prepare(
+    `INSERT INTO cm_journal_input (run_id, seq, input_json)
+     VALUES (?, ?, ?)
+     ON CONFLICT(run_id, seq) DO UPDATE SET input_json = excluded.input_json`,
+  );
   const selectRun = db.prepare(
     `SELECT r.*, m.resumed_from_run_id, res.result_json
      FROM cm_runs r
@@ -356,7 +369,13 @@ export function createSqliteLedger(
      WHERE c.run_id = ?
      ORDER BY c.seq ASC, c.id ASC`,
   );
-  const selectJournal = db.prepare(`SELECT * FROM cm_journal WHERE run_id = ? ORDER BY seq ASC`);
+  const selectJournal = db.prepare(
+    `SELECT j.*, ji.input_json
+     FROM cm_journal j
+     LEFT JOIN cm_journal_input ji ON ji.run_id = j.run_id AND ji.seq = j.seq
+     WHERE j.run_id = ?
+     ORDER BY j.seq ASC`,
+  );
   const selectLogs = db.prepare(`SELECT logs, origin_thread_id FROM cm_runs WHERE id = ?`);
   const writeLogs = db.prepare(`UPDATE cm_runs SET logs = ? WHERE id = ?`);
   const selectThreadRuns = db.prepare(
@@ -518,6 +537,9 @@ export function createSqliteLedger(
         entry.createdAt,
         entry.updatedAt,
       );
+      if (entry.inputJson !== undefined) {
+        upsertJournalInputStmt.run(entry.runId, entry.seq, entry.inputJson);
+      }
     });
 
   const listJournalEntries: SqliteLedger['listJournalEntries'] = (runId) =>

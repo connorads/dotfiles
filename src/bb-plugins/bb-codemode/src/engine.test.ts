@@ -2425,6 +2425,55 @@ const testStreamedThreadIdWhileRunningAndOnFailure = () =>
     });
   }).pipe(Effect.provide(makeTestEnv()));
 
+const testDescriptiveLabelsAndJournalInputs = () =>
+  Effect.gen(function* () {
+    const engine = yield* CodemodeEngine.Service;
+    const ledgerTest = yield* LedgerTest;
+
+    const outcome = yield* engine.startRun({
+      originThreadId: 'thr_origin_inspect',
+      label: 'inspectable-calls',
+      code: `
+        const ex = await workspace.exec('gh pr view 19 --repo acme/ci', { cwd: 'ci' });
+        const gr = await workspace.grep('gitleaks', '*.yml');
+        const ls = await workspace.list('src/audit');
+        const big = 'x'.repeat(12000);
+        const s = await llm({ label: 'summarise-ci', prompt: 'Summarise CI', input: big });
+        return { exitCode: ex.exitCode, grepCount: gr.matches.length, listCount: ls.length, s };
+      `,
+    });
+
+    expect(outcome.mode).toBe('inline');
+    const run = yield* ledgerTest.getRun(outcome.runId);
+    expect(run?.calls.map((c) => c.label)).toEqual([
+      'workspace.exec: gh pr view 19 --repo acme/ci',
+      'workspace.grep: gitleaks (*.yml)',
+      'workspace.list: src/audit',
+      'summarise-ci',
+    ]);
+
+    const entries = yield* ledgerTest.listJournalEntries(outcome.runId);
+    expect(entries).toHaveLength(4);
+    expect(JSON.parse(entries[0]!.inputJson!)).toMatchObject({
+      op: 'exec',
+      cmd: 'gh pr view 19 --repo acme/ci',
+      opts: { cwd: 'ci' },
+    });
+    expect(JSON.parse(entries[0]!.resultJson!)).toMatchObject({ exitCode: 0 });
+    expect(JSON.parse(entries[1]!.inputJson!)).toMatchObject({
+      op: 'grep',
+      pattern: 'gitleaks',
+      glob: '*.yml',
+    });
+    expect(JSON.parse(entries[2]!.inputJson!)).toMatchObject({
+      op: 'list',
+      query: 'src/audit',
+    });
+    const llmInput = JSON.parse(entries[3]!.inputJson!) as Record<string, unknown>;
+    expect(llmInput['_truncated']).toBe(true);
+    expect(typeof llmInput['preview']).toBe('string');
+  }).pipe(Effect.provide(makeTestEnv()));
+
 describe('CodemodeEngine + QuickJS Sandbox', () => {
   it.effect(
     '1. composes workspace.read, mcp.call, parallel([agent, agent]), llm() synthesis, and worktree session.exec/diff',
@@ -2531,5 +2580,10 @@ describe('CodemodeEngine + QuickJS Sandbox', () => {
   it.effect(
     '18. persists child threadId immediately on spawn while running and retains it on worker failure/timeout',
     testStreamedThreadIdWhileRunningAndOnFailure,
+  );
+
+  it.effect(
+    '19. records descriptive workspace/mcp labels and bounded inputJson alongside resultJson in journal',
+    testDescriptiveLabelsAndJournalInputs,
   );
 });

@@ -69,6 +69,7 @@ export const journalEntrySchema = z.object({
   label: z.string(),
   argsHash: z.string(),
   status: callStatusSchema,
+  inputJson: z.string().nullable().optional(),
   resultJson: z.string().nullable(),
   error: z.string().nullable(),
   threadId: z.string().nullable(),
