@@ -1,9 +1,12 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from '@effect/vitest';
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
 import { Effect, Fiber } from 'effect';
 import { TestClock } from 'effect/testing';
-import { RUN_CHANGED_CHANNEL, type CallView, type RunView } from '../contracts.ts';
+import { RUN_CHANGED_CHANNEL, type CallView, type JournalEntryRecord, type RunView } from '../contracts.ts';
 import {
   formatResultReply,
   makeMcpBridgeLayer,
@@ -18,7 +21,7 @@ import {
   type ResultRegistryInterface,
   type SynthConfig,
 } from './adapters.ts';
-import { createSqliteLedger, type LedgerSql } from './ledger.ts';
+import { createSqliteLedger, LEDGER_MIGRATIONS, type LedgerSql } from './ledger.ts';
 import { McpBridge, Synth, Workers, WorkspaceHost, type SpawnWorkerRequest, type SynthRequest } from './ports.ts';
 import { compileStructuredSchema } from './schema.ts';
 
@@ -185,6 +188,30 @@ const memoryDb = (): LedgerSql => {
   return { exec: (sql) => db.exec(sql), prepare: (sql) => db.prepare(sql) };
 };
 
+const openFileDb = (dbPath: string): { readonly sql: LedgerSql; readonly close: () => void } => {
+  const db = new DatabaseSync(dbPath);
+  return {
+    sql: { exec: (sql) => db.exec(sql), prepare: (sql) => db.prepare(sql) },
+    close: () => db.close(),
+  };
+};
+
+const journalEntry = (overrides: Partial<JournalEntryRecord> = {}): JournalEntryRecord => ({
+  runId: 'run_1',
+  seq: 1,
+  kind: 'agent',
+  durability: 'agent',
+  label: 'reviewer',
+  argsHash: 'sha256:abc',
+  status: 'running',
+  resultJson: null,
+  error: null,
+  threadId: 'thr_w',
+  createdAt: 1_100,
+  updatedAt: 1_100,
+  ...overrides,
+});
+
 const run = (overrides: Partial<RunView> = {}): RunView => ({
   id: 'run_1',
   originThreadId: 'thr_o',
@@ -303,6 +330,152 @@ describe('SQLite Ledger', () => {
     Effect.runSync(ledger.upsertCall('missing', call()));
     Effect.runSync(ledger.appendLog('missing', 'x'));
     expect(published).toHaveLength(0);
+  });
+
+  it('persists resumedFromRunId and cached call flags across reopen', () => {
+    const dbPath = join(mkdtempSync(join(tmpdir(), 'bb-codemode-ledger-')), 'ledger.sqlite');
+    const first = openFileDb(dbPath);
+    try {
+      const ledger = createSqliteLedger(first.sql, () => {});
+      Effect.runSync(ledger.createRun(run({ id: 'run_prev', startedAt: 1_000, calls: [call({ id: 'c0', seq: 1 })] })));
+      Effect.runSync(
+        ledger.createRun(
+          run({
+            id: 'run_resumed',
+            startedAt: 2_000,
+            resumedFromRunId: 'run_prev',
+            calls: [
+              call({ id: 'c1', seq: 1, status: 'succeeded', cached: true }),
+              call({ id: 'c2', seq: 2, status: 'running', cached: false }),
+            ],
+          }),
+        ),
+      );
+      Effect.runSync(ledger.upsertCall('run_resumed', call({ id: 'c2', seq: 2, status: 'succeeded', cached: false })));
+      Effect.runSync(ledger.upsertCall('run_resumed', call({ id: 'c3', seq: 3, status: 'succeeded', cached: true })));
+    } finally {
+      first.close();
+    }
+
+    const second = openFileDb(dbPath);
+    try {
+      const ledger = createSqliteLedger(second.sql, () => {});
+      const resumed = Effect.runSync(ledger.getRun('run_resumed'));
+      expect(resumed?.resumedFromRunId).toBe('run_prev');
+      expect(resumed?.calls.map((c) => [c.id, c.cached])).toEqual([
+        ['c1', true],
+        ['c2', false],
+        ['c3', true],
+      ]);
+
+      const prev = Effect.runSync(ledger.getRun('run_prev'));
+      expect(prev?.resumedFromRunId).toBeNull();
+      expect(prev?.calls.map((c) => [c.id, c.cached])).toEqual([['c0', false]]);
+
+      const summaries = Effect.runSync(ledger.listRunsForThread('thr_o'));
+      expect(summaries.map((s) => [s.id, s.resumedFromRunId])).toEqual([
+        ['run_resumed', 'run_prev'],
+        ['run_prev', null],
+      ]);
+
+      const running = Effect.runSync(ledger.listRunningRuns());
+      expect(running.map((r) => [r.id, r.resumedFromRunId])).toEqual([
+        ['run_prev', null],
+        ['run_resumed', 'run_prev'],
+      ]);
+    } finally {
+      second.close();
+    }
+  });
+
+  it('upserts journal entries and lists them in seq order across reopen', () => {
+    const dbPath = join(mkdtempSync(join(tmpdir(), 'bb-codemode-journal-')), 'ledger.sqlite');
+    const first = openFileDb(dbPath);
+    try {
+      const ledger = createSqliteLedger(first.sql, () => {});
+      Effect.runSync(ledger.createRun(run({ id: 'run_1' })));
+      Effect.runSync(
+        ledger.recordJournalEntry(
+          journalEntry({ seq: 3, kind: 'mcp', durability: 'mutation', label: 'send', argsHash: 'h3', status: 'failed', error: 'denied', threadId: null, createdAt: 1_300, updatedAt: 1_350 }),
+        ),
+      );
+      Effect.runSync(
+        ledger.recordJournalEntry(
+          journalEntry({ seq: 1, label: 'plan', argsHash: 'h1', status: 'running', createdAt: 1_100, updatedAt: 1_100 }),
+        ),
+      );
+      Effect.runSync(
+        ledger.recordJournalEntry(
+          journalEntry({ seq: 2, kind: 'llm', durability: 'read', label: 'synth', argsHash: 'h2', status: 'succeeded', resultJson: '"ok"', threadId: null, createdAt: 1_200, updatedAt: 1_250 }),
+        ),
+      );
+      // Upsert seq 1: status/resultJson/threadId/updatedAt update while createdAt stays original.
+      Effect.runSync(
+        ledger.recordJournalEntry(
+          journalEntry({
+            seq: 1,
+            label: 'plan',
+            argsHash: 'h1',
+            status: 'succeeded',
+            resultJson: '{"steps":[1,2]}',
+            threadId: 'thr_w1',
+            createdAt: 9_999,
+            updatedAt: 1_400,
+          }),
+        ),
+      );
+      // Unknown run is ignored safely.
+      Effect.runSync(ledger.recordJournalEntry(journalEntry({ runId: 'missing', seq: 1 })));
+    } finally {
+      first.close();
+    }
+
+    const second = openFileDb(dbPath);
+    try {
+      const ledger = createSqliteLedger(second.sql, () => {});
+      const entries = Effect.runSync(ledger.listJournalEntries('run_1'));
+      expect(entries.map((e) => e.seq)).toEqual([1, 2, 3]);
+      expect(entries[0]).toEqual({
+        runId: 'run_1',
+        seq: 1,
+        kind: 'agent',
+        durability: 'agent',
+        label: 'plan',
+        argsHash: 'h1',
+        status: 'succeeded',
+        resultJson: '{"steps":[1,2]}',
+        error: null,
+        threadId: 'thr_w1',
+        createdAt: 1_100,
+        updatedAt: 1_400,
+      });
+      expect(entries[1]).toMatchObject({ seq: 2, kind: 'llm', durability: 'read', resultJson: '"ok"', threadId: null });
+      expect(entries[2]).toMatchObject({ seq: 3, kind: 'mcp', durability: 'mutation', status: 'failed', error: 'denied' });
+      expect(Effect.runSync(ledger.listJournalEntries('missing'))).toEqual([]);
+    } finally {
+      second.close();
+    }
+  });
+
+  it('migrates pre-existing Slice 1 tables without altering cm_runs or cm_calls', () => {
+    const db = memoryDb();
+    for (const statement of LEDGER_MIGRATIONS.slice(0, 4)) db.exec(statement);
+    db.prepare(
+      `INSERT INTO cm_runs (id, origin_thread_id, project_id, environment_id, label, status, phase, backgrounded,
+         started_at, updated_at, finished_at, return_bytes, spilled_path, error, logs)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run('run_legacy', 'thr_o', 'prj_1', 'env_1', 'legacy', 'succeeded', null, 0, 100, 200, 200, 2, null, null, '[]');
+    db.prepare(
+      `INSERT INTO cm_calls (run_id, id, seq, kind, durability, label, phase, status, provider_id, model,
+         reasoning_level, thread_id, worktree_branch, clamped_full, breaker_tripped, started_at, finished_at, error)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run('run_legacy', 'c_legacy', 1, 'agent', 'agent', 'old', null, 'succeeded', 'codex', 'gpt-5.5', null, 'thr_w', null, 0, 0, 110, 190, null);
+
+    const ledger = createSqliteLedger(db, () => {});
+    const legacy = Effect.runSync(ledger.getRun('run_legacy'));
+    expect(legacy?.resumedFromRunId).toBeNull();
+    expect(legacy?.calls[0]?.cached).toBe(false);
+    expect(Effect.runSync(ledger.listJournalEntries('run_legacy'))).toEqual([]);
   });
 });
 

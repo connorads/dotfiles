@@ -51,10 +51,12 @@ Configure defaults under **Settings -> Code Mode** (plugin settings):
 Inspect and manage runs from a shell using the plugin's CLI commands:
 
 ```zsh
-bb codemode list                  # list recent runs for a thread or workspace
-bb codemode status <runId>        # inspect status, phase, calls and return metadata
-bb codemode stop <runId>          # stop an active run and settle in-flight calls
-bb codemode logs <runId>          # print recorded log lines for a run
+bb codemode list                              # list recent runs for a thread
+bb codemode status <runId>                    # inspect status, phase, calls and return metadata
+bb codemode history <runId> --cursor 0        # print paged JSONL journal history
+bb codemode validate --script '<js>'          # parse-only syntax and meta check
+bb codemode resume <runId> --script '<js>'    # resume from cached prefix (blocks unknown mutations)
+bb codemode stop <runId>                      # stop an active run and tear down workers
 ```
 
 ## Safety and reliability

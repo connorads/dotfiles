@@ -57,8 +57,25 @@ export const callViewSchema = z.object({
   startedAt: z.number(),
   finishedAt: z.number().nullable(),
   error: z.string().nullable(),
+  cached: z.boolean().optional(),
 });
 export type CallView = z.infer<typeof callViewSchema>;
+
+export const journalEntrySchema = z.object({
+  runId: z.string(),
+  seq: z.number().int().nonnegative(),
+  kind: callKindSchema,
+  durability: callDurabilitySchema,
+  label: z.string(),
+  argsHash: z.string(),
+  status: callStatusSchema,
+  resultJson: z.string().nullable(),
+  error: z.string().nullable(),
+  threadId: z.string().nullable(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export type JournalEntryRecord = z.infer<typeof journalEntrySchema>;
 
 export const runViewSchema = z.object({
   id: z.string(),
@@ -77,6 +94,7 @@ export const runViewSchema = z.object({
   error: z.string().nullable(),
   logs: z.array(z.string()),
   calls: z.array(callViewSchema),
+  resumedFromRunId: z.string().nullable().optional(),
 });
 export type RunView = z.infer<typeof runViewSchema>;
 
@@ -92,6 +110,7 @@ export const runSummarySchema = z.object({
   callCount: z.number().int().nonnegative(),
   runningCallCount: z.number().int().nonnegative(),
   error: z.string().nullable(),
+  resumedFromRunId: z.string().nullable().optional(),
 });
 export type RunSummary = z.infer<typeof runSummarySchema>;
 
@@ -156,6 +175,15 @@ export const hostContract = defineRpcContract({
   },
 });
 
+export const runJournalRpcMethod = {
+  input: z.object({
+    runId: z.string().min(1),
+  }),
+  output: z.object({
+    entries: z.array(journalEntrySchema),
+  }),
+} as const;
+
 export const rpcContract = defineRpcContract({
   runView: {
     input: z.object({
@@ -181,4 +209,9 @@ export const rpcContract = defineRpcContract({
       stopped: z.boolean(),
     }),
   },
+  runJournal: runJournalRpcMethod,
+});
+
+export const journalRpcContract = defineRpcContract({
+  runJournal: runJournalRpcMethod,
 });

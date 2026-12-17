@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@effect/vitest';
 import {
+  Cause,
   Context,
   Deferred,
   Duration,
@@ -8,11 +9,12 @@ import {
   Fiber,
   Latch,
   Layer,
+  Option,
   Ref,
 } from 'effect';
 import { TestClock } from 'effect/testing';
 import fc from 'fast-check';
-import type { CallView, RunSummary, RunView } from '../contracts.ts';
+import type { CallView, JournalEntryRecord, RunSummary, RunView } from '../contracts.ts';
 import { CodemodeEngine, EngineConfig, type EngineConfigValue } from './engine.ts';
 import {
   ExecutorBridgeError,
@@ -281,12 +283,40 @@ const workersTestLayer = Layer.effectContext(
 // First-class TestService + testLayer for WorkspaceHost
 // ---------------------------------------------------------------------------
 
+type WorkspaceWriteHandler = (
+  target: WorkspaceTarget,
+  relPath: string,
+  content: string,
+) => Effect.Effect<{ readonly bytes: number }, HostExecFailed>;
+
+type WorkspaceExecHandler = (
+  target: WorkspaceTarget,
+  cmd: string,
+) => Effect.Effect<
+  {
+    readonly exitCode: number | null;
+    readonly stdout: string;
+    readonly stderr: string;
+    readonly timedOut: boolean;
+    readonly truncated: boolean;
+  },
+  HostExecFailed
+>;
+
 interface WorkspaceHostTestInterface extends WorkspaceHostInterface {
   readonly setFile: (rootPath: string, relPath: string, content: string) => Effect.Effect<void>;
   readonly setDiff: (
     rootPath: string,
     diff: { readonly files: ReadonlyArray<{ readonly path: string; readonly status: string }>; readonly patch: string },
   ) => Effect.Effect<void>;
+  readonly setWriteHandler: (handler: WorkspaceWriteHandler) => Effect.Effect<void>;
+  readonly setExecHandler: (handler: WorkspaceExecHandler) => Effect.Effect<void>;
+  readonly readCalls: () => Effect.Effect<
+    ReadonlyArray<{ readonly target: WorkspaceTarget; readonly relPath: string }>
+  >;
+  readonly writeCalls: () => Effect.Effect<
+    ReadonlyArray<{ readonly target: WorkspaceTarget; readonly relPath: string; readonly content: string }>
+  >;
   readonly execCalls: () => Effect.Effect<
     ReadonlyArray<{ readonly target: WorkspaceTarget; readonly cmd: string }>
   >;
@@ -294,6 +324,22 @@ interface WorkspaceHostTestInterface extends WorkspaceHostInterface {
   readonly activeWorktrees: () => Effect.Effect<ReadonlySet<string>>;
   readonly deletedWorktrees: () => Effect.Effect<ReadonlyArray<string>>;
   readonly spilledFiles: () => Effect.Effect<ReadonlyMap<string, string>>;
+}
+
+function defaultWriteFile(
+  filesRef: Ref.Ref<ReadonlyMap<string, string>>,
+  target: WorkspaceTarget,
+  relPath: string,
+  content: string,
+): Effect.Effect<{ readonly bytes: number }> {
+  return Effect.gen(function* () {
+    yield* Ref.update(filesRef, (map) => {
+      const next = new Map(map);
+      next.set(`${target.rootPath}::${relPath}`, content);
+      return next;
+    });
+    return { bytes: new TextEncoder().encode(content).byteLength };
+  });
 }
 
 function releaseWorktreeLease(
@@ -333,6 +379,12 @@ const workspaceHostTestLayer = Layer.effectContext(
         { readonly files: ReadonlyArray<{ readonly path: string; readonly status: string }>; readonly patch: string }
       >
     >(new Map());
+    const readCallsRef = yield* Ref.make<
+      ReadonlyArray<{ readonly target: WorkspaceTarget; readonly relPath: string }>
+    >([]);
+    const writeCallsRef = yield* Ref.make<
+      ReadonlyArray<{ readonly target: WorkspaceTarget; readonly relPath: string; readonly content: string }>
+    >([]);
     const execCallsRef = yield* Ref.make<
       ReadonlyArray<{ readonly target: WorkspaceTarget; readonly cmd: string }>
     >([]);
@@ -344,9 +396,24 @@ const workspaceHostTestLayer = Layer.effectContext(
 
     const fileKey = (rootPath: string, relPath: string) => `${rootPath}::${relPath}`;
 
+    const writeHandlerRef = yield* Ref.make<WorkspaceWriteHandler>((target, relPath, content) =>
+      defaultWriteFile(filesRef, target, relPath, content),
+    );
+
+    const execHandlerRef = yield* Ref.make<WorkspaceExecHandler>((target, cmd) =>
+      Effect.succeed({
+        exitCode: 0,
+        stdout: `executed[${target.rootPath}]: ${cmd}`,
+        stderr: '',
+        timedOut: false,
+        truncated: false,
+      }),
+    );
+
     const service = WorkspaceHostTest.of({
       read: (target, relPath) =>
         Effect.gen(function* () {
+          yield* Ref.update(readCallsRef, (list) => [...list, { target, relPath }]);
           const files = yield* Ref.get(filesRef);
           const content = files.get(fileKey(target.rootPath, relPath));
           if (content === undefined) {
@@ -359,12 +426,9 @@ const workspaceHostTestLayer = Layer.effectContext(
         }),
       write: (target, relPath, content) =>
         Effect.gen(function* () {
-          yield* Ref.update(filesRef, (map) => {
-            const next = new Map(map);
-            next.set(fileKey(target.rootPath, relPath), content);
-            return next;
-          });
-          return { bytes: new TextEncoder().encode(content).byteLength };
+          yield* Ref.update(writeCallsRef, (list) => [...list, { target, relPath, content }]);
+          const handler = yield* Ref.get(writeHandlerRef);
+          return yield* handler(target, relPath, content);
         }),
       list: (target, query, limit) =>
         Effect.gen(function* () {
@@ -403,13 +467,8 @@ const workspaceHostTestLayer = Layer.effectContext(
       exec: (target, cmd) =>
         Effect.gen(function* () {
           yield* Ref.update(execCallsRef, (list) => [...list, { target, cmd }]);
-          return {
-            exitCode: 0,
-            stdout: `executed[${target.rootPath}]: ${cmd}`,
-            stderr: '',
-            timedOut: false,
-            truncated: false,
-          };
+          const handler = yield* Ref.get(execHandlerRef);
+          return yield* handler(target, cmd);
         }),
       diff: (target) =>
         Effect.gen(function* () {
@@ -465,6 +524,10 @@ const workspaceHostTestLayer = Layer.effectContext(
           next.set(rootPath, diff);
           return next;
         }),
+      setWriteHandler: (handler) => Ref.set(writeHandlerRef, handler),
+      setExecHandler: (handler) => Ref.set(execHandlerRef, handler),
+      readCalls: () => Ref.get(readCallsRef),
+      writeCalls: () => Ref.get(writeCallsRef),
       execCalls: () => Ref.get(execCallsRef),
       diffCalls: () => Ref.get(diffCallsRef),
       activeWorktrees: () => Ref.get(activeWtRef),
@@ -574,6 +637,8 @@ const mcpBridgeTestLayer = Layer.effectContext(
 // ---------------------------------------------------------------------------
 
 interface LedgerTestInterface extends LedgerInterface {
+  readonly recordJournalEntry: (entry: JournalEntryRecord) => Effect.Effect<void>;
+  readonly listJournalEntries: (runId: string) => Effect.Effect<ReadonlyArray<JournalEntryRecord>>;
   readonly allRuns: () => Effect.Effect<ReadonlyArray<RunView>>;
 }
 
@@ -591,7 +656,24 @@ function toRunSummary(r: RunView): RunSummary {
     runningCallCount: r.calls.filter((c) => c.status === 'running' || c.status === 'retrying')
       .length,
     error: r.error,
+    resumedFromRunId: r.resumedFromRunId ?? null,
   };
+}
+
+function upsertJournalInMap(
+  map: ReadonlyMap<string, ReadonlyArray<JournalEntryRecord>>,
+  entry: JournalEntryRecord,
+): ReadonlyMap<string, ReadonlyArray<JournalEntryRecord>> {
+  const existing = map.get(entry.runId) ?? [];
+  const idx = existing.findIndex((item) => item.seq === entry.seq);
+  const updated =
+    idx >= 0
+      ? [...existing.slice(0, idx), entry, ...existing.slice(idx + 1)]
+      : [...existing, entry];
+  updated.sort((a, b) => a.seq - b.seq);
+  const next = new Map(map);
+  next.set(entry.runId, updated);
+  return next;
 }
 
 class LedgerTest extends Context.Service<LedgerTest, LedgerTestInterface>()(
@@ -601,6 +683,9 @@ class LedgerTest extends Context.Service<LedgerTest, LedgerTestInterface>()(
 const ledgerTestLayer = Layer.effectContext(
   Effect.gen(function* () {
     const runsRef = yield* Ref.make<ReadonlyMap<string, RunView>>(new Map());
+    const journalRef = yield* Ref.make<ReadonlyMap<string, ReadonlyArray<JournalEntryRecord>>>(
+      new Map(),
+    );
 
     const service = LedgerTest.of({
       createRun: (run) =>
@@ -650,6 +735,10 @@ const ledgerTestLayer = Layer.effectContext(
         Ref.get(runsRef).pipe(
           Effect.map((map) => [...map.values()].filter((r) => r.status === 'running')),
         ),
+      recordJournalEntry: (entry) =>
+        Ref.update(journalRef, (map) => upsertJournalInMap(map, entry)),
+      listJournalEntries: (runId) =>
+        Ref.get(journalRef).pipe(Effect.map((map) => map.get(runId) ?? [])),
       allRuns: () => Ref.get(runsRef).pipe(Effect.map((map) => [...map.values()])),
     });
 
@@ -1689,6 +1778,472 @@ async function runDstScenario(scenario: DstScenario): Promise<void> {
   await Effect.runPromise(program);
 }
 
+function extractFailureReason(exit: Exit.Exit<unknown, { readonly reason: string }>): string {
+  if (Exit.isSuccess(exit)) return '';
+  const err = Cause.findErrorOption(exit.cause);
+  return Option.isSome(err) ? err.value.reason : Cause.pretty(exit.cause);
+}
+
+const testPrefixReplayCacheHitAndSuffixLive = () =>
+  Effect.gen(function* () {
+    const engine = yield* CodemodeEngine.Service;
+    const workspaceTest = yield* WorkspaceHostTest;
+    const workersTest = yield* WorkersTest;
+    const synthTest = yield* SynthTest;
+    const ledgerTest = yield* LedgerTest;
+
+    yield* synthTest.setHandler((req) => {
+      if (req.prompt === 'bad-final') {
+        return Effect.fail(
+          new WorkerFailed({
+            threadId: null,
+            providerId: 'synth',
+            model: 'mini',
+            reason: 'synthetic step-3 failure',
+            isRateLimit: false,
+            resetAtMs: null,
+          }),
+        );
+      }
+      return Effect.succeed(`ok:${req.prompt}`);
+    });
+
+    const makeScript = (step3Prompt: string) => `
+      const readme = await workspace.read('README.md');
+      const analysis = await agent('analyse readme', { label: 'step-agent' });
+      const digest = await llm(${JSON.stringify(step3Prompt)}, { label: 'step-llm' });
+      return { head: readme.split('\\n')[0], analysis: analysis.text, digest };
+    `;
+
+    const firstExit = yield* engine
+      .startRun({
+        runId: 'cm_replay_1',
+        originThreadId: 'thr_replay',
+        label: 'three-step',
+        code: makeScript('bad-final'),
+      })
+      .pipe(Effect.exit);
+
+    expect(Exit.isFailure(firstExit)).toBe(true);
+    const run1 = yield* ledgerTest.getRun('cm_replay_1');
+    expect(run1?.status).toBe('failed');
+    const journal1 = yield* ledgerTest.listJournalEntries('cm_replay_1');
+    expect(journal1.map((e) => e.status)).toEqual(['succeeded', 'succeeded', 'failed']);
+
+    expect(yield* workspaceTest.readCalls()).toHaveLength(1);
+    expect(yield* workersTest.spawnedRequests()).toHaveLength(1);
+    expect(yield* synthTest.calls()).toHaveLength(1);
+
+    const resumed = yield* engine.startRun({
+      runId: 'cm_replay_2',
+      originThreadId: 'thr_replay',
+      label: 'three-step-resumed',
+      resumeRunId: 'cm_replay_1',
+      code: makeScript('good-final'),
+    });
+
+    expect(resumed.mode).toBe('inline');
+    if (resumed.mode !== 'inline') return;
+
+    expect(resumed.value).toEqual({
+      head: '# Origin Readme',
+      analysis: 'reply:codex/gpt-5.4:analyse readme',
+      digest: 'ok:good-final',
+    });
+
+    // Steps 1 and 2 hit cache: read & spawn counters did NOT increment! Step 3 ran live.
+    expect(yield* workspaceTest.readCalls()).toHaveLength(1);
+    expect(yield* workersTest.spawnedRequests()).toHaveLength(1);
+    expect(yield* synthTest.calls()).toHaveLength(2);
+
+    const run2 = yield* ledgerTest.getRun('cm_replay_2');
+    expect(run2?.status).toBe('succeeded');
+    expect(run2?.resumedFromRunId).toBe('cm_replay_1');
+    expect(run2?.calls.map((c) => ({ seq: c.seq, cached: c.cached, status: c.status }))).toEqual([
+      { seq: 1, cached: true, status: 'succeeded' },
+      { seq: 2, cached: true, status: 'succeeded' },
+      { seq: 3, cached: false, status: 'succeeded' },
+    ]);
+
+    const journal2 = yield* ledgerTest.listJournalEntries('cm_replay_2');
+    expect(journal2).toHaveLength(3);
+    expect(journal2.every((e) => e.status === 'succeeded')).toBe(true);
+  }).pipe(Effect.provide(makeTestEnv()));
+
+const testMidScriptEditInvalidatesSuffix = () =>
+  Effect.gen(function* () {
+    const engine = yield* CodemodeEngine.Service;
+    const workspaceTest = yield* WorkspaceHostTest;
+    const workersTest = yield* WorkersTest;
+    const synthTest = yield* SynthTest;
+    const ledgerTest = yield* LedgerTest;
+
+    const makeScript = (agentPrompt: string) => `
+      const readme = await workspace.read('README.md');
+      const analysis = await agent(${JSON.stringify(agentPrompt)}, { label: 'step-agent' });
+      const digest = await llm('same-step-3', { label: 'step-llm' });
+      return { head: readme.split('\\n')[0], analysis: analysis.text, digest };
+    `;
+
+    const first = yield* engine.startRun({
+      runId: 'cm_diverge_1',
+      originThreadId: 'thr_diverge',
+      label: 'diverge-v1',
+      code: makeScript('prompt-v1'),
+    });
+    expect(first.mode).toBe('inline');
+    expect(yield* workspaceTest.readCalls()).toHaveLength(1);
+    expect(yield* workersTest.spawnedRequests()).toHaveLength(1);
+    expect(yield* synthTest.calls()).toHaveLength(1);
+
+    // Edit step 2 -> step 1 hits cache, step 2 diverges & runs live, AND step 3 ALSO runs live!
+    const second = yield* engine.startRun({
+      runId: 'cm_diverge_2',
+      originThreadId: 'thr_diverge',
+      label: 'diverge-v2',
+      resumeRunId: 'cm_diverge_1',
+      code: makeScript('prompt-v2-edited'),
+    });
+    expect(second.mode).toBe('inline');
+    if (second.mode !== 'inline') return;
+
+    expect(second.value).toEqual({
+      head: '# Origin Readme',
+      analysis: 'reply:codex/gpt-5.4:prompt-v2-edited',
+      digest: 'synth:same-step-3',
+    });
+
+    expect(yield* workspaceTest.readCalls()).toHaveLength(1);
+    expect(yield* workersTest.spawnedRequests()).toHaveLength(2);
+    expect(yield* synthTest.calls()).toHaveLength(2);
+
+    const run2 = yield* ledgerTest.getRun('cm_diverge_2');
+    expect(run2?.calls.map((c) => ({ seq: c.seq, cached: c.cached }))).toEqual([
+      { seq: 1, cached: true },
+      { seq: 2, cached: false },
+      { seq: 3, cached: false },
+    ]);
+  }).pipe(Effect.provide(makeTestEnv()));
+
+const testUnknownMutationBlocksResume = () =>
+  Effect.gen(function* () {
+    const engine = yield* CodemodeEngine.Service;
+    const workspaceTest = yield* WorkspaceHostTest;
+    const ledgerTest = yield* LedgerTest;
+
+    // Part A: In-flight workspace.write interrupted by stopRun -> journal status 'unknown' -> resume blocked!
+    const writeStarted = yield* Latch.make();
+    yield* workspaceTest.setWriteHandler(() =>
+      Effect.gen(function* () {
+        yield* writeStarted.open;
+        return yield* Effect.never;
+      }),
+    );
+
+    const bg = yield* engine.startRun({
+      runId: 'cm_unknown_write',
+      originThreadId: 'thr_unknown',
+      label: 'interrupted-write',
+      background: true,
+      code: `
+        await workspace.read('README.md');
+        await workspace.write('out.txt', 'hello');
+        return { done: true };
+      `,
+    });
+    expect(bg.mode).toBe('background');
+
+    yield* writeStarted.await;
+    expect(yield* engine.stopRun('cm_unknown_write')).toBe(true);
+
+    const journalWrite = yield* ledgerTest.listJournalEntries('cm_unknown_write');
+    const writeEntry = journalWrite.find((e) => e.label === 'workspace.write:out.txt');
+    expect(writeEntry?.durability).toBe('mutation');
+    expect(writeEntry?.status).toBe('unknown');
+
+    const readsBefore = (yield* workspaceTest.readCalls()).length;
+    const writesBefore = (yield* workspaceTest.writeCalls()).length;
+    const runsBefore = (yield* ledgerTest.allRuns()).length;
+
+    const resumeWriteExit = yield* engine
+      .startRun({
+        runId: 'cm_resume_blocked_write',
+        originThreadId: 'thr_unknown',
+        resumeRunId: 'cm_unknown_write',
+        code: `
+          await workspace.read('README.md');
+          await workspace.write('out.txt', 'hello');
+          return { done: true };
+        `,
+      })
+      .pipe(Effect.exit);
+
+    expect(Exit.isFailure(resumeWriteExit)).toBe(true);
+    const writeReason = extractFailureReason(resumeWriteExit);
+    expect(writeReason).toContain('UnknownMutationOutcome');
+    expect(writeReason).toContain('workspace.write:out.txt');
+
+    // ZERO calls executed and no new run created!
+    expect((yield* workspaceTest.readCalls()).length).toBe(readsBefore);
+    expect((yield* workspaceTest.writeCalls()).length).toBe(writesBefore);
+    expect((yield* ledgerTest.allRuns()).length).toBe(runsBefore);
+
+    // Part B: In-flight workspace.exec interrupted by timeoutMs -> journal status 'unknown' -> resume blocked!
+    const execStarted = yield* Latch.make();
+    yield* workspaceTest.setExecHandler(() =>
+      Effect.gen(function* () {
+        yield* execStarted.open;
+        return yield* Effect.never;
+      }),
+    );
+
+    const execFiber = yield* Effect.forkScoped(
+      engine
+        .startRun({
+          runId: 'cm_unknown_exec',
+          originThreadId: 'thr_unknown',
+          label: 'timeout-exec',
+          timeoutMs: 5_000,
+          code: `
+            await workspace.exec('npm run deploy');
+            return { ok: true };
+          `,
+        })
+        .pipe(Effect.exit),
+    );
+
+    yield* execStarted.await;
+    yield* TestClock.adjust(Duration.seconds(6));
+    const execRunExit = yield* Fiber.join(execFiber);
+    expect(Exit.isFailure(execRunExit)).toBe(true);
+
+    const journalExec = yield* ledgerTest.listJournalEntries('cm_unknown_exec');
+    expect(journalExec[0]?.durability).toBe('mutation');
+    expect(journalExec[0]?.status).toBe('unknown');
+
+    const execsBefore = (yield* workspaceTest.execCalls()).length;
+    const resumeExecExit = yield* engine
+      .startRun({
+        originThreadId: 'thr_unknown',
+        resumeRunId: 'cm_unknown_exec',
+        code: `await workspace.exec('npm run deploy'); return { ok: true };`,
+      })
+      .pipe(Effect.exit);
+
+    expect(Exit.isFailure(resumeExecExit)).toBe(true);
+    expect(extractFailureReason(resumeExecExit)).toContain('UnknownMutationOutcome');
+    expect((yield* workspaceTest.execCalls()).length).toBe(execsBefore);
+  }).pipe(Effect.provide(makeTestEnv()));
+
+const testSavedScriptMetaAndValidateScript = () =>
+  Effect.gen(function* () {
+    const engine = yield* CodemodeEngine.Service;
+    const workspaceTest = yield* WorkspaceHostTest;
+    const ledgerTest = yield* LedgerTest;
+
+    expect(engine.validateScript).toBeDefined();
+
+    const reviewScript = `
+export const meta = {
+  name: 'code-review',
+  description: 'Reviews the target file',
+  phases: [{ title: 'Inspect', detail: 'Read target file' }],
+};
+
+phase('Inspect');
+const text = await workspace.read(args.file);
+return { lines: text.split('\\n').length, head: text.split('\\n')[0] };
+`;
+
+    yield* workspaceTest.setFile('/workspace/origin', '.bb/workflows/review.js', reviewScript);
+
+    // Run by name -> resolves .bb/workflows/review.js, strips export const meta, defaults label to meta.name
+    const outcome = yield* engine.startRun({
+      originThreadId: 'thr_scripts',
+      name: 'review',
+      args: { file: 'README.md' },
+    });
+
+    expect(outcome.mode).toBe('inline');
+    if (outcome.mode !== 'inline') return;
+    expect(outcome.value).toEqual({ lines: 2, head: '# Origin Readme' });
+
+    const runView = yield* ledgerTest.getRun(outcome.runId);
+    expect(runView?.label).toBe('code-review');
+
+    // validateScript on saved workflow by name
+    const validSaved = yield* engine.validateScript!({
+      originThreadId: 'thr_scripts',
+      name: 'review',
+    });
+    expect(validSaved.valid).toBe(true);
+    expect(validSaved.errors).toEqual([]);
+    expect(validSaved.resolvedPath).toBe('.bb/workflows/review.js');
+    expect(validSaved.meta).toEqual({
+      name: 'code-review',
+      description: 'Reviews the target file',
+      phases: [{ title: 'Inspect', detail: 'Read target file' }],
+    });
+
+    // validateScript on invalid syntax inline code
+    const invalidSyntax = yield* engine.validateScript!({
+      code: 'const broken = ;',
+    });
+    expect(invalidSyntax.valid).toBe(false);
+    expect(invalidSyntax.resolvedPath).toBeNull();
+    expect(invalidSyntax.errors.length).toBeGreaterThan(0);
+
+    // validateScript on invalid non-literal meta
+    const invalidMeta = yield* engine.validateScript!({
+      code: 'export const meta = { name: computeName() };\nreturn 1;',
+    });
+    expect(invalidMeta.valid).toBe(false);
+    expect(invalidMeta.errors.some((e) => e.includes('export const meta'))).toBe(true);
+
+    // .bb/codemode/<name>.js takes precedence over .bb/workflows/<name>.js
+    yield* workspaceTest.setFile(
+      '/workspace/origin',
+      '.bb/codemode/review.js',
+      'export const meta = { name: "codemode-override" };\nreturn { from: "codemode" };',
+    );
+    const overrideRes = yield* engine.startRun({
+      originThreadId: 'thr_scripts',
+      name: 'review',
+    });
+    expect(overrideRes.mode).toBe('inline');
+    if (overrideRes.mode === 'inline') {
+      expect(overrideRes.value).toEqual({ from: 'codemode' });
+    }
+  }).pipe(Effect.provide(makeTestEnv()));
+
+const testNestedWorkflowAndDepthLimit = () =>
+  Effect.gen(function* () {
+    const engine = yield* CodemodeEngine.Service;
+    const workspaceTest = yield* WorkspaceHostTest;
+    const ledgerTest = yield* LedgerTest;
+
+    yield* workspaceTest.setFile(
+      '/workspace/origin',
+      '.bb/workflows/helper.js',
+      `
+export const meta = { name: 'helper' };
+const readme = await workspace.read('README.md');
+return { doubled: args.x * 2, head: readme.split('\\n')[0] };
+`,
+    );
+
+    yield* workspaceTest.setFile(
+      '/workspace/origin',
+      '.bb/workflows/outer.js',
+      `
+return await workflow('helper', { x: 99 });
+`,
+    );
+
+    const outcome = yield* engine.startRun({
+      originThreadId: 'thr_workflow',
+      label: 'parent-workflow',
+      code: `
+        const fromName = await workflow('helper', { x: 2 });
+        const fromInline = await workflow({ code: 'return args.v + 5;' }, { v: 7 });
+        let depth2Error = null;
+        try {
+          await workflow('outer');
+        } catch (err) {
+          depth2Error = err.message;
+        }
+        return { fromName, fromInline, depth2Error };
+      `,
+    });
+
+    expect(outcome.mode).toBe('inline');
+    if (outcome.mode !== 'inline') return;
+
+    expect(outcome.value).toMatchObject({
+      fromName: { doubled: 4, head: '# Origin Readme' },
+      fromInline: 12,
+    });
+    const record = outcome.value as Record<string, unknown>;
+    expect(typeof record['depth2Error']).toBe('string');
+    expect(record['depth2Error']).toContain('Max workflow nesting depth (1)');
+
+    // Child workflow's workspace.read call shared the parent run's call sequence & journal!
+    const runView = yield* ledgerTest.getRun(outcome.runId);
+    expect(runView?.calls.some((c) => c.label === 'workspace.read:README.md')).toBe(true);
+    const journal = yield* ledgerTest.listJournalEntries(outcome.runId);
+    expect(journal.some((e) => e.label === 'workspace.read:README.md' && e.status === 'succeeded')).toBe(
+      true,
+    );
+  }).pipe(Effect.provide(makeTestEnv()));
+
+const testPagedGetHistory = () =>
+  Effect.gen(function* () {
+    const engine = yield* CodemodeEngine.Service;
+    expect(engine.getHistory).toBeDefined();
+
+    const outcome = yield* engine.startRun({
+      runId: 'cm_history_1',
+      originThreadId: 'thr_history',
+      label: 'history-run',
+      code: `
+        const a = await workspace.read('README.md');
+        const b = await agent('inspect', { label: 'hist-agent' });
+        const c = await llm('summarise', { label: 'hist-llm' });
+        return { len: a.length, agent: b.text, llm: c };
+      `,
+    });
+    expect(outcome.mode).toBe('inline');
+
+    const page1 = yield* engine.getHistory!({ runId: 'cm_history_1', cursor: 0, limit: 2 });
+    expect(page1).not.toBeNull();
+    if (page1 === null) return;
+
+    expect(page1.total).toBe(3);
+    expect(page1.nextCursor).toBe(2);
+    expect(page1.lines).toHaveLength(4);
+
+    const parsed1 = page1.lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(parsed1[0]).toMatchObject({
+      type: 'run',
+      runId: 'cm_history_1',
+      label: 'history-run',
+      status: 'succeeded',
+      resumedFromRunId: null,
+    });
+    expect(parsed1[1]).toMatchObject({ type: 'call', seq: 1, kind: 'workspace', status: 'succeeded' });
+    expect(parsed1[2]).toMatchObject({ type: 'call', seq: 2, kind: 'agent', status: 'succeeded' });
+    expect(parsed1[3]).toMatchObject({
+      type: 'page',
+      cursor: 0,
+      limit: 2,
+      returned: 2,
+      total: 3,
+      nextCursor: 2,
+    });
+
+    const page2 = yield* engine.getHistory!({ runId: 'cm_history_1', cursor: 2, limit: 2 });
+    expect(page2).not.toBeNull();
+    if (page2 === null) return;
+
+    expect(page2.total).toBe(3);
+    expect(page2.nextCursor).toBeNull();
+    expect(page2.lines).toHaveLength(2);
+
+    const parsed2 = page2.lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(parsed2[0]).toMatchObject({ type: 'call', seq: 3, kind: 'llm', status: 'succeeded' });
+    expect(parsed2[1]).toMatchObject({
+      type: 'page',
+      cursor: 2,
+      limit: 2,
+      returned: 1,
+      total: 3,
+      nextCursor: null,
+    });
+
+    const missing = yield* engine.getHistory!({ runId: 'cm_does_not_exist' });
+    expect(missing).toBeNull();
+  }).pipe(Effect.provide(makeTestEnv()));
+
 describe('CodemodeEngine + QuickJS Sandbox', () => {
   it.effect(
     '1. composes workspace.read, mcp.call, parallel([agent, agent]), llm() synthesis, and worktree session.exec/diff',
@@ -1746,4 +2301,34 @@ describe('CodemodeEngine + QuickJS Sandbox', () => {
       numRuns: 24,
     });
   });
+
+  it.effect(
+    '9. prefix replay cache hit skips workspace.read and agent while edited suffix runs live',
+    testPrefixReplayCacheHitAndSuffixLive,
+  );
+
+  it.effect(
+    '10. editing a mid-script step invalidates the suffix so subsequent calls run live',
+    testMidScriptEditInvalidatesSuffix,
+  );
+
+  it.effect(
+    '11. interrupted in-flight mutation records unknown status and blocks resume with UnknownMutationOutcome and zero calls',
+    testUnknownMutationBlocksResume,
+  );
+
+  it.effect(
+    '12. resolves saved scripts by name, strips export const meta, and validates valid and invalid scripts',
+    testSavedScriptMetaAndValidateScript,
+  );
+
+  it.effect(
+    '13. nested workflow() executes child script in same run scope and rejects depth-2 nesting',
+    testNestedWorkflowAndDepthLimit,
+  );
+
+  it.effect(
+    '14. paged getHistory returns JSONL run, call, and page cursor records',
+    testPagedGetHistory,
+  );
 });

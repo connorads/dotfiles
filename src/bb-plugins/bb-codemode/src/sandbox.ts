@@ -51,6 +51,7 @@ export interface SandboxHostBindings {
   readonly agent: (...args: ReadonlyArray<unknown>) => Promise<unknown>;
   readonly session: (opts?: Record<string, unknown>) => Promise<SandboxSessionHandle>;
   readonly llm: (...args: ReadonlyArray<unknown>) => Promise<unknown>;
+  readonly workflow?: (ref: unknown, subArgs?: unknown) => Promise<unknown>;
   readonly workspace: {
     readonly read: (path: string) => Promise<string>;
     readonly write: (path: string, content: string) => Promise<{ readonly bytes: number }>;
@@ -728,6 +729,15 @@ export async function runSandbox(options: RunSandboxOptions): Promise<JsonValue>
     const llmFn = makeAsyncHostFn('llm', (...callArgs) => bindings.llm(...callArgs));
     vm.setProp(vm.global, 'llm', llmFn);
     llmFn.dispose();
+
+    const workflowFn = makeAsyncHostFn('workflow', (...callArgs) => {
+      if (bindings.workflow === undefined) {
+        return Promise.reject(new SandboxError('workflow() is not available in this sandbox'));
+      }
+      return bindings.workflow(callArgs[0], callArgs[1]);
+    });
+    vm.setProp(vm.global, 'workflow', workflowFn);
+    workflowFn.dispose();
 
     // Inject workspace namespace
     const workspaceObj = vm.newObject();

@@ -1,5 +1,5 @@
 import { Context, type Effect, type Scope } from 'effect';
-import type { CallView, PermissionMode, RunSummary, RunView } from '../contracts.ts';
+import type { CallView, JournalEntryRecord, PermissionMode, RunSummary, RunView } from '../contracts.ts';
 import type {
   ExecutorBridgeError,
   HostExecFailed,
@@ -232,6 +232,8 @@ export interface LedgerInterface {
   readonly getRun: (runId: string) => Effect.Effect<RunView | null>;
   readonly listRunsForThread: (threadId: string) => Effect.Effect<ReadonlyArray<RunSummary>>;
   readonly listRunningRuns: () => Effect.Effect<ReadonlyArray<RunView>>;
+  readonly recordJournalEntry?: (entry: JournalEntryRecord) => Effect.Effect<void>;
+  readonly listJournalEntries?: (runId: string) => Effect.Effect<ReadonlyArray<JournalEntryRecord>>;
 }
 
 export class Ledger extends Context.Service<Ledger, LedgerInterface>()(

@@ -16,11 +16,16 @@ description: Run QuickJS bb_code scripts that compose workspace I/O, MCP/Executo
 
 | Parameter | Type | Purpose |
 | --- | --- | --- |
-| `code` | `string` (required) | Async JS body (top-level `await` and `return` supported). |
+| `action` | `string` | `run` (default), `status`, `stop`, `list`, `validate`, or `history`. |
+| `code` | `string` | Async JS/TS body (top-level `await`, `return`, and optional `export const meta` supported). |
+| `name` | `string` | Saved script name resolved from `.bb/codemode/<name>.js` or `.bb/workflows/<name>.js`. |
+| `scriptPath` | `string` | Workspace-relative path to a script file. |
+| `resumeRunId` | `string` | Prior terminal run ID to resume from cached prefix calls (refuses unknown mutations). |
 | `label` | `string` | Short title shown on the live run card. |
 | `args` | `object` | JSON-serialisable parameters exposed as global `args`. |
-| `inputs` | `object` | Named text or JSON blobs exposed as global `inputs`. |
-| `timeoutMs` | `number` | Script deadline. Long runs can continue in the background and notify this thread on completion. |
+| `wait` | `number` | Foreground wait seconds (default 60, max 120) before auto-backgrounding. |
+| `timeoutMs` | `number` | Hard script deadline before aborting and cleaning up sessions and worktrees. |
+| `runId` | `string` | Run ID for `status`, `stop`, or `history` (with optional `cursor` and `limit`). |
 
 Inline large prompts or data without escaping quotes using `// @input:` heredocs inside `code`:
 
@@ -57,8 +62,9 @@ Model specs accept `provider/model#effort` (for example `codex/gpt-5.4#high`, `c
 - **`mcp`** - Executor/MCP bridge bound to this thread's scoped connection:
   `mcp.search({ query?, namespace?, limit? })`, `mcp.describe({ paths })`, `mcp.call(path, input)`, `mcp.execute(code)`.
 - **`parallel(tasks, opts?)`** - Runs async thunks with bounded concurrency (`{ concurrency?, settle? }`). Pass `settle: true` (or catch per branch) so one failed worker never discards healthy branches.
-- **`pipeline(initial, ...steps)`** - Passes each async step's output into the next.
-- **`phase(name, fn?)`** - Updates the active phase badge on the live run card.
+- **`pipeline(items, ...stages)`** - Runs each item through stages without barriers between stages.
+- **`workflow(nameOrRef, args?)`** - Runs a nested saved or inline script (max nesting depth 1) sharing the parent run's concurrency limit, breaker, and abort scope.
+- **`phase(name)`** - Updates the active phase badge on the live run card.
 - **`log(...parts)`** - Appends lines to the run card's collapsible log panel.
 - **`args`**, **`inputs`** - Read-only values supplied to `bb_code` (plus any `// @input:` heredocs).
 

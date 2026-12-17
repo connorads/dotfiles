@@ -224,7 +224,12 @@ function CallRow({
   const hasMeta = call.clampedFull || call.breakerTripped || call.worktreeBranch !== null;
 
   return (
-    <li className="cm-call" data-kind={call.kind} data-status={call.status}>
+    <li
+      className="cm-call"
+      data-kind={call.kind}
+      data-status={call.status}
+      data-cached={call.cached === true ? 'true' : undefined}
+    >
       <div className="cm-call-main">
         <span title={kindLabel(call.kind)} aria-hidden="true">
           <Icon name={kindIconName(call.kind)} fallback="Code2" className="cm-kind-icon" />
@@ -234,6 +239,15 @@ function CallRow({
           {call.label}
         </span>
         <CallRuntimePill call={call} providerRecord={providerRecord} />
+        {call.cached === true && (
+          <span
+            className="cm-badge"
+            data-tone="cached"
+            title="Replayed from cached journal result"
+          >
+            cached
+          </span>
+        )}
         <span className="cm-call-right">
           <span className="cm-call-duration" title={`Status: ${call.status}`}>
             {formatCallDuration(durationMs, active)}
@@ -380,6 +394,16 @@ function LoadedRunCard({ runId }: { runId: string }) {
         {run.phase && (
           <span className="cm-phase" title={`Phase: ${run.phase}`}>
             {run.phase}
+          </span>
+        )}
+        {run.resumedFromRunId && (
+          <span
+            className="cm-badge"
+            data-tone="accent"
+            title={`Resumed from run ${run.resumedFromRunId}`}
+          >
+            <Icon name="RotateCcw" aria-hidden />
+            resumed
           </span>
         )}
         {run.backgrounded && (

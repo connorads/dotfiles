@@ -7,6 +7,7 @@ import {
   callStatusSchema,
   runStatusSchema,
   type CallView,
+  type JournalEntryRecord,
   type RunSummary,
   type RunView,
 } from '../contracts.ts';
@@ -79,6 +80,31 @@ export const LEDGER_MIGRATIONS: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS cm_runs_thread ON cm_runs (origin_thread_id, started_at)`,
   `CREATE INDEX IF NOT EXISTS cm_runs_status ON cm_runs (status)`,
+  `CREATE TABLE IF NOT EXISTS cm_run_meta (
+    run_id TEXT PRIMARY KEY REFERENCES cm_runs(id) ON DELETE CASCADE,
+    resumed_from_run_id TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS cm_journal (
+    run_id TEXT NOT NULL REFERENCES cm_runs(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    durability TEXT NOT NULL,
+    label TEXT NOT NULL,
+    args_hash TEXT NOT NULL,
+    status TEXT NOT NULL,
+    result_json TEXT,
+    error TEXT,
+    thread_id TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (run_id, seq)
+  )`,
+  `CREATE TABLE IF NOT EXISTS cm_call_meta (
+    run_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    cached INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (run_id, id)
+  )`,
 ];
 
 const DEFAULT_LOG_THROTTLE_MS = 250;
@@ -101,6 +127,7 @@ interface RunRow {
   spilled_path: string | null;
   error: string | null;
   logs: string;
+  resumed_from_run_id: string | null;
 }
 
 interface CallRow {
@@ -122,6 +149,22 @@ interface CallRow {
   started_at: number;
   finished_at: number | null;
   error: string | null;
+  cached: number;
+}
+
+interface JournalRow {
+  run_id: string;
+  seq: number;
+  kind: string;
+  durability: string;
+  label: string;
+  args_hash: string;
+  status: string;
+  result_json: string | null;
+  error: string | null;
+  thread_id: string | null;
+  created_at: number;
+  updated_at: number;
 }
 
 interface SummaryRow extends RunRow {
@@ -156,6 +199,22 @@ const toCallView = (row: CallRow): CallView => ({
   startedAt: row.started_at,
   finishedAt: row.finished_at,
   error: row.error,
+  cached: row.cached !== 0,
+});
+
+const toJournalEntry = (row: JournalRow): JournalEntryRecord => ({
+  runId: row.run_id,
+  seq: row.seq,
+  kind: callKindSchema.parse(row.kind),
+  durability: callDurabilitySchema.parse(row.durability),
+  label: row.label,
+  argsHash: row.args_hash,
+  status: callStatusSchema.parse(row.status),
+  resultJson: row.result_json,
+  error: row.error,
+  threadId: row.thread_id,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
 });
 
 const toRunView = (row: RunRow, calls: ReadonlyArray<CallRow>): RunView => ({
@@ -175,6 +234,7 @@ const toRunView = (row: RunRow, calls: ReadonlyArray<CallRow>): RunView => ({
   error: row.error,
   logs: parseLogs(row.logs),
   calls: calls.map(toCallView),
+  resumedFromRunId: row.resumed_from_run_id ?? null,
 });
 
 const toSummary = (row: SummaryRow): RunSummary => ({
@@ -189,6 +249,7 @@ const toSummary = (row: SummaryRow): RunSummary => ({
   callCount: row.call_count,
   runningCallCount: row.running_call_count,
   error: row.error,
+  resumedFromRunId: row.resumed_from_run_id ?? null,
 });
 
 type RunPatch = Parameters<LedgerInterface['updateRun']>[1];
@@ -209,6 +270,12 @@ export function ensureLedgerSchema(db: LedgerSql): void {
   for (const statement of LEDGER_MIGRATIONS) db.exec(statement);
 }
 
+export interface SqliteLedger extends LedgerInterface {
+  readonly recordJournalEntry: (entry: JournalEntryRecord) => Effect.Effect<void>;
+  readonly listJournalEntries: (runId: string) => Effect.Effect<ReadonlyArray<JournalEntryRecord>>;
+  readonly flush: () => void;
+}
+
 /**
  * Builds the ledger over an open SQLite handle.
  * Status, phase and call changes publish `RUN_CHANGED_CHANNEL` at once; log appends are coalesced per run.
@@ -217,7 +284,7 @@ export function createSqliteLedger(
   db: LedgerSql,
   publish: LedgerPublish,
   options: LedgerOptions = {},
-): LedgerInterface & { readonly flush: () => void } {
+): SqliteLedger {
   ensureLedgerSchema(db);
   const logThrottleMs = options.logThrottleMs ?? DEFAULT_LOG_THROTTLE_MS;
   const maxLogLines = options.maxLogLines ?? DEFAULT_MAX_LOG_LINES;
@@ -233,6 +300,11 @@ export function createSqliteLedger(
        updated_at = excluded.updated_at, finished_at = excluded.finished_at, return_bytes = excluded.return_bytes,
        spilled_path = excluded.spilled_path, error = excluded.error, logs = excluded.logs`,
   );
+  const upsertRunMeta = db.prepare(
+    `INSERT INTO cm_run_meta (run_id, resumed_from_run_id)
+     VALUES (?, ?)
+     ON CONFLICT(run_id) DO UPDATE SET resumed_from_run_id = excluded.resumed_from_run_id`,
+  );
   const upsertCallStmt = db.prepare(
     `INSERT INTO cm_calls (run_id, id, seq, kind, durability, label, phase, status, provider_id, model,
        reasoning_level, thread_id, worktree_branch, clamped_full, breaker_tripped, started_at, finished_at, error)
@@ -245,17 +317,51 @@ export function createSqliteLedger(
        breaker_tripped = excluded.breaker_tripped, started_at = excluded.started_at,
        finished_at = excluded.finished_at, error = excluded.error`,
   );
-  const selectRun = db.prepare(`SELECT * FROM cm_runs WHERE id = ?`);
-  const selectCalls = db.prepare(`SELECT * FROM cm_calls WHERE run_id = ? ORDER BY seq ASC, id ASC`);
+  const upsertCallMetaStmt = db.prepare(
+    `INSERT INTO cm_call_meta (run_id, id, cached)
+     VALUES (?, ?, ?)
+     ON CONFLICT(run_id, id) DO UPDATE SET cached = excluded.cached`,
+  );
+  const upsertJournalStmt = db.prepare(
+    `INSERT INTO cm_journal (run_id, seq, kind, durability, label, args_hash, status, result_json, error,
+       thread_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(run_id, seq) DO UPDATE SET
+       kind = excluded.kind, durability = excluded.durability, label = excluded.label,
+       args_hash = excluded.args_hash, status = excluded.status, result_json = excluded.result_json,
+       error = excluded.error, thread_id = excluded.thread_id, updated_at = excluded.updated_at`,
+  );
+  const selectRun = db.prepare(
+    `SELECT r.*, m.resumed_from_run_id
+     FROM cm_runs r
+     LEFT JOIN cm_run_meta m ON m.run_id = r.id
+     WHERE r.id = ?`,
+  );
+  const selectCalls = db.prepare(
+    `SELECT c.*, COALESCE(cm.cached, 0) AS cached
+     FROM cm_calls c
+     LEFT JOIN cm_call_meta cm ON cm.run_id = c.run_id AND cm.id = c.id
+     WHERE c.run_id = ?
+     ORDER BY c.seq ASC, c.id ASC`,
+  );
+  const selectJournal = db.prepare(`SELECT * FROM cm_journal WHERE run_id = ? ORDER BY seq ASC`);
   const selectLogs = db.prepare(`SELECT logs, origin_thread_id FROM cm_runs WHERE id = ?`);
   const writeLogs = db.prepare(`UPDATE cm_runs SET logs = ? WHERE id = ?`);
   const selectThreadRuns = db.prepare(
-    `SELECT r.*,
+    `SELECT r.*, m.resumed_from_run_id,
        (SELECT COUNT(*) FROM cm_calls c WHERE c.run_id = r.id) AS call_count,
        (SELECT COUNT(*) FROM cm_calls c WHERE c.run_id = r.id AND c.status IN ('running', 'retrying')) AS running_call_count
-     FROM cm_runs r WHERE r.origin_thread_id = ? ORDER BY r.started_at DESC, r.id DESC LIMIT ${THREAD_RUNS_LIMIT}`,
+     FROM cm_runs r
+     LEFT JOIN cm_run_meta m ON m.run_id = r.id
+     WHERE r.origin_thread_id = ? ORDER BY r.started_at DESC, r.id DESC LIMIT ${THREAD_RUNS_LIMIT}`,
   );
-  const selectRunning = db.prepare(`SELECT * FROM cm_runs WHERE status = 'running' ORDER BY started_at ASC`);
+  const selectRunning = db.prepare(
+    `SELECT r.*, m.resumed_from_run_id
+     FROM cm_runs r
+     LEFT JOIN cm_run_meta m ON m.run_id = r.id
+     WHERE r.status = 'running'
+     ORDER BY r.started_at ASC`,
+  );
   const selectThreadOf = db.prepare(`SELECT origin_thread_id FROM cm_runs WHERE id = ?`);
 
   const pendingLogSignals = new Map<string, { threadId: string; timer: ReturnType<typeof setTimeout> }>();
@@ -311,6 +417,7 @@ export function createSqliteLedger(
         run.error,
         JSON.stringify(logs),
       );
+      upsertRunMeta.run(run.id, run.resumedFromRunId ?? null);
       for (const call of run.calls) writeCall(run.id, call);
       signal(run.id, run.originThreadId);
     });
@@ -363,6 +470,7 @@ export function createSqliteLedger(
       call.finishedAt,
       call.error,
     );
+    upsertCallMetaStmt.run(runId, call.id, call.cached === true ? 1 : 0);
   };
 
   const upsertCall: LedgerInterface['upsertCall'] = (runId, call) =>
@@ -372,6 +480,28 @@ export function createSqliteLedger(
       writeCall(runId, call);
       signal(runId, threadId);
     });
+
+  const recordJournalEntry: SqliteLedger['recordJournalEntry'] = (entry) =>
+    Effect.sync(() => {
+      if (threadOf(entry.runId) === null) return;
+      upsertJournalStmt.run(
+        entry.runId,
+        entry.seq,
+        entry.kind,
+        entry.durability,
+        entry.label,
+        entry.argsHash,
+        entry.status,
+        entry.resultJson,
+        entry.error,
+        entry.threadId,
+        entry.createdAt,
+        entry.updatedAt,
+      );
+    });
+
+  const listJournalEntries: SqliteLedger['listJournalEntries'] = (runId) =>
+    Effect.sync(() => (selectJournal.all(runId) as JournalRow[]).map(toJournalEntry));
 
   const getRun: LedgerInterface['getRun'] = (runId) => Effect.sync(() => readRun(runId));
 
@@ -392,7 +522,18 @@ export function createSqliteLedger(
     }
   };
 
-  return { createRun, updateRun, appendLog, upsertCall, getRun, listRunsForThread, listRunningRuns, flush };
+  return {
+    createRun,
+    updateRun,
+    appendLog,
+    upsertCall,
+    getRun,
+    listRunsForThread,
+    listRunningRuns,
+    recordJournalEntry,
+    listJournalEntries,
+    flush,
+  };
 }
 
 /** Production layer: the plugin's own database, migrated through `bb.storage.migrate`. */

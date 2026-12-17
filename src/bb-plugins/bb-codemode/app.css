@@ -408,6 +408,20 @@
   font-weight: 530;
 }
 
+.cm-badge[data-tone='accent'] {
+  background: color-mix(in oklch, var(--cm-running) 14%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--cm-running) 42%, transparent);
+  color: var(--cm-running);
+  font-weight: 530;
+}
+
+.cm-badge[data-tone='cached'] {
+  background: color-mix(in oklch, var(--cm-succeeded) 12%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--cm-succeeded) 38%, transparent);
+  color: var(--cm-succeeded);
+  font-weight: 530;
+}
+
 .cm-badge[data-mono='true'] {
   font-family: var(--font-mono, monospace);
 }

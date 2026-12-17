@@ -19,6 +19,7 @@ import {
   type CallDurability,
   type CallKind,
   type CallView,
+  type JournalEntryRecord,
   type PermissionMode,
   RUN_DIRECTIVE,
   type RunView,
@@ -50,6 +51,14 @@ import {
   WorktreeFailed,
 } from './errors.ts';
 import {
+  checkJournalResumeSafety,
+  createReplayPlanner,
+  formatHistoryPage,
+  hashCallArgs,
+  type HistoryPage,
+  type ReplayPlanner,
+} from './journal.ts';
+import {
   type JsonValue,
   Ledger,
   type LedgerInterface,
@@ -76,11 +85,18 @@ import {
   compileStructuredSchema,
   StructuredSchemaCompileError,
 } from './schema.ts';
+import {
+  extractWorkflowMeta,
+  resolveScriptPaths,
+  type ScriptMeta,
+  validateScriptSource,
+} from './scripts.ts';
 
 export const DEFAULT_MAX_CONCURRENCY = 6;
 export const DEFAULT_DEPTH_LIMIT = 2;
 export const DEFAULT_WAIT_MS = 60_000;
 export const MAX_WAIT_MS = 120_000;
+export const MAX_WORKFLOW_NESTING_DEPTH = 1;
 
 export interface EngineConfigValue {
   readonly aliases?: Readonly<Record<string, string>>;
@@ -112,7 +128,10 @@ export const defaultEngineConfigLayer = Layer.succeed(EngineConfig, defaultEngin
 export interface StartRunInput {
   readonly runId?: string;
   readonly originThreadId: string;
-  readonly code: string;
+  readonly code?: string;
+  readonly name?: string;
+  readonly scriptPath?: string;
+  readonly resumeRunId?: string;
   readonly label?: string;
   readonly args?: JsonValue;
   readonly inputs?: Readonly<Record<string, JsonValue>>;
@@ -120,6 +139,27 @@ export interface StartRunInput {
   readonly background?: boolean;
   readonly timeoutMs?: number;
   readonly depth?: number;
+}
+
+export interface ValidateScriptInput {
+  readonly originThreadId?: string;
+  readonly code?: string;
+  readonly name?: string;
+  readonly scriptPath?: string;
+}
+
+export interface ValidateScriptResult {
+  readonly valid: boolean;
+  readonly bytes: number;
+  readonly meta: ScriptMeta | null;
+  readonly errors: string[];
+  readonly resolvedPath: string | null;
+}
+
+export interface GetHistoryInput {
+  readonly runId: string;
+  readonly cursor?: number;
+  readonly limit?: number;
 }
 
 export type StartRunOutcome =
@@ -143,6 +183,10 @@ export interface Interface {
   readonly startRun: (input: StartRunInput) => Effect.Effect<StartRunOutcome, ScriptExecutionError>;
   readonly stopRun: (runId: string) => Effect.Effect<boolean>;
   readonly reconcileOnBoot: () => Effect.Effect<number>;
+  readonly validateScript?: (
+    input: ValidateScriptInput,
+  ) => Effect.Effect<ValidateScriptResult, ScriptExecutionError>;
+  readonly getHistory?: (args: GetHistoryInput) => Effect.Effect<HistoryPage | null>;
 }
 
 export class Service extends Context.Service<Service, Interface>()('@bb-codemode/Engine') {}
@@ -194,6 +238,7 @@ interface DispatchCallSpec {
   readonly kind: CallKind;
   readonly durability: CallDurability;
   readonly label: string;
+  readonly argsHash?: string;
   readonly providerId?: string | null;
   readonly model?: string | null;
   readonly reasoningLevel?: string | null;
@@ -240,6 +285,8 @@ interface RunContext {
   readonly originTarget: WorkspaceTarget | null;
   readonly machineRef: Ref.Ref<RunMachineState>;
   readonly callsRef: Ref.Ref<ReadonlyMap<number, CallView>>;
+  readonly journalRef: Ref.Ref<ReadonlyMap<number, JournalEntryRecord>>;
+  readonly replayPlanner: ReplayPlanner | null;
   readonly seqRef: Ref.Ref<number>;
   readonly phaseRef: Ref.Ref<string | null>;
   readonly activeClaimsRef: Ref.Ref<ReadonlyArray<ActiveOwnershipClaim>>;
@@ -484,6 +531,69 @@ function sendBackgroundSummaryOnce(
   });
 }
 
+function recordJournal(deps: EngineDeps, entry: JournalEntryRecord): Effect.Effect<void> {
+  return deps.ledger.recordJournalEntry !== undefined
+    ? deps.ledger.recordJournalEntry(entry)
+    : Effect.void;
+}
+
+function listJournal(
+  deps: EngineDeps,
+  runId: string,
+): Effect.Effect<ReadonlyArray<JournalEntryRecord>> {
+  return deps.ledger.listJournalEntries !== undefined
+    ? deps.ledger.listJournalEntries(runId)
+    : Effect.succeed([]);
+}
+
+function serializeJournalResult(value: unknown): string {
+  try {
+    return JSON.stringify(value === undefined ? null : value) ?? 'null';
+  } catch {
+    return 'null';
+  }
+}
+
+function parseJournalResult<A>(resultJson: string | null): A {
+  if (resultJson === null) {
+    return null as A;
+  }
+  return JSON.parse(resultJson) as A;
+}
+
+function writeJournalEntry(ctx: RunContext, entry: JournalEntryRecord): Effect.Effect<void> {
+  return Effect.gen(function* () {
+    yield* Ref.update(ctx.journalRef, (map) => {
+      const next = new Map(map);
+      next.set(entry.seq, entry);
+      return next;
+    });
+    yield* recordJournal(ctx.deps, entry);
+  });
+}
+
+function updateJournalEntry(
+  ctx: RunContext,
+  seq: number,
+  patch: Partial<Pick<JournalEntryRecord, 'status' | 'resultJson' | 'error' | 'threadId' | 'updatedAt'>>,
+): Effect.Effect<void> {
+  return Effect.gen(function* () {
+    const updated = yield* Ref.modify(ctx.journalRef, (map) => {
+      const existing = map.get(seq);
+      if (existing === undefined) {
+        return [null, map] as const;
+      }
+      const nextEntry: JournalEntryRecord = { ...existing, ...patch };
+      const nextMap = new Map(map);
+      nextMap.set(seq, nextEntry);
+      return [nextEntry, nextMap] as const;
+    });
+    if (updated !== null) {
+      yield* recordJournal(ctx.deps, updated);
+    }
+  });
+}
+
 function syncSweptCallsToLedger(
   ctx: RunContext,
   nextMachine: RunMachineState,
@@ -516,12 +626,32 @@ function syncSweptCallsToLedger(
         yield* ctx.deps.ledger.upsertCall(ctx.runId, call);
       }
     }
+    const currentJournal = yield* Ref.get(ctx.journalRef);
+    for (const mc of nextMachine.calls) {
+      const entry = currentJournal.get(mc.seq);
+      if (entry === undefined) continue;
+      if (entry.status !== 'running' && entry.status !== 'retrying') continue;
+      if (entry.status !== mc.status || entry.error !== mc.error) {
+        yield* updateJournalEntry(ctx, mc.seq, {
+          status: mc.status,
+          error: mc.error,
+          updatedAt: mc.finishedAt ?? nextMachine.finishedAt ?? entry.updatedAt,
+        });
+      }
+    }
   });
 }
 
-function dispatchCall(ctx: RunContext, spec: DispatchCallSpec): Effect.Effect<CallView> {
+function allocateCallSeq(ctx: RunContext): Effect.Effect<number> {
+  return Ref.updateAndGet(ctx.seqRef, (n) => n + 1);
+}
+
+function dispatchCallWithSeq(
+  ctx: RunContext,
+  seq: number,
+  spec: DispatchCallSpec,
+): Effect.Effect<CallView> {
   return Effect.gen(function* () {
-    const seq = yield* Ref.updateAndGet(ctx.seqRef, (n) => n + 1);
     const now = yield* Clock.currentTimeMillis;
     const currentPhase = yield* Ref.get(ctx.phaseRef);
     const call: CallView = {
@@ -542,6 +672,7 @@ function dispatchCall(ctx: RunContext, spec: DispatchCallSpec): Effect.Effect<Ca
       startedAt: now,
       finishedAt: null,
       error: null,
+      cached: false,
     };
     yield* Ref.update(ctx.machineRef, (state) =>
       reduceRunMachine(state, {
@@ -558,9 +689,100 @@ function dispatchCall(ctx: RunContext, spec: DispatchCallSpec): Effect.Effect<Ca
       return next;
     });
     yield* ctx.deps.ledger.upsertCall(ctx.runId, call);
+    if (spec.argsHash !== undefined) {
+      yield* writeJournalEntry(ctx, {
+        runId: ctx.runId,
+        seq,
+        kind: spec.kind,
+        durability: spec.durability,
+        label: spec.label,
+        argsHash: spec.argsHash,
+        status: 'running',
+        resultJson: null,
+        error: null,
+        threadId: spec.threadId ?? null,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
     yield* ctx.deps.ledger.updateRun(ctx.runId, { updatedAt: now });
     ctx.deps.notifyChanged(ctx.runId);
     return call;
+  });
+}
+
+function recordCachedCall<A>(
+  ctx: RunContext,
+  args: {
+    readonly seq: number;
+    readonly kind: CallKind;
+    readonly durability: CallDurability;
+    readonly label: string;
+    readonly argsHash: string;
+    readonly resultJson: string | null;
+    readonly threadId: string | null;
+    readonly providerId?: string | null;
+    readonly model?: string | null;
+    readonly reasoningLevel?: string | null;
+    readonly clampedFull?: boolean;
+  },
+): Effect.Effect<A> {
+  return Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const currentPhase = yield* Ref.get(ctx.phaseRef);
+    const call: CallView = {
+      id: `${ctx.runId}_c${args.seq}`,
+      seq: args.seq,
+      kind: args.kind,
+      durability: args.durability,
+      label: args.label,
+      phase: currentPhase,
+      status: 'succeeded',
+      providerId: args.providerId ?? null,
+      model: args.model ?? null,
+      reasoningLevel: args.reasoningLevel ?? null,
+      threadId: args.threadId,
+      worktreeBranch: null,
+      clampedFull: args.clampedFull ?? false,
+      breakerTripped: false,
+      startedAt: now,
+      finishedAt: now,
+      error: null,
+      cached: true,
+    };
+    yield* Ref.update(ctx.machineRef, (state) => {
+      const dispatched = reduceRunMachine(state, {
+        type: 'dispatch',
+        seq: args.seq,
+        label: args.label,
+        durability: args.durability,
+        at: now,
+      });
+      return reduceRunMachine(dispatched, { type: 'settle', seq: args.seq, at: now });
+    });
+    yield* Ref.update(ctx.callsRef, (map) => {
+      const next = new Map(map);
+      next.set(args.seq, call);
+      return next;
+    });
+    yield* ctx.deps.ledger.upsertCall(ctx.runId, call);
+    yield* writeJournalEntry(ctx, {
+      runId: ctx.runId,
+      seq: args.seq,
+      kind: args.kind,
+      durability: args.durability,
+      label: args.label,
+      argsHash: args.argsHash,
+      status: 'succeeded',
+      resultJson: args.resultJson,
+      error: null,
+      threadId: args.threadId,
+      createdAt: now,
+      updatedAt: now,
+    });
+    yield* ctx.deps.ledger.updateRun(ctx.runId, { updatedAt: now });
+    ctx.deps.notifyChanged(ctx.runId);
+    return parseJournalResult<A>(args.resultJson);
   });
 }
 
@@ -614,6 +836,35 @@ function updateCallState(
   });
 }
 
+function succeedCall(
+  ctx: RunContext,
+  seq: number,
+  result: unknown,
+  threadId?: string | null,
+): Effect.Effect<void> {
+  return Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    yield* updateCallState(
+      ctx,
+      seq,
+      {
+        status: 'succeeded',
+        ...(threadId !== undefined ? { threadId } : {}),
+        finishedAt: now,
+        error: null,
+      },
+      { type: 'settle' },
+    );
+    yield* updateJournalEntry(ctx, seq, {
+      status: 'succeeded',
+      resultJson: serializeJournalResult(result),
+      error: null,
+      ...(threadId !== undefined ? { threadId } : {}),
+      updatedAt: now,
+    });
+  });
+}
+
 function failCallWithError(ctx: RunContext, seq: number, err: unknown): Effect.Effect<void> {
   return Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
@@ -628,12 +879,57 @@ function failCallWithError(ctx: RunContext, seq: number, err: unknown): Effect.E
       },
       { type: 'fail', error: message },
     );
+    yield* updateJournalEntry(ctx, seq, {
+      status: 'failed',
+      error: message,
+      updatedAt: now,
+    });
+  });
+}
+
+function interruptCall(
+  ctx: RunContext,
+  seq: number,
+  durability: CallDurability,
+): Effect.Effect<void> {
+  return Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const isMutation = durability === 'mutation';
+    const nextStatus = isMutation ? 'unknown' : 'cancelled';
+    const reason = isMutation
+      ? 'Interrupted while mutation was in flight'
+      : 'Call interrupted';
+    if (isMutation) {
+      yield* updateCallState(ctx, seq, {
+        status: nextStatus,
+        finishedAt: now,
+        error: reason,
+      });
+    } else {
+      yield* updateCallState(
+        ctx,
+        seq,
+        {
+          status: nextStatus,
+          finishedAt: now,
+          error: reason,
+        },
+        { type: 'cancel' },
+      );
+    }
+    yield* updateJournalEntry(ctx, seq, {
+      status: nextStatus,
+      error: reason,
+      updatedAt: now,
+    });
   });
 }
 
 function recordFailedWorkerResolution(
   ctx: RunContext,
   args: {
+    readonly seq: number;
+    readonly argsHash: string;
     readonly kind: 'agent' | 'session';
     readonly opts: NormalizedWorkerOptions;
     readonly lease: WorktreeLease | null;
@@ -641,10 +937,11 @@ function recordFailedWorkerResolution(
   },
 ): Effect.Effect<void> {
   return Effect.gen(function* () {
-    const failedCall = yield* dispatchCall(ctx, {
+    const failedCall = yield* dispatchCallWithSeq(ctx, args.seq, {
       kind: args.kind,
       durability: 'agent',
       label: args.opts.label,
+      argsHash: args.argsHash,
       providerId: args.opts.providerId ?? ctx.defaults.providerId,
       model: args.opts.model ?? ctx.defaults.model,
       worktreeBranch: args.lease?.branchName ?? null,
@@ -810,6 +1107,11 @@ function handleWorkerRateLimit(
           },
           { type: 'retrying', reason: retryReason },
         );
+        yield* updateJournalEntry(ctx, seq, {
+          status: 'retrying',
+          error: retryReason,
+          updatedAt: now,
+        });
         return;
       }
 
@@ -835,6 +1137,11 @@ function handleWorkerRateLimit(
         },
         { type: 'fail', error: formatted },
       );
+      yield* updateJournalEntry(ctx, seq, {
+        status: 'failed',
+        error: formatted,
+        updatedAt: now,
+      });
       return;
     }
 
@@ -848,6 +1155,11 @@ function handleWorkerRateLimit(
       },
       { type: 'fail', error: formatted },
     );
+    yield* updateJournalEntry(ctx, seq, {
+      status: 'failed',
+      error: formatted,
+      updatedAt: now,
+    });
   });
 }
 
@@ -868,6 +1180,7 @@ function checkBreaker(
         resetAtMs: status.resetAtMs,
         reason: status.reason,
       });
+      const message = formatHostError(err).message;
       yield* updateCallState(
         ctx,
         seq,
@@ -875,10 +1188,15 @@ function checkBreaker(
           status: 'failed',
           breakerTripped: true,
           finishedAt: now,
-          error: formatHostError(err).message,
+          error: message,
         },
-        { type: 'fail', error: formatHostError(err).message },
+        { type: 'fail', error: message },
       );
+      yield* updateJournalEntry(ctx, seq, {
+        status: 'failed',
+        error: message,
+        updatedAt: now,
+      });
       return yield* err;
     }
   });
@@ -920,27 +1238,77 @@ function cleanupAgentCallResources(
   });
 }
 
+function workerArgsPayload(opts: NormalizedWorkerOptions): Record<string, unknown> {
+  return {
+    prompt: opts.prompt,
+    label: opts.label,
+    model: opts.model ?? null,
+    providerId: opts.providerId ?? null,
+    reasoningLevel: opts.reasoningLevel ?? null,
+    permissionMode: opts.permissionMode ?? null,
+    isolation: opts.isolation,
+    baseBranch: opts.baseBranch ?? null,
+    owns: [...opts.owns],
+    schema: opts.schema,
+    timeoutMs: opts.timeoutMs ?? null,
+  };
+}
+
+function extractCachedAgentMeta(resultJson: string | null): {
+  readonly providerId: string | null;
+  readonly model: string | null;
+  readonly clampedFull: boolean;
+} {
+  if (resultJson === null) {
+    return { providerId: null, model: null, clampedFull: false };
+  }
+  try {
+    const parsed: unknown = JSON.parse(resultJson);
+    if (!isPlainRecord(parsed)) {
+      return { providerId: null, model: null, clampedFull: false };
+    }
+    return {
+      providerId: typeof parsed['provider'] === 'string' ? parsed['provider'] : null,
+      model: typeof parsed['model'] === 'string' ? parsed['model'] : null,
+      clampedFull: parsed['clampedFull'] === true,
+    };
+  } catch {
+    return { providerId: null, model: null, clampedFull: false };
+  }
+}
+
 function runAgentBody(
   ctx: RunContext,
   args: {
+    readonly seq: number;
+    readonly argsHash: string;
     readonly scopes: RunScopes;
     readonly opts: NormalizedWorkerOptions;
     readonly compiled: CompiledStructuredSchema | null;
     readonly resources: AgentCallResources;
   },
 ) {
-  const { scopes, opts, compiled, resources } = args;
+  const { seq, argsHash, scopes, opts, compiled, resources } = args;
   return Effect.gen(function* () {
     let targetEnvironmentId = ctx.defaults.environmentId;
     let auditTarget = ctx.originTarget;
 
     if (opts.isolation === 'worktree') {
       if (ctx.defaults.projectId === null || ctx.defaults.hostId === null) {
-        return yield* new WorktreeFailed({
+        const wtErr = new WorktreeFailed({
           phase: 'create',
           environmentId: null,
           reason: 'Worktree isolation requires projectId and hostId on the origin thread.',
         });
+        yield* recordFailedWorkerResolution(ctx, {
+          seq,
+          argsHash,
+          kind: 'agent',
+          opts,
+          lease: null,
+          err: wtErr,
+        });
+        return yield* wtErr;
       }
       resources.callWorktreeScope = yield* Scope.fork(scopes.worktreesScope);
       resources.lease = yield* ctx.deps.workspaceHost
@@ -950,7 +1318,19 @@ function runAgentBody(
           label: opts.label,
           ...(opts.baseBranch !== undefined ? { baseBranch: opts.baseBranch } : {}),
         })
-        .pipe(Scope.provide(resources.callWorktreeScope));
+        .pipe(
+          Scope.provide(resources.callWorktreeScope),
+          Effect.tapError((err) =>
+            recordFailedWorkerResolution(ctx, {
+              seq,
+              argsHash,
+              kind: 'agent',
+              opts,
+              lease: null,
+              err,
+            }),
+          ),
+        );
       targetEnvironmentId = resources.lease.environmentId;
       auditTarget = {
         hostId: resources.lease.hostId,
@@ -958,12 +1338,25 @@ function runAgentBody(
         environmentId: resources.lease.environmentId,
       };
     } else if (opts.owns.length > 0) {
-      resources.claimId = yield* acquireOwnershipClaim(ctx, opts.label, opts.owns);
+      resources.claimId = yield* acquireOwnershipClaim(ctx, opts.label, opts.owns).pipe(
+        Effect.tapError((err) =>
+          recordFailedWorkerResolution(ctx, {
+            seq,
+            argsHash,
+            kind: 'agent',
+            opts,
+            lease: null,
+            err,
+          }),
+        ),
+      );
     }
 
     const resolved = yield* resolveWorkerTargetAndClamp(ctx, opts, targetEnvironmentId).pipe(
       Effect.tapError((err) =>
         recordFailedWorkerResolution(ctx, {
+          seq,
+          argsHash,
           kind: 'agent',
           opts,
           lease: resources.lease,
@@ -972,10 +1365,11 @@ function runAgentBody(
       ),
     );
 
-    const call = yield* dispatchCall(ctx, {
+    const call = yield* dispatchCallWithSeq(ctx, seq, {
       kind: 'agent',
       durability: 'agent',
       label: opts.label,
+      argsHash,
       providerId: resolved.providerId,
       model: resolved.model,
       reasoningLevel: resolved.reasoningLevel,
@@ -1024,6 +1418,7 @@ function runAgentBody(
             err,
           }),
         ),
+        Effect.onInterrupt(() => interruptCall(ctx, call.seq, 'agent')),
       );
 
     yield* updateCallState(ctx, call.seq, { threadId: turnResult.threadId });
@@ -1056,20 +1451,7 @@ function runAgentBody(
       validatedValue = validation.value;
     }
 
-    const now = yield* Clock.currentTimeMillis;
-    yield* updateCallState(
-      ctx,
-      call.seq,
-      {
-        status: 'succeeded',
-        threadId: turnResult.threadId,
-        finishedAt: now,
-        error: null,
-      },
-      { type: 'settle' },
-    );
-
-    return {
+    const resultValue = {
       text: turnResult.text,
       value: validatedValue,
       threadId: turnResult.threadId,
@@ -1077,6 +1459,9 @@ function runAgentBody(
       model: resolved.model,
       clampedFull: resolved.clampedFull,
     };
+
+    yield* succeedCall(ctx, call.seq, resultValue, turnResult.threadId);
+    return resultValue;
   });
 }
 
@@ -1089,15 +1474,43 @@ function runAgentEffect(
   return Effect.gen(function* () {
     const opts = normalizeWorkerOptions(first, second, 'agent');
     const compiled = yield* compileSchemaOrFail(opts.label, opts.schema);
+    const argsHash = hashCallArgs('agent', opts.label, workerArgsPayload(opts));
+    const seq = yield* allocateCallSeq(ctx);
+    const replayMatch = ctx.replayPlanner?.tryMatch({
+      seq,
+      kind: 'agent',
+      durability: 'agent',
+      argsHash,
+    });
+    if (replayMatch?.hit === true) {
+      const meta = extractCachedAgentMeta(replayMatch.resultJson);
+      return yield* recordCachedCall(ctx, {
+        seq,
+        kind: 'agent',
+        durability: 'agent',
+        label: opts.label,
+        argsHash,
+        resultJson: replayMatch.resultJson,
+        threadId: replayMatch.threadId,
+        providerId: meta.providerId,
+        model: meta.model,
+        clampedFull: meta.clampedFull,
+      });
+    }
     const resources: AgentCallResources = {
       lease: null,
       callWorktreeScope: null,
       callThreadScope: null,
       claimId: null,
     };
-    return yield* runAgentBody(ctx, { scopes, opts, compiled, resources }).pipe(
-      Effect.ensuring(cleanupAgentCallResources(ctx, resources)),
-    );
+    return yield* runAgentBody(ctx, {
+      seq,
+      argsHash,
+      scopes,
+      opts,
+      compiled,
+      resources,
+    }).pipe(Effect.ensuring(cleanupAgentCallResources(ctx, resources)));
   });
 }
 
@@ -1127,11 +1540,26 @@ function sessionSendEffect(
     const sendTimeoutMs = isPlainRecord(sendOpts)
       ? asOptionalNumber(sendOpts['timeoutMs'])
       : undefined;
-    const compiledSend = yield* compileSchemaOrFail(`${sh.opts.label}:send`, sendSchema);
-    const call = yield* dispatchCall(sh.ctx, {
+    const label = `${sh.opts.label}:send`;
+    const compiledSend = yield* compileSchemaOrFail(label, sendSchema);
+    const argsHash = hashCallArgs('session_send', label, {
+      threadId: sh.threadId,
+      prompt,
+      schema: sendSchema,
+      timeoutMs: sendTimeoutMs ?? null,
+    });
+    const seq = yield* allocateCallSeq(sh.ctx);
+    sh.ctx.replayPlanner?.tryMatch({
+      seq,
       kind: 'session_send',
       durability: 'agent',
-      label: `${sh.opts.label}:send`,
+      argsHash,
+    });
+    const call = yield* dispatchCallWithSeq(sh.ctx, seq, {
+      kind: 'session_send',
+      durability: 'agent',
+      label,
+      argsHash,
       providerId: sh.resolved.providerId,
       model: sh.resolved.model,
       reasoningLevel: sh.resolved.reasoningLevel,
@@ -1166,6 +1594,7 @@ function sessionSendEffect(
             err,
           }),
         ),
+        Effect.onInterrupt(() => interruptCall(sh.ctx, call.seq, 'agent')),
       );
 
     if (sh.opts.owns.length > 0 && sh.opts.isolation !== 'worktree') {
@@ -1174,7 +1603,7 @@ function sessionSendEffect(
         owns: sh.opts.owns,
         ownerLabel: sh.opts.label,
         baselineFiles: turnBaseline,
-      });
+      }).pipe(Effect.tapError((err) => failCallWithError(sh.ctx, call.seq, err)));
     }
 
     let validatedValue: JsonValue = turn.structuredValue ?? null;
@@ -1184,7 +1613,7 @@ function sessionSendEffect(
       const validation = compiledSend.validate(candidate);
       if (!validation.ok) {
         const schemaErr = new SchemaInvalid({
-          label: `${sh.opts.label}:send`,
+          label,
           issues: validation.issues,
           lastOutput: turn.text,
         });
@@ -1194,49 +1623,52 @@ function sessionSendEffect(
       validatedValue = validation.value;
     }
 
-    const now = yield* Clock.currentTimeMillis;
-    yield* updateCallState(
-      sh.ctx,
-      call.seq,
-      { status: 'succeeded', finishedAt: now, error: null },
-      { type: 'settle' },
-    );
-
-    return {
+    const resultValue = {
       text: turn.text,
       value: validatedValue,
       threadId: turn.threadId,
       provider: sh.resolved.providerId,
       model: sh.resolved.model,
     };
+
+    yield* succeedCall(sh.ctx, call.seq, resultValue, turn.threadId);
+    return resultValue;
   });
 }
 
 function runSessionWorkspaceCall<A, E>(
   sh: SessionHandleContext,
-  op: string,
-  durability: CallDurability,
+  spec: {
+    readonly op: string;
+    readonly durability: CallDurability;
+    readonly payload: unknown;
+  },
   effect: Effect.Effect<A, E>,
 ): Effect.Effect<A, E | ScriptExecutionError> {
   return Effect.gen(function* () {
-    yield* ensureSessionOpen(sh.closedRef, sh.opts.label, op);
-    const call = yield* dispatchCall(sh.ctx, {
+    yield* ensureSessionOpen(sh.closedRef, sh.opts.label, spec.op);
+    const label = `${sh.opts.label}:${spec.op}`;
+    const argsHash = hashCallArgs('workspace', label, spec.payload);
+    const seq = yield* allocateCallSeq(sh.ctx);
+    sh.ctx.replayPlanner?.tryMatch({
+      seq,
       kind: 'workspace',
-      durability,
-      label: `${sh.opts.label}:${op}`,
+      durability: spec.durability,
+      argsHash,
+    });
+    const call = yield* dispatchCallWithSeq(sh.ctx, seq, {
+      kind: 'workspace',
+      durability: spec.durability,
+      label,
+      argsHash,
       threadId: sh.threadId,
       worktreeBranch: sh.lease?.branchName ?? null,
     });
     const res = yield* effect.pipe(
       Effect.tapError((err) => failCallWithError(sh.ctx, call.seq, err)),
+      Effect.onInterrupt(() => interruptCall(sh.ctx, call.seq, spec.durability)),
     );
-    const now = yield* Clock.currentTimeMillis;
-    yield* updateCallState(
-      sh.ctx,
-      call.seq,
-      { status: 'succeeded', finishedAt: now, error: null },
-      { type: 'settle' },
-    );
+    yield* succeedCall(sh.ctx, call.seq, res, sh.threadId);
     return res;
   });
 }
@@ -1266,21 +1698,21 @@ function makeSessionHandle(sh: SessionHandleContext): SandboxSessionHandle {
     threadId: sh.threadId,
     worktree: worktreeInfo,
     send: (prompt, sendOpts) => sh.runHostPromise(sessionSendEffect(sh, prompt, sendOpts)),
-    exec: (cmd, execOpts) =>
-      sh.runHostPromise(
+    exec: (cmd, execOpts) => {
+      const parsed = parseExecOpts(execOpts);
+      return sh.runHostPromise(
         runSessionWorkspaceCall(
           sh,
-          'exec',
-          'mutation',
-          sh.ctx.deps.workspaceHost.exec(sh.sessionTarget, cmd, parseExecOpts(execOpts)),
+          { op: 'exec', durability: 'mutation', payload: { op: 'exec', cmd, opts: parsed ?? null } },
+          sh.ctx.deps.workspaceHost.exec(sh.sessionTarget, cmd, parsed),
         ),
-      ),
+      );
+    },
     read: (relPath) =>
       sh.runHostPromise(
         runSessionWorkspaceCall(
           sh,
-          'read',
-          'read',
+          { op: 'read', durability: 'read', payload: { op: 'read', relPath } },
           sh.ctx.deps.workspaceHost.read(sh.sessionTarget, relPath),
         ),
       ),
@@ -1288,8 +1720,7 @@ function makeSessionHandle(sh: SessionHandleContext): SandboxSessionHandle {
       sh.runHostPromise(
         runSessionWorkspaceCall(
           sh,
-          'write',
-          'mutation',
+          { op: 'write', durability: 'mutation', payload: { op: 'write', relPath, content } },
           sh.ctx.deps.workspaceHost.write(sh.sessionTarget, relPath, content),
         ),
       ),
@@ -1297,8 +1728,7 @@ function makeSessionHandle(sh: SessionHandleContext): SandboxSessionHandle {
       sh.runHostPromise(
         runSessionWorkspaceCall(
           sh,
-          'diff',
-          'read',
+          { op: 'diff', durability: 'read', payload: { op: 'diff' } },
           sh.ctx.deps.workspaceHost.diff(sh.sessionTarget),
         ),
       ),
@@ -1327,22 +1757,33 @@ function rollbackSessionOpen(
 function openSessionBody(
   ctx: RunContext,
   args: {
+    readonly seq: number;
+    readonly argsHash: string;
     readonly opts: NormalizedWorkerOptions;
     readonly compiled: CompiledStructuredSchema | null;
     readonly resources: SessionOpenResources;
     readonly runHostPromise: RunHostPromise;
   },
 ) {
-  const { opts, compiled, resources, runHostPromise } = args;
+  const { seq, argsHash, opts, compiled, resources, runHostPromise } = args;
   return Effect.gen(function* () {
     let sessionTarget: WorkspaceTarget;
     if (opts.isolation === 'worktree') {
       if (ctx.defaults.projectId === null || ctx.defaults.hostId === null) {
-        return yield* new WorktreeFailed({
+        const wtErr = new WorktreeFailed({
           phase: 'create',
           environmentId: null,
           reason: 'Worktree session requires projectId and hostId on the origin thread.',
         });
+        yield* recordFailedWorkerResolution(ctx, {
+          seq,
+          argsHash,
+          kind: 'session',
+          opts,
+          lease: null,
+          err: wtErr,
+        });
+        return yield* wtErr;
       }
       resources.lease = yield* ctx.deps.workspaceHost
         .acquireWorktree({
@@ -1351,16 +1792,50 @@ function openSessionBody(
           label: opts.label,
           ...(opts.baseBranch !== undefined ? { baseBranch: opts.baseBranch } : {}),
         })
-        .pipe(Scope.provide(resources.sessionWorktreeScope));
+        .pipe(
+          Scope.provide(resources.sessionWorktreeScope),
+          Effect.tapError((err) =>
+            recordFailedWorkerResolution(ctx, {
+              seq,
+              argsHash,
+              kind: 'session',
+              opts,
+              lease: null,
+              err,
+            }),
+          ),
+        );
       sessionTarget = {
         hostId: resources.lease.hostId,
         rootPath: resources.lease.path,
         environmentId: resources.lease.environmentId,
       };
     } else {
-      sessionTarget = yield* requireOriginTarget(ctx, 'session');
+      sessionTarget = yield* requireOriginTarget(ctx, 'session').pipe(
+        Effect.tapError((err) =>
+          recordFailedWorkerResolution(ctx, {
+            seq,
+            argsHash,
+            kind: 'session',
+            opts,
+            lease: null,
+            err,
+          }),
+        ),
+      );
       if (opts.owns.length > 0) {
-        resources.claimId = yield* acquireOwnershipClaim(ctx, opts.label, opts.owns);
+        resources.claimId = yield* acquireOwnershipClaim(ctx, opts.label, opts.owns).pipe(
+          Effect.tapError((err) =>
+            recordFailedWorkerResolution(ctx, {
+              seq,
+              argsHash,
+              kind: 'session',
+              opts,
+              lease: null,
+              err,
+            }),
+          ),
+        );
         yield* Scope.addFinalizer(
           resources.sessionThreadScope,
           releaseOwnershipClaim(ctx, resources.claimId),
@@ -1371,6 +1846,8 @@ function openSessionBody(
     const resolved = yield* resolveWorkerTargetAndClamp(ctx, opts, sessionTarget.environmentId).pipe(
       Effect.tapError((err) =>
         recordFailedWorkerResolution(ctx, {
+          seq,
+          argsHash,
           kind: 'session',
           opts,
           lease: resources.lease,
@@ -1379,10 +1856,11 @@ function openSessionBody(
       ),
     );
 
-    const openCall = yield* dispatchCall(ctx, {
+    const openCall = yield* dispatchCallWithSeq(ctx, seq, {
       kind: 'session',
       durability: 'agent',
       label: opts.label,
+      argsHash,
       providerId: resolved.providerId,
       model: resolved.model,
       reasoningLevel: resolved.reasoningLevel,
@@ -1429,6 +1907,7 @@ function openSessionBody(
             err,
           }),
         ),
+        Effect.onInterrupt(() => interruptCall(ctx, openCall.seq, 'agent')),
       );
 
     if (opts.owns.length > 0 && opts.isolation !== 'worktree') {
@@ -1437,20 +1916,17 @@ function openSessionBody(
         owns: opts.owns,
         ownerLabel: opts.label,
         baselineFiles: baselineDirty,
-      });
+      }).pipe(Effect.tapError((err) => failCallWithError(ctx, openCall.seq, err)));
     }
 
-    const openDoneAt = yield* Clock.currentTimeMillis;
-    yield* updateCallState(
+    yield* succeedCall(
       ctx,
       openCall.seq,
       {
-        status: 'succeeded',
         threadId: spawned.threadId,
-        finishedAt: openDoneAt,
-        error: null,
+        worktreeBranch: resources.lease?.branchName ?? null,
       },
-      { type: 'settle' },
+      spawned.threadId,
     );
 
     const closedRef = yield* Ref.make(false);
@@ -1479,6 +1955,14 @@ function openSessionEffect(
   return Effect.gen(function* () {
     const opts = normalizeWorkerOptions(rawOpts, undefined, 'session');
     const compiled = yield* compileSchemaOrFail(opts.label, opts.schema);
+    const argsHash = hashCallArgs('session', opts.label, workerArgsPayload(opts));
+    const seq = yield* allocateCallSeq(ctx);
+    ctx.replayPlanner?.tryMatch({
+      seq,
+      kind: 'session',
+      durability: 'agent',
+      argsHash,
+    });
     const resources: SessionOpenResources = {
       lease: null,
       claimId: null,
@@ -1486,7 +1970,14 @@ function openSessionEffect(
       sessionThreadScope: yield* Scope.fork(scopes.sessionsScope),
     };
     const rollback = rollbackSessionOpen(ctx, resources);
-    return yield* openSessionBody(ctx, { opts, compiled, resources, runHostPromise }).pipe(
+    return yield* openSessionBody(ctx, {
+      seq,
+      argsHash,
+      opts,
+      compiled,
+      resources,
+      runHostPromise,
+    }).pipe(
       Effect.onError(() => rollback),
       Effect.onInterrupt(() => rollback),
     );
@@ -1498,10 +1989,40 @@ function runLlmEffect(ctx: RunContext, first: unknown, second: unknown) {
     const opts = normalizeLlmOptions(first, second);
     const compiled = yield* compileSchemaOrFail(opts.label, opts.schema);
     const effectiveModel = opts.model ?? ctx.deps.config.defaultSynthModel;
-    const call = yield* dispatchCall(ctx, {
+    const argsHash = hashCallArgs('llm', opts.label, {
+      prompt: opts.prompt,
+      label: opts.label,
+      system: opts.system ?? null,
+      input: opts.input ?? null,
+      schema: opts.schema,
+      model: effectiveModel ?? null,
+      maxTokens: opts.maxTokens ?? null,
+    });
+    const seq = yield* allocateCallSeq(ctx);
+    const replayMatch = ctx.replayPlanner?.tryMatch({
+      seq,
+      kind: 'llm',
+      durability: 'read',
+      argsHash,
+    });
+    if (replayMatch?.hit === true) {
+      return yield* recordCachedCall<JsonValue | string>(ctx, {
+        seq,
+        kind: 'llm',
+        durability: 'read',
+        label: opts.label,
+        argsHash,
+        resultJson: replayMatch.resultJson,
+        threadId: replayMatch.threadId,
+        model: effectiveModel ?? null,
+      });
+    }
+
+    const call = yield* dispatchCallWithSeq(ctx, seq, {
       kind: 'llm',
       durability: 'read',
       label: opts.label,
+      argsHash,
       model: effectiveModel ?? null,
     });
 
@@ -1519,7 +2040,10 @@ function runLlmEffect(ctx: RunContext, first: unknown, second: unknown) {
         ...(effectiveModel !== undefined ? { model: effectiveModel } : {}),
         ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
       })
-      .pipe(Effect.tapError((err) => failCallWithError(ctx, call.seq, err)));
+      .pipe(
+        Effect.tapError((err) => failCallWithError(ctx, call.seq, err)),
+        Effect.onInterrupt(() => interruptCall(ctx, call.seq, 'read')),
+      );
 
     let output: JsonValue | string = raw;
     if (compiled !== null) {
@@ -1537,13 +2061,7 @@ function runLlmEffect(ctx: RunContext, first: unknown, second: unknown) {
       output = validation.value;
     }
 
-    const now = yield* Clock.currentTimeMillis;
-    yield* updateCallState(
-      ctx,
-      call.seq,
-      { status: 'succeeded', finishedAt: now, error: null },
-      { type: 'settle' },
-    );
+    yield* succeedCall(ctx, call.seq, output);
     return output;
   });
 }
@@ -1551,25 +2069,209 @@ function runLlmEffect(ctx: RunContext, first: unknown, second: unknown) {
 function wrapHostCall<A, E>(
   ctx: RunContext,
   runHostPromise: RunHostPromise,
-  meta: { readonly kind: CallKind; readonly durability: CallDurability; readonly label: string },
+  meta: {
+    readonly kind: CallKind;
+    readonly durability: CallDurability;
+    readonly label: string;
+    readonly payload: unknown;
+  },
   effect: Effect.Effect<A, E>,
 ): Promise<A> {
   return runHostPromise(
     Effect.gen(function* () {
-      const call = yield* dispatchCall(ctx, meta);
+      const argsHash = hashCallArgs(meta.kind, meta.label, meta.payload);
+      const seq = yield* allocateCallSeq(ctx);
+      const replayMatch = ctx.replayPlanner?.tryMatch({
+        seq,
+        kind: meta.kind,
+        durability: meta.durability,
+        argsHash,
+      });
+      if (replayMatch?.hit === true) {
+        return yield* recordCachedCall<A>(ctx, {
+          seq,
+          kind: meta.kind,
+          durability: meta.durability,
+          label: meta.label,
+          argsHash,
+          resultJson: replayMatch.resultJson,
+          threadId: replayMatch.threadId,
+        });
+      }
+      const call = yield* dispatchCallWithSeq(ctx, seq, {
+        kind: meta.kind,
+        durability: meta.durability,
+        label: meta.label,
+        argsHash,
+      });
       const result = yield* effect.pipe(
         Effect.tapError((err) => failCallWithError(ctx, call.seq, err)),
+        Effect.onInterrupt(() => interruptCall(ctx, call.seq, meta.durability)),
       );
-      const now = yield* Clock.currentTimeMillis;
-      yield* updateCallState(
-        ctx,
-        call.seq,
-        { status: 'succeeded', finishedAt: now, error: null },
-        { type: 'settle' },
-      );
+      yield* succeedCall(ctx, call.seq, result);
       return result;
     }),
   );
+}
+
+interface ScriptRefInput {
+  readonly code?: string;
+  readonly name?: string;
+  readonly scriptPath?: string;
+}
+
+interface ResolvedScriptSource {
+  readonly rawCode: string;
+  readonly resolvedPath: string | null;
+}
+
+function resolveScriptSource(
+  deps: EngineDeps,
+  target: WorkspaceTarget | null,
+  ref: ScriptRefInput,
+): Effect.Effect<ResolvedScriptSource, ScriptExecutionError> {
+  return Effect.gen(function* () {
+    const providedCount =
+      (ref.code !== undefined ? 1 : 0) +
+      (ref.name !== undefined ? 1 : 0) +
+      (ref.scriptPath !== undefined ? 1 : 0);
+    if (providedCount === 0) {
+      return yield* new ScriptExecutionError({
+        reason: 'Provide code, name, or scriptPath.',
+      });
+    }
+    if (providedCount > 1) {
+      return yield* new ScriptExecutionError({
+        reason: 'Provide only one of code, name, or scriptPath.',
+      });
+    }
+    if (ref.code !== undefined) {
+      return { rawCode: ref.code, resolvedPath: null };
+    }
+    const resolution = resolveScriptPaths({
+      ...(ref.name !== undefined ? { name: ref.name } : {}),
+      ...(ref.scriptPath !== undefined ? { scriptPath: ref.scriptPath } : {}),
+    });
+    if (!resolution.ok) {
+      return yield* new ScriptExecutionError({ reason: resolution.reason });
+    }
+    if (target === null) {
+      return yield* new ScriptExecutionError({
+        reason: 'Origin thread has no bound workspace target to load script.',
+      });
+    }
+    for (const candidate of resolution.candidates) {
+      const attempt = yield* deps.workspaceHost.read(target, candidate).pipe(Effect.result);
+      if (attempt._tag === 'Success') {
+        return { rawCode: attempt.success, resolvedPath: candidate };
+      }
+    }
+    return yield* new ScriptExecutionError({
+      reason: `Script not found. Checked: ${resolution.candidates.join(', ')}`,
+    });
+  });
+}
+
+function prepareScriptSource(rawCode: string): Effect.Effect<
+  {
+    readonly executableCode: string;
+    readonly inputs: Record<string, string>;
+    readonly meta: ScriptMeta | null;
+  },
+  ScriptExecutionError
+> {
+  const extracted = extractInputBlocks(rawCode);
+  const { meta, executableCode, metaError } = extractWorkflowMeta(extracted.code);
+  if (metaError !== null) {
+    return Effect.fail(new ScriptExecutionError({ reason: metaError }));
+  }
+  return Effect.succeed({
+    executableCode,
+    inputs: extracted.inputs,
+    meta,
+  });
+}
+
+function parseWorkflowRef(ref: unknown): Effect.Effect<ScriptRefInput, ScriptExecutionError> {
+  if (typeof ref === 'string') {
+    return Effect.succeed({ name: ref });
+  }
+  if (!isPlainRecord(ref)) {
+    return Effect.fail(
+      new ScriptExecutionError({
+        reason: 'workflow() expects a script name or { name, scriptPath, code, script }.',
+      }),
+    );
+  }
+  const hasCode = typeof ref['code'] === 'string';
+  const hasScript = typeof ref['script'] === 'string';
+  if (hasCode && hasScript) {
+    return Effect.fail(
+      new ScriptExecutionError({
+        reason: 'workflow() reference must not specify both code and script.',
+      }),
+    );
+  }
+  const code = hasCode
+    ? (ref['code'] as string)
+    : hasScript
+      ? (ref['script'] as string)
+      : undefined;
+  const name = asOptionalString(ref['name']);
+  const scriptPath = asOptionalString(ref['scriptPath']);
+  return Effect.succeed({
+    ...(code !== undefined ? { code } : {}),
+    ...(name !== undefined ? { name } : {}),
+    ...(scriptPath !== undefined ? { scriptPath } : {}),
+  });
+}
+
+interface SandboxBindingsOptions {
+  readonly ctx: RunContext;
+  readonly scopes: RunScopes;
+  readonly runHostPromise: RunHostPromise;
+  readonly enqueueMeta: (effect: Effect.Effect<void>) => void;
+  readonly workflowDepth: number;
+}
+
+function runChildWorkflowEffect(
+  bindingOpts: SandboxBindingsOptions,
+  ref: unknown,
+  subArgs: unknown,
+): Effect.Effect<JsonValue, ScriptExecutionError> {
+  const { ctx, scopes, runHostPromise, enqueueMeta, workflowDepth } = bindingOpts;
+  return Effect.gen(function* () {
+    if (workflowDepth >= MAX_WORKFLOW_NESTING_DEPTH) {
+      return yield* new ScriptExecutionError({
+        reason: `Max workflow nesting depth (${MAX_WORKFLOW_NESTING_DEPTH}) reached: nested workflow() calls are not allowed.`,
+      });
+    }
+    const parsedRef = yield* parseWorkflowRef(ref);
+    const resolved = yield* resolveScriptSource(ctx.deps, ctx.originTarget, parsedRef);
+    const prepared = yield* prepareScriptSource(resolved.rawCode);
+    const childBindings = makeSandboxBindings({
+      ctx,
+      scopes,
+      runHostPromise,
+      enqueueMeta,
+      workflowDepth: workflowDepth + 1,
+    });
+    return yield* Effect.tryPromise({
+      try: (signal) =>
+        runSandbox({
+          code: prepared.executableCode,
+          args: subArgs === undefined ? null : (subArgs as JsonValue),
+          inputs: prepared.inputs,
+          bindings: childBindings,
+          signal,
+          defaultConcurrency: ctx.deps.maxConcurrency,
+          ...(ctx.deps.config.maxTurnCpuMs !== undefined
+            ? { maxTurnCpuMs: ctx.deps.config.maxTurnCpuMs }
+            : {}),
+        }),
+      catch: (err) => new ScriptExecutionError({ reason: formatHostError(err).message }),
+    });
+  });
 }
 
 function recordPhaseUpdate(ctx: RunContext, title: string): Effect.Effect<void> {
@@ -1590,22 +2292,25 @@ function recordLogLine(ctx: RunContext, line: string): Effect.Effect<void> {
   });
 }
 
-function makeSandboxBindings(
-  ctx: RunContext,
-  scopes: RunScopes,
-  runHostPromise: RunHostPromise,
-  enqueueMeta: (effect: Effect.Effect<void>) => void,
-): SandboxHostBindings {
+function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBindings {
+  const { ctx, scopes, runHostPromise, enqueueMeta } = bindingOpts;
   return {
     agent: (first, second) => runHostPromise(runAgentEffect(ctx, scopes, first, second)),
     session: (opts) => runHostPromise(openSessionEffect(ctx, scopes, runHostPromise, opts)),
     llm: (first, second) => runHostPromise(runLlmEffect(ctx, first, second)),
+    workflow: (ref, subArgs) =>
+      runHostPromise(runChildWorkflowEffect(bindingOpts, ref, subArgs)),
     workspace: {
       read: (relPath) =>
         wrapHostCall(
           ctx,
           runHostPromise,
-          { kind: 'workspace', durability: 'read', label: `workspace.read:${relPath}` },
+          {
+            kind: 'workspace',
+            durability: 'read',
+            label: `workspace.read:${relPath}`,
+            payload: { op: 'read', relPath },
+          },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.read'), (target) =>
             ctx.deps.workspaceHost.read(target, relPath),
           ),
@@ -1614,7 +2319,12 @@ function makeSandboxBindings(
         wrapHostCall(
           ctx,
           runHostPromise,
-          { kind: 'workspace', durability: 'mutation', label: `workspace.write:${relPath}` },
+          {
+            kind: 'workspace',
+            durability: 'mutation',
+            label: `workspace.write:${relPath}`,
+            payload: { op: 'write', relPath, content },
+          },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.write'), (target) =>
             ctx.deps.workspaceHost.write(target, relPath, content),
           ),
@@ -1623,7 +2333,12 @@ function makeSandboxBindings(
         wrapHostCall(
           ctx,
           runHostPromise,
-          { kind: 'workspace', durability: 'read', label: 'workspace.list' },
+          {
+            kind: 'workspace',
+            durability: 'read',
+            label: 'workspace.list',
+            payload: { op: 'list', query: query ?? null, limit: limit ?? null },
+          },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.list'), (target) =>
             ctx.deps.workspaceHost.list(target, query, limit),
           ),
@@ -1632,50 +2347,75 @@ function makeSandboxBindings(
         wrapHostCall(
           ctx,
           runHostPromise,
-          { kind: 'workspace', durability: 'read', label: 'workspace.grep' },
+          {
+            kind: 'workspace',
+            durability: 'read',
+            label: 'workspace.grep',
+            payload: { op: 'grep', pattern, glob: glob ?? null, limit: limit ?? null },
+          },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.grep'), (target) =>
             ctx.deps.workspaceHost.grep(target, pattern, glob, limit),
           ),
         ),
-      exec: (cmd, execOpts) =>
-        wrapHostCall(
+      exec: (cmd, execOpts) => {
+        const parsed = parseExecOpts(execOpts);
+        return wrapHostCall(
           ctx,
           runHostPromise,
-          { kind: 'workspace', durability: 'mutation', label: 'workspace.exec' },
+          {
+            kind: 'workspace',
+            durability: 'mutation',
+            label: 'workspace.exec',
+            payload: { op: 'exec', cmd, opts: parsed ?? null },
+          },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.exec'), (target) =>
-            ctx.deps.workspaceHost.exec(target, cmd, parseExecOpts(execOpts)),
+            ctx.deps.workspaceHost.exec(target, cmd, parsed),
           ),
-        ),
+        );
+      },
       diff: () =>
         wrapHostCall(
           ctx,
           runHostPromise,
-          { kind: 'workspace', durability: 'read', label: 'workspace.diff' },
+          {
+            kind: 'workspace',
+            durability: 'read',
+            label: 'workspace.diff',
+            payload: { op: 'diff' },
+          },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.diff'), (target) =>
             ctx.deps.workspaceHost.diff(target),
           ),
         ),
     },
     mcp: {
-      search: (opts) =>
-        wrapHostCall(
+      search: (opts) => {
+        const query = isPlainRecord(opts) ? asOptionalString(opts['query']) : undefined;
+        const namespace = isPlainRecord(opts) ? asOptionalString(opts['namespace']) : undefined;
+        const limit = isPlainRecord(opts) ? asOptionalNumber(opts['limit']) : undefined;
+        return wrapHostCall(
           ctx,
           runHostPromise,
-          { kind: 'mcp', durability: 'read', label: 'mcp.search' },
+          {
+            kind: 'mcp',
+            durability: 'read',
+            label: 'mcp.search',
+            payload: {
+              op: 'search',
+              query: query ?? null,
+              namespace: namespace ?? null,
+              limit: limit ?? null,
+            },
+          },
           ctx.deps.mcpBridge.search({
             originThreadId: ctx.originThreadId,
             projectId: ctx.defaults.projectId,
-            ...(isPlainRecord(opts) && asOptionalString(opts['query']) !== undefined
-              ? { query: asOptionalString(opts['query'])! }
-              : {}),
-            ...(isPlainRecord(opts) && asOptionalString(opts['namespace']) !== undefined
-              ? { namespace: asOptionalString(opts['namespace'])! }
-              : {}),
-            ...(isPlainRecord(opts) && asOptionalNumber(opts['limit']) !== undefined
-              ? { limit: asOptionalNumber(opts['limit'])! }
-              : {}),
+            ...(query !== undefined ? { query } : {}),
+            ...(namespace !== undefined ? { namespace } : {}),
+            ...(limit !== undefined ? { limit } : {}),
           }),
-        ),
+        );
+      },
       describe: (opts) => {
         const paths = Array.isArray(opts)
           ? opts.map(String)
@@ -1685,7 +2425,12 @@ function makeSandboxBindings(
         return wrapHostCall(
           ctx,
           runHostPromise,
-          { kind: 'mcp', durability: 'read', label: 'mcp.describe' },
+          {
+            kind: 'mcp',
+            durability: 'read',
+            label: 'mcp.describe',
+            payload: { op: 'describe', paths },
+          },
           ctx.deps.mcpBridge.describe({
             originThreadId: ctx.originThreadId,
             projectId: ctx.defaults.projectId,
@@ -1697,7 +2442,12 @@ function makeSandboxBindings(
         wrapHostCall(
           ctx,
           runHostPromise,
-          { kind: 'mcp', durability: 'mutation', label: `mcp.call:${path}` },
+          {
+            kind: 'mcp',
+            durability: 'mutation',
+            label: `mcp.call:${path}`,
+            payload: { op: 'call', path, input: callInput ?? null },
+          },
           ctx.deps.mcpBridge.call({
             originThreadId: ctx.originThreadId,
             projectId: ctx.defaults.projectId,
@@ -1709,7 +2459,12 @@ function makeSandboxBindings(
         wrapHostCall(
           ctx,
           runHostPromise,
-          { kind: 'mcp', durability: 'mutation', label: 'mcp.execute' },
+          {
+            kind: 'mcp',
+            durability: 'mutation',
+            label: 'mcp.execute',
+            payload: { op: 'execute', code: scriptCode },
+          },
           ctx.deps.mcpBridge.execute({
             originThreadId: ctx.originThreadId,
             projectId: ctx.defaults.projectId,
@@ -1748,12 +2503,13 @@ function executeRunBody(
         metaChain = metaChain.then(() => runHostPromise(effect)).catch(() => {});
       };
 
-      const bindings = makeSandboxBindings(
+      const bindings = makeSandboxBindings({
         ctx,
-        { worktreesScope, sessionsScope },
+        scopes: { worktreesScope, sessionsScope },
         runHostPromise,
         enqueueMeta,
-      );
+        workflowDepth: 0,
+      });
 
       const sandboxEffect = Effect.tryPromise({
         try: (signal) =>
@@ -1943,6 +2699,43 @@ function finalizeRun(
   });
 }
 
+function prepareReplayPlanner(
+  deps: EngineDeps,
+  defaults: ResolvedExecutionDefaults,
+  resumeRunId: string,
+): Effect.Effect<ReplayPlanner, ScriptExecutionError> {
+  return Effect.gen(function* () {
+    const priorRun = yield* deps.ledger.getRun(resumeRunId);
+    if (priorRun === null) {
+      return yield* new ScriptExecutionError({
+        reason: `Cannot resume: prior run "${resumeRunId}" not found.`,
+      });
+    }
+    if (
+      priorRun.projectId !== defaults.projectId ||
+      priorRun.environmentId !== defaults.environmentId
+    ) {
+      return yield* new ScriptExecutionError({
+        reason: `Cannot resume run "${resumeRunId}": project/environment mismatch.`,
+      });
+    }
+    if (priorRun.status === 'running') {
+      return yield* new ScriptExecutionError({
+        reason: `Cannot resume run "${resumeRunId}": run is still running.`,
+      });
+    }
+    const priorEntries = yield* listJournal(deps, resumeRunId);
+    const safety = checkJournalResumeSafety(priorEntries);
+    if (!safety.safe) {
+      const details = safety.unknownCalls.map((c) => `#${c.seq} (${c.label})`).join(', ');
+      return yield* new ScriptExecutionError({
+        reason: `Codemode.UnknownMutationOutcome: cannot safely resume run "${resumeRunId}" because mutation call(s) have unknown outcome: ${details}.`,
+      });
+    }
+    return createReplayPlanner(priorEntries);
+  });
+}
+
 function makeStartRun(deps: EngineDeps) {
   return Effect.fn('CodemodeEngine.startRun')(function* (
     input: StartRunInput,
@@ -1962,9 +2755,26 @@ function makeStartRun(deps: EngineDeps) {
         ),
       );
 
+    const originTarget = extractOriginTarget(defaults);
+    const resolvedSource = yield* resolveScriptSource(deps, originTarget, {
+      ...(input.code !== undefined ? { code: input.code } : {}),
+      ...(input.name !== undefined ? { name: input.name } : {}),
+      ...(input.scriptPath !== undefined ? { scriptPath: input.scriptPath } : {}),
+    });
+    const prepared = yield* prepareScriptSource(resolvedSource.rawCode);
+
+    const replayPlanner =
+      input.resumeRunId !== undefined
+        ? yield* prepareReplayPlanner(deps, defaults, input.resumeRunId)
+        : null;
+
     const runId = input.runId ?? `cm_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
     const directive = `::${RUN_DIRECTIVE}{id="${runId}"}`;
-    const label = input.label ?? 'bb_code';
+    const metaName =
+      prepared.meta?.name !== undefined && prepared.meta.name.trim().length > 0
+        ? prepared.meta.name.trim()
+        : undefined;
+    const label = input.label ?? metaName ?? input.name ?? 'bb_code';
     const startedAt = yield* Clock.currentTimeMillis;
 
     const effectiveWaitMs =
@@ -1972,9 +2782,8 @@ function makeStartRun(deps: EngineDeps) {
         ? 0
         : Math.max(0, Math.min(input.waitMs ?? deps.defaultWaitMs, deps.maxWaitMs));
 
-    const extracted = extractInputBlocks(input.code);
     const mergedInputs: Record<string, JsonValue> = {
-      ...extracted.inputs,
+      ...prepared.inputs,
       ...input.inputs,
     };
 
@@ -1995,6 +2804,7 @@ function makeStartRun(deps: EngineDeps) {
       error: null,
       logs: [],
       calls: [],
+      resumedFromRunId: input.resumeRunId ?? null,
     };
     yield* deps.ledger.createRun(initialRun);
     deps.notifyChanged(runId);
@@ -2008,9 +2818,11 @@ function makeStartRun(deps: EngineDeps) {
       originThreadId: input.originThreadId,
       depth,
       defaults,
-      originTarget: extractOriginTarget(defaults),
+      originTarget,
       machineRef: yield* Ref.make<RunMachineState>(initialRunMachineState(runId, startedAt)),
       callsRef: yield* Ref.make<ReadonlyMap<number, CallView>>(new Map()),
+      journalRef: yield* Ref.make<ReadonlyMap<number, JournalEntryRecord>>(new Map()),
+      replayPlanner,
       seqRef: yield* Ref.make(0),
       phaseRef: yield* Ref.make<string | null>(null),
       activeClaimsRef: yield* Ref.make<ReadonlyArray<ActiveOwnershipClaim>>([]),
@@ -2027,7 +2839,7 @@ function makeStartRun(deps: EngineDeps) {
       return next;
     });
 
-    const managedRun = executeRunBody(ctx, extracted.code, input, mergedInputs).pipe(
+    const managedRun = executeRunBody(ctx, prepared.executableCode, input, mergedInputs).pipe(
       Effect.onExit((exit) => finalizeRun(ctx, exit)),
       Effect.ignore,
     );
@@ -2107,6 +2919,8 @@ function makeReconcileOnBoot(deps: EngineDeps) {
 
       const threadIds = new Set<string>();
       const callsBySeq = new Map(run.calls.map((c) => [c.seq, c]));
+      const journalEntries = yield* listJournal(deps, run.id);
+      const journalBySeq = new Map(journalEntries.map((e) => [e.seq, e]));
 
       for (const call of run.calls) {
         if (call.threadId !== null) {
@@ -2116,17 +2930,27 @@ function makeReconcileOnBoot(deps: EngineDeps) {
 
       for (const mc of nextMachine.calls) {
         const existing = callsBySeq.get(mc.seq);
-        if (existing === undefined) continue;
-        if (
-          existing.status !== mc.status ||
-          existing.finishedAt !== mc.finishedAt ||
-          existing.error !== mc.error
-        ) {
-          yield* deps.ledger.upsertCall(run.id, {
-            ...existing,
+        if (existing !== undefined) {
+          if (
+            existing.status !== mc.status ||
+            existing.finishedAt !== mc.finishedAt ||
+            existing.error !== mc.error
+          ) {
+            yield* deps.ledger.upsertCall(run.id, {
+              ...existing,
+              status: mc.status,
+              finishedAt: mc.finishedAt,
+              error: mc.error,
+            });
+          }
+        }
+        const entry = journalBySeq.get(mc.seq);
+        if (entry !== undefined && (entry.status !== mc.status || entry.error !== mc.error)) {
+          yield* recordJournal(deps, {
+            ...entry,
             status: mc.status,
-            finishedAt: mc.finishedAt,
             error: mc.error,
+            updatedAt: now,
           });
         }
       }
@@ -2145,6 +2969,60 @@ function makeReconcileOnBoot(deps: EngineDeps) {
     }
 
     return running.length;
+  });
+}
+
+function makeValidateScript(deps: EngineDeps) {
+  return Effect.fn('CodemodeEngine.validateScript')(function* (
+    input: ValidateScriptInput,
+  ): Effect.fn.Return<ValidateScriptResult, ScriptExecutionError> {
+    let target: WorkspaceTarget | null = null;
+    if (input.code === undefined && (input.name !== undefined || input.scriptPath !== undefined)) {
+      if (input.originThreadId === undefined || input.originThreadId.trim() === '') {
+        return yield* new ScriptExecutionError({
+          reason: 'originThreadId is required when validating a script by name or scriptPath.',
+        });
+      }
+      const defaults = yield* deps.workers
+        .resolveDefaults(input.originThreadId)
+        .pipe(
+          Effect.mapError(
+            (err) => new ScriptExecutionError({ reason: formatHostError(err).message }),
+          ),
+        );
+      target = extractOriginTarget(defaults);
+    }
+    const resolved = yield* resolveScriptSource(deps, target, {
+      ...(input.code !== undefined ? { code: input.code } : {}),
+      ...(input.name !== undefined ? { name: input.name } : {}),
+      ...(input.scriptPath !== undefined ? { scriptPath: input.scriptPath } : {}),
+    });
+    const result = yield* Effect.tryPromise({
+      try: () => validateScriptSource(resolved.rawCode),
+      catch: (err) => new ScriptExecutionError({ reason: formatHostError(err).message }),
+    });
+    return {
+      ...result,
+      resolvedPath: resolved.resolvedPath,
+    };
+  });
+}
+
+function makeGetHistory(deps: EngineDeps) {
+  return Effect.fn('CodemodeEngine.getHistory')(function* (
+    args: GetHistoryInput,
+  ): Effect.fn.Return<HistoryPage | null> {
+    const run = yield* deps.ledger.getRun(args.runId);
+    if (run === null) {
+      return null;
+    }
+    const entries = yield* listJournal(deps, args.runId);
+    return formatHistoryPage({
+      run,
+      entries,
+      ...(args.cursor !== undefined ? { cursor: args.cursor } : {}),
+      ...(args.limit !== undefined ? { limit: args.limit } : {}),
+    });
   });
 }
 
@@ -2184,6 +3062,8 @@ export const layer = Layer.effect(
       startRun: makeStartRun(deps),
       stopRun: makeStopRun(deps),
       reconcileOnBoot: makeReconcileOnBoot(deps),
+      validateScript: makeValidateScript(deps),
+      getHistory: makeGetHistory(deps),
     });
   }),
 );

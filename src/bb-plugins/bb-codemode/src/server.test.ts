@@ -147,6 +147,20 @@ describe('bb-codemode server plugin wiring', () => {
             reconciledCalls += 1;
             return Effect.succeed(1);
           },
+          validateScript: (input) =>
+            Effect.succeed({
+              valid: Boolean(input.code?.includes('return')),
+              bytes: input.code?.length ?? 0,
+              meta: input.name ? { name: input.name } : null,
+              errors: input.code?.includes('return') ? [] : ['missing return'],
+              resolvedPath: input.name ? `.bb/workflows/${input.name}.js` : null,
+            }),
+          getHistory: ({ runId }) =>
+            Effect.succeed(
+              runId === 'cm_test1'
+                ? { lines: ['{"type":"run","runId":"cm_test1"}', '{"type":"page","nextCursor":null}'], nextCursor: null, total: 0 }
+                : null,
+            ),
         });
         const ledgerLayer = Layer.succeed(Ledger, {
           createRun: () => Effect.void,
@@ -156,6 +170,7 @@ describe('bb-codemode server plugin wiring', () => {
           getRun: (id) => Effect.succeed(id === 'cm_test1' ? sampleRun : null),
           listRunsForThread: (tid) => Effect.succeed(tid === 'thr_origin' ? [sampleSummary] : []),
           listRunningRuns: () => Effect.succeed([]),
+          listJournalEntries: (id) => Effect.succeed(id === 'cm_test1' ? [] : []),
         });
         return Layer.merge(engineLayer, ledgerLayer);
       },
@@ -198,7 +213,22 @@ describe('bb-codemode server plugin wiring', () => {
     expect(await rpc['runView']!({ runId: 'cm_test1' })).toEqual({ run: sampleRun });
     expect(await rpc['threadRuns']!({ threadId: 'thr_origin' })).toEqual({ runs: [sampleSummary] });
     expect(await rpc['stopRun']!({ runId: 'cm_test1' })).toEqual({ stopped: true });
+    expect(await rpc['runJournal']!({ runId: 'cm_test1' })).toEqual({ entries: [] });
     expect(stoppedIds).toEqual(['cm_test1']);
+
+    const validateOk = await fake.tools.get('bb_code')!.execute(
+      { action: 'validate', code: 'return 1;' },
+      { threadId: 'thr_origin' },
+    );
+    expect(validateOk.isError).toBeUndefined();
+    expect(JSON.parse(validateOk.content[0]!.text)).toMatchObject({ valid: true });
+
+    const historyRes = await fake.tools.get('bb_code')!.execute(
+      { action: 'history', runId: 'cm_test1' },
+      { threadId: 'thr_origin' },
+    );
+    expect(historyRes.isError).toBeUndefined();
+    expect(historyRes.content[0]!.text).toContain('"type":"run"');
 
     const cli = fake.getCli();
     const statusCli = await cli.run(['status', 'cm_test1'], {});
@@ -208,6 +238,14 @@ describe('bb-codemode server plugin wiring', () => {
     const listCli = await cli.run(['list'], { threadId: 'thr_origin' });
     expect(listCli.exitCode).toBe(0);
     expect(listCli.stdout).toContain('cm_test1');
+    const historyCli = await cli.run(['history', 'cm_test1', '--cursor', '0', '--limit', '10'], {});
+    expect(historyCli.exitCode).toBe(0);
+    expect(historyCli.stdout).toContain('"type":"page"');
+    const validateCli = await cli.run(['validate', '--script', 'return 42;'], { threadId: 'thr_origin' });
+    expect(validateCli.exitCode).toBe(0);
+    const resumeCli = await cli.run(['resume', 'cm_test1', '--script', 'return 42;'], { threadId: 'thr_origin' });
+    expect(resumeCli.exitCode).toBe(0);
+    expect(startedInputs[1]).toMatchObject({ resumeRunId: 'cm_test1', originThreadId: 'thr_origin' });
 
     await fake.runReconcile();
     expect(reconciledCalls).toBe(1);
