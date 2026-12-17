@@ -15,6 +15,7 @@
 
 import path from "node:path";
 
+import { globToRegex, hasGlob } from "./glob.ts";
 import type { ResolvedSandboxPolicy } from "./types.ts";
 
 export interface FileWorkerProfileInput {
@@ -36,7 +37,6 @@ export type CompileResult =
   | { readonly ok: false; readonly reason: string };
 
 const UNSUPPORTED_GLOB = /[[\]{}]/;
-const GLOB = /[*?]/;
 
 type PathRule = { readonly kind: "subpath"; readonly root: string } | { readonly kind: "regex"; readonly regex: string };
 
@@ -47,24 +47,12 @@ function hasControlCharacter(text: string): boolean {
   return false;
 }
 
-function globToRegex(pattern: string): string {
-  const body = pattern
-    .replace(/[.^$+()|\\]/g, "\\$&")
-    .replace(/\*\*\//g, "__GLOBSTAR_SLASH__")
-    .replace(/\*\*/g, "__GLOBSTAR__")
-    .replace(/\*/g, "[^/]*")
-    .replace(/\?/g, "[^/]")
-    .replaceAll("__GLOBSTAR_SLASH__", "(.*/)?")
-    .replaceAll("__GLOBSTAR__", ".*");
-  return `^${body}$`;
-}
-
 function parseRule(rule: string): PathRule | string {
   if (!path.isAbsolute(rule)) return `relative path rule ${rule}`;
   if (UNSUPPORTED_GLOB.test(rule)) return `unsupported glob syntax in ${rule}`;
   if (hasControlCharacter(rule) || rule.includes('"')) return `control or quote character in ${rule}`;
   const stripped = rule.endsWith("/**") ? rule.slice(0, -3) : rule;
-  if (!GLOB.test(stripped)) return { kind: "subpath", root: stripped.replace(/\/+$/, "") || "/" };
+  if (!hasGlob(stripped)) return { kind: "subpath", root: stripped.replace(/\/+$/, "") || "/" };
   return { kind: "regex", regex: globToRegex(rule) };
 }
 

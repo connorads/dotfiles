@@ -10,8 +10,8 @@
     ]
   },
   "scripts": {
-    "test": "node --test tests/unit.test.ts tests/hardening.test.ts tests/bb-context.test.ts tests/runtime.test.ts tests/reviewer-stage0.test.ts tests/file-confinement.test.ts tests/seatbelt-integration.test.ts",
-    "test:unit": "node --test tests/unit.test.ts tests/hardening.test.ts tests/bb-context.test.ts tests/runtime.test.ts tests/reviewer-stage0.test.ts",
+    "test": "node --test tests/unit.test.ts tests/hardening.test.ts tests/redteam-gate.test.ts tests/bb-context.test.ts tests/runtime.test.ts tests/reviewer-stage0.test.ts tests/file-confinement.test.ts tests/seatbelt-integration.test.ts",
+    "test:unit": "node --test tests/unit.test.ts tests/hardening.test.ts tests/redteam-gate.test.ts tests/bb-context.test.ts tests/runtime.test.ts tests/reviewer-stage0.test.ts",
     "test:integration": "node --test tests/file-confinement.test.ts tests/seatbelt-integration.test.ts",
     "test:live": "node --test tests/live-e2e.test.ts",
     "typecheck": "tsc -p tsconfig.json"

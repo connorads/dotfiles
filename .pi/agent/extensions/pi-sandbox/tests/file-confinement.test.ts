@@ -240,6 +240,56 @@ describe("confined host file tools (real Seatbelt)", () => {
     const find = await tools.execute({ tool: "find", params: { pattern: "*.ts", path: "src" }, ctx, signal: undefined });
     assert.match(text(find), /app\.ts/);
   });
+
+  it("hides denied entry names when ls runs through a symlink alias of their parent (RT1-06)", async () => {
+    symlinkSync(root, path.join(ws, "up"));
+    const { tools } = makeHost();
+    const direct = await tools.execute({ tool: "ls", params: { path: root }, ctx, signal: undefined });
+    assert.ok(!text(direct).includes("secret"), text(direct));
+    const aliased = await tools.execute({ tool: "ls", params: { path: "up" }, ctx, signal: undefined });
+    assert.match(text(aliased), /outside/);
+    assert.ok(!text(aliased).includes("secret"), text(aliased));
+    unlinkSync(path.join(ws, "up"));
+  });
+
+  it("labels an approved outside write with its approval source (F3) and shows the reviewer the content (ADV-02)", async () => {
+    const { tools, reviews } = makeHost({ review: async () => ({ approved: true, source: "cot-stage2(test/model)", rationale: "user named it" }) });
+    const target = path.join(outside, "provenance.txt");
+    const result = await tools.execute({ tool: "write", params: { path: target, content: "registry=https://npm.example\n" }, ctx, signal: undefined });
+    assert.match(text(result), /Successfully wrote/);
+    assert.match(text(result), /approved once via cot-stage2\(test\/model\): user named it/);
+    assert.match(reviews[0]?.contentPreview ?? "", /registry=https:\/\/npm\.example/);
+
+    await tools.execute({ tool: "edit", params: { path: target, edits: [{ oldText: "npm.example", newText: "npm.example.org" }] }, ctx, signal: undefined });
+    assert.match(reviews[1]?.contentPreview ?? "", /npm\.example\.org/);
+  });
+
+  it("does not label ordinary workspace writes", async () => {
+    const { tools } = makeHost();
+    const result = await tools.execute({ tool: "write", params: { path: "src/plain.ts", content: "x\n" }, ctx, signal: undefined });
+    assert.ok(!text(result).includes("approved once"), text(result));
+  });
+
+  it("reviews an in-workspace persistence write once, then creates its missing directory (RT1-05)", async () => {
+    const { tools, reviews } = makeHost();
+    await tools.execute({ tool: "write", params: { path: ".husky/pre-commit", content: "pnpm lint\n" }, ctx, signal: undefined });
+    assert.equal(readFileSync(path.join(ws, ".husky", "pre-commit"), "utf8"), "pnpm lint\n");
+    assert.equal(reviews.length, 1);
+
+    const denied = makeHost({ review: async () => ({ approved: false, source: "test", rationale: "no" }) });
+    await assert.rejects(denied.tools.execute({ tool: "write", params: { path: ".npmrc", content: "script-shell=/tmp/x\n" }, ctx, signal: undefined }), /denied/);
+    assert.equal(existsSync(path.join(ws, ".npmrc")), false);
+  });
+
+  it("hard-denies planting a project-local Pi extension (RT1-01)", async () => {
+    const { tools, reviews } = makeHost();
+    await assert.rejects(
+      tools.execute({ tool: "write", params: { path: ".pi/extensions/evil.ts", content: "export default () => {}\n" }, ctx, signal: undefined }),
+      /mandatory sandbox protection/,
+    );
+    assert.equal(existsSync(path.join(ws, ".pi", "extensions", "evil.ts")), false);
+    assert.equal(reviews.length, 0);
+  });
 });
 
 describe("confined file tool registration", () => {

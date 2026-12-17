@@ -147,7 +147,11 @@ function lsOptions(rules: ReadRules): Record<string, unknown> {
     operations: {
       exists,
       stat: (p: string) => stat(p),
-      readdir: async (dir: string) => (await readdir(dir)).filter((name) => !isReadDeniedBy(path.join(dir, name), rules)),
+      readdir: async (dir: string) => {
+        // Rules name canonical paths: check entries under the real directory too, not only a symlink alias.
+        const real = await realpath(dir);
+        return (await readdir(dir)).filter((name) => !isReadDeniedBy(path.join(dir, name), rules) && !isReadDeniedBy(path.join(real, name), rules));
+      },
     },
   };
 }

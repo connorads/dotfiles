@@ -74,6 +74,8 @@ export interface EscalationRequest {
   readonly port?: number;
   readonly exitCode?: number | null;
   readonly seatbeltViolations?: readonly string[];
+  /** What a file write or edit would put into the target (edit: replacement fragments only). */
+  readonly contentPreview?: string;
 }
 
 export interface ReasoningBlindPayload {
@@ -88,6 +90,10 @@ export interface ReasoningBlindPayload {
   readonly port?: number;
   readonly exitCode?: number | null;
   readonly seatbeltViolations: readonly string[];
+  /** Bounded, sanitised preview of what a file write would contain. */
+  readonly contentPreview?: string;
+  /** True when the latest user message was shortened; a model deny then needs a human instead. */
+  readonly userMessageTruncated?: boolean;
   /** True when `command` exceeded the review limit; truncated actions are never auto-approved. */
   readonly commandTruncated: boolean;
   /** True when any reviewed action field (command, targetPath, or host) was truncated. */

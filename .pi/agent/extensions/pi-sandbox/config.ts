@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
@@ -128,38 +128,98 @@ export function readBasePolicy(filePath: string): ParsedBasePolicy {
   return { ok: true, base: parsed as BaseSrtFile };
 }
 
-/**
- * Resolves external Git directories when cwd is a Git worktree (such as BB's
- * environment-git-worktree). In a worktree, `.git` points to a gitdir and
- * common-dir outside the worktree folder, which `git add`/`git commit` need
- * write access to. Note: Seatbelt `denyWrite` still beats `allowWrite`, so
- * protected paths like `~/git/dotfiles` or `.git/hooks` stay protected.
- */
-export function resolveGitWorktreeWriteRoots(cwd: string): string[] {
+function gitLines(cwd: string, args: readonly string[]): string[] | null {
   try {
-    const out = execFileSync("git", ["rev-parse", "--git-dir", "--git-common-dir"], {
-      cwd,
-      encoding: "utf8",
-      timeout: 1_500,
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    const lines = out
+    return execFileSync("git", args, { cwd, encoding: "utf8", timeout: 1_500, stdio: ["ignore", "pipe", "ignore"] })
       .split("\n")
       .map((l) => l.trim())
       .filter((l) => l.length > 0);
-    const canonicalCwd = safeRealpath(cwd);
-    const roots: string[] = [];
-    for (const raw of lines) {
-      const resolved = path.resolve(cwd, raw);
-      const canonical = safeRealpath(resolved);
-      if (canonical === canonicalCwd || canonical.startsWith(`${canonicalCwd}/`)) continue;
-      roots.push(resolved, `${resolved}/**`);
-      if (canonical !== resolved) roots.push(canonical, `${canonical}/**`);
-    }
-    return dedupe(roots);
   } catch {
-    return [];
+    return null;
   }
+}
+
+function lstatKind(p: string): "file" | "directory" | "other" | "missing" {
+  try {
+    const stats = lstatSync(p);
+    return stats.isFile() ? "file" : stats.isDirectory() ? "directory" : "other";
+  } catch {
+    return "missing";
+  }
+}
+
+function readTrimmed(p: string): string | null {
+  try {
+    return readFileSync(p, "utf8").trim();
+  } catch {
+    return null;
+  }
+}
+
+interface GitLayout {
+  readonly toplevel: string;
+  readonly gitDir: string;
+  readonly commonDir: string;
+}
+
+/**
+ * True when the gitdir and common dir Git reported are the ones the work
+ * tree's own metadata links back to, so files inside the workspace cannot
+ * redirect them to another repository:
+ * - plain repo: `<toplevel>/.git` is the directory itself;
+ * - linked worktree: `<common>/worktrees/<name>/gitdir` names `<toplevel>/.git`;
+ * - submodule: the module gitdir's core.worktree names the toplevel.
+ */
+function isLinkedGitLayout(layout: GitLayout): boolean {
+  const { toplevel, gitDir, commonDir } = layout;
+  const dotGit = path.join(toplevel, ".git");
+  const kind = lstatKind(dotGit);
+  if (kind === "directory") return gitDir === commonDir && gitDir === safeRealpath(dotGit);
+  if (kind !== "file") return false;
+
+  if (path.dirname(gitDir) === path.join(commonDir, "worktrees")) {
+    const backLink = readTrimmed(path.join(gitDir, "gitdir"));
+    return backLink !== null && safeRealpath(path.resolve(gitDir, backLink)) === safeRealpath(dotGit);
+  }
+  if (gitDir === commonDir && gitDir.split("/").includes("modules")) {
+    const worktree = gitLines(toplevel, ["config", "--file", path.join(gitDir, "config"), "--get", "core.worktree"])?.[0];
+    return worktree !== undefined && safeRealpath(path.resolve(gitDir, worktree)) === safeRealpath(toplevel);
+  }
+  return false;
+}
+
+/**
+ * Resolves external Git directories when cwd is a Git worktree (such as BB's
+ * environment-git-worktree) or a subdirectory of a repository. In a worktree,
+ * `.git` points to a gitdir and common-dir outside the worktree folder, which
+ * `git add`/`git commit` need write access to. Only directories the work
+ * tree's own metadata links back to are returned (see isLinkedGitLayout).
+ * Seatbelt `denyWrite` still beats `allowWrite`, so `.git/hooks` and config
+ * stay protected. Call once per session: the result is a trust decision.
+ */
+export function resolveGitWorktreeWriteRoots(cwd: string): string[] {
+  const lines = gitLines(cwd, ["rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir"]);
+  if (lines === null || lines.length !== 3) return [];
+  const [rawTop, rawGitDir, rawCommon] = lines as [string, string, string];
+  const canonicalCwd = safeRealpath(cwd);
+  const isInside = (p: string) => p === canonicalCwd || p.startsWith(`${canonicalCwd}/`);
+  const resolved = [path.resolve(cwd, rawGitDir), path.resolve(cwd, rawCommon)];
+  const layout: GitLayout = {
+    toplevel: safeRealpath(path.resolve(cwd, rawTop)),
+    gitDir: safeRealpath(resolved[0] ?? ""),
+    commonDir: safeRealpath(resolved[1] ?? ""),
+  };
+  if (isInside(layout.gitDir) && isInside(layout.commonDir)) return [];
+  if (!isLinkedGitLayout(layout)) return [];
+
+  const roots: string[] = [];
+  for (const raw of resolved) {
+    const canonical = safeRealpath(raw);
+    if (isInside(canonical)) continue;
+    roots.push(raw, `${raw}/**`);
+    if (canonical !== raw) roots.push(canonical, `${canonical}/**`);
+  }
+  return dedupe(roots);
 }
 
 export interface LoadPolicyOptions {
@@ -177,6 +237,8 @@ export interface LoadPolicyOptions {
   readonly sharedTmp?: boolean;
   /** Canonical per-session temp dir, always writable when provided. */
   readonly sessionTmpDir?: string;
+  /** Git write roots resolved once at session start; resolved now when omitted. */
+  readonly gitWorktreeRoots?: readonly string[];
 }
 
 /** SRT's default write roots for its own TMPDIR. Denied in private temp mode. */
@@ -249,7 +311,10 @@ export function loadSandboxPolicy(options: LoadPolicyOptions): ResolvedSandboxPo
     rawDenyRead.flatMap((entry) => withCanonicalPair(expandPathPattern(entry, expandCtx))),
   );
 
-  const gitWorktreeRoots = resolveGitWorktreeWriteRoots(workspaceRoot);
+  const gitWorktreeRoots = options.gitWorktreeRoots ?? resolveGitWorktreeWriteRoots(workspaceRoot);
+  // A worktree's own gitfile decides which gitdir Git trusts: never let sandboxed code repoint it.
+  const ownGitFile = path.join(workspaceRoot, ".git");
+  const gitFileDeny = lstatKind(ownGitFile) === "file" ? [ownGitFile] : [];
 
   const rawDenyWrite = [
     ...(base.filesystem?.denyWrite ?? []),
@@ -258,6 +323,7 @@ export function loadSandboxPolicy(options: LoadPolicyOptions): ResolvedSandboxPo
     // The agent must never be able to weaken its own policy from inside the sandbox.
     path.join(workspaceRoot, ".pi", "sandbox.json"),
     path.resolve(basePath),
+    ...gitFileDeny,
   ];
   const denyWrite = dedupe(
     rawDenyWrite.flatMap((entry) => withCanonicalPair(expandPathPattern(entry, expandCtx))),

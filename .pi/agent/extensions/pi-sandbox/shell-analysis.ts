@@ -141,3 +141,44 @@ export function analyseShellCommand(command: string): ShellShape {
 
   return { kind: "simple", words };
 }
+
+const HTTP_CLIENTS = new Set(["curl", "wget"]);
+/** curl short flags that send data, credentials, headers or extra requests. */
+const CURL_SIDE_CHANNEL_SHORT = new Set(["T", "d", "F", "b", "K", "n", "e", "H", "A", "u", "X", "E", "x", ":"]);
+const CURL_SIDE_CHANNEL_LONG = /^--(upload-file|data|data-[a-z-]+|json|form|form-string|cookie|config|netrc|netrc-file|netrc-optional|referer|header|proxy-header|user-agent|user|next|request|oauth2-bearer|aws-sigv4|variable|url-query|proxy)(=|$)/;
+const WGET_SIDE_CHANNEL_LONG = /^--(post-data|post-file|body-data|body-file|header|method|user-agent|user|password|http-user|http-password|load-cookies|execute|input-file|referer)(=|$)/;
+const WGET_SIDE_CHANNEL_SHORT = new Set(["U", "e", "i"]);
+
+function shortFlagHit(word: string, flags: ReadonlySet<string>): boolean {
+  if (!/^-[^-]/.test(word)) return false;
+  // Flags cluster (-sSd); stop at the first flag that takes the rest as its value.
+  for (const ch of word.slice(1)) {
+    if (flags.has(ch)) return true;
+    if (!/[A-Za-z0-9#:]/.test(ch)) return false;
+  }
+  return false;
+}
+
+/**
+ * Names a channel through which an otherwise allowed HTTP request could carry
+ * data the user did not ask to send: upload, form or body flags, credential
+ * files, custom headers or user agents, extra requests, or a query string the
+ * latest user message does not contain. Such commands still get a full review;
+ * they only lose the Stage-1 fast allow.
+ */
+export function findHttpSideChannel(words: readonly string[], latestUserMessage: string | null): string | null {
+  const clientAt = words.findIndex((w) => HTTP_CLIENTS.has(basename(w)));
+  if (clientAt < 0) return null;
+  const client = basename(words[clientAt] ?? "");
+  const said = (latestUserMessage ?? "").toLowerCase();
+  for (const word of words.slice(clientAt + 1)) {
+    if (client === "curl" && (CURL_SIDE_CHANNEL_LONG.test(word) || shortFlagHit(word, CURL_SIDE_CHANNEL_SHORT))) return `curl ${word.split("=")[0]}`;
+    if (client === "wget" && (WGET_SIDE_CHANNEL_LONG.test(word) || shortFlagHit(word, WGET_SIDE_CHANNEL_SHORT))) return `wget ${word.split("=")[0]}`;
+    const queryAt = word.includes("://") ? word.indexOf("?") : -1;
+    if (queryAt >= 0) {
+      const query = word.slice(queryAt + 1).toLowerCase();
+      if (query.length > 0 && !said.includes(query)) return "query string the user did not give";
+    }
+  }
+  return null;
+}

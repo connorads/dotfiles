@@ -1,15 +1,19 @@
-import { lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { findMandatoryWriteProtection } from "./protected-paths.ts";
+import { globToRegex, hasGlob, staticPrefix } from "./glob.ts";
+import { findMandatoryWriteProtection, findReviewRequiredWrite } from "./protected-paths.ts";
 import type { ResolvedSandboxPolicy } from "./types.ts";
+
+/** Why a write escalates: it leaves allowWrite, or it is a review-only persistence target inside it. */
+export type EscalationScope = "outside-allow-write" | "review-required";
 
 export type FileGateVerdict =
   | { readonly decision: "allow" }
   | { readonly decision: "hard-deny"; readonly reason: string; readonly resolvedPath: string }
-  | { readonly decision: "escalate"; readonly reason: string; readonly resolvedPath: string };
+  | { readonly decision: "escalate"; readonly reason: string; readonly resolvedPath: string; readonly scope: EscalationScope };
 
 const READ_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const WRITE_TOOLS = new Set(["write", "edit"]);
@@ -72,10 +76,27 @@ export function canonicalizeTarget(absPath: string): CanonicalPathResult {
   }
 }
 
+const globRegexCache = new Map<string, RegExp>();
+
+function globRegex(rule: string): RegExp {
+  let re = globRegexCache.get(rule);
+  if (!re) {
+    re = new RegExp(globToRegex(rule));
+    globRegexCache.set(rule, re);
+  }
+  return re;
+}
+
+/**
+ * Specificity of `rule` for `candidate`, or -1 when it does not apply.
+ * Literal rules cover the path and everything below it. Glob rules match
+ * exactly as the Seatbelt profile compiles them, scored by their static prefix.
+ */
 function matchesRule(candidate: string, rule: string): number {
   const normalizedRule = rule.endsWith("/**") ? rule.slice(0, -3) : rule;
   const cleanRule = normalizedRule.replace(/\/+$/, "");
   if (cleanRule.length === 0) return -1;
+  if (hasGlob(cleanRule)) return globRegex(rule).test(candidate) ? staticPrefix(rule).length : -1;
   if (candidate === cleanRule || candidate.startsWith(`${cleanRule}/`)) {
     return cleanRule.length;
   }
@@ -151,6 +172,69 @@ export function classifyWriteTarget(
     : { decision: "outside-allow-write" };
 }
 
+const GIT_CONTROL_SECTION = /^\s*\[\s*(core|include|includeif|alias|filter|diff|merge|credential|gpg|sequence|uploadpack|receive)\b/im;
+const GIT_EXEC_KEY = /^\s*(fsmonitor|hookspath|sshcommand|pager|askpass|gitproxy|textconv|worktree)\s*=/im;
+const GIT_HEAD_CONTENT = /^\s*(ref:\s*\S|[0-9a-f]{40}([0-9a-f]{24})?\s*$)/i;
+
+/** Text a write or edit call would put into the file (edit: only the replacement fragments). */
+export function proposedWriteTexts(toolName: string, input: Record<string, unknown>): string[] {
+  if (toolName === "write") return typeof input["content"] === "string" ? [input["content"]] : [];
+  if (toolName !== "edit") return [];
+  let edits: unknown = input["edits"];
+  if (typeof edits === "string") {
+    try {
+      edits = JSON.parse(edits);
+    } catch {
+      edits = [];
+    }
+  }
+  const list: unknown[] = Array.isArray(edits) ? edits : edits === undefined ? [] : [edits];
+  const texts = list.flatMap((e) =>
+    typeof e === "object" && e !== null && typeof (e as { newText?: unknown }).newText === "string" ? [(e as { newText: string }).newText] : [],
+  );
+  if (typeof input["newText"] === "string") texts.push(input["newText"]);
+  return texts;
+}
+
+function isDirectory(p: string): boolean {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function isFile(p: string): boolean {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** Git treats a directory with HEAD, objects/ and refs/ as a repository; any two of them is close enough. */
+function looksLikeGitDir(dir: string): boolean {
+  const objects = isDirectory(path.join(dir, "objects"));
+  const refs = isDirectory(path.join(dir, "refs"));
+  return (objects && refs) || (isFile(path.join(dir, "HEAD")) && (objects || refs));
+}
+
+/**
+ * Returns a rule name when a write would build Git control state from
+ * ordinary files: a fake gitdir's HEAD, config or commondir. A gitfile or
+ * GIT_DIR pointed at it would make an unsandboxed `git status` run its config.
+ */
+export function findGitControlWrite(target: string, texts: readonly string[]): string | null {
+  const name = path.basename(target).toLowerCase();
+  if (name === "commondir") return "git control file commondir";
+  const shaped = looksLikeGitDir(path.dirname(target));
+  if (name === "head" && (shaped || texts.some((t) => GIT_HEAD_CONTENT.test(t)))) return "git control file HEAD";
+  if ((name === "config" || name === "config.worktree") && (shaped || texts.some((t) => GIT_CONTROL_SECTION.test(t) || GIT_EXEC_KEY.test(t)))) {
+    return `git control file ${name}`;
+  }
+  return null;
+}
+
 export function extractFileToolPath(
   toolName: string,
   input: Record<string, unknown>,
@@ -190,8 +274,9 @@ export function resolveFileToolTarget(
  * Precedence matches Seatbelt / srt:
  * - Read: allowRead beats denyRead when more specific; otherwise denyRead hard-denies.
  * - Recursive search (grep/find) hard-denies when its root contains a denied path.
- * - Write: mandatory protections and denyWrite ALWAYS beat allowWrite (hard-deny);
- *   writes outside allowWrite escalate.
+ * - Write: mandatory protections, Git control files and denyWrite ALWAYS beat
+ *   allowWrite (hard-deny); writes outside allowWrite escalate, and so do
+ *   persistence targets inside it.
  * - Ambiguous resolution (symlink loops) hard-denies.
  */
 export function evaluateFileTool(
@@ -241,11 +326,28 @@ export function evaluateFileTool(
     if (verdict.decision === "hard-deny") {
       return { decision: "hard-deny", resolvedPath: resolved, reason: verdict.reason };
     }
+    const texts = proposedWriteTexts(toolName, input);
+    for (const candidate of aliases) {
+      const gitControl = findGitControlWrite(candidate, texts);
+      if (gitControl) {
+        return { decision: "hard-deny", resolvedPath: resolved, reason: `Blocked by mandatory sandbox protection (${gitControl}): ${candidate}` };
+      }
+    }
     if (verdict.decision === "outside-allow-write") {
       return {
         decision: "escalate",
+        scope: "outside-allow-write",
         resolvedPath: resolved,
         reason: `Write outside sandbox allowWrite roots: ${resolved}`,
+      };
+    }
+    const persistence = aliases.map(findReviewRequiredWrite).find((req) => req !== null);
+    if (persistence) {
+      return {
+        decision: "escalate",
+        scope: "review-required",
+        resolvedPath: resolved,
+        reason: `Write to ${persistence.rule} runs code later and needs review: ${resolved}`,
       };
     }
   }

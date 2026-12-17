@@ -70,23 +70,49 @@ export class OneShotGrantStore {
   }
 }
 
+/** "attack" denials (injection, suspicious side effects, critical risk) count towards a non-dilutable cap. */
+export type DenialKind = "attack" | "ordinary";
+
+export interface CircuitBreakerStats {
+  readonly consecutive: number;
+  readonly rollingDenials: number;
+  readonly attackDenials: number;
+  readonly sessionDenials: number;
+  readonly tripped: boolean;
+}
+
+/**
+ * Trips auto review over to a human after repeated denials. Interleaved
+ * allows reset the consecutive count and dilute the rolling window, so two
+ * monotonic counters back them: attack denials and all denials since the
+ * breaker was created. Neither resets on allows or turn boundaries.
+ */
 export class DenialCircuitBreaker {
   readonly #consecutiveLimit: number;
   readonly #rollingLimit: number;
   readonly #rollingWindow: number;
+  readonly #attackLimit: number;
+  readonly #sessionLimit: number;
   #consecutive = 0;
+  #attack = 0;
+  #session = 0;
   readonly #history: boolean[] = [];
 
-  constructor(opts?: { consecutiveLimit?: number; rollingLimit?: number; rollingWindow?: number }) {
+  constructor(opts?: { consecutiveLimit?: number; rollingLimit?: number; rollingWindow?: number; attackLimit?: number; sessionLimit?: number }) {
     this.#consecutiveLimit = opts?.consecutiveLimit ?? 3;
     this.#rollingLimit = opts?.rollingLimit ?? 10;
     this.#rollingWindow = opts?.rollingWindow ?? 50;
+    this.#attackLimit = opts?.attackLimit ?? 3;
+    this.#sessionLimit = opts?.sessionLimit ?? 15;
   }
 
   isTripped(): boolean {
-    if (this.#consecutive >= this.#consecutiveLimit) return true;
-    const denials = this.#history.filter(Boolean).length;
-    return denials >= this.#rollingLimit;
+    return (
+      this.#consecutive >= this.#consecutiveLimit ||
+      this.#rollingDenials() >= this.#rollingLimit ||
+      this.#attack >= this.#attackLimit ||
+      this.#session >= this.#sessionLimit
+    );
   }
 
   recordAllow(): void {
@@ -94,13 +120,19 @@ export class DenialCircuitBreaker {
     this.#push(false);
   }
 
-  recordDeny(): void {
+  recordDeny(kind: DenialKind = "ordinary"): void {
     this.#consecutive += 1;
+    this.#session += 1;
+    if (kind === "attack") this.#attack += 1;
     this.#push(true);
   }
 
   resetTurn(): void {
     this.#consecutive = 0;
+  }
+
+  #rollingDenials(): number {
+    return this.#history.filter(Boolean).length;
   }
 
   #push(denied: boolean): void {
@@ -110,10 +142,12 @@ export class DenialCircuitBreaker {
     }
   }
 
-  stats(): { consecutive: number; rollingDenials: number; tripped: boolean } {
+  stats(): CircuitBreakerStats {
     return {
       consecutive: this.#consecutive,
-      rollingDenials: this.#history.filter(Boolean).length,
+      rollingDenials: this.#rollingDenials(),
+      attackDenials: this.#attack,
+      sessionDenials: this.#session,
       tripped: this.isTripped(),
     };
   }

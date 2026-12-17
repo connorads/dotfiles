@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
+import path from "node:path";
 
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { createBashToolDefinition, createLocalBashOperations } from "@earendil-works/pi-coding-agent";
 
 import { buildAttemptCommand, newAttemptTag, outerShellEnv, shellQuote } from "./bash-attempt.ts";
 import { detectBbThreadVisibility, INITIAL_BB_VISIBILITY, type BbThreadVisibility } from "./bb-context.ts";
-import { loadSandboxPolicy, resolveInitialMode, tmpModeFromEnv } from "./config.ts";
+import { loadSandboxPolicy, resolveGitWorktreeWriteRoots, resolveInitialMode, tmpModeFromEnv } from "./config.ts";
 import { scrubSandboxEnv } from "./env-scrub.ts";
 import { evaluateFileTool } from "./file-gate.ts";
 import { isFileToolName } from "./file-worker-protocol.ts";
@@ -13,7 +14,7 @@ import { FILE_WORKER_CODE, fileToolOwnership, registerConfinedFileTools } from "
 import { ExclusiveRunner } from "./exclusive.ts";
 import { DenialCircuitBreaker, OneShotGrantStore } from "./grants.ts";
 import { planFilesystemRetry } from "./retry-policy.ts";
-import { buildReasoningBlindPayload, runEscalationReview } from "./reviewer.ts";
+import { buildReasoningBlindPayload, isAttackDenial, runEscalationReview } from "./reviewer.ts";
 import { createSessionTmpDir, disposeSessionTmpDir, type SessionTmpDir } from "./session-tmp.ts";
 import {
   detectSandboxStderrSignals,
@@ -253,11 +254,28 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
     rollingWindow: 50,
   });
 
+  /**
+   * Git write roots per workspace, resolved on first use in a session. Git
+   * metadata is writable from the sandbox, so re-resolving it on every call
+   * would let the agent widen allowWrite (RT1-03).
+   */
+  const gitRootsByCwd = new Map<string, readonly string[]>();
+  function sessionGitRoots(cwd: string): readonly string[] {
+    const key = path.resolve(cwd);
+    let roots = gitRootsByCwd.get(key);
+    if (roots === undefined) {
+      roots = resolveGitWorktreeWriteRoots(key);
+      gitRootsByCwd.set(key, roots);
+    }
+    return roots;
+  }
+
   /** Pure policy load from disk: never touches the SRT manager. */
   function loadPolicy(cwd: string, projectTrusted: boolean): ResolvedSandboxPolicy {
     return loadSandboxPolicy({
       cwd,
       projectTrusted,
+      gitWorktreeRoots: sessionGitRoots(cwd),
       ...tmpModeFromEnv(),
       ...(sessionTmp ? { sessionTmpDir: sessionTmp.path } : {}),
       // The confined file worker's own code must never be writable from the sandbox.
@@ -291,7 +309,7 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
       const human = await promptHumanDecision({
         ctx,
         visibility: bbVisibility,
-        title: `pi-sandbox (circuit breaker tripped: ${stats.consecutive} consecutive / ${stats.rollingDenials} rolling denials)`,
+        title: `pi-sandbox (circuit breaker tripped: ${stats.consecutive} consecutive / ${stats.rollingDenials} rolling / ${stats.attackDenials} attack / ${stats.sessionDenials} session denials)`,
         detail: describeRequest(request),
         ...(signal ? { signal } : {}),
       });
@@ -328,7 +346,7 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
     }
 
     if (verdict.outcome === "deny") {
-      circuitBreaker.recordDeny();
+      circuitBreaker.recordDeny(isAttackDenial(verdict) ? "attack" : "ordinary");
       return {
         approved: false,
         source: `${verdict.source}${verdict.modelId ? `(${verdict.modelId})` : ""}`,
@@ -449,6 +467,7 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
     await disposeSession();
     generation += 1;
     sessionAbort = new AbortController();
+    gitRootsByCwd.clear();
     mode = restorePersistedMode(ctx.sessionManager.getBranch(), resolveInitialMode());
     bbVisibility = INITIAL_BB_VISIBILITY;
     bbVisibility = await detectBbThreadVisibility();
@@ -741,7 +760,7 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
           `srt=${srtManager ? `ready(monitor=${violationMonitorReady ? "live" : "unconfirmed"})` : srtInitError ? `error(${srtInitError})` : "lazy"}`,
           `bb=${bbVisibility.visibility}(hidden=${bbVisibility.hidden})`,
           `tmp=${sessionTmp ? sessionTmp.path : `none(${sessionTmpError ?? "not started"})`}`,
-          `breaker=${stats.consecutive}/${stats.rollingDenials}(tripped=${stats.tripped})`,
+          `breaker=${stats.consecutive}/${stats.rollingDenials}/${stats.attackDenials}/${stats.sessionDenials}(tripped=${stats.tripped})`,
           `lastReview=${verdictSummary}`,
           `stage1=${lastVerdict?.stage1 ?? "n/a"}`,
           `base=${policy ? (policy.baseStatus.ok ? "ok" : `invalid(${policy.baseStatus.reason})`) : "unloaded"}`,

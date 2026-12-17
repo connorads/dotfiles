@@ -71,8 +71,9 @@ describe("file-gate mandatory write protections", () => {
 
   it("still allows ordinary workspace writes and reads of protected files", () => {
     assert.equal(evaluateFileTool("write", { path: "src/app.ts" }, ws, policy).decision, "allow");
-    assert.equal(evaluateFileTool("write", { path: ".claude/settings.json" }, ws, policy).decision, "allow");
-    assert.equal(evaluateFileTool("write", { path: ".github/workflows/ci.yml" }, ws, policy).decision, "allow");
+    // Spec change (RT1-05, ADV-01): Claude settings run hooks, CI workflows run code later.
+    assert.equal(evaluateFileTool("write", { path: ".claude/settings.json" }, ws, policy).decision, "hard-deny");
+    assert.equal(evaluateFileTool("write", { path: ".github/workflows/ci.yml" }, ws, policy).decision, "escalate");
     assert.equal(evaluateFileTool("read", { path: ".git/config" }, ws, policy).decision, "allow");
   });
 

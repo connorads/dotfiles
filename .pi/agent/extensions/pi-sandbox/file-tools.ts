@@ -30,7 +30,7 @@ import {
 import type { TSchema } from "typebox";
 
 import { buildFileWorkerEnv, trustedSearchPath } from "./env-scrub.ts";
-import { classifyWriteTarget, evaluateFileTool, resolveFileToolTarget, type FileGateVerdict } from "./file-gate.ts";
+import { classifyWriteTarget, evaluateFileTool, proposedWriteTexts, resolveFileToolTarget, type FileGateVerdict } from "./file-gate.ts";
 import { runFileWorker } from "./file-worker-client.ts";
 import { isFileToolName, type FileToolName, type FileWorkerRequest } from "./file-worker-protocol.ts";
 import type { OneShotGrantStore } from "./grants.ts";
@@ -46,6 +46,7 @@ export const FILE_WORKER_CODE: readonly string[] = [
   "file-worker.ts",
   "file-worker-protocol.ts",
   "file-gate.ts",
+  "glob.ts",
   "protected-paths.ts",
   "safe-file.ts",
   "types.ts",
@@ -96,6 +97,7 @@ function fail(message: string): never {
 function sameVerdict(a: FileGateVerdict, b: FileGateVerdict): boolean {
   if (a.decision !== b.decision) return false;
   if (a.decision === "allow" || b.decision === "allow") return true;
+  if (a.decision === "escalate" && b.decision === "escalate" && a.scope !== b.scope) return false;
   return a.resolvedPath === b.resolvedPath;
 }
 
@@ -144,6 +146,18 @@ interface ConfinedCall {
 interface Approval {
   readonly verdict: FileGateVerdict;
   readonly grantToken: string | null;
+  /** The review decision that approved an escalated call, shown with its result. */
+  readonly decision: EscalationDecision | null;
+}
+
+/** Same shape as the bash retry note, so approvals are visible to the agent and the user. */
+function approvalNote(mode: SandboxMode, decision: EscalationDecision): string {
+  return `[pi-sandbox (${mode}) approved once via ${decision.source}: ${decision.rationale}]`;
+}
+
+/** True when an escalated write may create missing directories: only inside allowWrite. */
+function mayCreateDirectories(verdict: FileGateVerdict): boolean {
+  return verdict.decision === "allow" || (verdict.decision === "escalate" && verdict.scope === "review-required");
 }
 
 function grantKey(call: ConfinedCall, target: string) {
@@ -171,17 +185,18 @@ export class ConfinedFileTools {
     const policy = this.#checkedPolicy(call.ctx);
     const verdict = evaluateFileTool(call.tool, call.params, call.ctx.cwd, policy);
     if (verdict.decision === "hard-deny") fail(verdict.reason);
-    if (verdict.decision === "allow") return { verdict, grantToken: null };
+    if (verdict.decision === "allow") return { verdict, grantToken: null, decision: null };
 
+    const preview = proposedWriteTexts(call.tool, call.params).join("\n...\n");
     const decision = await this.#host.review(
       call.ctx,
-      { kind: "file-write", cwd: call.ctx.cwd, toolName: call.tool, targetPath: verdict.resolvedPath },
+      { kind: "file-write", cwd: call.ctx.cwd, toolName: call.tool, targetPath: verdict.resolvedPath, contentPreview: preview },
       call.signal,
     );
     if (!decision.approved) {
       fail(`pi-sandbox (${this.#host.mode()}) denied ${call.tool} on ${verdict.resolvedPath} [${decision.source}]: ${decision.rationale}`);
     }
-    return { verdict, grantToken: this.#host.grants.issue(grantKey(call, verdict.resolvedPath)) };
+    return { verdict, grantToken: this.#host.grants.issue(grantKey(call, verdict.resolvedPath)), decision };
   }
 
   #checkedPolicy(ctx: ExtensionContext): ResolvedSandboxPolicy {
@@ -210,7 +225,7 @@ export class ConfinedFileTools {
       policy,
       sessionTmpDir: request.scratchDir,
       writeTarget: request.mutationTarget,
-      createDirs: request.mutationTarget && verdict.decision === "allow" ? missingDirectories(request.mutationTarget) : [],
+      createDirs: request.mutationTarget && mayCreateDirectories(verdict) ? missingDirectories(request.mutationTarget) : [],
     });
     if (!profile.ok) fail(`pi-sandbox failed closed: cannot compile file-tool profile (${profile.reason})`);
 
@@ -229,7 +244,9 @@ export class ConfinedFileTools {
     });
     if (!response.ok) fail(response.error);
     // SAFETY: the worker ran Pi's own definition for this tool; content blocks pass through unchanged.
-    return response.result as AgentToolResult<unknown>;
+    const result = response.result as AgentToolResult<unknown>;
+    if (approval.decision === null) return result;
+    return { ...result, content: [...result.content, { type: "text", text: approvalNote(approvedMode, approval.decision) }] };
   }
 
   #buildRequest(call: ConfinedCall, policy: ResolvedSandboxPolicy, verdict: FileGateVerdict): FileWorkerRequest {
@@ -247,7 +264,7 @@ export class ConfinedFileTools {
     if (MUTATING_TOOLS.has(call.tool)) {
       mutationTarget = canonical ?? fail(`pi-sandbox: ${call.tool} needs a path`);
       expectedIdentity = identityOf(mutationTarget);
-      if (verdict.decision === "escalate" && missingDirectories(mutationTarget).length > 0) {
+      if (!mayCreateDirectories(verdict) && missingDirectories(mutationTarget).length > 0) {
         fail(`pi-sandbox: approved outside writes need an existing parent directory (${path.dirname(mutationTarget)})`);
       }
     }
