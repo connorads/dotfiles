@@ -57,5 +57,10 @@ add file size, not smoothness.
    punchline word at the time its visual lands.
 3. `film.py playtest <dir>`: the HTML plays in a browser with sound (audio
    time advancing, no page errors).
-4. Report length, sizes, and anything you could not check (you did not
-   listen to the voices; say so).
+4. Run `audio-eval` `mix` on `dist/<name>-share.mp4` with `--timings
+   build/timeline.json --sheet build/audio-sheet.png` and inspect the sheet for
+   true-peak overshoots, clipping, unplanned zero-drops, or lines masked under
+   SFX/music. When comparing cuts or casting voices, generate a loudness-matched
+   blind listening page with `audio-eval` `gallery`.
+5. Report length, sizes, `audio-eval` gate results, and anything you could not
+   check (you did not listen to the voices by ear; say so).

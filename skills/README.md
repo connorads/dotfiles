@@ -28,6 +28,7 @@ Install any of them with the [`skills`](https://agentskills.io) CLI:
 | `holistic-ux` | UX via systems thinking and service design | `pnpm dlx skills add connorads/dotfiles -s holistic-ux` |
 | `ui-design` | Build application screens and complete task flows | `pnpm dlx skills add connorads/dotfiles -s ui-design` |
 | `ui-hill-climb` | Improve a running app over bounded, independently reviewed rounds | `pnpm dlx skills add connorads/dotfiles -s ui-hill-climb` |
+| `audio-eval` | Calibrated local DSP + specialist neural audio defect gates and blind listening galleries for video workflows | `pnpm dlx skills add connorads/dotfiles -s audio-eval` |
 | `homebrew-cask-authoring` | Author and submit Homebrew Casks | `pnpm dlx skills add connorads/dotfiles -s homebrew-cask-authoring` |
 | `utm` | Drive UTM virtual machines on macOS | `pnpm dlx skills add connorads/dotfiles -s utm` |
 | `colab-cli` | Run headless Google Colab CPU/GPU/TPU jobs, detached runs, and tunnels | `pnpm dlx skills add connorads/dotfiles -s colab-cli` |

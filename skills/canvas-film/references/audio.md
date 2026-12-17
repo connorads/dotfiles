@@ -14,6 +14,7 @@ Everything here was observed making a 61s film (2026-09-25) with ElevenLabs
 - Sound effects
 - Mix
 - Checking audio with speech-to-text
+- Acoustic defect gates (`audio-eval`)
 
 ## Script and casting
 
@@ -130,3 +131,18 @@ Transcribe instead of listening, at three points:
 3. The final share MP4: `film.py stt <share.mp4> --find <punchline words>`.
    Word times must match the timeline's anchors (they matched to 0.01s), and
    bleeped words must be absent.
+
+## Acoustic defect gates (`audio-eval`)
+
+STT checks words and timing, not mix acoustics. Load the `audio-eval` skill to
+gate each stage locally (binary pass/fail only - never maximise local scores):
+
+- After `tts`: `vo` checks voice-clone consistency and dry-VO acoustic defects.
+- After `music`: `music` checks accidental vocals (Silero VAD before Scribe),
+  early silent tails, and the Audiobox `CU`/`PQ` floor.
+- After `sfx`: `sfx` checks CLAP prompt alignment and catches off-brief SFX
+  (such as a brass horn generated for a sonar ping).
+- After `mix`: `mix --timings build/timeline.json --sheet build/audio-sheet.png`
+  gates LUFS, true peak (`<= -1.0 dBTP`), clipping, zero-drops, per-line 160 ms
+  speech SNR, missing VO lines, and accidental overlaps. Declare deliberate
+  silence cliffs, crosstalk, or stylised reverb in `eval-manifest.json`.
