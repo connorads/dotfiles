@@ -381,23 +381,23 @@ url = "https://github.com/anomalyco/baku/releases/download/v0.5.1/baku-0.5.1-dar
 url_api = "https://api.github.com/repos/anomalyco/baku/releases/assets/868807355"
 
 [[tools."github:can1357/oh-my-pi"]]
-version = "18.22.2"
+version = "19.6.0"
 backend = "github:can1357/oh-my-pi"
 
 [tools."github:can1357/oh-my-pi"."platforms.linux-arm64"]
-checksum = "sha256:82a880ba04d73f1c81a12931447f9f9ed8945581998564eae900c1238f4502e2"
-url = "https://github.com/can1357/oh-my-pi/releases/download/v18.22.2/omp-linux-arm64"
-url_api = "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/761357665"
+checksum = "sha256:dbb26b44da4a7ac87ce24fd83df46da4b735a43a9c873782c2fda9b29fb33172"
+url = "https://github.com/can1357/oh-my-pi/releases/download/v19.6.0/omp-linux-arm64"
+url_api = "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/872652406"
 
 [tools."github:can1357/oh-my-pi"."platforms.linux-x64"]
-checksum = "sha256:80a692c5adb9c71124bb11e77bd7edb3cf8fbbab6980db3206dcb6a4cb2905b5"
-url = "https://github.com/can1357/oh-my-pi/releases/download/v18.22.2/omp-linux-x64"
-url_api = "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/761357669"
+checksum = "sha256:7e2a5ce837f9924b7f7f3fbd5f74577fdccf08f97e42876d4481472e27c26d7c"
+url = "https://github.com/can1357/oh-my-pi/releases/download/v19.6.0/omp-linux-x64"
+url_api = "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/872652411"
 
 [tools."github:can1357/oh-my-pi"."platforms.macos-arm64"]
-checksum = "sha256:d02253f9f5e13bafa2af6a6a773cf7531019d37379b073a204b1be128b961458"
-url = "https://github.com/can1357/oh-my-pi/releases/download/v18.22.2/omp-darwin-arm64"
-url_api = "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/761357674"
+checksum = "sha256:7766357b8afc38f3954371b4f873aad4cab09b85c441713bada035c3ad37e453"
+url = "https://github.com/can1357/oh-my-pi/releases/download/v19.6.0/omp-darwin-arm64"
+url_api = "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/872652415"
 
 [[tools."github:herdrdev/herdr"]]
 version = "0.9.5"
@@ -651,7 +651,7 @@ version = "0.9.1"
 backend = "npm:@kitlangton/ghui"
 
 [[tools."npm:@opencode/browse"]]
-version = "0.1.5"
+version = "0.4.0"
 backend = "npm:@opencode/browse"
 
 [tools."npm:@opencode/browse".options]
@@ -701,11 +701,11 @@ version = "2.3.16"
 backend = "npm:deepsec"
 
 [[tools."npm:droid"]]
-version = "0.251.0"
+version = "1.33.0"
 backend = "npm:droid"
 
 [[tools."npm:eas-cli"]]
-version = "27.11.0"
+version = "28.3.1"
 backend = "npm:eas-cli"
 
 [[tools."npm:executor"]]
@@ -756,7 +756,7 @@ version = "0.19.0"
 backend = "npm:portless"
 
 [[tools."npm:rea-agents"]]
-version = "7.0.0"
+version = "7.1.0"
 backend = "npm:rea-agents"
 
 [[tools."npm:remobi"]]
