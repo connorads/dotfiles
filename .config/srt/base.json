@@ -2,7 +2,7 @@
   "allowPty": true,
   "network": {
     "allowedDomains": ["api.anthropic.com","*.anthropic.com","registry.npmjs.org","*.npmjs.org",
-      "github.com","api.github.com","codeload.github.com","*.githubusercontent.com",
+      "github.com","codeload.github.com","*.githubusercontent.com",
       "pypi.org","files.pythonhosted.org"],
     "deniedDomains": []
   },
