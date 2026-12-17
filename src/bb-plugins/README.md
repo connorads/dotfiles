@@ -259,3 +259,7 @@ The user edits directly, asks the agent for revisions and copies the finished te
 ## WhatsApp
 
 [WhatsApp](whatsapp/README.md) grants a thread Touch ID-scoped read or draft access to selected WhatsApp chats through local [wa-gateway](../wa-gateway/README.md). Press `⌥M` to unlock and scope chats; agents see opaque handles only and cannot send messages.
+
+## Claude Experiments
+
+[Claude Experiments](claude-experiments/README.md) stays hidden on normal threads and shows a quiet header chip (`exp <hash>`) whenever a Claude Code session logs a non-empty Anthropic `atis-latch` experiment token. Clicking the chip opens the full hash, turn counts, matched `experimentKey` from `.claude.json` and a copyable `xhigh` effort-number probe.

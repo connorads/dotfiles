@@ -1,0 +1,55 @@
+/* Chip anatomy from @bb-plugins/chip; pop-up shell from ChipPopover. */
+.ce-inactive > i { background: none; box-shadow: inset 0 0 0 1.5px currentColor; }
+
+.bbp-popover-panel.ce-panel { gap: 12px; overflow: auto; padding: 14px 16px 16px; }
+.ce-panel > * { flex: none; }
+.ce-panel h3 { margin: 0 0 6px; font-size: var(--text-xs, 12px); font-weight: 500; color: var(--muted-foreground); }
+
+.ce-status { display: grid; gap: 8px; }
+.ce-headline { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.ce-headline strong { font-size: 14px; font-weight: 600; color: var(--muted-foreground); }
+.ce-status[data-active] .ce-headline strong { color: var(--warning-text); }
+.ce-range { font-size: var(--text-xs, 12px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+
+.ce-token-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ce-token {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
+  background: color-mix(in oklch, var(--foreground) 5%, transparent);
+  font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; color: var(--foreground);
+}
+
+.ce-key {
+  margin: 0; display: flex; align-items: center; gap: 6px; font-size: var(--text-xs, 12px); color: var(--muted-foreground);
+}
+.ce-key code { font-family: var(--font-mono, ui-monospace, monospace); color: var(--foreground); }
+
+.ce-btn {
+  flex: none; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border);
+  background: transparent; color: var(--foreground); font-size: var(--text-xs, 12px); cursor: pointer;
+}
+.ce-btn:hover { background: color-mix(in oklch, var(--foreground) 7%, transparent); }
+
+.ce-stats {
+  margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+  padding-top: 10px; border-top: 1px solid var(--border);
+}
+.ce-stat { display: grid; gap: 2px; }
+.ce-stat dt { font-size: var(--text-xs, 12px); color: var(--muted-foreground); }
+.ce-stat dd { margin: 0; font-size: 14px; font-weight: 600; color: var(--foreground); font-variant-numeric: tabular-nums; }
+.ce-stat dd.ce-sub { font-size: var(--text-xs, 12px); font-weight: 400; color: var(--muted-foreground); }
+
+.ce-history { padding-top: 10px; border-top: 1px solid var(--border); }
+.ce-history ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.ce-history li {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: var(--text-xs, 12px); color: var(--muted-foreground);
+}
+.ce-history li[data-current] code { color: var(--warning-text); }
+.ce-history code { font-family: var(--font-mono, ui-monospace, monospace); color: var(--foreground); }
+
+.ce-probe { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
+.ce-note { margin: 0; font-size: var(--text-xs, 12px); color: var(--muted-foreground); line-height: 1.4; }
+.ce-note code { font-family: var(--font-mono, ui-monospace, monospace); color: var(--foreground); }
+.ce-probe-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ce-ref { font-size: 11px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }

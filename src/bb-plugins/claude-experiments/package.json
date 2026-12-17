@@ -1,0 +1,48 @@
+{
+  "name": "bb-plugin-claude-experiments",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "bb": ">=0.46",
+    "bbPluginSdk": ">=0.6.37"
+  },
+  "bb": {
+    "name": "Claude Experiments",
+    "description": "Show a quiet thread-header chip when a Claude Code session logs a non-empty Anthropic atis experiment token.",
+    "branding": {
+      "icon": "./icons/flask.svg",
+      "experimental_icons": {
+        "flask": "./icons/flask.svg"
+      }
+    },
+    "server": "./server.ts",
+    "host": "./host.ts",
+    "app": "./app.tsx",
+    "skills": []
+  },
+  "scripts": {
+    "test": "pnpm test:core && pnpm test:ui",
+    "test:core": "node --experimental-strip-types --test src/*.test.ts",
+    "test:ui": "vitest run app.test.tsx",
+    "typecheck": "tsc --noEmit",
+    "build": "bb plugin build",
+    "dev": "bb plugin dev"
+  },
+  "dependencies": {
+    "@bb-plugins/chip": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "jsdom": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
