@@ -45,6 +45,7 @@
           config.allowUnfree = true;
           overlays = [
             (_final: prev: {
+              gh-pr-artifact = prev.callPackage ./packages/gh-pr-artifact.nix { };
               redress = prev.callPackage ./packages/redress.nix { };
               footswitch = prev.callPackage ./packages/footswitch.nix { };
               mise = prev.callPackage ./packages/mise.nix { };

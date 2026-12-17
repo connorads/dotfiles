@@ -23,6 +23,39 @@
         "asset": "fresh-editor-aarch64-apple-darwin.tar.xz"
       }
     },
+    "gh-pr-artifact-aarch64-darwin": {
+      "version": "0.5.1",
+      "url": "https://github.com/github/gh-pr-artifact/releases/download/v0.5.1/darwin-arm64",
+      "hash": "sha256-LXiiLtDXzlTPQUldyFGWrclknU8x7g2YVVKIrLsNEQ4=",
+      "publishedAt": "2026-12-11T01:11:38Z",
+      "source": {
+        "kind": "github-release",
+        "repo": "github/gh-pr-artifact",
+        "asset": "darwin-arm64"
+      }
+    },
+    "gh-pr-artifact-aarch64-linux": {
+      "version": "0.5.1",
+      "url": "https://github.com/github/gh-pr-artifact/releases/download/v0.5.1/linux-arm64",
+      "hash": "sha256-9LrzFZSYGt6usODavrYGOC/rFWl+4dvnLCnqMQUifSE=",
+      "publishedAt": "2026-12-11T01:11:38Z",
+      "source": {
+        "kind": "github-release",
+        "repo": "github/gh-pr-artifact",
+        "asset": "linux-arm64"
+      }
+    },
+    "gh-pr-artifact-x86_64-linux": {
+      "version": "0.5.1",
+      "url": "https://github.com/github/gh-pr-artifact/releases/download/v0.5.1/linux-amd64",
+      "hash": "sha256-NtIwf7mR03Uutsh8z94ZESiOsg+qEGLP3F3BpimQ4SY=",
+      "publishedAt": "2026-12-11T01:11:38Z",
+      "source": {
+        "kind": "github-release",
+        "repo": "github/gh-pr-artifact",
+        "asset": "linux-amd64"
+      }
+    },
     "hex": {
       "version": "3.8.1",
       "url": "https://anoma.ly/release/hex/files/dc6046879d69053b1766a3e4dd67eaa85726104b294eae6ef82be9555740a648/Hex.zip",

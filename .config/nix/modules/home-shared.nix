@@ -150,7 +150,10 @@
 
   programs.gh = {
     enable = true;
-    extensions = [ pkgs.gh-stack ];
+    extensions = [
+      pkgs.gh-pr-artifact
+      pkgs.gh-stack
+    ];
     settings = {
       git_protocol = "ssh";
       aliases = {
