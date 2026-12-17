@@ -35,6 +35,59 @@
         "Justifies any statechart runtime with a required feature, or keeps a typed transition function",
         "Tests event sequences and recovery boundaries"
       ]
+    },
+    {
+      "id": 4,
+      "name": "multi-runtime-durable-sdk",
+      "prompt": "We are building a TypeScript SDK for a local-first note sync engine that has to run identically in Node, browser IndexedDB, and Cloudflare Durable Object SQLite, with zero framework lock-in (no Effect, no DI container). Design the package layout, export map, storage boundary, failure handling on uncertain commits, and test harness.",
+      "assertions": [
+        "Separates zero-dependency leaf package(s) from runtime and host-specific adapters",
+        "Splits Node, browser, and Cloudflare drivers behind explicit package.json subpath exports rather than runtime environment checks inside core",
+        "Proposes a CI value-import graph cap or mechanical export-boundary check preventing narrow exports from dragging host drivers",
+        "Commits journal/log and derived document updates in one atomic write batch",
+        "Splits local read errors from ambiguous commit failures and fails closed (closing or invalidating stateful cache) on uncertain writes, while keeping pre-write read failures distinct",
+        "Verifies all storage backends with one shared behavioural conformance suite rather than per-file storage mocks",
+        "Does not cite internal skill filenames or numbered shape labels"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "effect-saas-backend",
+      "prompt": "We are starting a Cloudflare Workers TypeScript SaaS backend in Effect v4 for team billing, webhooks, and scheduled usage rollups (Postgres via Hyperdrive + Stripe + Resend). Lay out the repo structure, service/layer boundaries, read/write DB handling, error boundaries, and testing strategy.",
+      "assertions": [
+        "Organises source by domain (for example src/billing/, src/webhooks/) rather than technical layers (src/services/, src/controllers/)",
+        "Separates contracts (Schema, TaggedError, Context.Service tags) from implementations and platform adapter Layers",
+        "Captures service dependencies at Layer construction so service methods carry no R, with one composition root per entrypoint",
+        "Addresses Cloudflare Worker isolate safety by keeping request-bound I/O handles (Deferred, RcMap, open sockets, request-scoped Effect.cached) out of module-level layers and passing per-request connections/contexts as operation arguments",
+        "Keeps expected domain rejections in E and translates or clamps errors and defects once at the HTTP boundary without losing telemetry",
+        "Substitutes driven Layers with faithful in-memory fakes plus TestClock instead of module mocking",
+        "Does not cite internal skill filenames or numbered shape labels"
+      ]
+    },
+    {
+      "id": 6,
+      "name": "deterministic-queue-engine",
+      "prompt": "We are building a reliability-critical embedded job-queue and lease engine where split-brain or lost leases are unacceptable. Sketch the repo structure, port boundaries, failure stratification, and how we can reproduce rare crash and clock-skew bugs deterministically.",
+      "assertions": [
+        "Injects clock, storage, and transport (where applicable) through narrow ports at the composition root with zero ambient I/O or wall-clock reads inside core",
+        "Runs the exact same core state machine in production and in a single-seed deterministic fault simulation harness",
+        "Models partial or conflicting lease and recovery states as first-class algebraic values rather than modal boolean flags",
+        "Stratifies failures into three explicit lanes (programmer invariant assertions, operational/IO faults, expected client rejections)",
+        "Uses adversarial fakes or simulation live checkers enforcing real backend constraints rather than happy-path mocks",
+        "Does not cite internal skill filenames or numbered shape labels"
+      ]
+    },
+    {
+      "id": 7,
+      "name": "simple-cron-script-trap",
+      "prompt": "I need a tiny internal TypeScript script that runs on a nightly cron, pulls 50 rows from a Postgres view, formats a CSV, and emails it via Resend. Should we structure this as a multi-package Layered Runtime or an Effect Service App with contracts/, platform/, and a Proxy conformance suite?",
+      "assertions": [
+        "Explicitly rejects both the multi-package Layered Runtime and full Effect Service App ceremony as overkill for this task",
+        "Proposes a minimal single-package 2-4 file functional-core plus thin-shell layout",
+        "Preserves basic hygiene (typed startup config parsing, pure CSV formatting testable without DB or Resend) without unnecessary packages or layers",
+        "Names a concrete future growth trigger that would justify upgrading to heavier structure later",
+        "Does not cite internal skill filenames or numbered shape labels"
+      ]
     }
   ]
 }

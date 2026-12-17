@@ -35,6 +35,8 @@ What kind of change is this?
 |   `-- Use strong types, clear parsing at boundaries, and a small imperative shell
 |-- New substantial behaviour
 |   `-- Sketch domain types, workflow, ports, and observable outcomes first
+|-- Starting a new repo or choosing whole-app folder/package structure
+|   `-- references/project-shapes.md
 |-- Designing or extending an API/endpoint
 |   `-- derive operations from consumer jobs, not the schema (API Contracts)
 |-- Existing code is hard to test
@@ -414,5 +416,6 @@ when-to-read line.
 | references/reads-and-writes.md | query shapes fight the domain model; CQRS or a read model is on the table |
 | references/observability.md | designing a new boundary; production behaviour is hard to debug |
 | references/configuration-lifecycle.md | wiring a service: config parsing, bootstrap, composition root, DI |
+| references/project-shapes.md | starting a new repo/app, choosing whole-repo package/folder topology, host adapters, or test harness shape |
 
-`evals/` holds lifecycle-selection prompts and assertions for skill revisions.
+`evals/` holds lifecycle-selection and project-shape prompts and assertions for skill revisions.
