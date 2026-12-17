@@ -609,20 +609,38 @@ local fast_steps = new Mapping<String, Step> {
 
     // GitHub workflow gates: actionlint (correctness) + zizmor (security).
     // Both builtins glob to .github/workflows/** so they only fire on staged
-    // workflow changes. zizmor runs --offline: no network audits at commit
-    // time (online-only audits like known-vulnerable-actions run in CI).
+    // workflow changes. zizmor runs --offline everywhere (local and CI): no
+    // network calls or token plumbing; Dependabot tracks weekly action bumps
+    // and security alerts.
     ["actionlint"] = (Builtins.actionlint) {}
     ["zizmor"] = (Builtins.zizmor) {
+        check = "zizmor --offline --no-progress {{ files }}"
         check_diff = "zizmor --offline --no-progress {{ files }}"
         fix = "zizmor --offline --no-progress --fix {{ files }}"
 
-        // Upstream's tests are dropped. Every one of their fixtures - the "good"
-        // one included - writes `uses: actions/checkout@v4`, and zizmor 1.29's
-        // unpinned-uses blanket policy wants a hash, so all five exit 14 on a
-        // finding the fixture was never about. Our own workflows are SHA-pinned
-        // (dependabot bumps them weekly), so the step passes on the real tree;
-        // it is the fixtures that have gone stale against the pinned zizmor.
-        tests = new {}
+        // Replace upstream's stale @v4 fixtures with offline contract tests:
+        // unpinned refs fail offline, and a bogus GH_TOKEN still passes only
+        // when `check` keeps `--offline`.
+        tests = new {
+            ["an unpinned action fails offline"] {
+                run = "check"
+                files = List("{{tmp}}/.github/workflows/bad.yml")
+                write {
+                    ["{{tmp}}/.github/workflows/bad.yml"] = "name: bad\non: [push]\npermissions:\n  contents: read\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n"
+                }
+                expect { code = 14 }
+            }
+
+            ["a SHA-pinned workflow stays offline even when GH_TOKEN is invalid"] {
+                run = "check"
+                env { ["GH_TOKEN"] = "invalid" }
+                files = List("{{tmp}}/.github/workflows/good.yml")
+                write {
+                    ["{{tmp}}/.github/workflows/good.yml"] = "name: good\non: [push]\npermissions:\n  contents: read\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5\n        with:\n          persist-credentials: false\n"
+                }
+                expect { code = 0 }
+            }
+        }
     }
 
     // Cross-host guard: a config authored on one host must still evaluate for

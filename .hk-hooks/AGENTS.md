@@ -25,8 +25,7 @@ with the evidence against them, is
 
 Builtin gates include `typos` (spell check, default locale so both en variants
 pass; config + false-positive allow-list in `~/.typos.toml`), `actionlint` and
-`zizmor` (GitHub workflow correctness + security; zizmor runs `--offline` at
-commit time), `fix-smart-quotes` (curly quotes in prose; vendored mirrors and
+`zizmor` (GitHub workflow correctness + security; zizmor runs `--offline` everywhere), `fix-smart-quotes` (curly quotes in prose; vendored mirrors and
 summon's verbatim quote collections excluded), `deadnix` (dead code in the nix
 tree - an unused binding or lambda argument evaluates fine, so `nix-eval` can
 never see one), `check-symlinks` (the `.local/bin` shims: renaming a function
