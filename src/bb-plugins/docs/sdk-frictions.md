@@ -1175,6 +1175,19 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 - Category: app-bug
 - Evidence: @thread:thr_iyn8wb83iz, `git-glance/composer-shortcut.ts`
 
+### Sidebar new-thread buttons ignore the last-used project
+
+- Found: 2026-12-07, thread-list, BB 0.50.1
+- Wanted: the chronological sidebar's **Threads** header ＋ starts a thread in the last-used or default project.
+- Gap: the Threads ＋ always passes the projectless personal project (`ProjectList.tsx` `handleCreateProjectlessThread`).
+  Section and Pinned ＋ omit `projectId`, and `NewThreadComposer` falls back to `PERSONAL_PROJECT_ID`.
+  BB stores no last-used project. 0.51.0 and nightly 0.51.1 are unchanged.
+- Workaround: `⌘N` or `⌘⇧O` (`thread.new`) uses the open thread's project. Alternatively, set `organizationMode` to `project` for per-project ＋ buttons.
+- Ask: remember the last project selected in the composer, and use it when `toCompose` gets no `projectId`.
+- Status: open
+- Category: app-bug
+- Evidence: @thread:thr_a6ejesentm, `apps/app/src/components/promptbox/NewThreadComposer.tsx`
+
 ### Plugin shortcuts do not fire while a terminal has focus
 
 - Found: 2026-10-14, git-glance, vox, caffeine, BB 0.46.0
