@@ -590,6 +590,35 @@ describe('Workers adapter', () => {
     }).pipe(Effect.provide(workersLayer(fake)));
   });
 
+  it.effect('invokes onSpawned immediately before the turn settles and preserves threadId on timeout', () => {
+    const spawnedIds: string[] = [];
+    const onSpawned = (threadId: string) =>
+      Effect.sync(() => {
+        spawnedIds.push(threadId);
+      });
+    const fake = fakeBb({
+      'threads.spawn': async () => ({ id: 'thr_live_timeout' }),
+    });
+    return Effect.gen(function* () {
+      const workers = yield* Workers;
+      const fiber = yield* Effect.forkChild(
+        Effect.flip(workers.spawnAndWait(workerRequest({ timeoutMs: 5_000, onSpawned }))),
+      );
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust('1 second');
+      expect(spawnedIds).toEqual(['thr_live_timeout']);
+      expect(fiber.pollUnsafe()).toBeUndefined();
+
+      yield* TestClock.adjust('5 seconds');
+      const err = yield* Fiber.join(fiber);
+      expect(err).toMatchObject({
+        _tag: 'Codemode.WorkerFailed',
+        threadId: 'thr_live_timeout',
+        reason: expect.stringContaining('Timed out after 5000 ms.'),
+      });
+    }).pipe(Effect.provide(workersLayer(fake)));
+  });
+
   it.effect('validates bb_code_result in-turn and returns the accepted structured value', () => {
     const registry = makeResultRegistry();
     const replies: string[] = [];

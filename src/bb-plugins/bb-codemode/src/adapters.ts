@@ -632,6 +632,9 @@ export const makeWorkersLayer = (
           };
           const { threadId, subscription } = yield* spawnArmed(args, req);
           if (compiled !== null) resultRegistry.bindThread(req.callId, threadId);
+          if (req.onSpawned !== undefined) {
+            yield* req.onSpawned(threadId).pipe(Effect.ignore);
+          }
           const meta = { threadId, providerId: req.providerId, model: req.model };
           return yield* withTimeout(
             settleTurn({ subscription, meta, callId: req.callId, label: req.label, compiled }),

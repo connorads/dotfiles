@@ -181,7 +181,14 @@ describe('bb-codemode server plugin wiring', () => {
     const configure = fake.getConfigure();
     expect(configure({}).tools).toEqual(['bb_code']);
     expect(configure({ pluginMetadata: { depth: 2 } }).tools).toEqual([]);
-    expect(configure({ pluginMetadata: { bbCodemodeWorker: 1, structured: true } }).tools).toEqual(['bb_code_result']);
+    expect(configure({ pluginMetadata: { bbCodemodeWorker: 1, structured: true, depth: 1 } })).toMatchObject({
+      tools: ['bb_code_result', 'bb_code'],
+      skills: ['bb-codemode'],
+    });
+    expect(configure({ pluginMetadata: { bbCodemodeWorker: 1, structured: true, depth: 2 } })).toMatchObject({
+      tools: ['bb_code_result'],
+      skills: [],
+    });
 
     fake.setMeta('thr_origin', { depth: 1 });
     const runRes = await fake.tools.get('bb_code')!.execute(

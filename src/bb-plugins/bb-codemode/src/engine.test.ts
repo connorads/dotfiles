@@ -192,6 +192,9 @@ const workersTestLayer = Layer.effectContext(
           const num = yield* Ref.updateAndGet(seqRef, (n) => n + 1);
           const threadId = `thr_worker_${num}`;
           yield* Ref.update(spawnedRef, (list) => [...list, req]);
+          if (req.onSpawned !== undefined) {
+            yield* req.onSpawned(threadId);
+          }
 
           const current = yield* Ref.updateAndGet(inFlightRef, (n) => n + 1);
           yield* Ref.update(maxConcurrencyRef, (m) => Math.max(m, current));
@@ -2357,6 +2360,71 @@ const testBackgroundResultPersistedAndNotified = () =>
     expect(notice?.message).toContain('{"answer":42,"ok":true}');
   }).pipe(Effect.provide(makeTestEnv()));
 
+const testStreamedThreadIdWhileRunningAndOnFailure = () =>
+  Effect.gen(function* () {
+    const engine = yield* CodemodeEngine.Service;
+    const workersTest = yield* WorkersTest;
+    const ledgerTest = yield* LedgerTest;
+
+    const releaseLatch = yield* Latch.make();
+    yield* workersTest.setSpawnHandler((req, threadId) =>
+      Effect.gen(function* () {
+        yield* releaseLatch.await;
+        return yield* new WorkerFailed({
+          threadId,
+          providerId: req.providerId,
+          model: req.model,
+          reason: 'Timed out after 420000 ms.',
+          isRateLimit: false,
+          resetAtMs: null,
+        });
+      }),
+    );
+
+    const outcome = yield* engine.startRun({
+      originThreadId: 'thr_origin_stream_tid',
+      label: 'live-thread-id',
+      background: true,
+      code: `
+        try {
+          await agent({ label: 'validate-claims', prompt: 'check claims', timeoutMs: 420000 });
+          return { ok: true };
+        } catch (err) {
+          return { ok: false, err: String(err) };
+        }
+      `,
+    });
+
+    yield* Effect.gen(function* () {
+      yield* workersTest.awaitFirstSpawn();
+      const midRun = yield* ledgerTest.getRun(outcome.runId);
+      expect(midRun?.calls[0]).toMatchObject({
+        label: 'validate-claims',
+        status: 'running',
+        threadId: 'thr_worker_1',
+      });
+    }).pipe(Effect.ensuring(releaseLatch.open));
+    for (let i = 0; i < 60; i += 1) {
+      const cur = yield* ledgerTest.getRun(outcome.runId);
+      if (cur?.status === 'succeeded') break;
+      yield* Effect.yieldNow;
+    }
+
+    const doneRun = yield* ledgerTest.getRun(outcome.runId);
+    expect(doneRun?.status).toBe('succeeded');
+    expect(doneRun?.calls[0]).toMatchObject({
+      label: 'validate-claims',
+      status: 'failed',
+      threadId: 'thr_worker_1',
+    });
+    const entries = yield* ledgerTest.listJournalEntries(outcome.runId);
+    expect(entries[0]).toMatchObject({
+      label: 'validate-claims',
+      status: 'failed',
+      threadId: 'thr_worker_1',
+    });
+  }).pipe(Effect.provide(makeTestEnv()));
+
 describe('CodemodeEngine + QuickJS Sandbox', () => {
   it.effect(
     '1. composes workspace.read, mcp.call, parallel([agent, agent]), llm() synthesis, and worktree session.exec/diff',
@@ -2458,5 +2526,10 @@ describe('CodemodeEngine + QuickJS Sandbox', () => {
   it.effect(
     '17. persists inline resultJson on background runs and includes it in the origin completion notification',
     testBackgroundResultPersistedAndNotified,
+  );
+
+  it.effect(
+    '18. persists child threadId immediately on spawn while running and retains it on worker failure/timeout',
+    testStreamedThreadIdWhileRunningAndOnFailure,
   );
 });

@@ -81,6 +81,8 @@ Model specs accept `provider/model#effort` (for example `codex/gpt-6.3-astra#low
 - **No permission escalation.** Workers inherit or clamp below the origin thread's permission mode. Providers without sandboxed `auto` (such as ACP) clamp `auto` to `full` and flag `clampedFull: true`.
 - **Declare disjoint `owns` for concurrent writers.** Pass `owns: ['src/auth/**']` on concurrent shared-workspace writers to fail fast on `OwnershipConflict`, or isolate each writer with `isolation: 'worktree'`.
 - **Expect circuit breakers.** Repeated provider/model rate limits trip the breaker (`BreakerOpen`) so remaining branches can finish cleanly.
+- **Size worker timeouts and scopes sensibly.** The default worker timeout is **60 minutes**. Omit `timeoutMs` (or set a generous budget) for broad research or multi-repo workers instead of hardcoding short caps, and split very wide prompts into narrower parallel tasks or multiple waves.
+- **Nest when a branch is itself wide.** Workers below `depthLimit` (default **2**, configurable `1-4`, including structured workers) also have `bb_code` and can fan out their own sub-swarms when a single branch spans many files or repos.
 
 ## Canonical recipes
 
@@ -318,4 +320,50 @@ const grouped = await llm({
 });
 
 return grouped;
+```
+
+### 6. Multi-wave fan-out and nested sub-swarms
+
+Chain multiple `phase()` waves inside one script so Wave 2 branches dynamically from Wave 1 outputs. Omit `timeoutMs` on wide branches, or instruct depth-1 workers to use `bb_code` when a branch spans many repos or modules.
+
+```js
+phase('wave-1-map');
+const repoMap = await parallel(
+  args.areas.map(area => async () => {
+    const res = await agent({
+      label: `map:${area}`,
+      prompt: `Map ${area} and return the top files or repos needing deep validation. Use bb_code if this area spans many targets.`,
+      schema: {
+        type: 'object',
+        properties: {
+          area: { type: 'string' },
+          targets: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['area', 'targets'],
+      },
+    });
+    return res.value;
+  }),
+  { concurrency: 4 },
+);
+
+phase('wave-2-verify');
+const targets = repoMap.flatMap(r => (r.error ? [] : r.targets));
+const verified = await parallel(
+  targets.map(target => async () => {
+    const res = await agent({
+      label: `verify:${target}`,
+      prompt: `Verify claims in ${target} with exact file:line citations.`,
+    });
+    return { target, text: res.text };
+  }),
+  { concurrency: 4 },
+);
+
+phase('wave-3-synthesise');
+return await llm({
+  label: 'final-digest',
+  prompt: 'Merge all verified findings and cite exact evidence.',
+  input: verified,
+});
 ```

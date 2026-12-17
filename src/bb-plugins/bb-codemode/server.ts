@@ -462,15 +462,22 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
 
   bb.agents.configure(ctx => {
     const meta = (ctx.pluginMetadata ?? null) as Record<string, unknown> | null;
-    if (isStructuredWorkerMeta(meta)) {
-      return {
-        tools: [RESULT_TOOL_NAME],
-        skills: [],
-        instructions: WORKER_STRUCTURED_INSTRUCTIONS,
-      };
-    }
     const depth = threadDepthOf(meta);
-    if (depth >= currentDepthLimit) {
+    const canDelegate = depth < currentDepthLimit;
+    if (isStructuredWorkerMeta(meta)) {
+      return canDelegate
+        ? {
+            tools: [RESULT_TOOL_NAME, CODE_TOOL_NAME],
+            skills: ['bb-codemode'],
+            instructions: `${WORKER_STRUCTURED_INSTRUCTIONS}\n\n${COORDINATOR_INSTRUCTIONS}`,
+          }
+        : {
+            tools: [RESULT_TOOL_NAME],
+            skills: [],
+            instructions: WORKER_STRUCTURED_INSTRUCTIONS,
+          };
+    }
+    if (!canDelegate) {
       return { tools: [], skills: [], instructions: '' };
     }
     return {

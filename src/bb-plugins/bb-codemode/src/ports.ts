@@ -61,6 +61,7 @@ export interface SpawnWorkerRequest {
   readonly pluginSubmission?: Record<string, unknown>;
   readonly keepOpen: boolean;
   readonly timeoutMs?: number;
+  readonly onSpawned?: (threadId: string) => Effect.Effect<void>;
 }
 
 export interface WorkerTurnResult {

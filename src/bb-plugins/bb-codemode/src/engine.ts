@@ -48,6 +48,7 @@ import {
   PermissionEscalation,
   SchemaInvalid,
   ScriptExecutionError,
+  WorkerFailed,
   WorktreeFailed,
 } from './errors.ts';
 import {
@@ -888,15 +889,25 @@ function succeedCall(
   });
 }
 
+function recordSpawnedThread(ctx: RunContext, seq: number, threadId: string): Effect.Effect<void> {
+  return Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    yield* updateCallState(ctx, seq, { threadId });
+    yield* updateJournalEntry(ctx, seq, { threadId, updatedAt: now });
+  });
+}
+
 function failCallWithError(ctx: RunContext, seq: number, err: unknown): Effect.Effect<void> {
   return Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const message = formatHostError(err).message;
+    const errThreadId = err instanceof WorkerFailed && err.threadId ? err.threadId : undefined;
     yield* updateCallState(
       ctx,
       seq,
       {
         status: 'failed',
+        ...(errThreadId !== undefined ? { threadId: errThreadId } : {}),
         finishedAt: now,
         error: message,
       },
@@ -904,6 +915,7 @@ function failCallWithError(ctx: RunContext, seq: number, err: unknown): Effect.E
     );
     yield* updateJournalEntry(ctx, seq, {
       status: 'failed',
+      ...(errThreadId !== undefined ? { threadId: errThreadId } : {}),
       error: message,
       updatedAt: now,
     });
@@ -1427,6 +1439,7 @@ function runAgentBody(
             schema: compiled?.toolSchema ?? null,
             depth: ctx.depth + 1,
             keepOpen: false,
+            onSpawned: (threadId) => recordSpawnedThread(ctx, call.seq, threadId),
             ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
           }),
           (result) => ctx.deps.workers.stopAndArchive(result.threadId),
@@ -1924,6 +1937,7 @@ function openSessionBody(
             schema: compiled?.toolSchema ?? null,
             depth: ctx.depth + 1,
             keepOpen: true,
+            onSpawned: (threadId) => recordSpawnedThread(ctx, openCall.seq, threadId),
             ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
           }),
           (result) => ctx.deps.workers.stopAndArchive(result.threadId),
