@@ -9,12 +9,14 @@ export function agyVersionProblem(installed: string, pinned: string) {
   if (installed === verifiedAgyVersion) return undefined;
   if (pinned === verifiedAgyVersion)
     return `agy ${installed} replaced the pinned ${pinned} binary. Reinstall it with: mise install --force --locked agy`;
-  return `Isolated authentication needs verification with agy ${installed}. Tested version: ${verifiedAgyVersion}.`;
+  return `Isolated authentication needs verification with agy ${installed}. Tested version: ${verifiedAgyVersion}. `
+    + `Run ~/src/bb-plugins/claude-profiles/bin/agy-isolation-check ${installed}, then follow the claude-profiles README.`;
 }
 const accountName = /^[a-z][a-z0-9-]{0,31}$/u;
-export function antigravityProfilePath(home: string, id: string) {
+export const antigravityProfilesRoot = (home: string) => join(home, '.local/share/agy-profiles');
+export function antigravityProfilePath(home: string, id: string, root = antigravityProfilesRoot(home)) {
   if (!accountName.test(id) || id === 'default') throw new Error('Use a lowercase account name other than default.');
-  return join(home, '.local/share/agy-profiles', id);
+  return join(root, id);
 }
 async function directory(path: string) {
   const info = await lstat(path);
@@ -88,8 +90,8 @@ async function materialiseAntigravityConfig(home: string, profileHome: string) {
   }
 }
 
-export async function prepareAntigravityProfile(home: string, id: string) {
-  const profile = antigravityProfilePath(home, id);
+export async function prepareAntigravityProfile(home: string, id: string, root = antigravityProfilesRoot(home)) {
+  const profile = antigravityProfilePath(home, id, root);
   await mkdir(profile, { recursive: true, mode: 0o700 });
   await directory(profile);
   await chmod(profile, 0o700);
@@ -106,12 +108,11 @@ export async function prepareAntigravityProfile(home: string, id: string) {
   return profile;
 }
 
-export async function antigravityLaunch(home: string, id: string, executable: string) {
-  const profile = antigravityProfilePath(home, id);
+export async function antigravityLaunch(home: string, id: string, executable: string, root = antigravityProfilesRoot(home)) {
+  const profile = antigravityProfilePath(home, id, root);
   try { await directory(profile); await directory(join(profile, 'home')); }
   catch { throw new Error(`Create this profile first: agy-profile create ${id}`); }
-  await prepareAntigravityProfile(home, id);
-  const root = join(home, '.local/share/agy-profiles');
+  await prepareAntigravityProfile(home, id, root);
   const others = (await readdir(root)).filter(name => name !== id).map(name => join(root, name));
   const blocked = [join(home, 'Library/Keychains'), '/Library/Keychains', join(home, '.gemini'), ...others];
   const policy = join(profile, 'keychain-block.sb');

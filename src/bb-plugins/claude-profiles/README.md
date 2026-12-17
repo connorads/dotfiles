@@ -134,7 +134,8 @@ In BB, open **Agent Usage** with `⌘⇧A`. An account that needs authentication
 Open the Google sign-in link shown in the terminal. Paste the code Google gives you back into that terminal.
 The selected account uses its own launcher. Agent Usage refreshes when sign-in finishes.
 
-Create and enrol an account on the machine running its threads:
+Create and enrol an account on the machine running its threads.
+First [verify the installed agy release](#verify-an-agy-release) unless it matches `verifiedAgyVersion`.
 
 ```sh
 profile="$HOME/src/bb-plugins/claude-profiles/bin/agy-profile"
@@ -177,6 +178,31 @@ A binary that reports another version than mise selected updated itself in place
 Private `HOME` also changes user settings, skills, shell configuration and tool credentials.
 The launcher does not link the real home into a profile.
 Token refresh and logout independence require further live verification.
+
+#### Verify an agy release
+
+An isolated launch refuses any agy release other than `verifiedAgyVersion` and names this check.
+
+1. Run the stand-in check. It needs no sign-in and uses a throwaway profile root.
+
+   ```sh
+   ~/src/bb-plugins/claude-profiles/bin/agy-isolation-check 1.5.30
+   ```
+
+   It runs the launcher's real sandbox and passes when agy sees no existing login, cannot reach the Keychain and stores secrets inside the profile.
+   Omit the version to check the release mise selects.
+
+2. Set `verifiedAgyVersion` in [antigravity-profile.ts](src/accounts/antigravity-profile.ts) to that release.
+
+3. Run `pnpm test:core` in this package.
+
+4. With an isolated account registered, check it live:
+   - `bb provider models acp-antigravity-profile-NAME --json` lists models.
+   - `bb claude-profiles overview --refresh` shows its quota as `ok`.
+   - A thread on that provider completes a turn.
+   - Default still lists models and shows its own quota.
+
+5. Commit the version change with the check results in the message.
 
 ### Favourites and effort
 

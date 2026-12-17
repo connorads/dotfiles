@@ -24,6 +24,19 @@ test('profile creation is private and the launcher preserves workspace and exclu
   assert.ok(policy.includes(join(home, '.gemini')));
   assert.equal(launch.args.at(-1), '/bin/agy');
 });
+test('a launch under another profiles root still blocks the real home and sibling profiles', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'agy-account-'));
+  const root = await mkdtemp(join(tmpdir(), 'agy-root-'));
+  await prepareAntigravityProfile(home, 'sibling', root);
+  const profile = await prepareAntigravityProfile(home, 'probe', root);
+  assert.equal(profile, join(root, 'probe'));
+  const launch = await antigravityLaunch(home, 'probe', '/bin/agy', root);
+  assert.equal(launch.env.HOME, join(root, 'probe/home'));
+  const policy = await readFile(launch.args[1]!, 'utf8');
+  for (const path of [join(home, '.gemini'), join(home, 'Library/Keychains'), join(root, 'sibling')])
+    assert.ok(policy.includes(JSON.stringify(path)), path);
+  assert.ok(!policy.includes(JSON.stringify(profile)));
+});
 test('prepareAntigravityProfile materialises AGENTS.md, skills and guard hooks from canonical sources', async () => {
   const home = await mkdtemp(join(tmpdir(), 'agy-account-'));
   await mkdir(join(home, '.agents/skills/architecture'), { recursive: true });
@@ -75,4 +88,5 @@ test('a binary that drifted from a verified pin names the reinstall', () => {
 });
 test('a pin moved past the verified release asks for isolation checks', () => {
   assert.match(agyVersionProblem('9.9.9', '9.9.9')!, new RegExp(`needs verification with agy 9\\.9\\.9\\. Tested version: ${verifiedAgyVersion.replaceAll('.', '\\.')}`));
+  assert.match(agyVersionProblem('9.9.9', '9.9.9')!, /agy-isolation-check 9\.9\.9/);
 });
