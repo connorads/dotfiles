@@ -101,6 +101,10 @@ interface WorkersTestInterface extends WorkersInterface {
   readonly notifications: () => Effect.Effect<
     ReadonlyArray<{ readonly threadId: string; readonly message: string }>
   >;
+  readonly cancelledNotifications: () => Effect.Effect<
+    ReadonlyArray<{ readonly threadId: string; readonly queuedMessageId: string }>
+  >;
+  readonly setQueueNextNotifications: (enabled: boolean) => Effect.Effect<void>;
   readonly maxObservedConcurrency: () => Effect.Effect<number>;
   readonly awaitFirstSpawn: () => Effect.Effect<void>;
   readonly awaitSpawnCount: (count: number) => Effect.Effect<void>;
@@ -154,6 +158,11 @@ const workersTestLayer = Layer.effectContext(
     const notificationsRef = yield* Ref.make<
       ReadonlyArray<{ readonly threadId: string; readonly message: string }>
     >([]);
+    const cancelledNotificationsRef = yield* Ref.make<
+      ReadonlyArray<{ readonly threadId: string; readonly queuedMessageId: string }>
+    >([]);
+    const queueNextNotificationsRef = yield* Ref.make(false);
+    const queuedSeqRef = yield* Ref.make(0);
     const retryDecisionsRef = yield* Ref.make<ReadonlyMap<string, RetryDecision>>(new Map());
     const inFlightRef = yield* Ref.make(0);
     const maxConcurrencyRef = yield* Ref.make(0);
@@ -243,7 +252,15 @@ const workersTestLayer = Layer.effectContext(
           );
         }),
       notifyOrigin: (args) =>
-        Ref.update(notificationsRef, (list) => [...list, args]),
+        Effect.gen(function* () {
+          yield* Ref.update(notificationsRef, (list) => [...list, args]);
+          const shouldQueue = yield* Ref.get(queueNextNotificationsRef);
+          if (!shouldQueue) return null;
+          const n = yield* Ref.updateAndGet(queuedSeqRef, (v) => v + 1);
+          return `qm_${n}`;
+        }),
+      cancelQueuedNotification: (args) =>
+        Ref.update(cancelledNotificationsRef, (list) => [...list, args]),
       setDefaults: (patch) =>
         Ref.update(defaultsRef, (cur) => ({ ...cur, ...patch })),
       setProviders: (providers) => Ref.set(providersRef, providers),
@@ -259,6 +276,8 @@ const workersTestLayer = Layer.effectContext(
       activeThreads: () => Ref.get(activeRef),
       archivedThreads: () => Ref.get(archivedRef),
       notifications: () => Ref.get(notificationsRef),
+      cancelledNotifications: () => Ref.get(cancelledNotificationsRef),
+      setQueueNextNotifications: (enabled) => Ref.set(queueNextNotificationsRef, enabled),
       maxObservedConcurrency: () => Ref.get(maxConcurrencyRef),
       awaitFirstSpawn: () => firstSpawnLatch.await,
       awaitSpawnCount: (target) =>
@@ -2474,6 +2493,53 @@ const testDescriptiveLabelsAndJournalInputs = () =>
     expect(typeof llmInput['preview']).toBe('string');
   }).pipe(Effect.provide(makeTestEnv()));
 
+const testAcknowledgeCancelsStaleQueuedNotification = () =>
+  Effect.gen(function* () {
+    const engine = yield* CodemodeEngine.Service;
+    const workersTest = yield* WorkersTest;
+    const ledgerTest = yield* LedgerTest;
+
+    yield* workersTest.setQueueNextNotifications(true);
+    const gate = yield* Latch.make();
+    yield* workersTest.setSpawnHandler((req, threadId) =>
+      Effect.gen(function* () {
+        yield* gate.await;
+        return { threadId, text: `done:${req.label}` };
+      }),
+    );
+
+    const outcome = yield* engine.startRun({
+      originThreadId: 'thr_origin_ack',
+      label: 'bg-extract',
+      background: true,
+      code: 'const r = await agent({ label: "extract", prompt: "go" }); return { text: r.text };',
+    });
+
+    // Polling status while still running must NOT suppress the later completion notification.
+    yield* engine.acknowledgeRun!({ runId: outcome.runId, readerThreadId: 'thr_origin_ack' });
+    yield* gate.open;
+
+    for (let i = 0; i < 60; i += 1) {
+      const cur = yield* ledgerTest.getRun(outcome.runId);
+      if (cur?.status === 'succeeded') break;
+      yield* Effect.yieldNow;
+    }
+
+    expect(yield* workersTest.notifications()).toHaveLength(1);
+    expect(yield* workersTest.cancelledNotifications()).toEqual([]);
+
+    // Another thread inspecting the run must NOT cancel the origin thread's queued notice.
+    yield* engine.acknowledgeRun!({ runId: outcome.runId, readerThreadId: 'thr_other' });
+    expect(yield* workersTest.cancelledNotifications()).toEqual([]);
+
+    // Origin thread reading the finished run cancels the stale queued notification once.
+    yield* engine.acknowledgeRun!({ runId: outcome.runId, readerThreadId: 'thr_origin_ack' });
+    yield* engine.acknowledgeRun!({ runId: outcome.runId, readerThreadId: 'thr_origin_ack' });
+    expect(yield* workersTest.cancelledNotifications()).toEqual([
+      { threadId: 'thr_origin_ack', queuedMessageId: 'qm_1' },
+    ]);
+  }).pipe(Effect.provide(makeTestEnv()));
+
 describe('CodemodeEngine + QuickJS Sandbox', () => {
   it.effect(
     '1. composes workspace.read, mcp.call, parallel([agent, agent]), llm() synthesis, and worktree session.exec/diff',
@@ -2585,5 +2651,10 @@ describe('CodemodeEngine + QuickJS Sandbox', () => {
   it.effect(
     '19. records descriptive workspace/mcp labels and bounded inputJson alongside resultJson in journal',
     testDescriptiveLabelsAndJournalInputs,
+  );
+
+  it.effect(
+    '20. cancels stale queued background notification once origin thread reads finished run status',
+    testAcknowledgeCancelsStaleQueuedNotification,
   );
 });

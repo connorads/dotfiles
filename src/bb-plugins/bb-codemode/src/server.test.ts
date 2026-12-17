@@ -87,6 +87,7 @@ describe('bb-codemode server plugin wiring', () => {
     const fake = makeFakeBb();
     const startedInputs: StartRunInput[] = [];
     const stoppedIds: string[] = [];
+    const acknowledged: Array<{ runId: string; readerThreadId: string }> = [];
     let reconciledCalls = 0;
 
     const sampleRun: RunView = {
@@ -160,6 +161,10 @@ describe('bb-codemode server plugin wiring', () => {
                 ? { lines: ['{"type":"run","runId":"cm_test1"}', '{"type":"page","nextCursor":null}'], nextCursor: null, total: 0 }
                 : null,
             ),
+          acknowledgeRun: (args) =>
+            Effect.sync(() => {
+              acknowledged.push(args);
+            }),
         });
         const ledgerLayer = Layer.succeed(Ledger, {
           createRun: () => Effect.void,
@@ -229,12 +234,21 @@ describe('bb-codemode server plugin wiring', () => {
     expect(validateOk.isError).toBeUndefined();
     expect(JSON.parse(validateOk.content[0]!.text)).toMatchObject({ valid: true });
 
+    const statusRes = await fake.tools.get('bb_code')!.execute(
+      { action: 'status', runId: 'cm_test1' },
+      { threadId: 'thr_origin' },
+    );
+    expect(statusRes.isError).toBeUndefined();
     const historyRes = await fake.tools.get('bb_code')!.execute(
       { action: 'history', runId: 'cm_test1' },
       { threadId: 'thr_origin' },
     );
     expect(historyRes.isError).toBeUndefined();
     expect(historyRes.content[0]!.text).toContain('"type":"run"');
+    expect(acknowledged).toEqual([
+      { runId: 'cm_test1', readerThreadId: 'thr_origin' },
+      { runId: 'cm_test1', readerThreadId: 'thr_origin' },
+    ]);
 
     const cli = fake.getCli();
     const statusCli = await cli.run(['status', 'cm_test1'], {});

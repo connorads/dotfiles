@@ -100,6 +100,10 @@ export interface WorkersInterface {
   readonly notifyOrigin: (args: {
     readonly threadId: string;
     readonly message: string;
+  }) => Effect.Effect<string | null>;
+  readonly cancelQueuedNotification?: (args: {
+    readonly threadId: string;
+    readonly queuedMessageId: string;
   }) => Effect.Effect<void>;
 }
 

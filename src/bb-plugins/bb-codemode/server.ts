@@ -322,6 +322,14 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
       ),
     );
   const stopRunById = (runId: string) => runEffect(Effect.flatMap(CodemodeEngine.Service, engine => engine.stopRun(runId)));
+  const acknowledgeRun = (runId: string, readerThreadId: string) =>
+    runEffect(
+      Effect.flatMap(CodemodeEngine.Service, engine =>
+        engine.acknowledgeRun
+          ? engine.acknowledgeRun({ runId, readerThreadId })
+          : Effect.void,
+      ),
+    );
   const fetchHistory = (args: { runId: string; cursor?: number; limit?: number }) =>
     runEffect(
       Effect.flatMap(CodemodeEngine.Service, engine =>
@@ -338,6 +346,9 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
     if (action === 'status') {
       if (!raw.runId) return textResult('status requires `runId`.', true);
       const run = await getRun(raw.runId);
+      if (run && run.status !== 'running' && run.originThreadId === threadId) {
+        await acknowledgeRun(raw.runId, threadId);
+      }
       return run ? textResult(JSON.stringify(run)) : textResult(`Run "${raw.runId}" not found.`, true);
     }
 
@@ -360,6 +371,7 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
         ...(raw.limit !== undefined ? { limit: raw.limit } : {}),
       });
       if (!page) return textResult(`Run "${raw.runId}" not found.`, true);
+      await acknowledgeRun(raw.runId, threadId);
       return textResult(page.lines.join('\n'));
     }
 

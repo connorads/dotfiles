@@ -685,9 +685,33 @@ export const makeWorkersLayer = (
       const stopAndArchive: WorkersInterface['stopAndArchive'] = (threadId) => stopAndArchiveThread(bb, threadId);
 
       const notifyOrigin: WorkersInterface['notifyOrigin'] = ({ threadId, message }) =>
-        sendTurn(threadId, message).pipe(
-          Effect.catch((error) => Effect.sync(() => bb.log.warn(`bb-codemode: notifying ${threadId} failed: ${error.reason}`))),
+        sdkCall(
+          'threads.send',
+          () => bb.sdk.threads.send({ threadId, mode: 'queue-if-active', input: textInput(message) }),
+          { threadId },
+        ).pipe(
+          Effect.map((response) => {
+            if (response !== null && typeof response === 'object' && 'queuedMessageId' in response) {
+              const id = (response as { queuedMessageId?: unknown }).queuedMessageId;
+              return typeof id === 'string' && id.length > 0 ? id : null;
+            }
+            return null;
+          }),
+          Effect.catch((error) =>
+            Effect.sync(() => {
+              bb.log.warn(`bb-codemode: notifying ${threadId} failed: ${error.reason}`);
+              return null;
+            }),
+          ),
         );
+
+      const cancelQueuedNotification: NonNullable<WorkersInterface['cancelQueuedNotification']> = ({
+        threadId,
+        queuedMessageId,
+      }) =>
+        Effect.tryPromise(() =>
+          bb.sdk.threads.queuedMessages.delete({ threadId, queuedMessageId }),
+        ).pipe(Effect.asVoid, Effect.ignore);
 
       return Workers.of({
         resolveDefaults,
@@ -697,6 +721,7 @@ export const makeWorkersLayer = (
         stopAndArchive,
         checkRetryDecision,
         notifyOrigin,
+        cancelQueuedNotification,
       });
     }),
   );

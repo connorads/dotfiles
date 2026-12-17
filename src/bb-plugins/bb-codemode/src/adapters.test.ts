@@ -99,6 +99,9 @@ function fakeBb(impl: Record<string, AnyFn> = {}): FakeBb {
         })),
         spawn: record('threads.spawn', async () => thread('thr_worker')),
         send: record('threads.send', async () => ({ kind: 'sent' })),
+        queuedMessages: {
+          delete: record('threads.queuedMessages.delete', async () => ({ ok: true })),
+        },
         stop: record('threads.stop', async () => ({ ok: true, status: 'idle' })),
         archive: record('threads.archive', async () => ({ archivedThreadIds: [] })),
         storageLocation: record('threads.storageLocation', async () => ({ hostId: 'host_1', storageRootPath: '/store/thr_o' })),
@@ -826,13 +829,20 @@ describe('Workers adapter', () => {
     }).pipe(Effect.provide(workersLayer(fake)));
   });
 
-  it.effect('notifies the origin thread with one queued message', () => {
-    const fake = fakeBb();
+  it.effect('notifies the origin thread, returns queuedMessageId when queued, and cancels via queuedMessages.delete', () => {
+    const fake = fakeBb({
+      'threads.send': async () => ({ status: 'queued', queuedMessageId: 'qm_stale_1' }),
+    });
     return Effect.gen(function* () {
       const workers = yield* Workers;
-      yield* workers.notifyOrigin({ threadId: 'thr_o', message: 'Run finished.' });
+      const queuedId = yield* workers.notifyOrigin({ threadId: 'thr_o', message: 'Run finished.' });
+      expect(queuedId).toBe('qm_stale_1');
       expect(fake.called('threads.send')).toEqual([
         { threadId: 'thr_o', mode: 'queue-if-active', input: [{ type: 'text', text: 'Run finished.', mentions: [] }] },
+      ]);
+      yield* workers.cancelQueuedNotification!({ threadId: 'thr_o', queuedMessageId: 'qm_stale_1' });
+      expect(fake.called('threads.queuedMessages.delete')).toEqual([
+        expect.objectContaining({ threadId: 'thr_o', queuedMessageId: 'qm_stale_1' }),
       ]);
     }).pipe(Effect.provide(workersLayer(fake)));
   });

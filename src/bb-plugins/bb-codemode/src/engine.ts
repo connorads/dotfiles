@@ -191,6 +191,10 @@ export interface Interface {
     input: ValidateScriptInput,
   ) => Effect.Effect<ValidateScriptResult, ScriptExecutionError>;
   readonly getHistory?: (args: GetHistoryInput) => Effect.Effect<HistoryPage | null>;
+  readonly acknowledgeRun?: (args: {
+    readonly runId: string;
+    readonly readerThreadId: string;
+  }) => Effect.Effect<void>;
 }
 
 export class Service extends Context.Service<Service, Interface>()('@bb-codemode/Engine') {}
@@ -277,6 +281,10 @@ interface EngineDeps {
   readonly activeRuns: FiberMap.FiberMap<string>;
   readonly breakerRef: Ref.Ref<BreakerState>;
   readonly stopFlagsRef: Ref.Ref<ReadonlyMap<string, Ref.Ref<boolean>>>;
+  readonly queuedNotificationsRef: Ref.Ref<
+    ReadonlyMap<string, { readonly threadId: string; readonly queuedMessageId: string }>
+  >;
+  readonly acknowledgedRunsRef: Ref.Ref<ReadonlySet<string>>;
   readonly notifyChanged: (runId: string) => void;
 }
 
@@ -541,6 +549,50 @@ function formatBackgroundSuccessMessage(
   return `Code Mode run "${ctx.label}" (${ctx.runId}) finished (${outcome.bytes} B).${inlineBody}\n${ctx.directive}`;
 }
 
+const MAX_TRACKED_NOTIFICATIONS = 256;
+
+function setBoundedMap<K, V>(map: ReadonlyMap<K, V>, key: K, value: V): ReadonlyMap<K, V> {
+  const next = new Map(map);
+  next.delete(key);
+  next.set(key, value);
+  while (next.size > MAX_TRACKED_NOTIFICATIONS) {
+    const oldest = next.keys().next().value;
+    if (oldest === undefined) break;
+    next.delete(oldest);
+  }
+  return next;
+}
+
+function addBoundedSet<V>(set: ReadonlySet<V>, value: V): ReadonlySet<V> {
+  const next = new Set(set);
+  next.delete(value);
+  next.add(value);
+  while (next.size > MAX_TRACKED_NOTIFICATIONS) {
+    const oldest = next.values().next().value;
+    if (oldest === undefined) break;
+    next.delete(oldest);
+  }
+  return next;
+}
+
+function deleteQueuedNotificationIfPresent(
+  deps: EngineDeps,
+  runId: string,
+): Effect.Effect<void> {
+  return Effect.gen(function* () {
+    const pending = yield* Ref.modify(deps.queuedNotificationsRef, (map) => {
+      const entry = map.get(runId);
+      if (entry === undefined) return [null, map] as const;
+      const next = new Map(map);
+      next.delete(runId);
+      return [entry, next] as const;
+    });
+    if (pending !== null && deps.workers.cancelQueuedNotification !== undefined) {
+      yield* deps.workers.cancelQueuedNotification(pending);
+    }
+  });
+}
+
 function sendBackgroundSummaryOnce(
   ctx: RunContext,
   outcome: CompletedRunResult,
@@ -548,13 +600,24 @@ function sendBackgroundSummaryOnce(
   return Effect.gen(function* () {
     const already = yield* Ref.getAndSet(ctx.notifiedRef, true);
     if (already) return;
+    const acknowledgedBefore = (yield* Ref.get(ctx.deps.acknowledgedRunsRef)).has(ctx.runId);
+    if (acknowledgedBefore) return;
     const message = outcome.ok
       ? formatBackgroundSuccessMessage(ctx, outcome)
       : `Code Mode run "${ctx.label}" (${ctx.runId}) failed: ${outcome.reason}\n${ctx.directive}`;
-    yield* ctx.deps.workers.notifyOrigin({
+    const queuedMessageId = yield* ctx.deps.workers.notifyOrigin({
       threadId: ctx.originThreadId,
       message,
     });
+    if (queuedMessageId !== null) {
+      yield* Ref.update(ctx.deps.queuedNotificationsRef, (map) =>
+        setBoundedMap(map, ctx.runId, { threadId: ctx.originThreadId, queuedMessageId }),
+      );
+      const acknowledgedDuringFlight = (yield* Ref.get(ctx.deps.acknowledgedRunsRef)).has(ctx.runId);
+      if (acknowledgedDuringFlight) {
+        yield* deleteQueuedNotificationIfPresent(ctx.deps, ctx.runId);
+      }
+    }
   });
 }
 
@@ -3149,6 +3212,20 @@ function makeGetHistory(deps: EngineDeps) {
   });
 }
 
+function makeAcknowledgeRun(deps: EngineDeps) {
+  return Effect.fn('CodemodeEngine.acknowledgeRun')(function* (args: {
+    readonly runId: string;
+    readonly readerThreadId: string;
+  }): Effect.fn.Return<void> {
+    const run = yield* deps.ledger.getRun(args.runId);
+    if (run === null || run.status === 'running' || run.originThreadId !== args.readerThreadId) {
+      return;
+    }
+    yield* Ref.update(deps.acknowledgedRunsRef, (set) => addBoundedSet(set, args.runId));
+    yield* deleteQueuedNotificationIfPresent(deps, args.runId);
+  });
+}
+
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -3176,6 +3253,10 @@ export const layer = Layer.effect(
       activeRuns: yield* FiberMap.make<string>(),
       breakerRef: yield* Ref.make<BreakerState>({}),
       stopFlagsRef: yield* Ref.make<ReadonlyMap<string, Ref.Ref<boolean>>>(new Map()),
+      queuedNotificationsRef: yield* Ref.make<
+        ReadonlyMap<string, { readonly threadId: string; readonly queuedMessageId: string }>
+      >(new Map()),
+      acknowledgedRunsRef: yield* Ref.make<ReadonlySet<string>>(new Set()),
       notifyChanged: (runId: string) => {
         config.onRunChanged?.(runId);
       },
@@ -3187,6 +3268,7 @@ export const layer = Layer.effect(
       reconcileOnBoot: makeReconcileOnBoot(deps),
       validateScript: makeValidateScript(deps),
       getHistory: makeGetHistory(deps),
+      acknowledgeRun: makeAcknowledgeRun(deps),
     });
   }),
 );
