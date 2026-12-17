@@ -1,9 +1,10 @@
 ---
 name: typescript
 description: >
-  Use when writing or reviewing TypeScript. Covers typed errors,
-  parse-don't-validate, branded types, structured concurrency, resource scopes,
-  and strict type safety.
+  Use when creating, editing, or reviewing .ts or .tsx code - apps, plugins,
+  CLIs, SDK adapters, JSON parsing boundaries, or compiler type errors.
+  Covers typed errors, parse-don't-validate, branded types, avoiding as casts
+  and any, structured concurrency, and resource scopes.
 ---
 
 # TypeScript

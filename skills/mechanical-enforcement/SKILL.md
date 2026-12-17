@@ -1,6 +1,10 @@
 ---
 name: mechanical-enforcement
-description: Catalogue of preferred linter rules, TypeScript flags, clippy thresholds, import-boundary checks, contract-compat gates, and architecture tests for making bug classes and design drift mechanically impossible. Use when setting up linting in a new project, hardening an existing project, responding to a class of bug by encoding a rule, or deciding which linter to reach for on a given stack. Pairs with the `hk` skill which handles wiring hooks.
+description: >
+  Use when setting up a new project, creating or editing linter or typecheck
+  configs (.oxlintrc.json, tsconfig.json, biome.json, ruff.toml), hardening a
+  repo, or encoding a rule after a bug. Catalogue of preferred rules,
+  compiler flags, import boundaries, and ratchets; pairs with hk for hooks.
 ---
 
 # Mechanical Enforcement
