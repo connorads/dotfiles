@@ -37,9 +37,9 @@ uv = "0.13"
 hk = "2"
 pkl = "0.33"
 shfmt = "3"
-shellcheck = "0.11"
+shellcheck = "0.12"
 bats = "1"
-rumdl = "0.3"
+rumdl = "0.4"
 gitleaks = "8"
 oxlint = "1"
 # oxlint's type-aware engine, shipped as a separate binary it shells out to.
@@ -84,7 +84,7 @@ age = "1"
 # shenwei356/rush: parallel dispatcher for `bats --jobs` (lighter than GNU parallel)
 "aqua:shenwei356/rush" = "0"
 "aqua:XcodesOrg/xcodes" = { version = "2", os = ["macos"] }
-"spm:FluidInference/FluidAudio" = { version = "0.17", os = ["macos"] }
+"spm:FluidInference/FluidAudio" = { version = "0.18", os = ["macos"] }
 
 # herdrdev/herdr, not ogulcancelik/herdr: the project moved org at 0.8.0.
 # GitHub redirects the old path, but a redirect is only as good as the old name
@@ -158,7 +158,7 @@ age = "1"
 "npm:agent-device" = "0"
 "npm:serve-sim" = "latest"
 "npm:apify-cli" = "1"
-"npm:cf" = "1.0.0-beta.28"
+"npm:cf" = "1"
 "npm:critique" = "0"
 "npm:deepsec" = "2"
 "npm:modern-web-guidance" = "1"
@@ -169,7 +169,7 @@ age = "1"
 "npm:executor" = "1"
 "npm:firecrawl-cli" = "1"
 "npm:hunkdiff" = "0"
-"npm:hyperframes" = { version = "0.9", trust_policy_excludes = [
+"npm:hyperframes" = { version = "0.10", trust_policy_excludes = [
   "chromium-bidi@157.0.8090-0",
 ] }
 # Range "0.1" not "0": every release so far is 0.1.x, and on a 0.x package the
@@ -207,7 +207,7 @@ age = "1"
 # danielgatis/rembg: numpy floor bump broke the numba dep chain.
 "pipx:rembg" = { version = "2.0.69", extras = "cli,cpu", uvx_args = "--with numpy<2.3" }
 # ty is for editor/LSP use; pyrefly owns the hk typecheck gate.
-"pipx:ty" = "0"
+"pipx:ty" = "1"
 "pipx:pyrefly" = "1"
 "pipx:google-colab-cli" = "0"
 "pipx:skills-ref" = "0"
