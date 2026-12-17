@@ -86,7 +86,8 @@ describe("config", () => {
       projectTrusted: false,
       sharedTmp: true,
     });
-    assert.equal(untrusted.network.allowLocalBinding, true);
+    // PSB-07: Seatbelt cannot limit a bind to loopback, so listening is opt-in.
+    assert.equal(untrusted.network.allowLocalBinding, false);
     assert.ok(!untrusted.network.allowedDomains.includes("evil.example"));
     assert.ok(!untrusted.filesystem.allowWrite.includes("/etc/evil"));
     assert.ok(untrusted.filesystem.allowWrite.includes("/var/tmp/test-tmp/**"));

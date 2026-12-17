@@ -241,6 +241,20 @@ export interface LoadPolicyOptions {
   readonly gitWorktreeRoots?: readonly string[];
 }
 
+/**
+ * Package stores holding code the host runs outside every sandbox: srt itself,
+ * Pi's npm tools and global pnpm installs. A broad cache grant such as
+ * `~/.cache/**` would otherwise let sandboxed code trojan them (PSB-01).
+ */
+export const HOST_CODE_STORES: readonly string[] = [
+  "~/.cache/aube",
+  "~/.local/share/pnpm/global",
+  "~/.local/share/pnpm/global-aube",
+  "~/.local/share/pnpm/bin",
+  "~/Library/pnpm/global",
+  "~/.npm/_npx",
+];
+
 /** SRT's default write roots for its own TMPDIR. Denied in private temp mode. */
 export const SHARED_CLAUDE_TMP_ROOTS: readonly string[] = ["/tmp/claude", "/private/tmp/claude"];
 
@@ -324,6 +338,7 @@ export function loadSandboxPolicy(options: LoadPolicyOptions): ResolvedSandboxPo
     path.join(workspaceRoot, ".pi", "sandbox.json"),
     path.resolve(basePath),
     ...gitFileDeny,
+    ...HOST_CODE_STORES,
   ];
   const denyWrite = dedupe(
     rawDenyWrite.flatMap((entry) => withCanonicalPair(expandPathPattern(entry, expandCtx))),
@@ -393,8 +408,9 @@ export function loadSandboxPolicy(options: LoadPolicyOptions): ResolvedSandboxPo
     network: {
       allowedDomains,
       deniedDomains,
-      // Keep localhost TCP reachable for BB CLI (127.0.0.1) and local dev servers.
-      allowLocalBinding: base.network?.allowLocalBinding ?? true,
+      // Seatbelt cannot limit a bind to loopback, so listening is opt-in: a
+      // listener on 0.0.0.0 is a LAN channel past the proxy (PSB-07).
+      allowLocalBinding: base.network?.allowLocalBinding ?? false,
     },
     filesystem: {
       denyRead,

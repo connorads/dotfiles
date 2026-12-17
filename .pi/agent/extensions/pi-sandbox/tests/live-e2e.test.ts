@@ -336,6 +336,7 @@ export default function (pi: ExtensionAPI) {
       env: {
         PI_SANDBOX_MODE: "auto",
         PI_SANDBOX_STRICT_TMP: "1",
+        BB_HOST_DAEMON_PORT: String(localPort),
       },
     });
 

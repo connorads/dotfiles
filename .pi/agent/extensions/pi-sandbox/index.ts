@@ -16,9 +16,12 @@ import { DenialCircuitBreaker, OneShotGrantStore } from "./grants.ts";
 import { planFilesystemRetry } from "./retry-policy.ts";
 import { buildReasoningBlindPayload, isAttackDenial, runEscalationReview } from "./reviewer.ts";
 import { createSessionTmpDir, disposeSessionTmpDir, type SessionTmpDir } from "./session-tmp.ts";
+import { openProxyGate, parseLoopbackPorts, rewriteSandboxNetwork, type ProxyGate } from "./network-gate.ts";
 import {
+  checkSrtLocation,
   detectSandboxStderrSignals,
   loadSrt,
+  resolveSrtLocation,
   readAttemptViolations,
   takeViolationSnapshot,
   toSrtFilesystemOverride,
@@ -55,7 +58,7 @@ function describeRequest(request: EscalationRequest): string {
   }
   const effect =
     request.kind === "bash-filesystem"
-      ? `Allow once re-runs the command inside the sandbox with only ${request.targetPath ?? "(none)"} added to allowWrite.`
+      ? `Allow once re-runs the command inside the sandbox with only ${request.targetPath ?? "(none)"} added to allowWrite. If the command creates it as a directory, everything the command creates inside it is writable too.`
       : request.kind === "bash-network"
         ? `Allow once lets this command connect to ${request.host ?? "(unknown)"}:${request.port ?? 443}.`
         : `Allow once lets this ${request.toolName ?? "tool"} call modify only ${request.targetPath ?? "(unknown)"}, inside the OS sandbox.`;
@@ -106,6 +109,37 @@ async function primeViolationMonitor(manager: SrtSandboxManager, probeTarget: st
   return false;
 }
 
+/**
+ * Gives one attempt its own loopback gate to srt's proxy and rewrites the
+ * wrapped command so its Seatbelt profile and proxy variables name only that
+ * gate, plus the explicitly allowed loopback ports (PSB-06, PSB-08).
+ * Fails closed if srt's output has an unexpected shape.
+ */
+async function bindAttemptNetwork(
+  manager: SrtSandboxManager,
+  wrapped: string,
+  attemptCommand: string,
+  usedGatePorts: Set<number>,
+): Promise<{ wrapped: string; gates: ProxyGate[] }> {
+  const upstream = new Set([manager.getProxyPort?.(), manager.getSocksProxyPort?.()].filter((p): p is number => p !== undefined));
+  if (upstream.size === 0) throw new Error("pi-sandbox failed closed: srt did not report its proxy port");
+  const gates: ProxyGate[] = [];
+  try {
+    const proxyPorts = new Map<number, number>();
+    for (const port of upstream) {
+      const gate = await openProxyGate(port, usedGatePorts);
+      gates.push(gate);
+      proxyPorts.set(port, gate.port);
+    }
+    const rewritten = rewriteSandboxNetwork({ wrapped, attemptCommand, proxyPorts, loopbackPorts: parseLoopbackPorts(process.env) });
+    if (!rewritten.ok) throw new Error(`pi-sandbox failed closed: cannot bind sandbox network to this command (${rewritten.reason})`);
+    return { wrapped: rewritten.wrapped, gates };
+  } catch (err) {
+    await Promise.all(gates.map((gate) => gate.close()));
+    throw err;
+  }
+}
+
 interface ActiveBashCallContext {
   readonly command: string;
   readonly cwd: string;
@@ -128,6 +162,17 @@ function restorePersistedMode(entries: readonly SessionEntry[], fallback: Sandbo
   return fallback;
 }
 
+/** Time between SIGTERM and SIGKILL for a timed-out or aborted process group. */
+const KILL_GRACE_MS = 1_000;
+/** How long to wait for buffered output after exit before closing the pipes a leftover may hold. */
+const STDIO_DRAIN_MS = 250;
+
+/**
+ * Runs one wrapped attempt in its own process group. The group is killed when
+ * the shell exits, times out or is aborted, so background jobs never outlive
+ * the call that started them (PSB-05, PSB-10). The call settles on exit plus a
+ * bounded drain instead of waiting for every pipe holder to close.
+ */
 async function execShellCommand(
   command: string,
   cwd: string,
@@ -143,24 +188,38 @@ async function execShellCommand(
       cwd,
       env: opts.env,
       stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
     });
 
     let stdout = "";
     let stderr = "";
     let timedOut = false;
+    let settled = false;
+    let escalation: NodeJS.Timeout | null = null;
+
+    const signalGroup = (sig: NodeJS.Signals) => {
+      if (child.pid === undefined) return;
+      try {
+        process.kill(-child.pid, sig);
+      } catch {
+        // The group has already exited.
+      }
+    };
+    const stop = () => {
+      signalGroup("SIGTERM");
+      escalation ??= setTimeout(() => signalGroup("SIGKILL"), KILL_GRACE_MS);
+    };
 
     const timer =
       opts.timeout && opts.timeout > 0
         ? setTimeout(() => {
             timedOut = true;
-            child.kill("SIGKILL");
+            stop();
           }, opts.timeout * 1000)
         : null;
 
-    const onAbort = () => {
-      child.kill("SIGTERM");
-    };
-    opts.signal?.addEventListener("abort", onAbort, { once: true });
+    opts.signal?.addEventListener("abort", stop, { once: true });
+    if (opts.signal?.aborted) stop();
 
     child.stdout.on("data", (chunk: Buffer) => {
       stdout += chunk.toString("utf8");
@@ -171,15 +230,18 @@ async function execShellCommand(
       opts.onData?.(chunk);
     });
 
-    child.on("error", (err) => {
+    const cleanup = () => {
       if (timer) clearTimeout(timer);
-      opts.signal?.removeEventListener("abort", onAbort);
-      reject(err);
-    });
+      if (escalation) clearTimeout(escalation);
+      opts.signal?.removeEventListener("abort", stop);
+    };
 
-    child.on("close", (code, sig) => {
-      if (timer) clearTimeout(timer);
-      opts.signal?.removeEventListener("abort", onAbort);
+    const finish = (code: number | null, sig: NodeJS.Signals | null) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      child.stdout.destroy();
+      child.stderr.destroy();
       if (timedOut) {
         reject(new Error(`timeout:${opts.timeout}`));
         return;
@@ -190,6 +252,24 @@ async function execShellCommand(
       }
       const exitCode = code !== null ? code : sig ? 128 : null;
       resolve({ exitCode, stdout, stderr });
+    };
+
+    child.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      signalGroup("SIGKILL");
+      reject(err);
+    });
+
+    child.on("exit", (code, sig) => {
+      // Reap background members of the group; their grant ends with the call.
+      signalGroup("SIGKILL");
+      const drain = setTimeout(() => finish(code, sig), STDIO_DRAIN_MS);
+      child.once("close", () => {
+        clearTimeout(drain);
+        finish(code, sig);
+      });
     });
   });
 }
@@ -246,6 +326,8 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
   let generation = 0;
   let sessionAbort = new AbortController();
 
+  /** Gate ports used this session; never reused, so a leftover's profile cannot match a later gate. */
+  const usedGatePorts = new Set<number>();
   const grants = new OneShotGrantStore({ ttlMs: 60_000 });
   const bashQueue = new ExclusiveRunner();
   const circuitBreaker = new DenialCircuitBreaker({
@@ -398,7 +480,11 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
       return srtManager;
     }
 
-    const { SandboxManager } = await loadSrt();
+    // srt runs unconfined in this process: never import it from a sandbox-writable location (PSB-01).
+    const srtLocation = resolveSrtLocation();
+    const locationCheck = checkSrtLocation(srtLocation, nextPolicy);
+    if (!locationCheck.ok) throw new Error(locationCheck.reason);
+    const { SandboxManager } = await loadSrt(srtLocation);
     if (!SandboxManager.isSupportedPlatform()) {
       throw new Error(`OS sandbox unsupported on platform ${process.platform}`);
     }
@@ -603,11 +689,12 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
         ) => {
           const wrappedCommand = buildAttemptCommand(command, newAttemptTag(), attemptEnv);
           const snapshot = takeViolationSnapshot(manager);
-          const wrapped = await manager.wrapWithSandbox(wrappedCommand, "/bin/bash", customConfig, signal);
+          const srtWrapped = await manager.wrapWithSandbox(wrappedCommand, "/bin/bash", customConfig, signal);
+          const network = await bindAttemptNetwork(manager, srtWrapped, wrappedCommand, usedGatePorts);
           const callCtx: ActiveBashCallContext = { command, cwd, ctx, signal, deniedHosts: [], approvedHosts: [] };
           activeBashCall = callCtx;
           try {
-            const run = await execShellCommand(wrapped, cwd, {
+            const run = await execShellCommand(network.wrapped, cwd, {
               onData,
               env: childEnv,
               signal,
@@ -616,6 +703,7 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
             return { run, callCtx, snapshot, wrappedCommand };
           } finally {
             activeBashCall = null;
+            await Promise.all(network.gates.map((gate) => gate.close()));
             manager.cleanupAfterCommand();
           }
         };
@@ -680,7 +768,7 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
           note(`pi-sandbox (${mode}) blocked: no retry offered (sandbox violation log overflowed; evidence incomplete)`);
           return { exitCode: firstRun.exitCode };
         }
-        const plan = planFilesystemRetry({ command, violations: newViolations, policy: activePolicy, cwd });
+        const plan = planFilesystemRetry({ command, violations: newViolations, policy: activePolicy, cwd, stderr: firstRun.stderr });
         if (plan.kind === "refuse") {
           flush();
           note(`pi-sandbox (${mode}) blocked: no retry offered (${plan.reason})`);
@@ -709,7 +797,7 @@ export default function piSandboxExtension(pi: ExtensionAPI) {
         // Revalidate the retry target after approval against the current policy.
         const recheckPolicy = refreshPolicy(cwd, ctx.isProjectTrusted());
         const recheck = recheckPolicy.baseStatus.ok
-          ? planFilesystemRetry({ command, violations: newViolations, policy: recheckPolicy, cwd })
+          ? planFilesystemRetry({ command, violations: newViolations, policy: recheckPolicy, cwd, stderr: firstRun.stderr })
           : ({ kind: "refuse", reason: "invalid base sandbox policy" } as const);
         if (recheck.kind !== "retry" || recheck.target !== plan.target) {
           flush();

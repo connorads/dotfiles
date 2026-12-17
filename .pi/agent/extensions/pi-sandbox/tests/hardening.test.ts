@@ -295,7 +295,7 @@ describe("shell analysis", () => {
     'echo "a;b" >> /out/a.txt 2>&1',
     "cp -r src /out/dest",
     "touch /out/x &>/dev/null",
-    "FOO=bar make build",
+    "FOO=bar ls /out",
     "echo '$(not substituted)' > /out/x",
   ];
   const compound = [
@@ -321,6 +321,8 @@ describe("shell analysis", () => {
     "echo a\necho b > /out/x",
     "{ echo a; } > /out/x",
     "echo 'unterminated > /out/x",
+    // PSB-04: script runners can run any recipe.
+    "FOO=bar make build",
   ];
   for (const cmd of simple) {
     it(`treats as simple: ${cmd}`, () => assert.equal(analyseShellCommand(cmd).kind, "simple"));

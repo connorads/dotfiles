@@ -6,7 +6,8 @@
  * Order of checks for every variable:
  * 1. Invalid names, sandbox controls, loader overrides and startup hooks are rejected.
  * 2. Credential-shaped names or values are rejected (case-insensitive).
- * 3. Allowlisted exact names and safe prefixes are kept (case-sensitive).
+ * 3. Allowlisted exact names are kept (case-sensitive). There are no prefix
+ *    grants: tool namespaces such as MISE_ or PNPM_ also carry credentials.
  * 4. Names listed in PI_SANDBOX_ENV_PASSTHROUGH (Pi's own environment) are kept.
  * Everything else is dropped. Rejection always beats passthrough.
  */
@@ -44,9 +45,40 @@ const ALLOWED_EXACT: ReadonlySet<string> = new Set([
   "PI_MODEL",
   "PI_PROVIDER",
   "PI_REASONING_LEVEL",
+  // Locale categories.
+  "LC_ALL",
+  "LC_CTYPE",
+  "LC_COLLATE",
+  "LC_MESSAGES",
+  "LC_MONETARY",
+  "LC_NUMERIC",
+  "LC_TIME",
+  "LC_TERMINAL",
+  "LC_TERMINAL_VERSION",
+  // XDG base directories.
+  "XDG_CONFIG_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_DATA_HOME",
+  "XDG_STATE_HOME",
+  "XDG_BIN_HOME",
+  "XDG_RUNTIME_DIR",
+  "XDG_CONFIG_DIRS",
+  "XDG_DATA_DIRS",
+  // Tool locations only: never options, registries or credentials.
+  "MISE_SHELL",
+  "MISE_DATA_DIR",
+  "MISE_CONFIG_DIR",
+  "MISE_CACHE_DIR",
+  "MISE_STATE_DIR",
+  "PNPM_HOME",
+  "BUN_INSTALL",
+  "DENO_DIR",
+  "DENO_INSTALL_ROOT",
+  "GIT_AUTHOR_NAME",
+  "GIT_AUTHOR_EMAIL",
+  "GIT_COMMITTER_NAME",
+  "GIT_COMMITTER_EMAIL",
 ]);
-
-const ALLOWED_PREFIXES: readonly string[] = ["LC_", "XDG_", "MISE_", "PNPM_", "BUN_", "DENO_", "GIT_AUTHOR_", "GIT_COMMITTER_"];
 
 /** Not credentials themselves, but grant access to one; forwarded only when named in passthrough. */
 const PASSTHROUGH_ONLY: ReadonlySet<string> = new Set(["SSH_AUTH_SOCK"]);
@@ -67,9 +99,24 @@ const REJECTED_EXACT: ReadonlySet<string> = new Set([
   "JAVA_TOOL_OPTIONS",
   "CLAUDE_TMPDIR",
   "CLAUDE_CODE_TMPDIR",
+  // Bash startup and parsing controls: the unconfined outer shell would honour them.
+  "SHELLOPTS",
+  "BASHOPTS",
+  "PS1",
+  "PS2",
+  "PS3",
+  "PS4",
+  "IFS",
+  "GLOBIGNORE",
+  "CDPATH",
+  "POSIXLY_CORRECT",
+  "EXECIGNORE",
+  "FUNCNEST",
+  "TIMEFORMAT",
+  "INPUTRC",
 ]);
 
-const REJECTED_PREFIXES: readonly string[] = ["PI_SANDBOX_", "DYLD_", "LD_"];
+const REJECTED_PREFIXES: readonly string[] = ["PI_SANDBOX_", "DYLD_", "LD_", "BASH_"];
 
 const SENSITIVE_NAME_PATTERNS: readonly RegExp[] = [
   /TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|COOKIE|PRIVATE_?KEY|API_?KEY|ACCESS_?KEY|CLIENT_?SECRET|SESSION_?KEY/i,
@@ -77,6 +124,8 @@ const SENSITIVE_NAME_PATTERNS: readonly RegExp[] = [
   /_KEYS?$/i,
   /(^|_)(DSN|URL|URI)(_|$)/i,
   /(^|_)DOTENV|(^|_)ENV_(FILE|PAYLOAD|B64|BASE64|JSON)(_|$)/i,
+  /(^|_)(PAT|BEARER|PASS|PWD|JWT|CREDS?|SIG|SIGNATURE|NPMRC)(_|$)/i,
+  /SIGNING_?KEY|AUTH_?TOKEN/i,
 ];
 
 const SENSITIVE_PREFIXES: readonly string[] = [
@@ -93,6 +142,11 @@ const SENSITIVE_PREFIXES: readonly string[] = [
 const SENSITIVE_VALUE_PATTERNS: readonly RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /^[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:[^/\s@]+@/i,
+  // Credentials carried in a query string, such as ?_authToken= or &sig=.
+  /[?&;](_?auth_?token|access_?token|token|api_?key|key|sig|signature|secret|password|passwd|pass|pat|jwt|session)=/i,
+  // Well-known token shapes: GitHub, GitLab, Slack, npm, generic sk- keys and JWTs.
+  /\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|npm_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9_-]{20,})/,
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\./,
 ];
 
 export function isSensitiveEnvName(name: string): boolean {
@@ -113,7 +167,7 @@ function isSensitiveValue(value: string): boolean {
 }
 
 function isAllowlisted(name: string): boolean {
-  return ALLOWED_EXACT.has(name) || ALLOWED_PREFIXES.some((prefix) => name.startsWith(prefix));
+  return ALLOWED_EXACT.has(name);
 }
 
 /** Exact names only: no wildcards, invalid names ignored. */

@@ -2,10 +2,15 @@
  * Conservative structural analysis of a bash command string.
  *
  * "simple" means one command with redirects and no control operators,
- * substitutions, subshells, groups, nested shells, eval-like builtins or
- * inline interpreter code. Anything the scanner cannot prove simple is
- * "compound". False positives only cost a retry; false negatives would let a
- * single approval cover hidden side effects.
+ * substitutions, subshells, groups, nested shells, wrappers, interpreters,
+ * script runners or tools whose options run commands. Anything the scanner
+ * cannot prove simple is "compound". False positives only cost a retry or a
+ * Stage-1 fast allow; false negatives would let a single approval cover
+ * hidden side effects.
+ *
+ * Retries need more than "simple": parseRetryableFileCommand allows only a
+ * short list of plain file utilities, so an approved grant can only be used
+ * by the action the prompt showed.
  */
 export type ShellShape =
   | { readonly kind: "simple"; readonly words: readonly string[] }
@@ -13,22 +18,84 @@ export type ShellShape =
 
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "fish", "csh", "tcsh"]);
 const EVAL_LIKE = new Set(["eval", "source", ".", "exec", "xargs", "sudo", "doas", "su", "parallel", "watch"]);
-const INTERPRETERS = new Set([
-  "python",
-  "python2",
-  "python3",
-  "node",
-  "deno",
-  "bun",
-  "perl",
-  "ruby",
-  "php",
-  "osascript",
-  "lua",
-  "awk",
-  "gawk",
+/** Commands that run their arguments as another command. */
+const WRAPPERS = new Set([
+  "command",
+  "builtin",
+  "time",
+  "nice",
+  "nohup",
+  "env",
+  "timeout",
+  "gtimeout",
+  "stdbuf",
+  "caffeinate",
+  "coproc",
+  "chroot",
+  "arch",
+  "unbuffer",
+  "script",
+  "sandbox-exec",
 ]);
-const INLINE_CODE_FLAGS = new Set(["-c", "-e", "-E", "--eval", "-p", "--print", "-r", "--run"]);
+/** Interpreters and runtimes, including versioned names such as python3.12, perl5.34 and every *awk. */
+const INTERPRETER =
+  /^(python[0-9.]*|pypy[0-9.]*|node|nodejs|deno|bun|bunx|tsx|ts-node|perl[0-9.]*|ruby[0-9.]*|irb|php[0-9.]*|osascript|lua[0-9.]*|luajit|tclsh[0-9.]*|wish|rscript|julia|swift|java|jshell|groovy|scala|kotlin|elixir|erl|escript|guile|racket|[a-z]*awk|busybox)$/i;
+/** Tools that run project scripts, build recipes or other programs. */
+const SCRIPT_RUNNERS = new Set([
+  "make",
+  "gmake",
+  "just",
+  "task",
+  "npm",
+  "npx",
+  "pnpm",
+  "pnpx",
+  "yarn",
+  "mise",
+  "cargo",
+  "go",
+  "gradle",
+  "mvn",
+  "rake",
+  "nix",
+  "docker",
+  "podman",
+  "open",
+]);
+/** Tools whose options, configs or scripts can run arbitrary commands. */
+const CODE_RUNNING_TOOLS = new Set([
+  "git",
+  "tar",
+  "gtar",
+  "bsdtar",
+  "rsync",
+  "ssh",
+  "scp",
+  "sftp",
+  "sed",
+  "gsed",
+  "vi",
+  "vim",
+  "nvim",
+  "ex",
+  "emacs",
+  "nano",
+  "less",
+  "more",
+  "man",
+  "sqlite3",
+  "psql",
+  "mysql",
+  "gdb",
+  "lldb",
+  "dtrace",
+  "zip",
+  "ed",
+  "m4",
+  "expect",
+  "tmux",
+  "screen",
+]);
 const EXEC_FLAGS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
 
 function basename(word: string): string {
@@ -38,6 +105,42 @@ function basename(word: string): string {
 
 function compound(reason: string): ShellShape {
   return { kind: "compound", reason };
+}
+
+const REDIRECT_ONLY = /^(?:[0-9]+|&)?(?:>>|<<-?|<<<|<>|[<>]&?|[<>]\|?)$/;
+const REDIRECT_ATTACHED = /^(?:[0-9]+|&)?(?:>>|<<-?|<<<|<>|[<>]&?|[<>]\|?).+/;
+
+/** Index of the command word: skips leading assignments, `!` negation and redirections. */
+function commandIndex(words: readonly string[]): number {
+  let i = 0;
+  while (i < words.length) {
+    const word = words[i] ?? "";
+    if (word === "!" || /^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) {
+      i += 1;
+      continue;
+    }
+    if (REDIRECT_ONLY.test(word)) {
+      i += 2;
+      continue;
+    }
+    if (REDIRECT_ATTACHED.test(word)) {
+      i += 1;
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+/** Why the command word lets the command run hidden actions, or null. */
+function commandWordRisk(name: string): string | null {
+  if (SHELLS.has(name)) return `nested shell ${name}`;
+  if (EVAL_LIKE.has(name)) return `${name} runs further commands`;
+  if (WRAPPERS.has(name)) return `wrapper ${name} runs further commands`;
+  if (INTERPRETER.test(name)) return `${name} runs code`;
+  if (SCRIPT_RUNNERS.has(name)) return `${name} runs scripts`;
+  if (CODE_RUNNING_TOOLS.has(name)) return `${name} can run commands through its options`;
+  return null;
 }
 
 export function analyseShellCommand(command: string): ShellShape {
@@ -118,28 +221,64 @@ export function analyseShellCommand(command: string): ShellShape {
   if (quote !== null) return compound("unterminated quote");
   flush();
 
-  // Find the command word: skip leading VAR=value assignments.
-  let cmdIndex = 0;
-  while (cmdIndex < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[cmdIndex] ?? "")) cmdIndex += 1;
+  const risk = commandWordRisk(basename(words[commandIndex(words)] ?? ""));
+  if (risk) return compound(risk);
 
-  for (let i = 0; i < words.length; i += 1) {
-    const word = words[i] ?? "";
+  for (const word of words) {
     const name = basename(word);
     if (word === "{" || word === "}") return compound("command group { }");
     if (SHELLS.has(name)) return compound(`nested shell ${name}`);
+    if (name === "xargs") return compound("xargs runs further commands");
     if (EXEC_FLAGS.has(word)) return compound(`${word} runs further commands`);
-    if (i >= cmdIndex && EVAL_LIKE.has(name) && (i === cmdIndex || name === "xargs")) {
-      return compound(`${name} runs further commands`);
-    }
-    if (INTERPRETERS.has(name) && words.slice(i + 1).some((w) => INLINE_CODE_FLAGS.has(w))) {
-      return compound(`inline ${name} code`);
-    }
-    if (INTERPRETERS.has(name) && (name === "awk" || name === "gawk")) {
-      return compound("awk program");
-    }
   }
 
   return { kind: "simple", words };
+}
+
+/** Utilities a one-shot retry may run: they write their named targets and run no other code. */
+const RETRYABLE_FILE_UTILITIES: ReadonlySet<string> = new Set([
+  "cp",
+  "mv",
+  "mkdir",
+  "touch",
+  "tee",
+  "install",
+  "ln",
+  "echo",
+  "printf",
+  "cat",
+  "true",
+  ":",
+]);
+/** Absolute utility paths that are part of the OS, not planted by sandboxed code. */
+const SYSTEM_UTILITY_DIRS: readonly string[] = ["/bin/", "/usr/bin/"];
+/** `install` strips binaries by running another program. */
+const INSTALL_STRIP = /^(--strip(-program)?(=|$)|-[A-Za-z]*s)/;
+
+export type RetryableCommand =
+  | { readonly kind: "file-utility"; readonly utility: string; readonly words: readonly string[] }
+  | { readonly kind: "refuse"; readonly reason: string };
+
+/**
+ * Allows a retry only for one plain file utility (cp, mv, mkdir, touch, tee,
+ * install, ln, echo, printf, cat) named bare or from /bin or /usr/bin, with
+ * no leading assignments and no option that runs another program.
+ */
+export function parseRetryableFileCommand(command: string): RetryableCommand {
+  const shape = analyseShellCommand(command);
+  if (shape.kind === "compound") return { kind: "refuse", reason: `compound command (${shape.reason})` };
+  const words = shape.words;
+  if (commandIndex(words) > 0) return { kind: "refuse", reason: "leading variable assignments, negation or redirections; only a plain file utility is retried" };
+  const word = words[0] ?? "";
+  const name = basename(word);
+  if (word.includes("/") && !SYSTEM_UTILITY_DIRS.some((dir) => word === `${dir}${name}`)) {
+    return { kind: "refuse", reason: `${word} is not a system file utility` };
+  }
+  if (!RETRYABLE_FILE_UTILITIES.has(name)) return { kind: "refuse", reason: `${name || "(empty)"} is not a plain file utility` };
+  if (name === "install" && words.slice(1).some((w) => INSTALL_STRIP.test(w))) {
+    return { kind: "refuse", reason: "install --strip runs code; only a plain file utility is retried" };
+  }
+  return { kind: "file-utility", utility: name, words };
 }
 
 const HTTP_CLIENTS = new Set(["curl", "wget"]);

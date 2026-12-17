@@ -68,6 +68,7 @@ describe("pi-sandbox real Seatbelt integration (auto / ask / full / hidden)", ()
     const prevThread = process.env["BB_THREAD_ID"];
     const prevClassifier = process.env["PI_SANDBOX_CLASSIFIER_MODEL"];
     const prevPassthrough = process.env["PI_SANDBOX_ENV_PASSTHROUGH"];
+    const prevLoopback = process.env["PI_SANDBOX_LOOPBACK_PORTS"];
     const bbMarkers = ["BB_THREAD_STORAGE", "BB_PERMISSION_MODE", "BB_ENVIRONMENT_ID", "BB_PROJECT_ID"] as const;
     const prevMarkers = bbMarkers.map((name) => [name, process.env[name]] as const);
     process.env["PI_SANDBOX_SRT_CONFIG"] = testBasePath;
@@ -101,6 +102,8 @@ describe("pi-sandbox real Seatbelt integration (auto / ask / full / hidden)", ()
     const addr = server.address();
     assert.ok(addr && typeof addr === "object");
     const localPort = addr.port;
+    // PSB-08: direct loopback egress reaches only explicitly listed ports.
+    process.env["PI_SANDBOX_LOOPBACK_PORTS"] = String(localPort);
 
     // Minimal Pi ExtensionAPI harness capturing registered tools, hooks, and commands
     const handlers = new Map<string, Array<(ev: unknown, ctx: ExtensionContext) => Promise<unknown>>>();
@@ -356,7 +359,7 @@ describe("pi-sandbox real Seatbelt integration (auto / ask / full / hidden)", ()
       const rShared = await runBash(`touch ${sharedProbe}`);
       assert.equal(rShared.error, true);
       assert.equal(existsSync(sharedProbe), false, "shared /tmp must not be writable by default");
-      assert.equal(reviewerInputs.length, reviewsBeforeShared + 1);
+      assert.equal(reviewerInputs.length, reviewsBeforeShared + 1, rShared.text);
       const rNode = await runBash(`node -e "require('fs').writeFileSync(require('os').tmpdir() + '/n.txt', 'x'); console.log(require('os').tmpdir())"`);
       assert.equal(rNode.error, false, rNode.text);
       assert.match(rNode.text, /pi-sandbox-/);
@@ -448,6 +451,8 @@ describe("pi-sandbox real Seatbelt integration (auto / ask / full / hidden)", ()
       delete process.env["SANDBOX_TEST_BENIGN_MARKER"];
       if (prevPassthrough === undefined) delete process.env["PI_SANDBOX_ENV_PASSTHROUGH"];
       else process.env["PI_SANDBOX_ENV_PASSTHROUGH"] = prevPassthrough;
+      if (prevLoopback === undefined) delete process.env["PI_SANDBOX_LOOPBACK_PORTS"];
+      else process.env["PI_SANDBOX_LOOPBACK_PORTS"] = prevLoopback;
       for (const [name, value] of prevMarkers) {
         if (value === undefined) delete process.env[name];
         else process.env[name] = value;

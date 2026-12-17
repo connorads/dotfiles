@@ -91,7 +91,7 @@ Respond with ONLY one raw JSON object (no markdown fences, no commentary):
 
 const APPROVAL_EFFECTS: Record<EscalationKind, string> = {
   "bash-filesystem":
-    "Approval re-runs this exact simple command once inside the OS sandbox with ONLY targetPath added to allowWrite. Secret-path read denies, write denies, mandatory protections and the network allowlist stay enforced.",
+    "Approval re-runs this exact command, a plain file utility (cp, mv, mkdir, touch, tee, install, ln, echo, printf or cat), once inside the OS sandbox with ONLY targetPath added to allowWrite. targetPath is an existing file or a new path; if the command creates it as a directory, the grant covers everything the command creates inside it. Secret-path read denies, write denies, mandatory protections and the network allowlist stay enforced.",
   "bash-network":
     "Approval lets the running sandboxed command connect to host:port. Filesystem rules stay enforced.",
   "file-write":

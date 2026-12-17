@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { canonicalizeTarget, classifyWriteTarget } from "./file-gate.ts";
 import type { ResolvedSandboxPolicy } from "./types.ts";
 
 export interface SrtViolation {
@@ -39,6 +40,9 @@ export interface SrtSandboxManager {
   updateConfig(config: Record<string, unknown>): void;
   cleanupAfterCommand(): void;
   reset(): Promise<void>;
+  /** Port of srt's HTTP proxy (the mux also serves SOCKS on it). */
+  getProxyPort?(): number | undefined;
+  getSocksProxyPort?(): number | undefined;
 }
 
 export interface LoadedSrt {
@@ -46,11 +50,37 @@ export interface LoadedSrt {
   readonly modulePath: string;
 }
 
+const SRT_PACKAGE_NAME = "@anthropic-ai/sandbox-runtime";
+
+/** Where srt's code lives. The parent process imports it unconfined. */
+export interface SrtLocation {
+  readonly modulePath: string;
+  readonly packageRoot: string;
+}
+
 let cachedSrtPromise: Promise<LoadedSrt> | null = null;
+let cachedLocation: SrtLocation | null = null;
+
+function findPackageRoot(modulePath: string): string {
+  let dir = path.dirname(modulePath);
+  while (dir !== path.dirname(dir)) {
+    const manifest = path.join(dir, "package.json");
+    if (existsSync(manifest)) {
+      try {
+        const parsed: unknown = JSON.parse(readFileSync(manifest, "utf8"));
+        if (typeof parsed === "object" && parsed !== null && (parsed as { name?: unknown }).name === SRT_PACKAGE_NAME) return dir;
+      } catch {
+        // Not the package manifest; keep walking up.
+      }
+    }
+    dir = path.dirname(dir);
+  }
+  return path.dirname(path.dirname(modulePath));
+}
 
 function resolveSrtModulePath(): string {
   const override = process.env["PI_SANDBOX_SRT_MODULE"]?.trim();
-  if (override && existsSync(override)) return override;
+  if (override && existsSync(override)) return realpathSync(override);
 
   const probes: Array<[string, string[]]> = [
     ["mise", ["which", "srt"]],
@@ -72,10 +102,45 @@ function resolveSrtModulePath(): string {
   );
 }
 
-export async function loadSrt(): Promise<LoadedSrt> {
+/** Resolves srt's module and package root once per process, following symlinks. */
+export function resolveSrtLocation(): SrtLocation {
+  if (!cachedLocation) {
+    const modulePath = resolveSrtModulePath();
+    cachedLocation = { modulePath, packageRoot: findPackageRoot(modulePath) };
+  }
+  return cachedLocation;
+}
+
+export type SrtLocationCheck = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+
+/**
+ * srt runs in the unconfined Pi process, so its code and the node_modules it
+ * resolves dependencies from must not be writable from inside the sandbox.
+ * Fails closed when any of them falls inside allowWrite without a denyWrite.
+ */
+export function checkSrtLocation(location: SrtLocation, policy: ResolvedSandboxPolicy): SrtLocationCheck {
+  const candidates = [location.modulePath, location.packageRoot];
+  for (let dir = path.dirname(location.packageRoot); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    if (path.basename(dir) === "node_modules") candidates.push(dir);
+  }
+  for (const candidate of candidates) {
+    const canonical = canonicalizeTarget(candidate);
+    const resolved = canonical.ok ? canonical.path : candidate;
+    const aliases = resolved === candidate ? [candidate] : [candidate, resolved];
+    if (classifyWriteTarget(aliases, resolved, policy).decision === "inside-allow-write") {
+      return {
+        ok: false,
+        reason: `srt code at ${candidate} is writable from inside the sandbox; add it to denyWrite or install srt elsewhere`,
+      };
+    }
+  }
+  return { ok: true };
+}
+
+export async function loadSrt(location: SrtLocation = resolveSrtLocation()): Promise<LoadedSrt> {
   if (!cachedSrtPromise) {
     cachedSrtPromise = (async () => {
-      const modulePath = resolveSrtModulePath();
+      const { modulePath } = location;
       const mod = (await import(pathToFileURL(modulePath).href)) as {
         SandboxManager?: SrtSandboxManager;
       };
