@@ -105,7 +105,7 @@ age = "1"
 # tool call to ~/.ripwire/. mise extracts the binary alone; both stay inert.
 # Nothing upstream is attested, so the quarantine is the only control here.
 "github:redhat-et/ripwire" = "0"
-"github:anomalyco/baku" = { version = "0.5.1", strip_components = 1, bin_path = "bin", os = [
+"github:anomalyco/baku" = { version = "latest", strip_components = 1, bin_path = "bin", os = [
   "macos",
 ] }
 
