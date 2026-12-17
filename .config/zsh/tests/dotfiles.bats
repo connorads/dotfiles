@@ -59,7 +59,7 @@ EOF
   mv "$HOME/.codex/config.tmp" "$HOME/.codex/config.toml"
   jq '.model = "opus"' "$HOME/.claude/settings.json" >"$HOME/.claude/settings.tmp"
   mv "$HOME/.claude/settings.tmp" "$HOME/.claude/settings.json"
-  jq '.defaultModel = "claude-opus-4-8"' "$HOME/.pi/agent/settings.json" >"$HOME/.pi/agent/settings.tmp"
+  jq '.defaultModel = "claude-opus-4-8" | .lastChangelogVersion = "1.5.2"' "$HOME/.pi/agent/settings.json" >"$HOME/.pi/agent/settings.tmp"
   mv "$HOME/.pi/agent/settings.tmp" "$HOME/.pi/agent/settings.json"
 
   run "$DOTFILES" status --short -- .codex/config.toml .claude/settings.json .pi/agent/settings.json
