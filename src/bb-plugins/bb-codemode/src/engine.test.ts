@@ -2244,6 +2244,119 @@ const testPagedGetHistory = () =>
     expect(missing).toBeNull();
   }).pipe(Effect.provide(makeTestEnv()));
 
+const testPhaseAttributionAndParallelFailFast = () =>
+  Effect.gen(function* () {
+    const engine = yield* CodemodeEngine.Service;
+    const ledgerTest = yield* LedgerTest;
+    const workspaceTest = yield* WorkspaceHostTest;
+    yield* workspaceTest.setFile('/workspace/origin', 'a.txt', 'A');
+    yield* workspaceTest.setFile('/workspace/origin', 'b.txt', 'B');
+
+    const outcome = yield* engine.startRun({
+      originThreadId: 'thr_origin',
+      label: 'phase-and-failfast',
+      code: `
+        phase('discover');
+        await workspace.read('a.txt');
+        phase('fan-out');
+        const reads = await parallel([
+          () => workspace.read('a.txt'),
+          () => workspace.read('b.txt'),
+        ], { concurrency: 2 });
+
+        const events = [];
+        try {
+          await parallel([
+            async () => { throw new Error('first-boom'); },
+            async () => { await workspace.read('a.txt'); events.push('second'); },
+            async () => { events.push('queued'); },
+          ], { concurrency: 2, settle: false });
+        } catch (err) {
+          events.push('caught');
+        }
+        return { reads, events };
+      `,
+    });
+
+    expect(outcome.mode).toBe('inline');
+    if (outcome.mode !== 'inline') return;
+    const val = outcome.value as { reads: string[]; events: string[] };
+    expect(val.reads).toEqual(['A', 'B']);
+    expect(val.events).not.toContain('queued');
+
+    const runView = yield* ledgerTest.getRun(outcome.runId);
+    expect(runView?.resultJson).toBe(JSON.stringify(outcome.value));
+    const fanOutCalls = runView?.calls.filter((c) => c.seq === 2 || c.seq === 3) ?? [];
+    expect(fanOutCalls.map((c) => c.phase)).toEqual(['fan-out', 'fan-out']);
+  }).pipe(Effect.provide(makeTestEnv()));
+
+const testVmErrorFormattingAndFailedRunId = () =>
+  Effect.gen(function* () {
+    const engine = yield* CodemodeEngine.Service;
+    const workspaceTest = yield* WorkspaceHostTest;
+    yield* workspaceTest.setFile('/workspace/origin', 'ok.txt', 'ok');
+
+    const errOutcome = yield* engine.startRun({
+      originThreadId: 'thr_origin',
+      label: 'vm-err-format',
+      code: `
+        try {
+          await workspace.read('missing.txt');
+          return { unexpected: true };
+        } catch (e) {
+          return {
+            name: e.name,
+            code: e.code,
+            tag: e._tag,
+            str: String(e),
+          };
+        }
+      `,
+    });
+    expect(errOutcome.mode).toBe('inline');
+    if (errOutcome.mode !== 'inline') return;
+    const info = errOutcome.value as { name: string; code: string; tag: string; str: string };
+    expect(info.name).toBe('Codemode.HostExecFailed');
+    expect(info.code).toBe('HostExecFailed');
+    expect(info.tag).toBe('Codemode.HostExecFailed');
+    expect(info.str.startsWith('Codemode.HostExecFailed: Codemode.HostExecFailed:')).toBe(false);
+
+    const failedErr = yield* Effect.flip(
+      engine.startRun({
+        originThreadId: 'thr_origin',
+        label: 'fail-with-runid',
+        code: `throw new Error('explicit-boom');`,
+      }),
+    );
+    expect(failedErr._tag).toBe('Codemode.ScriptExecutionError');
+    expect(failedErr.runId).toMatch(/^cm_/);
+    expect(failedErr.reason).toContain('explicit-boom');
+  }).pipe(Effect.provide(makeTestEnv()));
+
+const testBackgroundResultPersistedAndNotified = () =>
+  Effect.gen(function* () {
+    const engine = yield* CodemodeEngine.Service;
+    const ledgerTest = yield* LedgerTest;
+    const workersTest = yield* WorkersTest;
+
+    const outcome = yield* engine.startRun({
+      originThreadId: 'thr_bg_res',
+      label: 'bg-result',
+      background: true,
+      code: `return { answer: 42, ok: true };`,
+    });
+    expect(outcome.mode).toBe('background');
+    yield* TestClock.adjust('50 millis');
+
+    const runView = yield* ledgerTest.getRun(outcome.runId);
+    expect(runView?.status).toBe('succeeded');
+    expect(runView?.resultJson).toBe('{"answer":42,"ok":true}');
+
+    const notices = yield* workersTest.notifications();
+    const notice = notices.find((n) => n.threadId === 'thr_bg_res');
+    expect(notice?.message).toContain('{"answer":42,"ok":true}');
+  }).pipe(Effect.provide(makeTestEnv()));
+
 describe('CodemodeEngine + QuickJS Sandbox', () => {
   it.effect(
     '1. composes workspace.read, mcp.call, parallel([agent, agent]), llm() synthesis, and worktree session.exec/diff',
@@ -2330,5 +2443,20 @@ describe('CodemodeEngine + QuickJS Sandbox', () => {
   it.effect(
     '14. paged getHistory returns JSONL run, call, and page cursor records',
     testPagedGetHistory,
+  );
+
+  it.effect(
+    '15. attributes phase synchronously to immediate parallel calls and stops parallel({ settle: false }) dequeuing on failure',
+    testPhaseAttributionAndParallelFailFast,
+  );
+
+  it.effect(
+    '16. formats VM errors without doubled prefixes, exposes err.code, and attaches runId to ScriptExecutionError',
+    testVmErrorFormattingAndFailedRunId,
+  );
+
+  it.effect(
+    '17. persists inline resultJson on background runs and includes it in the origin completion notification',
+    testBackgroundResultPersistedAndNotified,
   );
 });

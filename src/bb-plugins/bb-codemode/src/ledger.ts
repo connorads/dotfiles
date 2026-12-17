@@ -105,6 +105,10 @@ export const LEDGER_MIGRATIONS: string[] = [
     cached INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (run_id, id)
   )`,
+  `CREATE TABLE IF NOT EXISTS cm_run_result (
+    run_id TEXT PRIMARY KEY REFERENCES cm_runs(id) ON DELETE CASCADE,
+    result_json TEXT
+  )`,
 ];
 
 const DEFAULT_LOG_THROTTLE_MS = 250;
@@ -128,6 +132,7 @@ interface RunRow {
   error: string | null;
   logs: string;
   resumed_from_run_id: string | null;
+  result_json: string | null;
 }
 
 interface CallRow {
@@ -235,6 +240,7 @@ const toRunView = (row: RunRow, calls: ReadonlyArray<CallRow>): RunView => ({
   logs: parseLogs(row.logs),
   calls: calls.map(toCallView),
   resumedFromRunId: row.resumed_from_run_id ?? null,
+  resultJson: row.result_json ?? null,
 });
 
 const toSummary = (row: SummaryRow): RunSummary => ({
@@ -305,6 +311,11 @@ export function createSqliteLedger(
      VALUES (?, ?)
      ON CONFLICT(run_id) DO UPDATE SET resumed_from_run_id = excluded.resumed_from_run_id`,
   );
+  const upsertRunResult = db.prepare(
+    `INSERT INTO cm_run_result (run_id, result_json)
+     VALUES (?, ?)
+     ON CONFLICT(run_id) DO UPDATE SET result_json = excluded.result_json`,
+  );
   const upsertCallStmt = db.prepare(
     `INSERT INTO cm_calls (run_id, id, seq, kind, durability, label, phase, status, provider_id, model,
        reasoning_level, thread_id, worktree_branch, clamped_full, breaker_tripped, started_at, finished_at, error)
@@ -332,9 +343,10 @@ export function createSqliteLedger(
        error = excluded.error, thread_id = excluded.thread_id, updated_at = excluded.updated_at`,
   );
   const selectRun = db.prepare(
-    `SELECT r.*, m.resumed_from_run_id
+    `SELECT r.*, m.resumed_from_run_id, res.result_json
      FROM cm_runs r
      LEFT JOIN cm_run_meta m ON m.run_id = r.id
+     LEFT JOIN cm_run_result res ON res.run_id = r.id
      WHERE r.id = ?`,
   );
   const selectCalls = db.prepare(
@@ -356,9 +368,10 @@ export function createSqliteLedger(
      WHERE r.origin_thread_id = ? ORDER BY r.started_at DESC, r.id DESC LIMIT ${THREAD_RUNS_LIMIT}`,
   );
   const selectRunning = db.prepare(
-    `SELECT r.*, m.resumed_from_run_id
+    `SELECT r.*, m.resumed_from_run_id, res.result_json
      FROM cm_runs r
      LEFT JOIN cm_run_meta m ON m.run_id = r.id
+     LEFT JOIN cm_run_result res ON res.run_id = r.id
      WHERE r.status = 'running'
      ORDER BY r.started_at ASC`,
   );
@@ -418,6 +431,7 @@ export function createSqliteLedger(
         JSON.stringify(logs),
       );
       upsertRunMeta.run(run.id, run.resumedFromRunId ?? null);
+      if (run.resultJson !== undefined) upsertRunResult.run(run.id, run.resultJson);
       for (const call of run.calls) writeCall(run.id, call);
       signal(run.id, run.originThreadId);
     });
@@ -433,8 +447,14 @@ export function createSqliteLedger(
         sets.push(`${column} = ?`);
         params.push((encode as (v: unknown) => SqlParam)(value));
       }
-      if (sets.length === 0) return;
-      db.prepare(`UPDATE cm_runs SET ${sets.join(', ')} WHERE id = ?`).run(...params, runId);
+      const hasResult = Object.hasOwn(patch, 'resultJson') && patch.resultJson !== undefined;
+      if (sets.length === 0 && !hasResult) return;
+      if (sets.length > 0) {
+        db.prepare(`UPDATE cm_runs SET ${sets.join(', ')} WHERE id = ?`).run(...params, runId);
+      }
+      if (hasResult && threadOf(runId) !== null) {
+        upsertRunResult.run(runId, patch.resultJson ?? null);
+      }
       const threadId = threadOf(runId);
       if (threadId !== null) signal(runId, threadId);
     });

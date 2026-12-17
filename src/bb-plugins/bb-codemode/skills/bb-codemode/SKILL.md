@@ -36,37 +36,45 @@ END
 // Available as inputs.rubric; line numbers stay aligned.
 ```
 
-Returns over **8 KiB** (UTF-8 JSON) automatically spill to thread storage and return a truncated preview plus the spilled path. Compress large results inside the script with `llm()` so the parent thread receives a compact digest.
+Returns over **8 KiB** (UTF-8 JSON) automatically spill to thread storage and return a truncated `preview`, `hint`, and `spilledPath` at the top level. Compress large results inside the script with `llm()` so the parent thread receives a compact digest.
 
-Emit the returned `::bb-codemode-run{id="<runId>"}` directive on its own line when showing a live run card in chat.
+`bb_code` returns JSON text. Completed runs (including backgrounded runs) persist their bounded inline JSON output in `resultJson` (visible via `action: 'status'`), and background completion messages include inline results up to 4 KiB. Failed `bb_code` calls return structured JSON `{ error, reason, runId? }`.
+
+Emit the returned `::bb-codemode-run{id="<runId>"}` directive on its own line when showing a live run card in chat (especially for backgrounded runs).
 
 ## JavaScript globals
 
-Model specs accept `provider/model#effort` (for example `codex/gpt-5.4#high`, `claude-code/claude-sonnet-4-6#medium`), partial forms, or configured aliases.
+Model specs accept `provider/model#effort` (for example `codex/gpt-6.3-astra#low`, `claude-code/claude-sonnet-5-5#medium`), partial forms, or configured aliases.
 
 - **`agent(opts)`** - Runs a one-shot BB worker thread.
   Options: `{ label, prompt, model?, provider?, reasoning?, permissionMode?, isolation?, owns?, schema?, timeoutMs? }`.
   Returns `{ text, value, threadId, provider, model, clampedFull }`. When `schema` (JSON Schema) is provided, `value` is validated via `bb_code_result` (`pattern` and `patternProperties` are stripped for safety).
 - **`session(opts)`** - Opens a persistent multi-turn worker thread, optionally in an isolated git worktree (`isolation: 'worktree'`, `baseBranch?`).
-  Returns handle `s` with:
-  - `await s.send(prompt, { schema?, timeoutMs? })`
-  - `await s.exec(cmd, { cwd?, timeoutMs?, maxOutputBytes? })`
-  - `await s.read(path)` / `await s.write(path, content)`
-  - `await s.diff()` -> `{ files, patch }`
-  - `await s.close()` (always close when done; run scope also cleans up on exit)
+  Returns handle `s` (`s.threadId`, `s.worktree`) with:
+  - `await s.send(prompt, { schema?, timeoutMs? })` -> `{ text, value, threadId, provider, model, clampedFull }`
+  - `await s.exec(cmd, { cwd?, timeoutMs?, maxOutputBytes? })` -> `{ exitCode, stdout, stderr, timedOut, truncated }`
+  - `await s.read(path)` -> `string` / `await s.write(path, content)` -> `{ bytes }`
+  - `await s.diff()` -> `{ files: [{ path, status }], patch }` (includes untracked `??` file patches)
+  - `await s.close()` (waits for thread archive and worktree deletion; run scope also cleans up on exit)
 - **`llm(opts)`** - Stateless synthesis, extraction, or judging call with **no tools** (tool use fails with `SynthToolUse`).
   Options: `{ prompt, system?, input?, schema?, model?, maxTokens?, label? }`. Returns parsed JSON when `schema` is set, otherwise text.
 - **`llm.map(items, fnOrOpts, opts?)`** - Bounded-concurrency map over `items` using `llm()`.
-- **`workspace`** - Direct local workspace operations:
-  `workspace.read(path)`, `workspace.write(path, content)`, `workspace.list(query?, limit?)`, `workspace.grep(pattern, glob?, limit?)`, `workspace.exec(cmd, opts?)`, `workspace.diff()`.
+- **`workspace`** - Direct local workspace operations (all confined to the thread workspace root):
+  - `workspace.read(path)` -> `string`
+  - `workspace.write(path, content)` -> `{ bytes }`
+  - `workspace.list(query?, limit?)` -> `string[]` (skips `.git`, `node_modules`, and unreadable directories)
+  - `workspace.grep(pattern, glob?, limit?)` -> `{ matches: [{ path, line, text }], truncated }`
+  - `workspace.exec(cmd, opts?)` -> `{ exitCode, stdout, stderr, timedOut, truncated }`
+  - `workspace.diff()` -> `{ files: [{ path, status }], patch }` (includes untracked `??` file patches)
 - **`mcp`** - Executor/MCP bridge bound to this thread's scoped connection:
   `mcp.search({ query?, namespace?, limit? })`, `mcp.describe({ paths })`, `mcp.call(path, input)`, `mcp.execute(code)`.
-- **`parallel(tasks, opts?)`** - Runs async thunks with bounded concurrency (`{ concurrency?, settle? }`). Pass `settle: true` (or catch per branch) so one failed worker never discards healthy branches.
-- **`pipeline(items, ...stages)`** - Runs each item through stages without barriers between stages.
+- **`parallel(tasks, opts?)`** - Runs async thunks with bounded concurrency (`{ concurrency?, settle? }`). Defaults to `settle: true` (failed branches resolve to `{ error }` instead of discarding healthy branches); pass `settle: false` for fail-fast cancellation of queued tasks.
+- **`pipeline(items, ...stages)`** - Runs each item through stages without barriers between stages (`settle` defaults to `false`).
 - **`workflow(nameOrRef, args?)`** - Runs a nested saved or inline script (max nesting depth 1) sharing the parent run's concurrency limit, breaker, and abort scope.
-- **`phase(name)`** - Updates the active phase badge on the live run card.
+- **`phase(name)`** - Updates the active phase badge synchronously for subsequent calls.
 - **`log(...parts)`** - Appends lines to the run card's collapsible log panel.
 - **`args`**, **`inputs`** - Read-only values supplied to `bb_code` (plus any `// @input:` heredocs).
+- **Host errors** caught in script expose `err.name`, `err._tag` (e.g. `Codemode.OwnershipConflict`), `err.code` (e.g. `OwnershipConflict`), and `err.message`.
 
 ## Runtime rules to respect
 

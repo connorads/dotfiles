@@ -108,6 +108,7 @@ export interface EngineConfigValue {
   readonly defaultSynthModel?: string;
   readonly maxTurnCpuMs?: number;
   readonly onRunChanged?: (runId: string) => void;
+  readonly loadConfig?: () => Promise<Partial<EngineConfigValue>>;
 }
 
 export class EngineConfig extends Context.Service<EngineConfig, EngineConfigValue>()(
@@ -195,6 +196,7 @@ type CompletedRunResult =
   | {
       readonly ok: true;
       readonly value: JsonValue;
+      readonly resultJson: string | null;
       readonly bytes: number;
       readonly spilledPath: string | null;
       readonly preview?: string;
@@ -288,6 +290,7 @@ interface RunContext {
   readonly journalRef: Ref.Ref<ReadonlyMap<number, JournalEntryRecord>>;
   readonly replayPlanner: ReplayPlanner | null;
   readonly seqRef: Ref.Ref<number>;
+  readonly phaseBox: { current: string | null };
   readonly phaseRef: Ref.Ref<string | null>;
   readonly activeClaimsRef: Ref.Ref<ReadonlyArray<ActiveOwnershipClaim>>;
   readonly backgroundedRef: Ref.Ref<boolean>;
@@ -310,6 +313,7 @@ interface SessionHandleContext {
   readonly sessionTarget: WorkspaceTarget;
   readonly threadId: string;
   readonly closedRef: Ref.Ref<boolean>;
+  readonly closeDeferred: Deferred.Deferred<void>;
   readonly sessionThreadScope: Scope.Closeable;
   readonly sessionWorktreeScope: Scope.Closeable;
   readonly runHostPromise: RunHostPromise;
@@ -512,6 +516,27 @@ function compileSchemaOrFail(
   });
 }
 
+const BG_INLINE_NOTIFY_MAX_BYTES = 4096;
+
+function formatBackgroundSuccessMessage(
+  ctx: RunContext,
+  outcome: Extract<CompletedRunResult, { readonly ok: true }>,
+): string {
+  if (outcome.spilledPath !== null) {
+    const preview = outcome.preview ? `\nPreview:\n${outcome.preview}` : '';
+    return `Code Mode run "${ctx.label}" (${ctx.runId}) finished (${outcome.bytes} B; spilled to ${outcome.spilledPath}).${preview}\n${ctx.directive}`;
+  }
+  const raw = outcome.resultJson;
+  if (raw === null) {
+    return `Code Mode run "${ctx.label}" (${ctx.runId}) finished (${outcome.bytes} B).\n${ctx.directive}`;
+  }
+  const inlineBody =
+    Buffer.byteLength(raw, 'utf8') <= BG_INLINE_NOTIFY_MAX_BYTES
+      ? `\nResult:\n${raw}`
+      : `\nResult (${outcome.bytes} B; fetch full result with bb_code action="status" runId="${ctx.runId}"):\n${raw.slice(0, 2000)}...`;
+  return `Code Mode run "${ctx.label}" (${ctx.runId}) finished (${outcome.bytes} B).${inlineBody}\n${ctx.directive}`;
+}
+
 function sendBackgroundSummaryOnce(
   ctx: RunContext,
   outcome: CompletedRunResult,
@@ -520,9 +545,7 @@ function sendBackgroundSummaryOnce(
     const already = yield* Ref.getAndSet(ctx.notifiedRef, true);
     if (already) return;
     const message = outcome.ok
-      ? outcome.spilledPath !== null
-        ? `Code Mode run "${ctx.label}" (${ctx.runId}) finished (${outcome.bytes} B; spilled to ${outcome.spilledPath}).\n${ctx.directive}`
-        : `Code Mode run "${ctx.label}" (${ctx.runId}) finished (${outcome.bytes} B).\n${ctx.directive}`
+      ? formatBackgroundSuccessMessage(ctx, outcome)
       : `Code Mode run "${ctx.label}" (${ctx.runId}) failed: ${outcome.reason}\n${ctx.directive}`;
     yield* ctx.deps.workers.notifyOrigin({
       threadId: ctx.originThreadId,
@@ -653,7 +676,7 @@ function dispatchCallWithSeq(
 ): Effect.Effect<CallView> {
   return Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
-    const currentPhase = yield* Ref.get(ctx.phaseRef);
+    const currentPhase = ctx.phaseBox.current;
     const call: CallView = {
       id: `${ctx.runId}_c${seq}`,
       seq,
@@ -729,7 +752,7 @@ function recordCachedCall<A>(
 ): Effect.Effect<A> {
   return Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
-    const currentPhase = yield* Ref.get(ctx.phaseRef);
+    const currentPhase = ctx.phaseBox.current;
     const call: CallView = {
       id: `${ctx.runId}_c${args.seq}`,
       seq: args.seq,
@@ -1676,10 +1699,18 @@ function runSessionWorkspaceCall<A, E>(
 function sessionCloseEffect(sh: SessionHandleContext): Effect.Effect<void> {
   return Effect.gen(function* () {
     const wasClosed = yield* Ref.getAndSet(sh.closedRef, true);
-    if (wasClosed) return;
-    // Archive thread strictly BEFORE deleting its worktree.
-    yield* Scope.close(sh.sessionThreadScope, Exit.void);
-    yield* Scope.close(sh.sessionWorktreeScope, Exit.void);
+    if (wasClosed) {
+      yield* Deferred.await(sh.closeDeferred);
+      return;
+    }
+    yield* Effect.ensuring(
+      Effect.gen(function* () {
+        // Archive thread strictly BEFORE deleting its worktree.
+        yield* Scope.close(sh.sessionThreadScope, Exit.void);
+        yield* Scope.close(sh.sessionWorktreeScope, Exit.void);
+      }),
+      Deferred.succeed(sh.closeDeferred, undefined).pipe(Effect.ignore),
+    );
   });
 }
 
@@ -1930,6 +1961,7 @@ function openSessionBody(
     );
 
     const closedRef = yield* Ref.make(false);
+    const closeDeferred = yield* Deferred.make<void>();
 
     return makeSessionHandle({
       ctx,
@@ -1939,6 +1971,7 @@ function openSessionBody(
       sessionTarget,
       threadId: spawned.threadId,
       closedRef,
+      closeDeferred,
       sessionThreadScope: resources.sessionThreadScope,
       sessionWorktreeScope: resources.sessionWorktreeScope,
       runHostPromise,
@@ -2473,6 +2506,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
         ),
     },
     phase: (title) => {
+      ctx.phaseBox.current = title;
       enqueueMeta(recordPhaseUpdate(ctx, title));
     },
     log: (line) => {
@@ -2603,12 +2637,14 @@ function finalizeRun(
 
       const budget = budgetOrErr.success;
       let value: JsonValue;
+      let resultJson: string | null = null;
       let spilledPath: string | null = null;
       let preview: string | undefined;
       let hint: string | undefined;
 
       if (budget.kind === 'inline') {
         value = JSON.parse(budget.json) as JsonValue;
+        resultJson = budget.json;
       } else {
         const spillAttempt = yield* ctx.deps.workspaceHost
           .spillToThreadStorage({
@@ -2630,8 +2666,6 @@ function finalizeRun(
           spilled: true,
           spilledPath,
           bytes: budget.bytes,
-          preview: budget.preview,
-          hint: budget.hint,
         };
       }
 
@@ -2643,6 +2677,7 @@ function finalizeRun(
         status: 'succeeded',
         returnBytes: budget.bytes,
         spilledPath,
+        resultJson,
         finishedAt,
         updatedAt: finishedAt,
         error: null,
@@ -2652,6 +2687,7 @@ function finalizeRun(
       const okResult: CompletedRunResult = {
         ok: true,
         value,
+        resultJson,
         bytes: budget.bytes,
         spilledPath,
         ...(preview !== undefined ? { preview } : {}),
@@ -2736,10 +2772,36 @@ function prepareReplayPlanner(
   });
 }
 
-function makeStartRun(deps: EngineDeps) {
+function resolveRunDeps(deps: EngineDeps): Effect.Effect<EngineDeps> {
+  const loader = deps.config.loadConfig;
+  if (loader === undefined) return Effect.succeed(deps);
+  return Effect.tryPromise({
+    try: () => loader(),
+    catch: () => undefined,
+  }).pipe(
+    Effect.map((fresh) => {
+      const mergedConfig: EngineConfigValue = { ...deps.config, ...fresh };
+      const defaultWaitMs = Math.max(0, mergedConfig.defaultWaitMs ?? deps.defaultWaitMs);
+      return {
+        ...deps,
+        config: mergedConfig,
+        aliases: mergedConfig.aliases ?? deps.aliases,
+        maxConcurrency: Math.max(1, mergedConfig.maxConcurrency ?? deps.maxConcurrency),
+        returnBudgetBytes: Math.max(256, mergedConfig.returnBudgetBytes ?? deps.returnBudgetBytes),
+        depthLimit: Math.max(1, mergedConfig.depthLimit ?? deps.depthLimit),
+        defaultWaitMs,
+        maxWaitMs: Math.max(defaultWaitMs, mergedConfig.maxWaitMs ?? deps.maxWaitMs),
+      };
+    }),
+    Effect.catch(() => Effect.succeed(deps)),
+  );
+}
+
+function makeStartRun(baseDeps: EngineDeps) {
   return Effect.fn('CodemodeEngine.startRun')(function* (
     input: StartRunInput,
   ): Effect.fn.Return<StartRunOutcome, ScriptExecutionError> {
+    const deps = yield* resolveRunDeps(baseDeps);
     const depth = input.depth ?? 0;
     if (depth >= deps.depthLimit) {
       return yield* new ScriptExecutionError({
@@ -2824,6 +2886,7 @@ function makeStartRun(deps: EngineDeps) {
       journalRef: yield* Ref.make<ReadonlyMap<number, JournalEntryRecord>>(new Map()),
       replayPlanner,
       seqRef: yield* Ref.make(0),
+      phaseBox: { current: null },
       phaseRef: yield* Ref.make<string | null>(null),
       activeClaimsRef: yield* Ref.make<ReadonlyArray<ActiveOwnershipClaim>>([]),
       backgroundedRef: yield* Ref.make(effectiveWaitMs === 0),
@@ -2873,7 +2936,7 @@ function makeStartRun(deps: EngineDeps) {
 
     const outcome = raced.value;
     if (!outcome.ok) {
-      return yield* new ScriptExecutionError({ reason: outcome.reason });
+      return yield* new ScriptExecutionError({ runId, reason: outcome.reason });
     }
     return {
       mode: 'inline',

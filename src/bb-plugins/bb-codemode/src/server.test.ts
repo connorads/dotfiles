@@ -252,4 +252,54 @@ describe('bb-codemode server plugin wiring', () => {
 
     await fake.dispose();
   });
+
+  it('surfaces structured error reason and runId on failed bb_code and CLI resume calls', async () => {
+    const fake = makeFakeBb();
+    const { ScriptExecutionError } = await import('./errors.ts');
+    await createPlugin({
+      makeLayers: () =>
+        Layer.merge(
+          Layer.succeed(CodemodeEngine.Service, {
+            startRun: () =>
+              Effect.fail(
+                new ScriptExecutionError({
+                  runId: 'cm_fail_99',
+                  reason: 'Codemode.UnknownMutationOutcome: mutation #1 unknown',
+                }),
+              ),
+            stopRun: () => Effect.succeed(false),
+            reconcileOnBoot: () => Effect.succeed(0),
+            validateScript: () => Effect.succeed({ valid: true, bytes: 0, meta: null, errors: [], resolvedPath: null }),
+            getHistory: () => Effect.succeed(null),
+          }),
+          Layer.succeed(Ledger, {
+            createRun: () => Effect.void,
+            updateRun: () => Effect.void,
+            appendLog: () => Effect.void,
+            upsertCall: () => Effect.void,
+            getRun: () => Effect.succeed(null),
+            listRunsForThread: () => Effect.succeed([]),
+            listRunningRuns: () => Effect.succeed([]),
+          }),
+        ),
+    })(fake.bb);
+
+    const toolRes = await fake.tools.get('bb_code')!.execute(
+      { code: 'throw new Error("boom")' },
+      { threadId: 'thr_origin' },
+    );
+    expect(toolRes.isError).toBe(true);
+    expect(JSON.parse(toolRes.content[0]!.text)).toEqual({
+      error: 'Codemode.ScriptExecutionError',
+      reason: 'Codemode.UnknownMutationOutcome: mutation #1 unknown',
+      runId: 'cm_fail_99',
+    });
+
+    const cliRes = await fake.getCli().run(['resume', 'cm_fail_99', '--script', 'return 1;'], { threadId: 'thr_origin' });
+    expect(cliRes.exitCode).toBe(1);
+    expect(cliRes.stderr).toContain('Codemode.UnknownMutationOutcome');
+    expect(cliRes.stderr).toContain('cm_fail_99');
+
+    await fake.dispose();
+  });
 });

@@ -95,6 +95,7 @@ export const runViewSchema = z.object({
   logs: z.array(z.string()),
   calls: z.array(callViewSchema),
   resumedFromRunId: z.string().nullable().optional(),
+  resultJson: z.string().nullable().optional(),
 });
 export type RunView = z.infer<typeof runViewSchema>;
 
@@ -171,6 +172,17 @@ export const hostContract = defineRpcContract({
         }),
       ),
       patch: z.string(),
+    }),
+  },
+  listFiles: {
+    input: z.object({
+      rootPath: z.string().min(1),
+      query: z.string().optional(),
+      limit: z.number().int().min(1).max(1000).optional(),
+    }),
+    output: z.object({
+      files: z.array(z.string()),
+      truncated: z.boolean(),
     }),
   },
 });

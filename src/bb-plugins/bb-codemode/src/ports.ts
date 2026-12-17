@@ -225,7 +225,7 @@ export interface LedgerInterface {
   readonly createRun: (run: RunView) => Effect.Effect<void>;
   readonly updateRun: (
     runId: string,
-    patch: Partial<Pick<RunView, 'status' | 'phase' | 'backgrounded' | 'updatedAt' | 'finishedAt' | 'returnBytes' | 'spilledPath' | 'error'>>,
+    patch: Partial<Pick<RunView, 'status' | 'phase' | 'backgrounded' | 'updatedAt' | 'finishedAt' | 'returnBytes' | 'spilledPath' | 'error' | 'resultJson'>>,
   ) => Effect.Effect<void>;
   readonly appendLog: (runId: string, line: string) => Effect.Effect<void>;
   readonly upsertCall: (runId: string, call: CallView) => Effect.Effect<void>;

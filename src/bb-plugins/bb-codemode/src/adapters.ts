@@ -708,6 +708,7 @@ export interface WorkspaceHostOptions {
   readonly hostClient?: CodemodeHostClient;
   readonly worktreePoll?: Duration.Input;
   readonly worktreeReadyTimeout?: Duration.Input;
+  readonly worktreeDeleteTimeout?: Duration.Input;
 }
 
 /** Resolves `relPath` under `rootPath`; null when it escapes the root. */
@@ -720,12 +721,42 @@ export function resolveWithinRoot(rootPath: string, relPath: string): string | n
   return joined === root || joined.startsWith(prefix) ? joined : null;
 }
 
-const relativeToRoot = (rootPath: string, path: string): string => {
-  const root = rootPath.replace(/\/+$/, '');
-  return path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
+const spillFileName = (runId: string): string => `${runId.replace(/[^A-Za-z0-9_-]/g, '_')}.json`;
+
+const isEnvironmentGone = (error: unknown): boolean => {
+  const status = httpStatusOf(error);
+  return status === 404 || /not found/i.test(errorText(error));
 };
 
-const spillFileName = (runId: string): string => `${runId.replace(/[^A-Za-z0-9_-]/g, '_')}.json`;
+const awaitEnvironmentDeleted = (
+  bb: BbPluginApi,
+  environmentId: string,
+  pollInterval: Duration.Input,
+  deleteTimeout: Duration.Input,
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    while (true) {
+      const check = yield* Effect.tryPromise({
+        try: (signal) => bb.sdk.environments.get({ environmentId, signal }),
+        catch: (cause) => cause,
+      }).pipe(Effect.result);
+      if (check._tag === 'Failure') {
+        if (isEnvironmentGone(check.failure)) return;
+        bb.log.warn(`bb-codemode: polling worktree ${environmentId} deletion failed: ${errorText(check.failure)}`);
+        return;
+      }
+      if (check.success.status === 'destroyed') return;
+      yield* Effect.sleep(pollInterval);
+    }
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: deleteTimeout,
+      orElse: () =>
+        Effect.sync(() =>
+          bb.log.warn(`bb-codemode: worktree ${environmentId} still deleting after timeout`),
+        ),
+    }),
+  );
 
 export const makeWorkspaceHostLayer = (bb: BbPluginApi, options: WorkspaceHostOptions = {}): Layer.Layer<WorkspaceHost> =>
   Layer.sync(
@@ -735,6 +766,7 @@ export const makeWorkspaceHostLayer = (bb: BbPluginApi, options: WorkspaceHostOp
       const hostClient = (): CodemodeHostClient => (client ??= bb.hosts.experimental_client({ contract: hostContract }));
       const pollInterval = options.worktreePoll ?? '500 millis';
       const readyTimeout = options.worktreeReadyTimeout ?? '60 seconds';
+      const deleteTimeout = options.worktreeDeleteTimeout ?? '15 seconds';
 
       const hostFailed = (operation: string) => (cause: unknown) =>
         new HostExecFailed({ operation, reason: errorText(cause) });
@@ -761,16 +793,18 @@ export const makeWorkspaceHostLayer = (bb: BbPluginApi, options: WorkspaceHostOp
       const list: WorkspaceHostInterface['list'] = Effect.fn('WorkspaceHost.list')(function* (target, query, limit) {
         const result = yield* Effect.tryPromise({
           try: (signal) =>
-            bb.sdk.files.list({
-              hostId: target.hostId,
-              path: target.rootPath,
-              ...(query !== undefined ? { query } : {}),
-              limit: limit ?? 200,
-              signal,
-            }),
+            hostClient().call(
+              'listFiles',
+              {
+                rootPath: target.rootPath,
+                ...(query !== undefined ? { query } : {}),
+                ...(limit !== undefined ? { limit } : {}),
+              },
+              { hostId: target.hostId, signal },
+            ),
           catch: hostFailed('list'),
         });
-        return result.files.map((file) => relativeToRoot(target.rootPath, file.path));
+        return result.files;
       });
 
       const write: WorkspaceHostInterface['write'] = (target, relPath, content) =>
@@ -820,11 +854,26 @@ export const makeWorkspaceHostLayer = (bb: BbPluginApi, options: WorkspaceHostOp
         });
 
       const deleteEnvironment = (environmentId: string) =>
-        Effect.tryPromise(() => bb.sdk.environments.delete({ environmentId })).pipe(
-          Effect.catch((error) =>
-            Effect.sync(() => bb.log.warn(`bb-codemode: deleting worktree ${environmentId} failed: ${errorText(error.cause ?? error)}`)),
-          ),
-        );
+        Effect.gen(function* () {
+          let first = yield* Effect.tryPromise({
+            try: () => bb.sdk.environments.delete({ environmentId }),
+            catch: (cause) => cause,
+          }).pipe(Effect.result);
+          if (first._tag === 'Failure' && httpStatusOf(first.failure) === 409) {
+            yield* Effect.sleep(pollInterval);
+            first = yield* Effect.tryPromise({
+              try: () => bb.sdk.environments.delete({ environmentId }),
+              catch: (cause) => cause,
+            }).pipe(Effect.result);
+          }
+          if (first._tag === 'Failure') {
+            if (!isEnvironmentGone(first.failure)) {
+              bb.log.warn(`bb-codemode: deleting worktree ${environmentId} failed: ${errorText(first.failure)}`);
+            }
+            return;
+          }
+          yield* awaitEnvironmentDeleted(bb, environmentId, pollInterval, deleteTimeout);
+        });
 
       const awaitReady = (environmentId: string) =>
         Effect.gen(function* () {

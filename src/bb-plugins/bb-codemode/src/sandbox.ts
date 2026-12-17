@@ -136,56 +136,84 @@ function coerceText(v: unknown): string {
 export function formatHostError(error: unknown): {
   readonly name: string;
   readonly tag?: string;
+  readonly code?: string;
+  readonly detail: string;
   readonly message: string;
 } {
   if (isPlainRecord(error) && typeof error['_tag'] === 'string') {
     const tag = error['_tag'];
     const name =
       typeof error['name'] === 'string' && error['name'].length > 0 ? error['name'] : tag;
-    let detail: string | undefined;
-    if (typeof error['message'] === 'string' && error['message'].length > 0) {
-      detail = error['message'];
-    } else if (typeof error['reason'] === 'string' && error['reason'].length > 0) {
-      detail = error['reason'];
+    const code = tag.startsWith('Codemode.') ? tag.slice('Codemode.'.length) : tag;
+    let rawDetail: string | undefined;
+    if (typeof error['reason'] === 'string' && error['reason'].length > 0) {
+      rawDetail = error['reason'];
+    } else if (typeof error['message'] === 'string' && error['message'].length > 0) {
+      rawDetail = error['message'];
     } else if (Array.isArray(error['issues'])) {
       const label = typeof error['label'] === 'string' ? error['label'] : 'output';
-      detail = `Schema validation failed for ${label}: ${error['issues'].map(String).join('; ')}`;
+      rawDetail = `Schema validation failed for ${label}: ${error['issues'].map(String).join('; ')}`;
     } else if (Array.isArray(error['conflicting'])) {
       const owner = typeof error['ownerLabel'] === 'string' ? error['ownerLabel'] : 'active claim';
-      detail = `Ownership conflict with ${owner}: ${error['conflicting'].map(String).join(', ')}`;
+      rawDetail = `Ownership conflict with ${owner}: ${error['conflicting'].map(String).join(', ')}`;
     } else if (Array.isArray(error['toolsCalled'])) {
-      detail = `Synth attempted tool use: ${error['toolsCalled'].map(String).join(', ')}`;
+      rawDetail = `Synth attempted tool use: ${error['toolsCalled'].map(String).join(', ')}`;
     }
+    const detail =
+      rawDetail === undefined
+        ? tag
+        : rawDetail.startsWith(`${tag}: `)
+          ? rawDetail.slice(tag.length + 2)
+          : rawDetail;
     const message =
-      detail === undefined ? tag : detail.startsWith(`${tag}:`) ? detail : `${tag}: ${detail}`;
-    return { name, tag, message };
+      rawDetail === undefined ? tag : rawDetail.startsWith(`${tag}:`) ? rawDetail : `${tag}: ${rawDetail}`;
+    return { name, tag, code, detail, message };
   }
 
   if (error instanceof Error) {
     const tag =
       isPlainRecord(error) && typeof error['tag'] === 'string' ? error['tag'] : undefined;
-    const message = error.message || error.name || 'Unknown error';
+    const code =
+      tag !== undefined
+        ? tag.startsWith('Codemode.')
+          ? tag.slice('Codemode.'.length)
+          : tag
+        : undefined;
+    const rawMessage = error.message || error.name || 'Unknown error';
+    const detail =
+      tag !== undefined && rawMessage.startsWith(`${tag}: `)
+        ? rawMessage.slice(tag.length + 2)
+        : rawMessage;
     return {
       name: error.name || 'Error',
       ...(tag !== undefined ? { tag } : {}),
-      message,
+      ...(code !== undefined ? { code } : {}),
+      detail,
+      message: rawMessage,
     };
   }
 
+  const text = typeof error === 'string' ? error : String(error);
   return {
     name: 'Error',
-    message: typeof error === 'string' ? error : String(error),
+    detail: text,
+    message: text,
   };
 }
 
 function toVmError(vm: QuickJSContext, error: unknown): QuickJSHandle {
   const formatted = formatHostError(error);
-  const handle = vm.newError({ name: formatted.name, message: formatted.message });
+  const handle = vm.newError({ name: formatted.name, message: formatted.detail });
   if (formatted.tag !== undefined) {
     const tagHandle = vm.newString(formatted.tag);
     vm.setProp(handle, '_tag', tagHandle);
     vm.setProp(handle, 'tag', tagHandle);
     tagHandle.dispose();
+  }
+  if (formatted.code !== undefined) {
+    const codeHandle = vm.newString(formatted.code);
+    vm.setProp(handle, 'code', codeHandle);
+    codeHandle.dispose();
   }
   return handle;
 }
@@ -355,9 +383,10 @@ function buildPrelude(defaultConcurrency: number): string {
     const settle = !opts || opts.settle !== false;
     const results = new Array(thunks.length);
     let cursor = 0;
+    let failed = false;
 
     async function worker() {
-      while (cursor < thunks.length) {
+      while (!failed && cursor < thunks.length) {
         const index = cursor;
         cursor += 1;
         const thunk = thunks[index];
@@ -368,7 +397,12 @@ function buildPrelude(defaultConcurrency: number): string {
             results[index] = { error: toErrorString(err) };
           }
         } else {
-          results[index] = await (typeof thunk === 'function' ? thunk() : thunk);
+          try {
+            results[index] = await (typeof thunk === 'function' ? thunk() : thunk);
+          } catch (err) {
+            failed = true;
+            throw err;
+          }
         }
       }
     }
@@ -410,9 +444,10 @@ function buildPrelude(defaultConcurrency: number): string {
     const settle = Boolean(opts && opts.settle === true);
     const results = new Array(items.length);
     let cursor = 0;
+    let failed = false;
 
     async function worker() {
-      while (cursor < items.length) {
+      while (!failed && cursor < items.length) {
         const index = cursor;
         cursor += 1;
         if (settle) {
@@ -426,11 +461,16 @@ function buildPrelude(defaultConcurrency: number): string {
             results[index] = { error: toErrorString(err) };
           }
         } else {
-          let current = items[index];
-          for (const stage of stages) {
-            current = await stage(current, index);
+          try {
+            let current = items[index];
+            for (const stage of stages) {
+              current = await stage(current, index);
+            }
+            results[index] = current;
+          } catch (err) {
+            failed = true;
+            throw err;
           }
-          results[index] = current;
         }
       }
     }
@@ -563,6 +603,18 @@ export async function runSandbox(options: RunSandboxOptions): Promise<JsonValue>
 
   const vm = runtime.newContext();
   const pendingDeferreds = new Set<QuickJSDeferredPromise>();
+  let rejectJobFailure: ((err: Error) => void) | null = null;
+  let pendingJobFailure: Error | null = null;
+  const jobFailurePromise = new Promise<never>((_resolve, reject) => {
+    rejectJobFailure = reject;
+  });
+  jobFailurePromise.catch(() => {});
+
+  const failJob = (err: Error) => {
+    if (pendingJobFailure !== null) return;
+    pendingJobFailure = err;
+    rejectJobFailure?.(err);
+  };
 
   const pumpJobs = () => {
     if (disposed || !vm.alive || !runtime.alive) {
@@ -573,7 +625,12 @@ export async function runSandbox(options: RunSandboxOptions): Promise<JsonValue>
       while (!disposed && runtime.alive && runtime.hasPendingJob()) {
         const res = runtime.executePendingJobs(1);
         if (res.error) {
+          const err =
+            interruptedReason !== null
+              ? new SandboxError(interruptedReason)
+              : readVmError(vm, res.error);
           res.error.dispose();
+          failJob(err);
           break;
         }
       }
@@ -875,7 +932,11 @@ export async function runSandbox(options: RunSandboxOptions): Promise<JsonValue>
       signal?.addEventListener('abort', onAbort, { once: true });
     });
 
-    const settled = await Promise.race([settledPromise, abortPromise]);
+    if (pendingJobFailure !== null) {
+      throw pendingJobFailure;
+    }
+
+    const settled = await Promise.race([settledPromise, abortPromise, jobFailurePromise]);
     if (settled.error) {
       const err = readVmError(vm, settled.error);
       settled.error.dispose();

@@ -522,6 +522,14 @@ function ScriptApprovalInteraction(props: PluginPendingInteractionProps) {
     return init;
   });
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const send = useCallback(
     async (reply: Record<string, string | number | boolean | Record<string, string | number | boolean>>) => {
       if (busy) return;
@@ -530,8 +538,13 @@ function ScriptApprovalInteraction(props: PluginPendingInteractionProps) {
       try {
         await propsRef.current.submit(reply);
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
-        setBusy(false);
+        if (mountedRef.current) {
+          setError(cause instanceof Error ? cause.message : String(cause));
+        }
+      } finally {
+        if (mountedRef.current) {
+          setBusy(false);
+        }
       }
     },
     [busy],
@@ -542,9 +555,26 @@ function ScriptApprovalInteraction(props: PluginPendingInteractionProps) {
     const out: Record<string, string | number | boolean> = {};
     for (const f of fields) {
       const raw = values[f.name];
-      if (f.type === 'boolean') out[f.name] = Boolean(raw);
-      else if (f.type === 'number' || f.type === 'integer') out[f.name] = Number(raw);
-      else out[f.name] = String(raw ?? '');
+      if (f.type === 'boolean') {
+        out[f.name] = Boolean(raw);
+      } else if (f.type === 'number' || f.type === 'integer') {
+        const text = typeof raw === 'string' ? raw.trim() : '';
+        if (text === '') {
+          if (f.required) {
+            setError(`${f.label ?? f.name} is required.`);
+            return;
+          }
+          continue;
+        }
+        const parsed = Number(text);
+        if (!Number.isFinite(parsed) || (f.type === 'integer' && !Number.isInteger(parsed))) {
+          setError(`${f.label ?? f.name} must be a valid ${f.type}.`);
+          return;
+        }
+        out[f.name] = parsed;
+      } else {
+        out[f.name] = String(raw ?? '');
+      }
     }
     void send({ kind: 'submit', values: out });
   };

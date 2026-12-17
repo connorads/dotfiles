@@ -46,6 +46,9 @@ export type WriteFileInput = z.infer<typeof hostContract.writeFile.input>;
 export type WriteFileOutput = z.infer<typeof hostContract.writeFile.output>;
 export type DiffInput = z.infer<typeof hostContract.diff.input>;
 export type DiffOutput = z.infer<typeof hostContract.diff.output>;
+export type ListFilesInput = z.infer<typeof hostContract.listFiles.input>;
+export type ListFilesOutput = z.infer<typeof hostContract.listFiles.output>;
+export const DEFAULT_LIST_FILES_LIMIT = 200;
 
 export interface HostCallOptions {
   readonly signal?: AbortSignal;
@@ -1139,6 +1142,51 @@ export function parseGitStatusPorcelain(
   return files;
 }
 
+async function appendUntrackedPatches(
+  rootReal: string,
+  files: ReadonlyArray<{ path: string; status: string }>,
+  basePatch: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const untracked = files.filter((file) => file.status === '??');
+  if (untracked.length === 0) return basePatch;
+
+  let patch = basePatch;
+  let remaining = MAX_DIFF_PATCH_BYTES - Buffer.byteLength(patch, 'utf8');
+  for (const file of untracked) {
+    if (remaining <= 0 || signal?.aborted) break;
+    const resolved = resolve(rootReal, file.path);
+    if (!isPathWithin(rootReal, resolved)) continue;
+    const info = await lstat(resolved).catch(() => null);
+    if (info === null || !info.isFile()) continue;
+
+    const res = await spawnCapturedProcess({
+      command: 'git',
+      args: ['-c', 'core.quotepath=false', 'diff', '--no-index', '--', '/dev/null', file.path],
+      cwd: rootReal,
+      timeoutMs: DIFF_TIMEOUT_MS,
+      maxStdoutBytes: remaining,
+      maxStderrBytes: 4096,
+      signal,
+    }).catch(() => null);
+    if (res === null || res.timedOut) continue;
+    if (res.exitCode !== 0 && res.exitCode !== 1) continue;
+    if (res.stdout.length === 0) continue;
+
+    const sepPrefix = patch.length > 0 && !patch.endsWith('\n') ? '\n' : '';
+    const addition = `${sepPrefix}${res.stdout}`;
+    const addBytes = Buffer.byteLength(addition, 'utf8');
+    if (addBytes > remaining) {
+      patch += trimIncompleteUtf8Tail(Buffer.from(addition, 'utf8').subarray(0, remaining)).toString('utf8');
+      remaining = 0;
+      break;
+    }
+    patch += addition;
+    remaining -= addBytes;
+  }
+  return patch;
+}
+
 export async function diff(
   input: DiffInput,
   options?: HostCallOptions,
@@ -1191,10 +1239,91 @@ export async function diff(
     );
   }
 
-  return {
-    files: parseGitStatusPorcelain(statusResult.stdout),
-    patch: diffResult.stdout,
-  };
+  const files = parseGitStatusPorcelain(statusResult.stdout);
+  const patch = await appendUntrackedPatches(rootReal, files, diffResult.stdout, options?.signal);
+  return { files, patch };
+}
+
+function toPosixRelPath(rootReal: string, fullPath: string): string {
+  const rel = relative(rootReal, fullPath);
+  return sep === '/' ? rel : rel.split(sep).join('/');
+}
+
+function isIgnorableWalkError(error: unknown): boolean {
+  const code = getErrnoCode(error);
+  return code === 'EPERM' || code === 'EACCES' || code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP';
+}
+
+export async function listFiles(
+  input: ListFilesInput,
+  options?: HostCallOptions,
+): Promise<ListFilesOutput> {
+  if (options?.signal?.aborted) {
+    throw createAbortError(options.signal);
+  }
+
+  const rootReal = await realpath(input.rootPath);
+  const rootInfo = await stat(rootReal);
+  if (!rootInfo.isDirectory()) {
+    throw new Error(`Workspace root is not a directory: ${input.rootPath}`);
+  }
+
+  const limit = input.limit ?? DEFAULT_LIST_FILES_LIMIT;
+  const rawQuery = input.query?.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') ?? '';
+
+  let startDir = rootReal;
+  let filterSubstr = rawQuery.toLowerCase();
+
+  if (rawQuery.length > 0) {
+    const candidate = await resolveConfinedPath(rootReal, rawQuery);
+    const candidateStat = await lstat(candidate).catch(() => null);
+    if (candidateStat !== null && !candidateStat.isSymbolicLink()) {
+      if (candidateStat.isFile()) {
+        return { files: [toPosixRelPath(rootReal, candidate)], truncated: false };
+      }
+      if (candidateStat.isDirectory()) {
+        startDir = candidate;
+        filterSubstr = '';
+      }
+    }
+  }
+
+  const files: string[] = [];
+  let truncated = false;
+  const queue: string[] = [startDir];
+
+  while (queue.length > 0) {
+    if (options?.signal?.aborted) {
+      throw createAbortError(options.signal);
+    }
+    const dir = queue.shift()!;
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch (error) {
+      if (isIgnorableWalkError(error)) continue;
+      throw error;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        if (IGNORED_DIRS.has(entry.name)) continue;
+        queue.push(join(dir, entry.name));
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const rel = toPosixRelPath(rootReal, join(dir, entry.name));
+      if (filterSubstr.length > 0 && !rel.toLowerCase().includes(filterSubstr)) continue;
+      if (files.length >= limit) {
+        truncated = true;
+        return { files, truncated };
+      }
+      files.push(rel);
+    }
+  }
+
+  return { files, truncated };
 }
 
 function combineSignals(a: AbortSignal, b: AbortSignal): AbortSignal {
@@ -1211,5 +1340,7 @@ export default experimental_defineHostEntry({
     writeFile: (input) => writeFile(input),
     diff: (input, ctx) =>
       diff(input, { signal: combineSignals(ctx.signal, ctx.lifecycle.signal) }),
+    listFiles: (input, ctx) =>
+      listFiles(input, { signal: combineSignals(ctx.signal, ctx.lifecycle.signal) }),
   },
 });

@@ -294,6 +294,7 @@ export function extractWorkflowMeta(code: string): {
   const parser = new LiteralParser(code, start + head[0].length);
   let literal: Literal;
   try {
+    parser.skipTrivia();
     if (parser.peek() !== '{') parser.fail('meta must be an object literal');
     literal = parser.value();
   } catch (error) {
@@ -439,7 +440,12 @@ export async function validateScriptSource(
   const { code: withoutInputs } = extractInputBlocks(code);
   const { meta, executableCode, metaError } = extractWorkflowMeta(withoutInputs);
   const errors: string[] = [];
-  if (metaError !== null) errors.push(metaError);
+  if (metaError !== null) {
+    errors.push(metaError);
+    if (executableCode === withoutInputs) {
+      return { valid: false, bytes, meta, errors };
+    }
+  }
   const syntaxError = await compileOnly(stripTypes(wrapForValidation(executableCode)));
   if (syntaxError !== null) errors.push(syntaxError);
   return { valid: errors.length === 0, bytes, meta, errors };

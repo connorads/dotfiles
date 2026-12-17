@@ -159,10 +159,20 @@ describe('validateScriptSource', () => {
     expect(await validateScriptSource(code)).toMatchObject({ valid: true });
   });
 
-  it('fails on a non-literal meta block', async () => {
+  it('fails on a non-literal meta block without secondary export syntax noise', async () => {
     const result = await validateScriptSource('export const meta = { name: makeName() };\nreturn 1');
     expect(result.valid).toBe(false);
+    expect(result.errors).toHaveLength(1);
     expect(result.errors[0]).toMatch(/^export const meta: /);
+  });
+
+  it('allows comments between export const meta = and the opening brace', async () => {
+    const result = await validateScriptSource(
+      "export const meta = /* leading comment */ {\n  name: 'g2',\n  description: 'test',\n  phases: [{ title: 'P1' }],\n};\nreturn 1;",
+    );
+    expect(result.valid).toBe(true);
+    expect(result.meta?.name).toBe('g2');
+    expect(result.errors).toEqual([]);
   });
 
   it('rejects empty and oversized sources', async () => {

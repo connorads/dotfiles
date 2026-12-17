@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import {
   access,
+  chmod,
   mkdir,
   mkdtemp,
   readdir,
@@ -18,6 +19,7 @@ import hostEntry, {
   diff,
   exec,
   grep,
+  listFiles,
   MAX_DIFF_PATCH_BYTES,
   resolveConfinedPath,
   writeFile,
@@ -492,6 +494,8 @@ describe('host entry and handlers', () => {
       expect(result.patch).toContain('diff --git a/src/app.ts b/src/app.ts');
       expect(result.patch).toContain('-export const v = 1;');
       expect(result.patch).toContain('+export const v = 2;');
+      expect(result.patch).toContain('src/new-file.ts');
+      expect(result.patch).toContain('+export const n = true;');
     });
 
     it('caps patch output at 256 KiB', async () => {
@@ -510,6 +514,36 @@ describe('host entry and handlers', () => {
         MAX_DIFF_PATCH_BYTES,
       );
       expect(Buffer.byteLength(result.patch, 'utf8')).toBe(MAX_DIFF_PATCH_BYTES);
+    });
+  });
+
+  describe('listFiles', () => {
+    it('lists subdirectory queries, skips unreadable dirs and .git/node_modules, and rejects traversal', async () => {
+      await mkdir(join(rootDir, 'src/pkg'), { recursive: true });
+      await mkdir(join(rootDir, '.git'), { recursive: true });
+      await mkdir(join(rootDir, 'node_modules/x'), { recursive: true });
+      await mkdir(join(rootDir, 'locked'), { recursive: true });
+      await fsWriteFile(join(rootDir, 'src/pkg/a.ts'), 'a\n', 'utf8');
+      await fsWriteFile(join(rootDir, 'src/pkg/b.ts'), 'b\n', 'utf8');
+      await fsWriteFile(join(rootDir, '.git/HEAD'), 'ref\n', 'utf8');
+      await fsWriteFile(join(rootDir, 'node_modules/x/y.js'), 'y\n', 'utf8');
+      await fsWriteFile(join(rootDir, 'locked/secret.txt'), 's\n', 'utf8');
+      await chmod(join(rootDir, 'locked'), 0o000);
+
+      try {
+        const sub = await listFiles({ rootPath: rootDir, query: 'src/pkg', limit: 10 });
+        expect(sub).toEqual({ files: ['src/pkg/a.ts', 'src/pkg/b.ts'], truncated: false });
+
+        const all = await listFiles({ rootPath: rootDir, limit: 10 });
+        expect(all.files).toEqual(['src/pkg/a.ts', 'src/pkg/b.ts']);
+
+        const limited = await listFiles({ rootPath: rootDir, query: 'src/pkg', limit: 1 });
+        expect(limited).toEqual({ files: ['src/pkg/a.ts'], truncated: true });
+
+        await expect(listFiles({ rootPath: rootDir, query: '../outside' })).rejects.toThrow(/escapes/i);
+      } finally {
+        await chmod(join(rootDir, 'locked'), 0o755);
+      }
     });
   });
 });

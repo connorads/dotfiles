@@ -1,5 +1,5 @@
 import { cliCommand, defineCli, type BbPluginApi } from '@get-bb/plugin-sdk';
-import { Effect, Layer, ManagedRuntime } from 'effect';
+import { Cause, Effect, Exit, Layer, ManagedRuntime, Option } from 'effect';
 import { z } from 'zod';
 import { rpcContract, RUN_DIRECTIVE } from './contracts.ts';
 import {
@@ -25,6 +25,7 @@ import {
 } from './src/engine.ts';
 import { makeLedgerLayer } from './src/ledger.ts';
 import { Ledger, type JsonValue } from './src/ports.ts';
+import { formatHostError } from './src/sandbox.ts';
 
 const CODE_TOOL_NAME = 'bb_code';
 const MAX_CLI_JSON_LIMIT = 50;
@@ -79,8 +80,8 @@ const bbCodeResultSchema = z.object({
 
 const COORDINATOR_INSTRUCTIONS = [
   `You have the \`${CODE_TOOL_NAME}\` tool for running durable QuickJS code-mode scripts that compose local workspace IO, MCP/Executor tools, heterogeneous parallel agents, iterative worktree sessions, nested \`workflow()\` sub-calls and fast stateless \`llm()\` synthesis.`,
-  `When \`${CODE_TOOL_NAME}\` returns a \`directive\` (\`::${RUN_DIRECTIVE}{id="..."}\`) for a backgrounded run, emit that directive once on its own standalone line without code fences so BB renders the live progress card.`,
-  'Supports inline `code`, saved `name` (`.bb/codemode/<name>.js` or `.bb/workflows/<name>.js`), `scriptPath`, `resumeRunId` prefix caching, `action="validate"`, and paged JSONL `action="history"`.',
+  `When \`${CODE_TOOL_NAME}\` returns a \`directive\` (\`::${RUN_DIRECTIVE}{id="..."}\`) and you want to show the run card in chat (especially for backgrounded runs), emit that directive once on its own standalone line without code fences.`,
+  'Supports inline `code`, saved `name` (`.bb/codemode/<name>.js` or `.bb/workflows/<name>.js`), `scriptPath`, `resumeRunId` prefix caching, `action="validate"`, `action="status"` (includes inline `resultJson` for completed runs), and paged JSONL `action="history"`.',
   'Read the `bb-codemode` skill before authoring complex multi-agent swarms or worktree loops.',
 ].join('\n');
 
@@ -138,6 +139,49 @@ function textResult(text: string, isError = false) {
 
 function countSelectors(sel: { code?: string; name?: string; scriptPath?: string }): number {
   return (sel.code ? 1 : 0) + (sel.name ? 1 : 0) + (sel.scriptPath ? 1 : 0);
+}
+
+interface StructuredFailure {
+  readonly error: string;
+  readonly reason: string;
+  readonly runId?: string;
+}
+
+function formatExitFailure(cause: Cause.Cause<unknown>): StructuredFailure {
+  const errOpt = Cause.findErrorOption(cause);
+  if (Option.isSome(errOpt)) {
+    const err = errOpt.value;
+    const formatted = formatHostError(err);
+    const runId =
+      typeof err === 'object' && err !== null && 'runId' in err && typeof err.runId === 'string'
+        ? err.runId
+        : undefined;
+    return {
+      error: formatted.tag ?? formatted.name,
+      reason: formatted.detail || formatted.message,
+      ...(runId !== undefined ? { runId } : {}),
+    };
+  }
+  const squashed = Cause.squash(cause);
+  const formatted = formatHostError(squashed);
+  const reason = formatted.detail || formatted.message || Cause.pretty(cause);
+  return {
+    error: formatted.tag ?? formatted.name,
+    reason,
+  };
+}
+
+function formatUnknownFailure(cause: unknown): StructuredFailure {
+  const formatted = formatHostError(cause);
+  const runId =
+    typeof cause === 'object' && cause !== null && 'runId' in cause && typeof cause.runId === 'string'
+      ? cause.runId
+      : undefined;
+  return {
+    error: formatted.tag ?? formatted.name,
+    reason: formatted.detail || formatted.message || 'Unknown error',
+    ...(runId !== undefined ? { runId } : {}),
+  };
 }
 
 export function createPlugin(options: PluginOptions = {}) {
@@ -205,18 +249,28 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
     },
   });
 
-  const initialSettings = await settings.get();
-  const depthLimit = Math.max(1, Math.floor(initialSettings.depthLimit ?? DEFAULT_DEPTH_LIMIT));
-  const engineConfig: EngineConfigValue = {
-    aliases: parseAliasesJson(initialSettings.aliasesJson),
-    maxConcurrency: Math.max(1, Math.floor(initialSettings.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY)),
-    returnBudgetBytes: Math.max(1024, Math.floor(initialSettings.returnBudgetBytes ?? DEFAULT_RETURN_BUDGET_BYTES)),
-    depthLimit,
+  const toEngineConfig = (
+    cur: Awaited<ReturnType<typeof settings.get>>,
+  ): Omit<EngineConfigValue, 'loadConfig'> => ({
+    aliases: parseAliasesJson(cur.aliasesJson),
+    maxConcurrency: Math.max(1, Math.floor(cur.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY)),
+    returnBudgetBytes: Math.max(1024, Math.floor(cur.returnBudgetBytes ?? DEFAULT_RETURN_BUDGET_BYTES)),
+    depthLimit: Math.max(1, Math.floor(cur.depthLimit ?? DEFAULT_DEPTH_LIMIT)),
     defaultWaitMs: DEFAULT_WAIT_MS,
     maxWaitMs: MAX_WAIT_MS,
-    ...(initialSettings.defaultSynthModel?.trim()
-      ? { defaultSynthModel: initialSettings.defaultSynthModel.trim() }
-      : {}),
+    ...(cur.defaultSynthModel?.trim() ? { defaultSynthModel: cur.defaultSynthModel.trim() } : {}),
+  });
+
+  const initialSettings = await settings.get();
+  let currentDepthLimit = Math.max(1, Math.floor(initialSettings.depthLimit ?? DEFAULT_DEPTH_LIMIT));
+  const engineConfig: EngineConfigValue = {
+    ...toEngineConfig(initialSettings),
+    loadConfig: async () => {
+      const fresh = await settings.get();
+      const next = toEngineConfig(fresh);
+      currentDepthLimit = next.depthLimit ?? DEFAULT_DEPTH_LIMIT;
+      return next;
+    },
   };
 
   const getSynthConfig = async (): Promise<SynthConfig> => {
@@ -256,6 +310,8 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
 
   const runEffect = <A, E>(eff: Effect.Effect<A, E, CodemodeEngine.Service | Ledger>): Promise<A> =>
     runtime.runPromise(eff);
+  const runEffectExit = <A, E>(eff: Effect.Effect<A, E, CodemodeEngine.Service | Ledger>): Promise<Exit.Exit<A, E>> =>
+    runtime.runPromiseExit(eff);
 
   const getRun = (runId: string) => runEffect(Effect.flatMap(Ledger, ledger => ledger.getRun(runId)));
   const listRuns = (threadId: string) => runEffect(Effect.flatMap(Ledger, ledger => ledger.listRunsForThread(threadId)));
@@ -266,15 +322,6 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
       ),
     );
   const stopRunById = (runId: string) => runEffect(Effect.flatMap(CodemodeEngine.Service, engine => engine.stopRun(runId)));
-  const validateSource = (input: { originThreadId?: string; code?: string; name?: string; scriptPath?: string }) =>
-    runEffect(
-      Effect.flatMap(CodemodeEngine.Service, engine => {
-        if (!engine.validateScript) {
-          return Effect.succeed({ valid: false, bytes: 0, meta: null, errors: ['validateScript is unavailable'], resolvedPath: null });
-        }
-        return engine.validateScript(input);
-      }),
-    );
   const fetchHistory = (args: { runId: string; cursor?: number; limit?: number }) =>
     runEffect(
       Effect.flatMap(CodemodeEngine.Service, engine =>
@@ -320,13 +367,23 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
       if (countSelectors(raw) !== 1) {
         return textResult('validate requires exactly one of `code`, `name`, or `scriptPath`.', true);
       }
-      const result = await validateSource({
-        originThreadId: threadId,
-        ...(raw.code !== undefined ? { code: raw.code } : {}),
-        ...(raw.name !== undefined ? { name: raw.name } : {}),
-        ...(raw.scriptPath !== undefined ? { scriptPath: raw.scriptPath } : {}),
-      });
-      return textResult(JSON.stringify(result), !result.valid);
+      const exit = await runEffectExit(
+        Effect.flatMap(CodemodeEngine.Service, engine => {
+          if (!engine.validateScript) {
+            return Effect.succeed({ valid: false, bytes: 0, meta: null, errors: ['validateScript is unavailable'], resolvedPath: null });
+          }
+          return engine.validateScript({
+            originThreadId: threadId,
+            ...(raw.code !== undefined ? { code: raw.code } : {}),
+            ...(raw.name !== undefined ? { name: raw.name } : {}),
+            ...(raw.scriptPath !== undefined ? { scriptPath: raw.scriptPath } : {}),
+          });
+        }),
+      );
+      if (Exit.isFailure(exit)) {
+        return textResult(JSON.stringify(formatExitFailure(exit.cause)), true);
+      }
+      return textResult(JSON.stringify(exit.value), !exit.value.valid);
     }
 
     if (countSelectors(raw) !== 1) {
@@ -345,7 +402,7 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
       depth = 0;
     }
 
-    const outcome = await runEffect(
+    const exit = await runEffectExit(
       Effect.flatMap(CodemodeEngine.Service, engine =>
         engine.startRun({
           originThreadId: threadId,
@@ -362,7 +419,10 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
         }),
       ),
     );
-    return textResult(JSON.stringify(outcome));
+    if (Exit.isFailure(exit)) {
+      return textResult(JSON.stringify(formatExitFailure(exit.cause)), true);
+    }
+    return textResult(JSON.stringify(exit.value));
   };
 
   bb.agents.registerTool({
@@ -380,8 +440,7 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
       try {
         return await handleCodeTool(raw, ctx.threadId);
       } catch (cause) {
-        const message = cause instanceof Error ? cause.message : String(cause);
-        return textResult(`bb_code failed: ${message}`, true);
+        return textResult(JSON.stringify(formatUnknownFailure(cause)), true);
       }
     },
   });
@@ -411,7 +470,7 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
       };
     }
     const depth = threadDepthOf(meta);
-    if (depth >= depthLimit) {
+    if (depth >= currentDepthLimit) {
       return { tools: [], skills: [], instructions: '' };
     }
     return {
@@ -479,18 +538,25 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
               return { exitCode: 1, stderr: 'Pass exactly one of --script, --file, or --name.\n' };
             }
             const threadId = opts.thread ?? ctx.threadId ?? process.env['BB_THREAD_ID'];
-            try {
-              const res = await validateSource({
-                ...(threadId ? { originThreadId: threadId } : {}),
-                ...sel,
-              });
-              return {
-                exitCode: res.valid ? 0 : 1,
-                stdout: `${JSON.stringify(res)}\n`,
-              };
-            } catch (cause) {
-              return { exitCode: 1, stderr: `${cause instanceof Error ? cause.message : String(cause)}\n` };
+            const exit = await runEffectExit(
+              Effect.flatMap(CodemodeEngine.Service, engine => {
+                if (!engine.validateScript) {
+                  return Effect.succeed({ valid: false, bytes: 0, meta: null, errors: ['validateScript is unavailable'], resolvedPath: null });
+                }
+                return engine.validateScript({
+                  ...(threadId ? { originThreadId: threadId } : {}),
+                  ...sel,
+                });
+              }),
+            );
+            if (Exit.isFailure(exit)) {
+              const failure = formatExitFailure(exit.cause);
+              return { exitCode: 1, stderr: `${failure.error}: ${failure.reason}\n` };
             }
+            return {
+              exitCode: exit.value.valid ? 0 : 1,
+              stdout: `${JSON.stringify(exit.value)}\n`,
+            };
           },
         }),
         resume: cliCommand({
@@ -515,23 +581,24 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
             }
             const parsedArgs = parseJsonArg(opts.args);
             if (!parsedArgs.ok) return { exitCode: 1, stderr: `${parsedArgs.error}\n` };
-            try {
-              const outcome = await runEffect(
-                Effect.flatMap(CodemodeEngine.Service, engine =>
-                  engine.startRun({
-                    originThreadId: threadId,
-                    resumeRunId: positionals.runId,
-                    ...sel,
-                    ...(parsedArgs.value !== undefined ? { args: parsedArgs.value } : {}),
-                    waitMs: opts.wait * 1000,
-                    background: opts.background,
-                  }),
-                ),
-              );
-              return { exitCode: 0, stdout: `${JSON.stringify(outcome, null, 2)}\n` };
-            } catch (cause) {
-              return { exitCode: 1, stderr: `${cause instanceof Error ? cause.message : String(cause)}\n` };
+            const exit = await runEffectExit(
+              Effect.flatMap(CodemodeEngine.Service, engine =>
+                engine.startRun({
+                  originThreadId: threadId,
+                  resumeRunId: positionals.runId,
+                  ...sel,
+                  ...(parsedArgs.value !== undefined ? { args: parsedArgs.value } : {}),
+                  waitMs: opts.wait * 1000,
+                  background: opts.background,
+                }),
+              ),
+            );
+            if (Exit.isFailure(exit)) {
+              const failure = formatExitFailure(exit.cause);
+              const runSuffix = failure.runId ? ` (runId=${failure.runId})` : '';
+              return { exitCode: 1, stderr: `${failure.error}${runSuffix}: ${failure.reason}\n` };
             }
+            return { exitCode: 0, stdout: `${JSON.stringify(exit.value, null, 2)}\n` };
           },
         }),
         stop: cliCommand({

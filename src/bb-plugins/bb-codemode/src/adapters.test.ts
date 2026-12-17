@@ -424,6 +424,15 @@ describe('SQLite Ledger', () => {
           }),
         ),
       );
+      Effect.runSync(
+        ledger.updateRun('run_1', {
+          status: 'succeeded',
+          returnBytes: 18,
+          resultJson: '{"summary":"done"}',
+          updatedAt: 1_500,
+          finishedAt: 1_500,
+        }),
+      );
       // Unknown run is ignored safely.
       Effect.runSync(ledger.recordJournalEntry(journalEntry({ runId: 'missing', seq: 1 })));
     } finally {
@@ -433,6 +442,7 @@ describe('SQLite Ledger', () => {
     const second = openFileDb(dbPath);
     try {
       const ledger = createSqliteLedger(second.sql, () => {});
+      expect(Effect.runSync(ledger.getRun('run_1'))?.resultJson).toBe('{"summary":"done"}');
       const entries = Effect.runSync(ledger.listJournalEntries('run_1'));
       expect(entries.map((e) => e.seq)).toEqual([1, 2, 3]);
       expect(entries[0]).toEqual({
@@ -767,8 +777,23 @@ describe('Workers adapter', () => {
 describe('WorkspaceHost adapter', () => {
   it.effect('waits through creating to ready on git-worktree and deletes the environment on scope exit', () => {
     let gets = 0;
+    let deletePolls = 0;
+    let deleted = false;
     const fake = fakeBb({
+      'environments.delete': async () => {
+        deleted = true;
+        return { ok: true };
+      },
       'environments.get': async ({ environmentId }: { environmentId: string }) => {
+        if (deleted) {
+          deletePolls += 1;
+          if (deletePolls === 1) {
+            return { id: environmentId, hostId: 'host_1', path: '/wt/a', status: 'destroying', statusMessage: null, branchName: 'codemode/a' };
+          }
+          const err = new Error('not found') as Error & { status?: number };
+          err.status = 404;
+          throw err;
+        }
         gets += 1;
         return gets < 3
           ? { id: environmentId, hostId: 'host_1', path: null, status: 'creating', statusMessage: null, branchName: null }
@@ -784,10 +809,11 @@ describe('WorkspaceHost adapter', () => {
     );
     return Effect.gen(function* () {
       const fiber = yield* Effect.forkChild(acquireFixerLease);
-      yield* TestClock.adjust('2 seconds');
+      yield* TestClock.adjust('3 seconds');
       const { lease, deletesInsideScope } = yield* Fiber.join(fiber);
       expect(lease).toEqual({ environmentId: 'env_wt', hostId: 'host_1', path: '/wt/a', branchName: 'codemode/a' });
       expect(gets).toBe(3);
+      expect(deletePolls).toBe(2);
       expect(deletesInsideScope).toBe(0);
       expect(fake.called('environments.delete')).toEqual([{ environmentId: 'env_wt' }]);
       expect(fake.called('environments.experimental_create')[0]).toMatchObject({
@@ -800,15 +826,25 @@ describe('WorkspaceHost adapter', () => {
   });
 
   it.effect('deletes the environment when the worktree never becomes ready', () => {
+    let deleted = false;
     const fake = fakeBb({
-      'environments.get': async ({ environmentId }: { environmentId: string }) => ({
-        id: environmentId,
-        hostId: 'host_1',
-        path: null,
-        status: 'error',
-        statusMessage: 'git worktree add failed',
-        branchName: null,
-      }),
+      'environments.delete': async () => {
+        deleted = true;
+        return { ok: true };
+      },
+      'environments.get': async ({ environmentId }: { environmentId: string }) => {
+        if (deleted) {
+          return { id: environmentId, hostId: 'host_1', path: null, status: 'destroyed', statusMessage: null, branchName: null };
+        }
+        return {
+          id: environmentId,
+          hostId: 'host_1',
+          path: null,
+          status: 'error',
+          statusMessage: 'git worktree add failed',
+          branchName: null,
+        };
+      },
     });
     return Effect.gen(function* () {
       const host = yield* WorkspaceHost;
@@ -821,15 +857,25 @@ describe('WorkspaceHost adapter', () => {
   });
 
   it.effect('times out a worktree stuck in creating after 60 seconds', () => {
+    let deleted = false;
     const fake = fakeBb({
-      'environments.get': async ({ environmentId }: { environmentId: string }) => ({
-        id: environmentId,
-        hostId: 'host_1',
-        path: null,
-        status: 'creating',
-        statusMessage: null,
-        branchName: null,
-      }),
+      'environments.delete': async () => {
+        deleted = true;
+        return { ok: true };
+      },
+      'environments.get': async ({ environmentId }: { environmentId: string }) => {
+        if (deleted) {
+          return { id: environmentId, hostId: 'host_1', path: null, status: 'destroyed', statusMessage: null, branchName: null };
+        }
+        return {
+          id: environmentId,
+          hostId: 'host_1',
+          path: null,
+          status: 'creating',
+          statusMessage: null,
+          branchName: null,
+        };
+      },
     });
     return Effect.gen(function* () {
       const host = yield* WorkspaceHost;
@@ -854,6 +900,7 @@ describe('WorkspaceHost adapter', () => {
         hostCalls.push({ method, input, options });
         if (method === 'exec') return { exitCode: 0, stdout: 'ok', stderr: '', timedOut: false, truncated: false };
         if (method === 'writeFile') return { bytes: 5 };
+        if (method === 'listFiles') return { files: ['src/a.ts'], truncated: false };
         return {};
       },
     } as never;
@@ -866,10 +913,16 @@ describe('WorkspaceHost adapter', () => {
       expect(escape).toMatchObject({ _tag: 'Codemode.HostExecFailed', operation: 'read' });
       expect((yield* host.exec(target, 'pnpm test', { timeoutMs: 1_000 })).stdout).toBe('ok');
       expect(yield* host.write(target, 'a.txt', 'hello')).toEqual({ bytes: 5 });
+      expect(yield* host.list(target, 'src', 10)).toEqual(['src/a.ts']);
       expect(hostCalls[0]).toMatchObject({
         method: 'exec',
         input: { rootPath: '/repo', cmd: 'pnpm test', timeoutMs: 1_000 },
         options: { hostId: 'host_1', timeoutMs: 16_000 },
+      });
+      expect(hostCalls[2]).toMatchObject({
+        method: 'listFiles',
+        input: { rootPath: '/repo', query: 'src', limit: 10 },
+        options: { hostId: 'host_1' },
       });
       const spilled = yield* host.spillToThreadStorage({ originThreadId: 'thr_o', runId: 'run/1', content: '{}' });
       expect(spilled).toBe('/store/thr_o/bb-codemode/run_1.json');
