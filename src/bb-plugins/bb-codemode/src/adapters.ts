@@ -213,8 +213,21 @@ const CONFLICT_RETRY_INTERVAL: Duration.Input = '500 millis';
 
 const alreadyArchived = (cause: unknown): boolean => /archiv/i.test(errorText(cause));
 
+const drainQueuedMessages = (bb: BbPluginApi, threadId: string): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    const queued = yield* Effect.tryPromise((signal) => bb.sdk.threads.queuedMessages.list({ threadId, signal })).pipe(
+      Effect.orElseSucceed(() => []),
+    );
+    for (const item of queued) {
+      yield* Effect.tryPromise(() =>
+        bb.sdk.threads.queuedMessages.delete({ threadId, queuedMessageId: item.id }),
+      ).pipe(Effect.ignore);
+    }
+  });
+
 const stopAndArchiveThread = (bb: BbPluginApi, threadId: string): Effect.Effect<void> =>
   Effect.gen(function* () {
+    yield* drainQueuedMessages(bb, threadId);
     yield* Effect.tryPromise((signal) => bb.sdk.threads.stop({ threadId, signal })).pipe(Effect.ignore);
     yield* Effect.tryPromise({
       try: (signal) => bb.sdk.threads.archive({ threadId, signal }),

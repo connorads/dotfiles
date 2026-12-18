@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from '@effect/vitest';
-import type { ExperimentalFakeHostRpcCall, FakePluginHost } from '@get-bb/plugin-sdk/testing';
+import { makeQueueEntry, type ExperimentalFakeHostRpcCall, type FakePluginHost } from '@get-bb/plugin-sdk/testing';
 import { type Duration, Effect, Fiber, Layer } from 'effect';
 import { TestClock } from 'effect/testing';
 import { z } from 'zod';
@@ -87,7 +87,7 @@ const baseStubs = (): TypedSdkStubs => ({
     getPluginMetadata: async () => ({}),
     spawn: async () => makeThread({ id: 'thr_worker' }),
     send: async () => sentResponse(),
-    queuedMessages: { delete: async () => operationResponse() },
+    queuedMessages: { list: async () => [], delete: async () => operationResponse() },
     stop: async () => stopResponse(),
     archive: async ({ threadId }) => archiveResponse(threadId),
     storageLocation: async () => storageLocation('/store/thr_o'),
@@ -940,6 +940,44 @@ describe('Workers adapter', () => {
       yield* driveClock(fiber, '500 millis', 4);
       expect(attempts).toBe(3);
       expect(sdkArgs(host, 'threads.stop')).toHaveLength(1);
+      expect(warnings(host)).toEqual([]);
+    }).pipe(Effect.provide(workersLayer(host)));
+  });
+
+  it.effect('stopAndArchive drains queued messages before stopping and archiving a paused worker', () => {
+    const host = makeRig();
+    const order: string[] = [];
+    stubSdk(host.harness.sdk, {
+      threads: {
+        queuedMessages: {
+          list: async () => [makeQueueEntry({ id: 'qmsg_1' }), makeQueueEntry({ id: 'qmsg_2' })],
+          delete: async ({ queuedMessageId }) => {
+            order.push(`delete:${queuedMessageId}`);
+            if (queuedMessageId === 'qmsg_1') throw new HttpError(404, 'already gone');
+            return operationResponse();
+          },
+        },
+        stop: async () => {
+          order.push('stop');
+          return stopResponse();
+        },
+        archive: async ({ threadId }) => {
+          order.push('archive');
+          return archiveResponse(threadId);
+        },
+      },
+    });
+    return Effect.gen(function* () {
+      const workers = yield* Workers;
+      yield* workers.stopAndArchive('thr_paused');
+      expect(order).toEqual(['delete:qmsg_1', 'delete:qmsg_2', 'stop', 'archive']);
+      expect(sdkArgs(host, 'threads.queuedMessages.list')).toEqual([
+        expect.objectContaining({ threadId: 'thr_paused' }),
+      ]);
+      expect(sdkArgs(host, 'threads.queuedMessages.delete')).toEqual([
+        { threadId: 'thr_paused', queuedMessageId: 'qmsg_1' },
+        { threadId: 'thr_paused', queuedMessageId: 'qmsg_2' },
+      ]);
       expect(warnings(host)).toEqual([]);
     }).pipe(Effect.provide(workersLayer(host)));
   });
