@@ -8,6 +8,6 @@
 
 **Host apps.** Inside an app with its own media tools, use those first. When `HEYGEN_API_BASE` is set, the host pays: don't ask for a sign-in; relay a refused call's message as written and stop.
 
-**HeyGen.** `hyperframes media-use generate` makes anything new using configured HyperFrames auth. `resolve` searches with the managed installed `heygen` CLI; if it is missing, report the prerequisite and wait for the user to install it. Its voice and video are paid `generate` calls. Direct `heygen` recipes bill that CLI's own login: use them only when that payer is selected.
+**HeyGen.** `hyperframes media-use generate` makes anything new using configured HyperFrames auth. `resolve` finds images and icons with the managed installed `heygen` CLI; if it is missing, report the prerequisite and wait for the user to install it. Its voice and video are paid `generate` calls. Direct `heygen` recipes bill that CLI's own login: use them only when that payer is selected.
 
 **Credits and cost consent.** Confirm before making paid generation calls that the user did not explicitly request, and share `--plan` cost/credit estimates when they affect the user's decision. Honour any credit limit recorded in `.hyperframes/credit-limit.json` (`--max-credits` only tightens). If a step exceeds the limit or a call is refused, explain why and ask the user how to proceed.

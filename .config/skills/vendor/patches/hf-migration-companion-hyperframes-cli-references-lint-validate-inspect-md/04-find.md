@@ -7,4 +7,5 @@ npx hyperframes snapshot --range 3,5 --frames 8 # 8 frames within root-timeline 
 npx hyperframes snapshot --composition intro --frames 8 # 8 frames within this data-composition-id
 npx hyperframes snapshot --review              # beat sheet, seam strips, phone sheet
 npx hyperframes snapshot --review --json       # same, with paths and times as JSON
+npx hyperframes snapshot --at 2,5 --elements elements.json # also list each frame's visible elements
 ```

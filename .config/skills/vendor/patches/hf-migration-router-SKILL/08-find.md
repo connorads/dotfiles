@@ -1,0 +1,1 @@
+- Before design work on a new or resumed project: `npx hyperframes doctor --json`.

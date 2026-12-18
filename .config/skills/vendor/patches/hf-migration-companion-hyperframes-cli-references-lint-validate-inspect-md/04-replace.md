@@ -7,4 +7,5 @@ hyperframes snapshot --range 3,5 --frames 8 # 8 frames within root-timeline seco
 hyperframes snapshot --composition intro --frames 8 # 8 frames within this data-composition-id
 hyperframes snapshot --review              # beat sheet, seam strips, phone sheet
 hyperframes snapshot --review --json       # same, with paths and times as JSON
+hyperframes snapshot --at 2,5 --elements elements.json # also list each frame's visible elements
 ```
