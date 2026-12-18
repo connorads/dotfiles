@@ -379,12 +379,16 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
     return false;
   };
 
-  /** Loads a run the calling thread may read: its origin or a descendant of the origin. */
+  /** Loads a run the calling thread may read: its origin, an ancestor supervising it, or a worker descendant. */
   const readableRun = async (runId: string, threadId: string): Promise<{ run: RunView } | { error: string }> => {
     const run = await getRun(runId);
     if (run === null) return { error: `Run "${runId}" not found.` };
-    if (!(await descendsFrom(threadId, run.originThreadId))) {
-      return { error: `Run "${runId}" belongs to another thread. Only its origin thread and that thread's workers can read it.` };
+    const allowed =
+      (await descendsFrom(threadId, run.originThreadId)) || (await descendsFrom(run.originThreadId, threadId));
+    if (!allowed) {
+      return {
+        error: `Run "${runId}" belongs to another thread tree. Only its origin thread, its ancestors, and its workers can read it.`,
+      };
     }
     return { run };
   };

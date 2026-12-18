@@ -310,6 +310,7 @@ describe('bb-codemode server: bb_code run', () => {
 describe('bb-codemode server: run access', () => {
   const withFamily = async () => {
     const rig = await loadRig();
+    rig.graph.parents.set(ORIGIN, 'thr_parent');
     rig.graph.parents.set('thr_child', ORIGIN);
     rig.graph.parents.set('thr_grandchild', 'thr_child');
     return rig;
@@ -317,18 +318,20 @@ describe('bb-codemode server: run access', () => {
 
   it('lets only the origin thread stop a run', async () => {
     const rig = await withFamily();
-    const foreign = await callCode(rig, { action: 'stop', runId: LIVE_RUN }, 'thr_child');
-    expect(isErrorResult(foreign)).toBe(true);
-    expect(textOf(foreign)).toContain('Only its origin thread can stop it');
+    for (const caller of ['thr_parent', 'thr_child']) {
+      const foreign = await callCode(rig, { action: 'stop', runId: LIVE_RUN }, caller);
+      expect(isErrorResult(foreign)).toBe(true);
+      expect(textOf(foreign)).toContain('Only its origin thread can stop it');
+    }
     expect(rig.spy.stopped).toEqual([]);
     const own = await callCode(rig, { action: 'stop', runId: LIVE_RUN }, ORIGIN);
     expect(JSON.parse(textOf(own))).toEqual({ runId: LIVE_RUN, stopped: true });
     expect(rig.spy.stopped).toEqual([LIVE_RUN]);
   });
 
-  it('lets the origin and its descendants read status and history, and denies unrelated threads', async () => {
+  it('lets the origin, its ancestors, and its descendants read status and history, and denies unrelated threads', async () => {
     const rig = await withFamily();
-    for (const threadId of [ORIGIN, 'thr_child', 'thr_grandchild']) {
+    for (const threadId of ['thr_parent', ORIGIN, 'thr_child', 'thr_grandchild']) {
       const status = await callCode(rig, { action: 'status', runId: DONE_RUN }, threadId);
       expect(isErrorResult(status)).toBe(false);
       expect(JSON.parse(textOf(status))).toMatchObject({ id: DONE_RUN, status: 'succeeded', resultJson: '{"ok":true}' });
@@ -342,11 +345,13 @@ describe('bb-codemode server: run access', () => {
     }
   });
 
-  it('acknowledges only terminal runs read by their origin, never running runs or descendant reads', async () => {
+  it('acknowledges only terminal runs read by their origin, never running runs or family reads', async () => {
     const rig = await withFamily();
     await callCode(rig, { action: 'history', runId: LIVE_RUN }, ORIGIN);
     await callCode(rig, { action: 'status', runId: LIVE_RUN }, ORIGIN);
     expect(rig.spy.acknowledged).toEqual([]);
+    await callCode(rig, { action: 'history', runId: DONE_RUN }, 'thr_parent');
+    await callCode(rig, { action: 'status', runId: DONE_RUN }, 'thr_parent');
     await callCode(rig, { action: 'history', runId: DONE_RUN }, 'thr_child');
     await callCode(rig, { action: 'status', runId: DONE_RUN }, 'thr_child');
     expect(rig.spy.acknowledged).toEqual([]);

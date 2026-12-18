@@ -674,18 +674,34 @@ function deleteQueuedNotificationIfPresent(
   });
 }
 
+function formatBackgroundInterruptedMessage(args: {
+  readonly runId: string;
+  readonly label: string;
+  readonly reason: string;
+  readonly hasUnknownMutations: boolean;
+  readonly directive: string;
+}): string {
+  const hint = args.hasUnknownMutations
+    ? 'Some in-flight mutations have unknown outcome; inspect status before retrying.'
+    : `Resume cached progress with resumeRunId "${args.runId}".`;
+  return `Code Mode run "${args.label}" (${args.runId}) was interrupted: ${args.reason}. ${hint}\n${args.directive}`;
+}
+
 function sendBackgroundSummaryOnce(
   ctx: RunContext,
   outcome: CompletedRunResult,
+  messageOverride?: string,
 ): Effect.Effect<void> {
   return Effect.gen(function* () {
     const already = yield* Ref.getAndSet(ctx.notifiedRef, true);
     if (already) return;
     const acknowledgedBefore = (yield* Ref.get(ctx.deps.acknowledgedRunsRef)).has(ctx.runId);
     if (acknowledgedBefore) return;
-    const message = outcome.ok
-      ? formatBackgroundSuccessMessage(ctx, outcome)
-      : `Code Mode run "${ctx.label}" (${ctx.runId}) failed: ${outcome.reason}\n${ctx.directive}`;
+    const message =
+      messageOverride ??
+      (outcome.ok
+        ? formatBackgroundSuccessMessage(ctx, outcome)
+        : `Code Mode run "${ctx.label}" (${ctx.runId}) failed: ${outcome.reason}\n${ctx.directive}`);
     const queuedMessageId = yield* ctx.deps.workers.notifyOrigin({
       threadId: ctx.originThreadId,
       message,
@@ -2927,11 +2943,26 @@ function finalizeRun(
         null,
       );
       ctx.deps.notifyChanged(ctx.runId);
-      yield* Deferred.succeed(ctx.completionDeferred, {
+      const interruptedResult: CompletedRunResult = {
         ok: false,
         reason: wasStopped ? 'Run stopped' : 'Run interrupted',
         stopped: wasStopped,
-      });
+      };
+      yield* Deferred.succeed(ctx.completionDeferred, interruptedResult);
+      if (!wasStopped && (yield* Ref.get(ctx.backgroundedRef))) {
+        const hasUnknownMutations = nextMachine.calls.some((c) => c.durability === 'mutation' && c.status === 'unknown');
+        yield* sendBackgroundSummaryOnce(
+          ctx,
+          interruptedResult,
+          formatBackgroundInterruptedMessage({
+            runId: ctx.runId,
+            label: ctx.label,
+            reason: 'Run interrupted',
+            hasUnknownMutations,
+            directive: ctx.directive,
+          }),
+        );
+      }
       return;
     }
 
@@ -3233,11 +3264,13 @@ function reconcileRun(deps: EngineDeps, run: RunView, now: number): Effect.Effec
     const sweptBySeq = new Map(nextMachine.calls.map((mc) => [mc.seq, mc]));
     const journalBySeq = new Map((yield* deps.ledger.listJournalEntries(run.id)).map((e) => [e.seq, e]));
 
+    let hasUnknownMutations = nextMachine.calls.some((c) => c.durability === 'mutation' && c.status === 'unknown');
     for (const call of run.calls) {
       const swept = sweptBySeq.get(call.seq);
       const entry = journalBySeq.get(call.seq);
       const demoted = entry === undefined ? null : demotedJournalStatus(entry);
       const status = demoted === 'unknown' ? 'unknown' : swept?.status ?? call.status;
+      if (status === 'unknown' && call.durability === 'mutation') hasUnknownMutations = true;
       const nextCall: CallView = {
         ...call,
         status,
@@ -3265,6 +3298,18 @@ function reconcileRun(deps: EngineDeps, run: RunView, now: number): Effect.Effec
       null,
     );
     deps.notifyChanged(run.id);
+    if (run.backgrounded) {
+      yield* deps.workers.notifyOrigin({
+        threadId: run.originThreadId,
+        message: formatBackgroundInterruptedMessage({
+          runId: run.id,
+          label: run.label,
+          reason: RECONCILE_REASON,
+          hasUnknownMutations,
+          directive: `::${RUN_DIRECTIVE}{id="${run.id}"}`,
+        }),
+      });
+    }
   });
 }
 

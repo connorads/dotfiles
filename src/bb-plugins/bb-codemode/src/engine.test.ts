@@ -3217,6 +3217,92 @@ describe('P0-A interruptibility matrix', () => {
   );
 });
 
+const testBackgroundDisposeNotifiesOrigin = async (): Promise<void> => {
+  const runtime = ManagedRuntime.make(makeTestEnv());
+  const p = await runtime.runPromise(probe);
+  const port = BLOCKING_PORTS[0];
+  if (port === undefined) throw new Error('expected at least one blocking port');
+  await runtime.runPromise(port.arm(p));
+  const started = await runtime.runPromise(
+    p.engine.startRun({
+      depth: 0,
+      originThreadId: 'thr_reload_bg',
+      label: 'reload-bg',
+      background: true,
+      code: port.code,
+    }),
+  );
+  await runtime.runPromise(p.gates.entered(port.name));
+  await runtime.dispose();
+  const run = await Effect.runPromise(awaitTerminal(p.ledger, started.runId));
+  const notices = await Effect.runPromise(p.workers.notifications());
+
+  expect(run.status).toBe('interrupted');
+  expect(notices).toHaveLength(1);
+  expect(notices[0]?.threadId).toBe('thr_reload_bg');
+  expect(notices[0]?.message).toContain(started.runId);
+  expect(notices[0]?.message).toContain('resumeRunId');
+};
+
+const testReconcileNotifiesBackgroundRuns = () =>
+  Effect.gen(function* () {
+    const p = yield* probe;
+    const bgClean: RunView = {
+      id: 'cm_bg_clean',
+      originThreadId: 'thr_bg_clean',
+      projectId: 'proj_1',
+      environmentId: 'env_origin',
+      label: 'bg-clean',
+      status: 'running',
+      phase: null,
+      backgrounded: true,
+      startedAt: 1_000,
+      updatedAt: 1_000,
+      finishedAt: null,
+      returnBytes: null,
+      spilledPath: null,
+      error: null,
+      logs: [],
+      calls: [
+        {
+          id: 'cm_bg_clean_c1',
+          seq: 1,
+          kind: 'agent',
+          durability: 'agent',
+          label: 'worker',
+          phase: null,
+          status: 'running',
+          providerId: 'codex',
+          model: 'gpt-5.5',
+          reasoningLevel: 'high',
+          threadId: 'thr_w1',
+          worktreeBranch: null,
+          clampedFull: false,
+          breakerTripped: false,
+          startedAt: 1_100,
+          finishedAt: null,
+          error: null,
+        },
+      ],
+    };
+    const fgRun: RunView = { ...bgClean, id: 'cm_fg_quiet', originThreadId: 'thr_fg_quiet', backgrounded: false, calls: [] };
+    const mutBase = crashedRunWithMutation('cm_bg_mut');
+    const bgMut: RunView = {
+      ...mutBase,
+      calls: mutBase.calls.map((c) => ({ ...c, status: 'running', finishedAt: null })),
+    };
+    yield* p.ledger.createRun(bgClean);
+    yield* p.ledger.createRun(fgRun);
+    yield* p.ledger.createRun(bgMut);
+
+    expect(yield* p.engine.reconcileOnBoot()).toBe(3);
+
+    const notices = yield* p.workers.notifications();
+    expect(notices.map((n) => n.threadId)).toEqual(['thr_bg_clean', 'thr_origin']);
+    expect(notices[0]?.message).toContain('resumeRunId');
+    expect(notices[1]?.message).toContain('unknown');
+  }).pipe(Effect.provide(makeTestEnv()));
+
 describe('hardening regressions', () => {
   it.effect('P0-C resume replays the whole ancestry: A(1..3) -> B(fails after 2) -> C replays 1..3', testTransitiveResumeAncestry);
   it.effect('P0-D a succeeded mutation without a result is demoted to unknown and blocks resume', testCorruptedMutationBlocksResume);
@@ -3228,4 +3314,6 @@ describe('hardening regressions', () => {
   it.live('P1 concurrent session.close() calls share one teardown', testConcurrentSessionCloseSharesTeardown);
   it.effect('P1 ownership audit catches a further edit to an already-dirty file', testAuditCatchesEditToDirtyFile);
   it.effect('P1 ownership audit catches files committed during the turn', testAuditCatchesCommittedEdits);
+  it('backgrounded run interrupted by disposal notifies its origin with resumeRunId', testBackgroundDisposeNotifiesOrigin);
+  it.effect('reconcileOnBoot notifies interrupted backgrounded runs without notifying foreground runs', testReconcileNotifiesBackgroundRuns);
 });
