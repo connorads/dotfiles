@@ -69,8 +69,8 @@ hooks {
             // `--deny-warnings`: oxlint's default severity is warn and warnings exit 0,
             // so a correctness hit passes without it. Type-aware rules (floating
             // promises, no-unsafe-*, exhaustive switch) come from `options.typeAware`
-            // in that config, never a CLI flag, and need `oxlint-tsgolint` as a dev dep;
-            // absent, the run exits 1 with "Failed to find tsgolint executable". Native
+            // in that config, never a CLI flag, and use `tsrs` (oxlint 1.92+) or
+            // `oxlint-tsgolint` as a dev dep; absent both, the run fails closed. Native
             // restriction rules: no-restricted-imports / -globals / -properties /
             // -exports, typescript/no-restricted-types, jsx-a11y, a multi-file
             // import/no-cycle. There is NO no-restricted-syntax: naming it aborts config
@@ -149,12 +149,11 @@ hooks {
 
             // --- Tier 3: typecheck ---
             // Gate, not fix: a failing typecheck must block the commit. Whole project,
-            // never {{files}}, because `tsc <file>` next to a tsconfig refuses outright
+            // never {{files}}, because passing a file next to a tsconfig refuses outright
             // (TS5112) and a type error is a whole-program fact. Gate on non-zero, never
-            // on which non-zero: TypeScript 7 reverses the exit codes TypeScript 6 uses
-            // (references/typescript.md, Type checking).
+            // on which non-zero (references/typescript.md, Type checking).
             ["typecheck"] {
-                check = "./node_modules/.bin/tsc -p tsconfig.json"
+                check = "./node_modules/.bin/tsrs --noEmit -p tsconfig.json"
             }
             // Python typecheck gate. Keep basedpyright as the default blocking check;
             // add pinned `ty check` only as an advisory gate while ty remains beta.

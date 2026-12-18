@@ -1,12 +1,12 @@
 // `.oxlintrc.json` for a TypeScript project - the whole lint tier in one file: idiom rules,
 // type-aware rules, the functional-core purity ban, test-file rules, the anti-slop plugin.
-// Verified 2026-09-03 against oxlint 1.80.0 + oxlint-tsgolint 7.0.2001 on TS 7.0.2 / node 24
-// (1.81.0 is published; the 4-day release-age quarantine holds it back).
+// Verified 2026-12-18 against oxlint 1.98.0 + tsrs 7.1.0 (oxlint 1.92+ auto-selects tsrs-lint;
+// fall back to oxlint-tsgolint only when @effect/tsgo pins it).
 // Save as `.oxlintrc.json` or `.oxlintrc.jsonc` - both are discovered and keep comments, while
 // `oxlintrc.json` with no leading dot is never loaded and says nothing. oxfmt is the pair's other
 // half - see the sibling drop-in references/typescript-oxfmtrc.jsonc.
 //
-//   pnpm add -D oxlint@1.80.0 oxlint-tsgolint @oxlint/plugins@1.80.0   # see the anti-slop note below
+//   pnpm add -D oxlint tsrs @oxlint/plugins   # pin @oxlint/plugins to oxlint's exact version for anti-slop
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "unicorn", "oxc", "import", "vitest"],

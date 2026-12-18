@@ -46,7 +46,7 @@ The table names the defaults. The **Read** column is where each pick is justifie
 
 | Stack | Format | Lint | Type-check | Read |
 |---|---|---|---|---|
-| TypeScript / JS | oxfmt | oxlint (+ type-aware via tsgolint); knip; a ts-morph architecture test; ESLint only behind a TS 6 alias | `tsc -p` (TS 7) | `references/typescript.md` (Picks) |
+| TypeScript / JS | oxfmt | oxlint (+ type-aware via tsrs); knip; a ts-morph architecture test; ESLint only behind a TS 6 alias | `tsrs --noEmit -p` (TS 7.1) | `references/typescript.md` (Picks) |
 | Python | ruff format | ruff; import-linter; ast-grep; deptry; vulture; complexipy | basedpyright `recommended` | `references/python.md` (Picks) |
 | Rust | rustfmt | clippy `-D warnings`; cargo-deny; cargo-machete | `cargo check` | `references/rust.md` (Picks) |
 | Nix | nixfmt | deadnix + statix | `nix eval` of every host's `.drvPath` | `references/nix.md` (Picks) |

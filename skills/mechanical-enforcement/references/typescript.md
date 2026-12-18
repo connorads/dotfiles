@@ -33,17 +33,16 @@ audits to `supply-chain-hardening`.
 ## Picks
 
 One owner per job. Raw oxlint plus oxfmt with a skill-owned config is the
-default lint and format stack; `tsc` is the type contract; oxlint type-aware
-(tsgolint) is the type-aware lint gate; vitest is the runner; knip owns dead
-code and unused dependencies; a ts-morph test in vitest owns transitive
-boundaries.
+default lint and format stack; `tsrs` owns both whole-program type checking and
+oxlint's type-aware lint backend; vitest is the runner; knip owns dead code and
+unused dependencies; a ts-morph test in vitest owns transitive boundaries.
 
 | Concern | Pick | Why |
 |---|---|---|
 | Formatter | oxfmt with `.oxfmtrc.json` | Prettier-conformant, formats JS/TS, JSON and YAML in one pass. See [Formatting](#formatting). |
 | Linter | raw oxlint with `.oxlintrc.json` | Native Rust, runs on any TypeScript, owns the boundary and purity rules. Ultracite is an optional React/Next starting point, not the default. |
-| Type check | `./node_modules/.bin/tsc -p tsconfig.json` (TS 7) | The one whole-program gate. See [Type checking](#type-checking). |
-| Type-aware lint | oxlint `options.typeAware: true` + `oxlint-tsgolint` | Gates floating promises, exhaustive switches and the `no-unsafe-*` family on TS 7. See [Evaluating tsrs](#evaluating-tsrs). |
+| Type check | `./node_modules/.bin/tsrs --noEmit -p tsconfig.json` (TS 7.1) | Rust port of TS 7.1 with full diagnostic parity and lower memory. Fall back to `tsc` when a tool requires the `typescript` binary. See [Type checking](#type-checking). |
+| Type-aware lint | oxlint 1.92+ `options.typeAware: true` + `tsrs` | Gates floating promises, exhaustive switches and `no-unsafe-*` with the same checker as typecheck, removing `oxlint-tsgolint`. Fall back to `oxlint-tsgolint` only while `@effect/tsgo` pins it. See [tsrs](#tsrs). |
 | ESLint | optional, behind a TS 6 side-by-side alias | typescript-eslint refuses TS 7 outright. Reach for it only for `eslint-plugin-regexp`, `naming-convention` and framework plugins. |
 | Boundaries | ts-morph test + oxlint `import/*` + knip cycles | dependency-cruiser cannot parse TS 7. See `references/architecture-boundaries.md`, Transitive architecture tests. |
 | Runner | vitest, with bun test scoped to bun-runtime zero-dependency projects | See `references/typescript-testing.md`, bun test. |
@@ -55,7 +54,7 @@ tiers a TypeScript repo wires these into, per the `hk` skill:
 tier 1 (format/fix)      → trailing-whitespace, newlines, typos, rumdl (Markdown), oxfmt --write
 tier 2 (lint/gate)       → oxlint -c .oxlintrc.json --deny-warnings src tests, ast-grep scan, gitleaks,
                            yamllint, check-merge-conflict, arbitre
-tier 3 (typecheck)       → ./node_modules/.bin/tsc -p tsconfig.json (whole-project, never staged paths)
+tier 3 (typecheck)       → ./node_modules/.bin/tsrs --noEmit -p tsconfig.json (whole-project, never staged paths)
 tier 4 (test/dead code)  → vitest run, the ts-morph architecture test, knip --production --strict
 CI / pre-push            → knip --treat-config-hints-as-errors (dev mode), publint, attw, clean-dir smoke,
                            opengrep --error, pnpm install --frozen-lockfile
@@ -94,7 +93,7 @@ consumer.
 | `override` is written, not inferred | `"noImplicitOverride": true` | A subclass method silently ceasing to override anything after a base rename | Adds TS4114. Abstract members and `implements` relationships are exempt by design, so an `abstract class Handler` hierarchy is not covered. |
 | Type-only imports are explicit | `"verbatimModuleSyntax": true` | A re-export of a type keeping a runtime edge alive | `isolatedModules` does not cover `import { T } from "./t"; export { T }`. Hard-fails every CommonJS `nodenext` file (TS1295/TS1287), so it is an ESM demand, not a tightening. |
 | Only erasable syntax | `"erasableSyntaxOnly": true` | `enum`, `const enum`, `namespace`, parameter properties, `import =`, `export =` and `<T>x` casts, none of which survive type stripping | Whole-program, not path-scopable: an `include` narrowing does not confine it, because an outward import pulls the other file in. `.d.ts` files are exempt. |
-| Declarations are inferable per file | `"isolatedDeclarations": true` (library only) | A public API whose types only one whole-program compiler can compute, blocking fast `.d.ts` emit | Needs `declaration` or `composite` or it exits 1 with TS5069 and checks nothing else. Verified 2026-09-03 on tsc 7.0.2: `incremental: true` silently drops every TS9013 while unrelated errors still report. |
+| Declarations are inferable per file | `"isolatedDeclarations": true` (library only) | A public API whose types only one whole-program compiler can compute, blocking fast `.d.ts` emit | Needs `declaration` or `composite` or it exits 1 with TS5069 and checks nothing else. Fixed in TS 7.1.2 and `tsrs` 7.1.0 (verified 2026-12-18: reports TS9013 under `incremental: true`; TS 7.0.2 dropped it silently). |
 | Missing side-effect imports fail | default since TS 6.0 | `import "./deleted.css"` resolving to nothing | Do not write the key: it is on. `declare module "*.css"` buys the silence back for the whole asset class. |
 | One era of syntax and lib | `"target": "es2025"`, `"lib": ["es2025", "esnext.disposable"]` | `using` declarations typed out of existence, or `esnext` typing Temporal into existence before a runtime ships it | `es2025` under-declares node 24 for `DisposableStack`; bare `esnext` over-declares. |
 | Ambient globals are declared | `"types": ["node"]` | Every `process` and `node:*` reference failing as TS2591 | `types` defaults to `[]` from TS 6.0, and `typeRoots` does not substitute. Verified 2026-09-03 on tsc 7.0.2 with @types/node 26.4.0: without the key, `process.env["X"]` is TS2591 and exit 1. |
@@ -106,48 +105,49 @@ consumer.
 
 ## Type checking
 
-`./node_modules/.bin/tsc -p tsconfig.json` is the gate, invoked by explicit
-path. `pnpm exec tsc` and a bare `tsc` npm script fall through to any global
-compiler on `PATH`, so a missing or mis-aliased local one is invisible: on a
-machine with mise-installed TypeScript the project pins one major and the gate
-checks with another, exit 0 either way (verified 2026-09-03).
+`./node_modules/.bin/tsrs --noEmit -p tsconfig.json` is the gate (or
+`./node_modules/.bin/tsc -p tsconfig.json` where `typescript` is pinned),
+invoked by explicit path. `pnpm exec tsrs` / `pnpm exec tsc` and bare npm
+scripts fall through to any global binary on `PATH`, so a missing or mis-aliased
+local compiler is invisible: on a machine with mise-installed TypeScript the
+project pins one major and the gate checks with another, exit 0 either way
+(verified 2026-09-03).
 
-**Never branch on exit 1 versus 2.** TS 7 reverses the mapping TS 6 used. Held
-constant on one violation, verified 2026-09-03:
+**Never branch on exit 1 versus 2.** Exit codes shifted across TS 6, 7.0 and
+7.1, verified 2026-12-18 against `tsc` 7.1.2 and `tsrs` 7.1.0:
 
-| Condition | tsc 7.0.2 | tsc6 6.0.3 |
-|---|---|---|
-| Type error under `noEmit` | 1 | 2 |
-| Unknown compiler option (TS5023), typo'd tsconfig key, missing `-p` path (TS5058) | 1 | 1 |
-| Diagnostics with output files written | 2 | - |
-| Same, plus `--noEmitOnError` | 1 | - |
+| Condition | `tsc` 7.1.2 / `tsrs` 7.1.0 | `tsc` 7.0.2 | `tsc6` 6.0.3 |
+|---|---|---|---|
+| Type error under `noEmit` | 2 | 1 | 2 |
+| Unknown compiler option (TS5023/TS5025), missing `-p` path (TS5058) | 1 | 1 | 1 |
+| Diagnostics with output files written | 2 | 2 | - |
+| Same, plus `--noEmitOnError` | 1 | 1 | - |
 
-On TS 7 the code is a function of the emit configuration, not the diagnostic
-class: a config error and a type error share exit 1, and exit 2 means "errors
-reported and files written anyway". Test for non-zero.
+Test for non-zero.
 
-- **`tsc <file>.ts` is refused below a tsconfig.** TS5112, exit 1, nothing checked. Any per-file triage script needs `--ignoreConfig`, which then discards every flag the config sets, so it typechecks under CLI defaults rather than the project's contract. This is a false-green hazard in the other direction too: TS5112 exits 1, so a script reading only the status reads a config error as a caught violation.
-- **A bare `tsc` walks up the tree** and adopts an ancestor tsconfig, silently checking a different file set from the one in the working directory. Always pass `-p`.
-- **`--showConfig` is not a gate.** Verified 2026-09-03 on tsc 7.0.2: it exits 0 on removed options, unknown options and malformed JSON, echoing illegal values back unflagged. It is a diff aid for `extends` chains, paired with a real run.
+- **`tsrs <file>.ts` / `tsc <file>.ts` is refused below a tsconfig.** TS5112, exit 1, nothing checked. Any per-file triage script needs `--ignoreConfig`, which discards every flag the config sets, so it typechecks under CLI defaults rather than the project's contract. TS5112 exits 1, so a script reading only the status misreads a config error as a caught violation.
+- **A bare invocation walks up the tree** and adopts an ancestor tsconfig, silently checking a different file set from the working directory. Always pass `-p`.
+- **`--showConfig` is a diff aid, not a typecheck gate.** On TS 7.1.2 and `tsrs` 7.1.0 it fails closed at exit 1 on unknown options (verified 2026-12-18; TS 7.0.2 exited 0 silently), but it checks no source files and never materialises unset defaults. Pair it with a real run.
 - **Removed options hard-error.** `target: ES5` and `module: amd|system|umd` give TS5108; `baseUrl`, `outFile` and friends give TS5102. `baseUrl` is a two-edit migration: deleting it turns every non-relative `paths` target into TS5090, so each value needs a leading `./`. The `--opt=value` CLI form is rejected as TS5023; use `--opt value`.
 - **`extends` replaces arrays and rebases `include`.** `types`, `lib`, `include` and `exclude` are replaced wholesale, with no union form (`[]` and `null` both drop the base value), and an inherited `include` resolves against the *base* config's directory. Verified 2026-09-03: a child extending `ext/base.json` reports `include: ["ext/../flags/env.ts"]`. A top-level key with a dropped letter in `include` draws no diagnostic at all, so the program silently widens; only keys inside `compilerOptions` are validated.
-- **`tsc --noCheck` and `"noCheck": true` suppress unresolved imports (TS2307) and erasableSyntaxOnly grammar errors (TS1294) as well as type errors.** A deleted module passes. The tsconfig key carries no `tsc` token, so a command-string grep cannot see it; `tsc -p <cfg> --showConfig | grep -qi '"noCheck": true'` can.
+- **`--noCheck` and `"noCheck": true` suppress unresolved imports (TS2307) and erasableSyntaxOnly grammar errors (TS1294) as well as type errors.** A deleted module passes. The tsconfig key carries no CLI token, so a command-string grep cannot see it; `tsrs -p <cfg> --showConfig | grep -qi '"noCheck": true'` can.
 
-**TS 7 ships no stable JS API.** Verified 2026-09-03: `import ts from
-"typescript"` at 7.0.2 yields `{ version, versionMajorMinor }` and
-`createProgram` is `undefined`; the API lives behind `typescript/unstable/*`.
-Every tool that drives the old API is therefore either dead or running against a
-compiler it bundles itself - ts-morph 28 and api-extractor both vendor an older
-TypeScript, so they "work" silently against a different checker from the gate.
+**Legacy `ts.createProgram` is gone in TS 7.** Both `typescript@7.1.2` and
+`tsrs@7.1.0` ship the modular JS API (`./sync`, `./async`, `./ast`, `./fs`,
+`./path`, `./proto`, `./wasm`, verified 2026-12-18), while tools that still call
+legacy `ts.createProgram` either fail or bundle their own older TypeScript -
+ts-morph 28 and api-extractor both vendor an older compiler, so they check
+against a different engine from the gate.
 
-**typescript-eslint refuses TS 7.** Verified 2026-09-03 with eslint 10.9.1 and
+**typescript-eslint refuses TS 7.0.** Verified 2026-09-03 with eslint 10.9.1 and
 typescript-eslint 8.68.0 against typescript 7.0.2: `typescript-eslint does not
-support TS 7.0.`, exit 2, nothing linted. Support tracks TS 7.1. The documented
-escape is Microsoft's side-by-side Option 2, and it needs both halves:
+support TS 7.0.`, exit 2, nothing linted. `@typescript-eslint/parser` 8.76.0
+still peers `typescript <6.1.0` (verified 2026-12-18). The documented escape is
+Microsoft's side-by-side Option 2, and it needs both halves:
 
 ```sh
 pnpm add -D "typescript@npm:@typescript/typescript6@6.0.2"   # bin: tsc6
-pnpm add -D "@typescript/native@npm:typescript@7.0.2"       # restores .bin/tsc
+pnpm add -D "@typescript/native@npm:typescript@7.1.2"       # restores .bin/tsc
 ```
 
 Option 1 (aliasing `typescript` alone) is the trap: verified 2026-09-03, it
@@ -155,34 +155,44 @@ deletes `node_modules/.bin/tsc`, so `./node_modules/.bin/tsc` exits 127 while
 `pnpm exec tsc` resolves a global TS 7 and reports as if the gate ran. The
 second alias is what keeps the typecheck script honest.
 
-Type-aware lint rules run through oxlint instead, with no TypeScript dependency
-at all - tsgolint embeds its own typescript-go, so its semantics can diverge
-from the repo's `tsc`. See [Lint families](#lint-families-and-suppressions).
+Type-aware lint rules run through oxlint instead. When `tsrs` is installed,
+oxlint 1.92+ uses `tsrs-lint` from that same package, removing the separate
+`oxlint-tsgolint` embedded compiler and its version skew. See [tsrs](#tsrs) and
+[Lint families](#lint-families-and-suppressions).
 
 There is **no tsc baseline**, so turning on `noUncheckedIndexedAccess` or
 `exactOptionalPropertyTypes` on a legacy tree has no ratchet vehicle;
 tsc-baseline, typescript-strict-plugin and betterer are all weak. See
 `references/ratcheting.md`.
 
-- **There is no per-diagnostic severity map, and a `plugins` entry is not one.** microsoft/TypeScript#13408 ("Add support for diagnostic severities") is open with no proposal, so a compiler option is on or off and an enabled one reports at error severity. A `compilerOptions.plugins` entry configures a language-service plugin, which the editor honours and `tsc` ignores, so a diagnostics map gated only that way is editor-green and CI-unarmed unless something patches the installed compiler (`effect-tsgo patch` is one such tool), and a patch wired from a `prepare` script never runs under `ignore-scripts`. Canary the gate with a known violation, not the editor. Verified 2026-09-21.
+- **There is no per-diagnostic severity map, and a `plugins` entry is not one.** microsoft/TypeScript#13408 ("Add support for diagnostic severities") is open with no proposal, so a compiler option is on or off and an enabled one reports at error severity. A `compilerOptions.plugins` entry configures a language-service plugin, which the editor honours and `tsc` / `tsrs` ignores, so a diagnostics map gated only that way is editor-green and CI-unarmed unless something runs the Effect-patched compiler (`effect-tsgo tsrs` / `effect-tsgo tsc` or `effect-tsgo patch`), and a patch wired from a `prepare` script never runs under `ignore-scripts`. Canary the gate with a known violation, not the editor. Verified 2026-09-21.
 
-### Evaluating tsrs
+### tsrs
 
-Oxlint 1.92+ can select `tsrs-lint` from the `tsrs` package in place of
-`oxlint-tsgolint`. Keep `options.typeAware` and the existing rule settings.
-Keep the project-wide typecheck. With tsrs 0.25, Oxlint's `--type-check`
-reports compiler errors only in files Oxlint lints. The combined benchmark
-used tsrs 0.24, which checked whole tsconfig programs.
-[Upstream backend and coverage notes](https://github.com/oxc-project/tsrs#type-aware-lint).
+`tsrs` 7.1+ is the default type checker and Oxlint type-aware backend (verified
+2026-12-18 on `tsrs` 7.1.0 against `tsc` 7.1.2 and `oxlint` 1.98.0 +
+`oxlint-tsgolint` 7.1.2000). Oxlint 1.92+ selects `tsrs-lint` automatically
+when `tsrs` is installed, replacing `oxlint-tsgolint` so lint and typecheck
+share one checker version.
 
-Use the repo's package manager and existing lint entry point. On Vite+, use
-the project's `vp` command. Compare backends on the same Oxlint version,
-file scope and config. Check which backend ran. Compare diagnostic locations,
-rules, severities and exit status. Use a known floating promise and, where
-the gate includes Effect diagnostics, a known discarded Effect. Check fixes
-and suggestions where the project relies on them. Record median elapsed
-time and peak memory over alternating runs with comparable cache state.
-Run the normal project validation before adopting the backend.
+- **Run default mode in CI.** `./node_modules/.bin/tsrs --noEmit -p tsconfig.json`
+  preserves upstream TypeScript's checker history. `--fast` enables adaptive
+  checkers and extra caches for local loops, but can shift order-sensitive or
+  instantiation-limit diagnostics; re-run with `--fast false` (or `TSRS_FAST=0`
+  for `tsrs-lint`) when investigating a difference.
+- **Keep standalone `tsrs --noEmit -p <tsconfig>` alongside `oxlint --type-aware --type-check`.**
+  Verified 2026-12-18 on `oxlint` 1.98.0 + `tsrs` 7.1.0: `--type-check` reports
+  compiler errors only in files Oxlint lints and silently misses errors in
+  ignored or unpassed paths.
+- **Effect Language Service repos (`effecttsgo` plugin).** Stock `oxlint` +
+  `tsrs` fails closed on `"effecttsgo"` in `.oxlintrc.json`. Use
+  `effect-tsgo tsrs` and `effect-tsgo --tsrs-lint oxlint --type-aware` (no
+  `node_modules` mutation) once `@effect/tsgo` lists the repo's `tsrs` and
+  `oxlint` versions in its supported matrix; otherwise keep `oxlint-tsgolint`
+  pinned to what `@effect/tsgo` supports and bump all three together.
+- **Unsupported edges.** `tsrs --init` exits 5; `--watch` is unported on
+  Windows. See `typescript` skill `references/toolchain.md` for versioning and
+  compatibility details.
 
 ## Lint families and suppressions
 
@@ -198,7 +208,7 @@ None of the idiom rules below sits in `correctness`, so each has to be named.
 
 | Rule | Encode with | Prevents | Notes |
 |---|---|---|---|
-| Type-aware rules actually run | `"options": { "typeAware": true }` + `oxlint-tsgolint` dev dependency | Every type-aware rule configured at `"error"` silently doing nothing | Verified 2026-09-03: the same config without the key exits 0 on a floating promise. The config key beats `--type-aware` because it holds for the editor and any wrapper that drops argv. |
+| Type-aware rules actually run | `"options": { "typeAware": true }` + `tsrs` dev dependency (oxlint 1.92+; or `oxlint-tsgolint` when `@effect/tsgo` pins it) | Every type-aware rule configured at `"error"` silently doing nothing | Verified 2026-09-03: the same config without the key exits 0 on a floating promise. The config key beats `--type-aware` because it holds for the editor and any wrapper that drops argv. |
 | Suppressions name their rules | `unicorn/no-abusive-eslint-disable` (restriction) | A bare `/* eslint-disable */` that also hides every rule added later | The ruff PGH004 twin. Defeated by suppressing itself - see below. |
 | `@ts-` directives are disciplined | `typescript/ban-ts-comment` (pedantic) | `@ts-ignore` and description-less `@ts-expect-error` | Options: `ts-expect-error: "allow-with-description"`, `minimumDescriptionLength`, `ts-ignore`, `ts-nocheck`. No `descriptionFormat`, so it cannot demand a rule code the way PGH003 does. `.js` files escape the rule entirely. |
 | Stale suppressions expire | `--report-unused-disable-directives-severity=error` | A disable comment left over the code it once covered | The RUF100 twin. Verified 2026-09-03: reports both `oxlint-disable` and `eslint-disable` spellings; root config only, rejected inside `overrides`. |
@@ -537,8 +547,8 @@ proves it. One line per class, all verified 2026-09-03:
 - **`/* eslint-disable */` on line 1 mutes every rule**, `no-abusive-eslint-disable` can suppress itself, and `respectEslintDisableDirectives: false` hides the very directives it neuters.
 - **Biome `--error-on-warnings` does not lift info**, `--diagnostic-level=error` defeats it entirely, and a `//` comment makes `biome.json` vanish with no message.
 - **Biome nursery rules cannot be enabled from `overrides[]`** and exit 0 there.
-- **`tsc --showConfig` exits 0** on removed options, unknown options and malformed JSON; **`--noCheck`** hides unresolved imports as well as type errors; **a misspelled top-level tsconfig key** is accepted and silently widens the program; **`skipLibCheck`** hides errors in first-party `.d.ts`; **`incremental`** drops every isolatedDeclarations diagnostic.
-- **`pnpm exec tsc` falls through to a global compiler**, so the gate can pass on a project whose local TypeScript is missing or aliased away.
+- **`--noCheck`** hides unresolved imports as well as type errors; **a misspelled top-level tsconfig key** is accepted and silently widens the program; **`skipLibCheck`** hides errors in first-party `.d.ts`; **`oxlint --type-aware --type-check`** skips compiler errors outside Oxlint's lint scope.
+- **`pnpm exec tsrs` and `pnpm exec tsc` fall through to global binaries**, so the gate can pass on a project whose local compiler is missing or aliased away.
 - **`knip --production` with no `!` markers** exits 0 on a dead tree; a misspelled key in `rules` warns on stderr and passes; `--max-issues <non-number>` disables the gate; `--treat-config-hints-as-errors` is inert under `--production`.
 - **oxfmt, madge, dependency-cruiser and fallow** each have their own silent-zero-files mode - see [Formatting](#formatting), [Import hygiene](#import-hygiene) and `references/architecture-boundaries.md`.
 
@@ -552,7 +562,7 @@ it exists to prove.
 
 ## Maintenance posture
 
-TypeScript itself is Microsoft's, and oxc (oxlint, oxfmt, tsgolint) sits under
+TypeScript itself is Microsoft's, and oxc (oxlint, oxfmt, tsrs, tsgolint) sits under
 VoidZero, acquired by Cloudflare with a neutrality pledge and adopted by
 vuejs/core, turborepo and sentry-javascript. Biome is a community foundation with
 corporate sponsors. Everything else here is effectively bus-factor one: knip,

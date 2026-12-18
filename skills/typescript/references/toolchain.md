@@ -2,35 +2,34 @@
 
 Scope fence: compiler *version selection and migration*, the runtime floor, and every version literal the skill cites live here; lint rules and tsconfig flag values stay with
 `mechanical-enforcement`, and a flag is named here only as the reason an idiom compiles or does
-not. The fastest-moving facts in the skill - re-verify the dated blocks when revising (done
-2026-09-03 on typescript 7.0.2 and 6.0.3, node 24.19.0 and 26.8.1, deno 2.9.5, bun 1.3.14).
+not. The fastest-moving facts in the skill - re-verify the dated blocks when revising (compiler and
+tsrs verified 2026-12-18 on typescript 7.1.2 and tsrs 7.1.0; runtimes and libraries 2026-09-03 on
+typescript 6.0.3, node 24.19.0 and 26.8.1, deno 2.9.5, bun 1.3.14).
 
 ## What TS 7 is
 
-Go-native compiler, `tsc` only - no `tsserver` binary, editor tooling is LSP-based, and
-`exports["."]` maps to `lib/version.cjs`, so `import ts from "typescript"` yields
-`{version:"7.0.2",versionMajorMinor:"7.0"}` and `ts.createProgram` is `undefined`: code written
-against the legacy `ts.*` namespace cannot run at all, and the stable ecosystem API arrives in 7.1.
-A provisional one sits at `typescript/unstable/{sync,async,ast,fs,proto}` - 44 exports from
-`unstable/sync`, `API`, `Program` and `Checker` among them - but it is out-of-process, spawning
-the Go binary over JSON-RPC with no emit pipeline, so a first-party codemod or doc generator can use
-it and a custom transformer cannot. `@typescript/native-preview` (`tsgo`) is frozen at
+Go-native compiler, `tsc` only - no `tsserver` binary, editor tooling is LSP-based. Legacy
+`ts.createProgram` is gone; `typescript` 7.1.2 and `tsrs` 7.1.0 both ship the modular JS API
+(`./sync`, `./async`, `./ast`, `./fs`, `./path`, `./proto`, `./wasm`, verified 2026-12-18), which
+replaces TS 7.0's `typescript/unstable/*` path. `@typescript/native-preview` (`tsgo`) is frozen at
 `7.0.0-dev.20260707.2`, nightlies publish as `typescript@next`, and both run the same engine.
 
-### Evaluating a different checker
+### Rust and Bun checkers (`tsrs` and `bun check`)
 
-Use the project's pinned `tsc` as the reference for diagnostics. For a standalone
-tsrs trial, record its TypeScript compatibility version and whether fast mode
-is enabled. tsrs targets TypeScript 7.1 compatibility. Checker count and file
-order can affect diagnostics, so compare output in the mode that would run in CI.
+`tsrs` 7.1+ is the Rust port of TypeScript 7.1 and the default check/lint binary in
+`mechanical-enforcement` (`references/typescript.md`). Its major and minor match the TypeScript
+release it ports while patch is its own counter, so `tsrs@7.1.0` ports `typescript@7.1.2`; read
+`tsrs --version` for the exact upstream pin. Default mode reproduces upstream checker history;
+`--fast` enables adaptive checkers and extra caches, which can shift order-sensitive or
+instantiation-limit diagnostics (re-run with `--fast false` to isolate a diff). Verify emit output
+and editor LSP (`js/ts.tsdk.path: "./node_modules/tsrs/tsdk"`) separately when migrating off `tsc`.
 [tsrs conformance notes](https://github.com/oxc-project/tsrs#conformance).
 
 In an existing Bun project, `bun check --no-script -p tsconfig.json` is another
 candidate. Record `process.versions.typescript` from Bun. `--no-script`
 prevents a package script named `check` from shadowing the checker. Omit
-positional file paths for project-wide coverage. For either candidate, compare
-project references, file coverage, diagnostics and exit status before timing.
-Verify emit and editor support separately if the migration also changes them.
+positional file paths for project-wide coverage. Compare project references,
+file coverage, diagnostics and exit status before switching.
 [Bun checker documentation](https://bun.com/docs/runtime/check).
 
 ### Framework content mappers
@@ -59,11 +58,10 @@ relayouts its output.
 Naming files on the command line beside a `tsconfig.json` is a hard error on 6.0 and 7.0 alike:
 `TS5112 ... Use '--ignoreConfig' to skip this error`, exit 1. That advice discards every non-default
 flag, so there is no per-file typecheck mode - scope by project. It keys on the literal filename, so
-a repo whose real config is `tsconfig.base.json` keeps the pre-6 silent-defaults hole. And
-`--showConfig` is not a validator: against `{"compilerOptions":{"strick":true,"target":"es5"}}` it
-echoes `target: es5`, drops the misspelled key and exits 0, where `tsc -p … --noEmit` gives `TS5023`
-plus `TS5108` at exit 1; it prints nothing for an unset option either, so it cannot say what a
-sparse config resolves to.
+a repo whose real config is `tsconfig.base.json` keeps the pre-6 silent-defaults hole. On TS 7.1.2
+and `tsrs` 7.1.0, `--showConfig` fails closed at exit 1 on unknown keys such as `strick` (verified
+2026-12-18; TS 7.0.2 exited 0 silently), but it still checks no source and prints nothing for unset
+options, so it cannot reveal what a sparse config resolves to.
 
 ## The lib ceiling
 
@@ -127,15 +125,16 @@ consumer that flag exists for.
   manifest. Aliasing `typescript` itself to the 6 package instead deletes `tsc` from `.bin`, and a
   `"typecheck": "tsc …"` script falls through to `PATH` - it fails open.
 
-## Library facts (verified 2026-09-03)
+## Library facts (compiler/tsrs verified 2026-12-18; others 2026-09-03 unless noted)
 
 **Latest** is `pnpm view <pkg> version`; **Installs** is what `pnpm add` resolves under the house
-4-day release-age quarantine, so anything published inside the last four days is uninstallable today
-and the two columns disagree. Pin what installs, not what `pnpm view` prints.
+4-day release-age quarantine, so anything published inside the last four days is uninstallable on
+the verification date and the two columns disagree. Pin what installs, not what `pnpm view` prints.
 
 | Package | Latest | Released | Installs | Used by |
 |---|---|---|---|---|
-| typescript | 7.0.2 | 2026-07-08 | 7.0.2 | the typecheck gate |
+| tsrs | 7.1.0 | 2026-12-18 | **7.1.0-rc.4** | default typecheck gate and Oxlint type-aware backend (ports TS 7.1.2) |
+| typescript | 7.1.2 | 2026-12-17 | **7.0.2** | upstream Go TypeScript compiler |
 | @typescript/typescript6 | 6.0.2 | 2026-07-06 | 6.0.2 | side-by-side `tsc6` 6.0.3 |
 | effect | 4.2.1 | 2026-12-06 | 4.2.1 | `errors.md`, "The ladder" - v4 GA (`pnpm add effect`, verified 2026-12-11) |
 | effect (`@prev`) | 3.22.6 | 2026-12-02 | 3.22.6 | v3 maintenance line (`Either` / `Effect.either`, verified 2026-12-11) |

@@ -104,10 +104,9 @@
     // errors still fire). The release check against the built dist, and what turning it
     // off drags in: typescript-publishing.md, "Publishing gates".
     "skipLibCheck": true
-    // Deliberately absent: `incremental`. Verified 2026-09-03 on tsc 7.0.2, it silently
-    // drops every TS90xx diagnostic while unrelated errors still report, so the flags
-    // above read as adopted on a codebase that never complied. It also writes
-    // <config-name>.tsbuildinfo beside the config even under noEmit.
+    // Deliberately absent: `incremental`. TS 7.1.2 and tsrs 7.1.0 fixed TS 7.0.2's
+    // silent drop of TS90xx diagnostics under incremental (verified 2026-12-18), but
+    // incremental still writes <config-name>.tsbuildinfo beside the config under noEmit.
   },
   // src only: build output and tooling stay out, and isolatedDeclarations follows it.
   "include": ["src"]
