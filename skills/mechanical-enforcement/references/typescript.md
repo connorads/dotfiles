@@ -184,12 +184,21 @@ share one checker version.
   Verified 2026-12-18 on `oxlint` 1.98.0 + `tsrs` 7.1.0: `--type-check` reports
   compiler errors only in files Oxlint lints and silently misses errors in
   ignored or unpassed paths.
-- **Effect Language Service repos (`effecttsgo` plugin).** Stock `oxlint` +
-  `tsrs` fails closed on `"effecttsgo"` in `.oxlintrc.json`. Use
-  `effect-tsgo tsrs` and `effect-tsgo --tsrs-lint oxlint --type-aware` (no
-  `node_modules` mutation) once `@effect/tsgo` lists the repo's `tsrs` and
-  `oxlint` versions in its supported matrix; otherwise keep `oxlint-tsgolint`
-  pinned to what `@effect/tsgo` supports and bump all three together.
+- **Effect repos (`@effect/tsgo`).** Wire `@effect/tsgo` in no-patch mode so
+  `node_modules` stays immutable under `ignoreScripts: true` (verified
+  2026-12-18 against `@effect/tsgo` 0.78.0, `effect` 4.2.1 and `oxlint`
+  1.97.0). `@effect/tsgo` bundles its own Effect-patched `tsrs` binary, so
+  `oxlint-tsgolint` and `effect-tsgo patch` are unnecessary; pin `oxlint` to a
+  version in `@effect/tsgo`'s supported matrix (an unsupported `oxlint` version
+  fails closed). Add `"plugins": [{ "name": "@effect/language-service" }]` to
+  `tsconfig.json` and `"effecttsgo"` to `plugins` in `.oxlintrc.json`, then run
+  `./node_modules/.bin/effect-tsgo tsrs --noEmit -p tsconfig.json` for
+  typecheck and `./node_modules/.bin/effect-tsgo --tsrs-lint oxlint -c
+  .oxlintrc.json --deny-warnings <paths>` for lint. Keep `--tsrs-lint` explicit
+  (plain `effect-tsgo oxlint` fails closed if a newer `tsrs` is also installed;
+  stock `oxlint` fails closed on `"effecttsgo"`). Canary both gates with a
+  discarded `Effect.succeed(1)` (`TS377001 effect(floatingEffect)` at exit 2
+  and `effecttsgo(floating-effect)` at exit 1).
 - **Unsupported edges.** `tsrs --init` exits 5; `--watch` is unported on
   Windows. See `typescript` skill `references/toolchain.md` for versioning and
   compatibility details.
@@ -310,10 +319,10 @@ shapes the `typescript` skill prescribes, and most rules expose no options to
 relax it.
 
 **Effect repos:** agents do not wire up Effect diagnostics automatically, and
-recency bias spreads one bad Effect pattern across a repo fast. Enable the
-Effect Language Service or `effect-tsgo` in the typecheck gate (not editor-only
-`compilerOptions.plugins`) and canary it with a known discarded or un-yielded
-Effect. Pair with `anti-slop-effect/*` at `"error"`.
+recency bias spreads one bad Effect pattern across a repo fast. Wire
+`@effect/tsgo` in no-patch mode in both the typecheck and lint gates (see
+[tsrs](#tsrs)), never editor-only `compilerOptions.plugins`, and pair with
+`anti-slop-effect/*` at `"error"`.
 
 **Semantic / decision-model lints (watch):** for non-AST invariants (I/O inside
 a SQL transaction, TOCTOU races, parse-versus-validate drift),

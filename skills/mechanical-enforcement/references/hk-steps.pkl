@@ -77,8 +77,10 @@ hooks {
             // parsing, exit 1, nothing linted, so AST-shape bans go to the ast-grep step.
             ["oxlint"] {
                 glob = js_glob
-                check = "pnpm exec oxlint -c .oxlintrc.json --deny-warnings {{files}}"
-                fix = "pnpm exec oxlint -c .oxlintrc.json --fix --deny-warnings {{files}}"
+                check = "./node_modules/.bin/oxlint -c .oxlintrc.json --deny-warnings {{files}}"
+                fix = "./node_modules/.bin/oxlint -c .oxlintrc.json --fix --deny-warnings {{files}}"
+                // Effect repos: invoke `./node_modules/.bin/effect-tsgo --tsrs-lint oxlint ...`
+                // with `oxlint` pinned to `@effect/tsgo`'s supported matrix (references/typescript.md, tsrs).
             }
             // ESLint is optional, reachable only behind the TypeScript 6 side-by-side
             // alias (references/typescript.md, Type checking), and earns its place for
@@ -154,6 +156,7 @@ hooks {
             // on which non-zero (references/typescript.md, Type checking).
             ["typecheck"] {
                 check = "./node_modules/.bin/tsrs --noEmit -p tsconfig.json"
+                // Effect repos: `./node_modules/.bin/effect-tsgo tsrs --noEmit -p tsconfig.json`
             }
             // Python typecheck gate. Keep basedpyright as the default blocking check;
             // add pinned `ty check` only as an advisory gate while ty remains beta.
