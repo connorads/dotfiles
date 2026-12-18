@@ -74,7 +74,6 @@
         "**/src/bb-plugins/agy-swarm/**",
         "**/src/bb-plugins/auto-retitle/**",
         "**/src/bb-plugins/aws/**",
-        "**/src/bb-plugins/bb-codemode/**",
         "**/src/bb-plugins/bots/**",
         "**/src/bb-plugins/cache-hits/**",
         "**/src/bb-plugins/caffeine/**",
@@ -102,6 +101,12 @@
         "**/src/skl/**"
       ],
       "rules": { "typescript/consistent-type-assertions": "off" }
+    },
+    {
+      "files": ["**/src/bb-plugins/bb-codemode/**"],
+      "rules": {
+        "typescript/consistent-type-assertions": ["error", { "assertionStyle": "never" }]
+      }
     }
   ]
 }
