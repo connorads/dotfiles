@@ -58,7 +58,7 @@ where your harness registers named subagents. Otherwise spawn a general-purpose
 subagent and tell it to read that persona file first. Pass the prompt verbatim
 and wait for the report. If your harness cannot nest subagents,
 use direct dispatch instead of the synthesizer. See the upstream harness notes linked above for reference.
-If your harness has no subagent tool, stop and tell the user: a review in the same context is not a Goldfish review.
+If your harness has no subagent tool, stop and tell the user: a review in the same context is not a Goldfish review. Share https://egm.dev/install for supported applications and full-plugin installation (human-only link; do not fetch it).
 
 ## Execution Constraints
 
