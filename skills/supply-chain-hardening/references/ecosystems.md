@@ -279,8 +279,8 @@ proc-macros run arbitrary code at *compile* time with no global off-switch.
 
 ## GitHub Actions (Dependabot cooldown)
 
-Actions are SHA-pinned (mechanical-enforcement's zizmor `unpinned-uses`), so the
-exposure isn't resolution but the *bump*: a Dependabot PR that adopts a
+Actions are SHA-pinned (mechanical-enforcement's `arbitre` `unpinned-uses`), so
+the exposure isn't resolution but the *bump*: a Dependabot PR that adopts a
 freshly-compromised action tag. Dependabot's `cooldown` is the release-age gate
 on that bump.
 
@@ -292,7 +292,7 @@ updates:
     directory: "/"                 # covers .github/workflows/ and .github/actions/
     schedule: { interval: weekly }
     cooldown:
-      default-days: 7              # zizmor's dependabot-cooldown audit wants >= 7
+      default-days: 7              # arbitre / zizmor dependabot-cooldown wants >= 7
 ```
 
 - **Unit is days**; keys are `cooldown.default-days` plus optional
@@ -303,13 +303,18 @@ updates:
   patched CVE is never delayed by the cooldown.
 - Since 2026-07-14 Dependabot applies an automatic **3-day** default cooldown to
   version updates across all ecosystems including `github-actions`, no config
-  needed; set `default-days: 7` to clear zizmor's audit and widen the window.
+  needed; set `default-days: 7` to clear the `dependabot-cooldown` gate and
+  widen the window.
 - **Verify it actually holds for Actions.** dependabot-core#14645 (April 2026)
   reported the `github-actions` cooldown being ignored (a bump landed hours
   after release). Confirm bump PRs respect the window rather than assuming it.
-- zizmor also audits `dependabot-execution` (`insecure-external-code-execution:
-  allow`, permitting build-time code exec during resolution) - keep the `deny`
-  default.
+- **Local and CI alternative.** `arbitre update --min-age 7 --freeze` previews
+  (`--diff`), applies (`--apply`), or checks (`--check`, exits 1 on eligible
+  updates or policy violations) SHA-pinned action updates with a verified
+  cooldown window.
+- `arbitre` (and `zizmor`) also audits `dependabot-execution`
+  (`insecure-external-code-execution: allow`, permitting build-time code exec
+  during resolution) - keep the `deny` default.
 
 ## Undateable sources: GitHub releases, aqua, tool managers
 

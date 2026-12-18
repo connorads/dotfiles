@@ -12,7 +12,7 @@ description: >-
   age-gate or provenance refusal, a slopsquatted or unfamiliar package - and
   you must decide whether to allowlist; when adding a dependency you have not
   vetted; or when auditing a suspected compromised package. For linter rules,
-  gitleaks, and zizmor use the mechanical-enforcement skill; for wiring checks
+  gitleaks, and arbitre/zizmor use the mechanical-enforcement skill; for wiring checks
   into git hooks use the hk skill; for code-level vulnerability review of your
   own code use security-review.
 ---
@@ -208,7 +208,7 @@ tools even offer one - is in
 
 ## Composition with neighbouring skills
 
-- **mechanical-enforcement** owns linter-shaped controls - gitleaks, zizmor
+- **mechanical-enforcement** owns linter-shaped controls - gitleaks, arbitre
   for GitHub Actions, cargo-deny licence/advisory bans, and the generic
   config-drift-guard checker pattern. This skill owns dependency posture:
   what to gate, what to scan, when to except.

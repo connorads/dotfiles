@@ -402,11 +402,32 @@ With Prettier (usually sufficient), or:
 
 ---
 
-## GitHub Actions (signal: `.github/workflows/*.yml`)
+## GitHub Actions (signal: `.github/workflows/*.y*ml`, `.github/dependabot.y*ml`, `**/action.y*ml`)
+
+Default to `arbitre` (v3+, offline by default) with SARIF diagnostics and
+`hk util sarif-diff` (check `hk util sarif-diff --help`; verified 2026-12-18
+against arbitre 3.0.0 and hk 2.16.0):
 
 ```pkl
-["actionlint"] = (Builtins.actionlint) {}
+["arbitre"] {
+    glob = List(".github/workflows/*.y*ml", ".github/dependabot.y*ml", "**/action.y*ml")
+    batch = true
+    diagnostic_format = "sarif"
+    check = "arbitre --format sarif {{files}}"
+    check_diff = "hk util sarif-diff -- arbitre --format sarif {{files}}"
+    fix = "arbitre --fix {{files}}"
+}
 ```
+
+- Run `arbitre --online --strict-exit` in CI or an on-demand `check` hook, never
+  in `pre-commit` (requires network and a token).
+- In a bare-repo work-tree with no `.git` directory, pass
+  `--config-file .github/arbitre.yaml` so `arbitre` loads repo configuration.
+- Keep `Builtins.actionlint` or `Builtins.zizmor` only when a repo already pins
+  them or relies on `zizmor.yml` / offline `archived-uses`.
+- If the repo runs `typos`, add `arbitre = "arbitre"` under
+  `[default.extend-words]` in `.typos.toml` so auto-fix does not rewrite the
+  tool name to `arbiter`.
 
 ---
 

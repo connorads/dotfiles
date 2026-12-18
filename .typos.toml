@@ -42,7 +42,8 @@ browseable = "browseable"
 invokable = "invokable"
 # External identifiers: tool/product names and ecosystem symbols.
 thr = "thr"       # BB thread ID prefix
-sherif = "sherif" # JS monorepo linter
+sherif = "sherif"   # JS monorepo linter
+arbitre = "arbitre" # GitHub Actions linter and runner (jdx/arbitre)
 cros = "cros"     # ChromeOS cros-garcon service
 sur = "sur"       # Homebrew :big_sur symbol
 aks = "aks"       # aks-desktop cask

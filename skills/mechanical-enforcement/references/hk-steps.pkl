@@ -122,6 +122,20 @@ hooks {
             }
             ["yamllint"] = (Builtins.yamllint) {}
             ["check-merge-conflict"] = (Builtins.check_merge_conflict) {}
+            // GitHub Actions, composite actions, and Dependabot: one offline binary
+            // covering actionlint + zizmor rules. `fix` applies safe fixes and still
+            // exits 1 when unfixable errors remain (fix-mode rule). Add
+            // `check_diff = "hk util sarif-diff -- arbitre --format sarif {{files}}"`
+            // when `hk util sarif-diff --help` is available. In a bare-repo work-tree
+            // with no `.git` directory, pass `--config-file .github/arbitre.yaml`
+            // explicitly. Verified 2026-12-18 against arbitre 3.0.0 and hk 2.16.0.
+            ["arbitre"] {
+                glob = List(".github/workflows/*.y*ml", ".github/dependabot.y*ml", "**/action.y*ml")
+                batch = true
+                diagnostic_format = "sarif"
+                check = "arbitre --format sarif {{files}}"
+                fix = "arbitre --fix {{files}}"
+            }
             ["gitleaks"] {
                 check = "gitleaks detect --no-banner --redact --log-level=error"
             }

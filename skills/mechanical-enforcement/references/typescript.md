@@ -54,7 +54,7 @@ tiers a TypeScript repo wires these into, per the `hk` skill:
 ```text
 tier 1 (format/fix)      → trailing-whitespace, newlines, typos, rumdl (Markdown), oxfmt --write
 tier 2 (lint/gate)       → oxlint -c .oxlintrc.json --deny-warnings src tests, ast-grep scan, gitleaks,
-                           yamllint, check-merge-conflict, zizmor --offline + actionlint (hk builtin)
+                           yamllint, check-merge-conflict, arbitre
 tier 3 (typecheck)       → ./node_modules/.bin/tsc -p tsconfig.json (whole-project, never staged paths)
 tier 4 (test/dead code)  → vitest run, the ts-morph architecture test, knip --production --strict
 CI / pre-push            → knip --treat-config-hints-as-errors (dev mode), publint, attw, clean-dir smoke,
