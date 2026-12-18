@@ -12,6 +12,8 @@ Create diagrams as self-contained HTML files with inline SVG and an editorial de
 
 Fifty-four visual types. Semantic patterns describe behavior; type references describe layout.
 
+**Two script locations.** Twelve helpers ship *inside* this skill, and their commands say "from the installed skill directory": `self_check.py`, `verify_geometry.py`, `verify_problem_investigation.py`, `export_svg.py`, `export_png.py`, `export_pdf.py`, `report_issue.py`, `drawio_extract.py`, `mermaid_extract.py`, `excalidraw_extract.py`, `plantuml_extract.py`, and `mcp_server.py`, all under `scripts/`. Other helpers a reference names — the per-type `verify-*` checkers, their `test-verify-*` suites, and the `lint-*` and `build-*` helpers — live only in the **repository checkout**. Never type a bare one of those paths from a skill directory.
+
 ---
 
 ## 0. First-time setup — style guide gate
@@ -83,6 +85,7 @@ When behavior, state, enforcement, or risk carries the meaning, first load [`ref
 | Defenses compensate for prior gaps and residual risk propagates | **Compensating security layers** → Layer stack |
 | Hierarchical, ID-addressable decomposition needing per-block I/O, constraints, and a code link | **Traceable block decomposition** → Tree |
 | One subject progresses through phases, waits, retries, cancellation, and terminal outcomes | **Lifecycle phase map** → State Machine |
+| An agreed problem needs investigation questions, shared information dependencies, and one integration decision | **Problem-investigation decomposition** → Dependency graph |
 
 The pattern owns semantic primitives and its tighter budget; the type owns layout grammar. Use [`references/animation.md`](references/animation.md) only when motion is requested or materially clarifies ordered change; static remains the default.
 

@@ -103,7 +103,12 @@ test("extracts the review object from every accepted input shape", () => {
     ["CLI envelope with structured output", envelope({ result: "See the structured output.", structured_output: sample })],
     ["JSON array of events", JSON.stringify([{ type: "system" }, { type: "assistant" }, JSON.parse(envelope({ result: body }))])],
     ["stream-JSON lines", [JSON.stringify({ type: "system" }), JSON.stringify({ type: "assistant", text: "{" }), envelope({ result: body })].join("\n")],
+    ["stream-JSON with dotted metadata", [JSON.stringify({ type: "metrics.duration", data: { seconds: 1 } }), envelope({ result: body })].join("\n")],
     ["stream-JSON with two result events", [envelope({ result: "{\"findings\":[]}" }), envelope({ result: body })].join("\n")],
+    ["agy JSON envelope", JSON.stringify({ conversation_id: "c1", status: "SUCCESS", response: body })],
+    ["agy JSON envelope with structured output", JSON.stringify({ conversation_id: "c1", status: "SUCCESS", response: "", structured_output: sample })],
+    ["agy stream-JSON lines", [JSON.stringify({ event: "init", conversation_id: "c1" }), JSON.stringify({ event: "step_update", step_update: { text_delta: "{" } }),
+      JSON.stringify({ event: "result", result: { conversation_id: "c1", status: "SUCCESS", response: body } })].join("\n")],
   ];
   for (const [name, raw] of cases) assert.deepEqual(extractReview(raw), sample, name);
 });
@@ -129,6 +134,8 @@ test("rejects input that holds no single review object", () => {
     [JSON.stringify({ type: "result", is_error: true, subtype: "error_max_turns" }), /ended with an error \(error_max_turns\)/],
     [JSON.stringify({ type: "result", is_error: true, result: body }), /ended with an error \(unknown\)/],
     [JSON.stringify({ type: "result", subtype: "success" }), /has no result text/],
+    [JSON.stringify({ conversation_id: "", status: "ERROR", response: "", error: "invalid model selection" }), /ended with an error \(invalid model selection\)/],
+    [JSON.stringify({ event: "result", result: { conversation_id: "c1", status: "CANCELED", response: body } }), /ended with an error \(CANCELED\)/],
   ];
   for (const [raw, message] of cases) {
     assert.throws(() => extractReview(raw), (error) => error instanceof OutputError && message.test(error.message), JSON.stringify(raw));
@@ -1110,7 +1117,7 @@ test("step 2: a finding that the checker took out of the gate is never hidden", 
 });
 
 test("step 2: the checker output is read in the shapes of the reviewer output", () => {
-  const body = verdictsOf({ id: "F1-abcdef", verdict: "refuted", severity: "urgent", reason: `a‮\n\n# b ${"x".repeat(900)}`, evidence: "e".repeat(300) });
+  const body = verdictsOf({ id: "F1-abcdef", verdict: "refuted", severity: "urgent", reason: `a\u202e\n\n# b ${"x".repeat(900)}`, evidence: "e".repeat(300) });
   for (const raw of [body, `Here are the verdicts:\n\`\`\`json\n${body}\n\`\`\``, envelope({ result: body }), envelope({ structured_output: JSON.parse(body) }),
     `${JSON.stringify({ type: "system" })}\n${envelope({ result: body })}`]) {
     const row = readVerdicts(raw).byId.get("f1-abcdef");
@@ -1201,4 +1208,70 @@ test("a result that a harness wraps as a JSON string in a field of its own objec
   assert.deepEqual(extractReview(wrapped).findings, []);
   const two = JSON.stringify({ a: JSON.stringify({ findings: [] }), b: JSON.stringify({ findings: [], notes: "other" }) });
   assert.throws(() => extractReview(two));
+});
+
+test("extracts the review object from a GitHub Copilot CLI JSONL event stream and rejects errors or unfinished runs", () => {
+  const sample = { findings: [finding()], notes: "checked" };
+  const body = JSON.stringify(sample);
+  const lines = (events) => events.map((e) => JSON.stringify(e)).join("\n");
+  const full = lines([
+    { type: "session.start", data: { sessionId: "s1", copilotVersion: "1.0.124-3" } },
+    { type: "assistant.turn_start", data: { turnId: "0" } },
+    { type: "assistant.message", data: { messageId: "m1", content: "", toolRequests: [{ toolCallId: "tc1", name: "view", arguments: { path: "src/a.js" } }] } },
+    { type: "tool.execution_start", data: { toolCallId: "tc1", toolName: "view", arguments: { path: "src/a.js" } } },
+    { type: "tool.execution_complete", data: { toolCallId: "tc1", success: true } },
+    { type: "assistant.message", agentId: "sub1", data: { messageId: "m-sub", content: "{\"findings\":[]}" } },
+    { type: "assistant.message", data: { messageId: "m2", content: body, toolRequests: [] } },
+    { type: "assistant.turn_end", data: { turnId: "1" } },
+    { type: "assistant.idle", data: {} },
+    { type: "result", sessionId: "s1", exitCode: 0, usage: {} },
+  ]);
+  assert.deepEqual(extractReview(full), sample);
+  const chunked = lines([
+    { type: "assistant.message", data: { messageId: "m1", apiCallId: "c1", chunkCount: 2, chunkIndex: 0, content: body.slice(0, 20) } },
+    { type: "assistant.message", data: { messageId: "m2", apiCallId: "c1", chunkCount: 2, chunkIndex: 1, content: body.slice(20) } },
+    { type: "result", sessionId: "s1", exitCode: 0 },
+  ]);
+  assert.deepEqual(extractReview(chunked), sample);
+  const deltaOnly = lines([
+    { type: "assistant.message_delta", data: { messageId: "m1", deltaContent: "{\"findings\":" } },
+    { type: "assistant.message_delta", data: { messageId: "m1", deltaContent: "[]}" } },
+    { type: "result", sessionId: "s1", exitCode: 0 },
+  ]);
+  assert.deepEqual(extractReview(deltaOnly).findings, []);
+  const policyRefusal = lines([
+    { type: "session.error", data: { errorType: "policy", errorCode: "cyber_policy", message: "blocked" } },
+    { type: "result", sessionId: "s1", exitCode: 1 },
+  ]);
+  assert.throws(() => extractReview(policyRefusal), /declined the task/);
+  const failed = lines([{ type: "session.error", data: { errorType: "rate_limit", errorCode: "rate_limited", message: "slow down" } }]);
+  assert.throws(() => extractReview(failed), /ended with an error \(rate_limited\)/);
+  const aborted = lines([{ type: "abort", data: { reason: "user_initiated" } }]);
+  assert.throws(() => extractReview(aborted), /did not finish \(aborted: user_initiated\)/);
+  const nonzero = lines([
+    { type: "assistant.message", data: { messageId: "m1", content: "{\"findings\":[]}" } },
+    { type: "result", sessionId: "s1", exitCode: 1 },
+  ]);
+  assert.throws(() => extractReview(nonzero), /did not finish \(exit 1\)/);
+  const cut = lines([
+    { type: "assistant.turn_start", data: { turnId: "0" } },
+    { type: "assistant.message", data: { messageId: "m1", content: "{\"findings\":[]}", toolRequests: [{ toolCallId: "tc1", name: "view" }] } },
+    { type: "assistant.turn_end", data: { turnId: "0" } },
+  ]);
+  assert.throws(() => extractReview(cut), /did not finish/);
+});
+
+test("Copilot only takes the reply and completion of the last root turn", () => {
+  const read = (...events) => extractReview(events.map((e) => JSON.stringify(e)).join("\n"));
+  const earlier = { type: "assistant.message", data: { messageId: "m1", content: '{"findings":[],"notes":"earlier"}' } };
+  const start = { type: "assistant.turn_start", data: { turnId: "2" } };
+  const delta = { type: "assistant.message_delta", data: { messageId: "m2", deltaContent: '{"findings":[],"notes":"final"}' } };
+  const result = { type: "result", sessionId: "s1", exitCode: 0 };
+  assert.equal(read(earlier, start, delta, result).notes, "final");
+  assert.equal(read(earlier, delta, result).notes, "final");
+  assert.throws(() => read(earlier, result, delta), /did not finish/);
+  assert.throws(() => read(earlier, start, result), /no result text/);
+  assert.throws(() => read(earlier, result, start, delta), /did not finish/);
+  assert.throws(() => read(start, delta, { ...result, agentId: "child" }), /did not finish/);
+  assert.equal(read(start, delta, { ...result, agentId: "child", exitCode: 1 }, { type: "assistant.idle", data: {} }).notes, "final");
 });

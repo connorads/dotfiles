@@ -1,1 +1,1 @@
-Use the Cloudflare CLI (`cf`) unless the project already uses Wrangler or the user asks for Wrangler.
+Cloudflare CLI (`cf`) 1.0 is generally available and is the recommended default CLI for all Cloudflare projects, both new and existing.

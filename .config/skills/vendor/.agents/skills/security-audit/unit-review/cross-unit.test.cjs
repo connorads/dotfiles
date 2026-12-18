@@ -115,6 +115,26 @@ test("step 2 reads an opencode event stream as a reply", () => {
   assert.ok(result.resolutions.some((r) => r.verdict === "unanswered"), "items without a resolution are named");
 });
 
+test("step 2 reads a copilot event stream as a reply", () => {
+  const { dir, repo } = fixture();
+  const out = path.join(dir, "x");
+  writePackets(parseArgs(["--report", path.join(dir, "findings.json"), "--plan", path.join(dir, "plan.json"), "--out", out, "--repo", repo]));
+  const replies = path.join(dir, "replies");
+  fs.mkdirSync(replies);
+  const body = JSON.stringify({ resolutions: [{ id: "L-001", verdict: "no-defect", reason: "b() checks", evidence: "src/b.py:1" }], groups: [], findings: [] });
+  const events = [
+    { type: "assistant.turn_start", data: { turnId: "0" } },
+    { type: "assistant.message", data: { messageId: "m1", content: body } },
+    { type: "assistant.turn_end", data: { turnId: "0" } },
+    { type: "result", sessionId: "s1", exitCode: 0 },
+  ];
+  fs.writeFileSync(path.join(replies, "x001.jsonl"), events.map((e) => JSON.stringify(e)).join("\n"));
+  const code = mergeReplies(parseArgs(["--report", path.join(dir, "findings.json"), "--packets", out, "--replies", replies, "--out", path.join(dir, "m"), "--repo", repo]));
+  assert.equal(code, 0);
+  const result = JSON.parse(fs.readFileSync(path.join(dir, "m", "cross-unit.json"), "utf8"));
+  assert.deepEqual(result.resolutions.find((r) => r.id === "L-001").verdict, "no-defect");
+});
+
 test("item blocks wrap long text so that a read tool does not cut it", () => {
   const long = Array.from({ length: 900 }, (_, n) => `w${n}`).join(" ") + " " + "z".repeat(1000) + " END";
   const text = itemBlocks([{ id: "N-u001", unit: "u001", text: long }]);
@@ -334,6 +354,10 @@ test("variants: confirmed findings of medium or above and unchecked high ones, b
   assert.deepEqual(run("v2", ["--max-variants", "2"]), ["F-000000000f", "F-000000000d"]);
   assert.deepEqual(run("v3", ["--variant-severity", "high"]), ["F-000000000f", "F-000000000d"]);
   assert.deepEqual(run("v4", ["--variant-severity", "low"]), ["F-000000000f", "F-000000000d", "F-000000000b", "F-000000000a", "F-0000000010"]);
+  // items.json names the floor, so that the final report applies the same rule (variantFindings).
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "v3", "items.json"), "utf8")).severity, "high");
+  const { variantFindings } = require("./cross-unit.cjs");
+  assert.deepEqual(variantFindings(findings).map((x) => x.id).sort(), ["F-000000000a", "F-000000000b", "F-000000000d", "F-000000000f"]);
 });
 
 test("a candidate id with another letter (R-1) is read as a candidate, not rejected", () => {
@@ -430,6 +454,10 @@ test("lens 2: at most 15 commits in 3 prompts of 5; a snapshot of one commit get
   assert.deepEqual(fs.readdirSync(none), ["items.json"]);
   const empty = JSON.parse(fs.readFileSync(path.join(none, "items.json"), "utf8"));
   assert.deepEqual([empty.packets, empty.history.reason], [[], "no history (one commit)"]);
+  // A shallow clone of a longer history gives its own reason.
+  const shallow = path.join(dir, "shallow");
+  require("node:child_process").execFileSync("git", ["clone", "-q", "--depth", "1", `file://${repo}`, shallow], { stdio: "ignore" });
+  assert.deepEqual(require("./cross-unit.cjs").historySeeds(shallow), { commits: 1, seeds: [], reason: "shallow clone" });
   assert.throws(() => parseArgs(["--report", "r", "--out", "o"]), /step 1 needs --plan/);
   assert.throws(() => writeHistory(parseArgs(["--report", path.join(dir, "findings.json"), "--out", none, "--history"])), /--history needs --repo/);
 });

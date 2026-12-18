@@ -1,3 +1,5 @@
+For a new project, scaffold with the dev shell's `cargo-fframes`. Skip setup for existing projects.
+
 ```bash
 nix develop ~/.config/nix#fframes -c cargo fframes new my-video --format landscape --fps 30 --yes
 ```

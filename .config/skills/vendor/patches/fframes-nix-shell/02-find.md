@@ -1,4 +1,4 @@
-Update `cargo-fframes` before scaffolding each new video so it uses the latest published template.
+For a new project, install or update `cargo-fframes` to get the latest template. Skip setup for existing projects.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dmtrKovalenko/fframes/main/scripts/new-video.sh | FFRAMES_REINSTALL=1 bash -s -- my-video --yes

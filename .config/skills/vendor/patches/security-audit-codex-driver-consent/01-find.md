@@ -1,1 +1,1 @@
-Run the driver session with `--sandbox danger-full-access` (the driver only runs the scripts of this skill), and start the reviewers
+Run the driver session with `--sandbox danger-full-access` only inside a disposable container or VM (`containers/README.md` in the repository of this skill). The driver only runs the scripts of this skill. Start the reviewers
