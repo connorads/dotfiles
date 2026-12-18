@@ -5,19 +5,19 @@
       "source": "elevenlabs/skills",
       "sourceType": "github",
       "skillPath": "agents/SKILL.md",
-      "computedHash": "e1d8fffb95955037e5a798385bc1d233cecd0ba6689625f41abfcbb723871093"
+      "computedHash": "5f54e97ca02de0d9d6b3e86c088d727160985479c2156b7c3240f1e6a71a67f2"
     },
     "dubbing": {
       "source": "elevenlabs/skills",
       "sourceType": "github",
       "skillPath": "dubbing/SKILL.md",
-      "computedHash": "02199ec6cbcb7387988149082c8a4412a0cf66f8feb85e26c77771cb487df798"
+      "computedHash": "8a42a3477eea6306159cbda4533dc2efade97fb485d7d2b7f59ab4a5ad5d6515"
     },
     "music": {
       "source": "elevenlabs/skills",
       "sourceType": "github",
       "skillPath": "music/SKILL.md",
-      "computedHash": "526c5156d1c711c459c6ad8688a8bee245a6605545a59c0c46decc948337a701"
+      "computedHash": "252f4fe93239b860c871429e949b184819c86c24065ba19fc02e080cddf175be"
     },
     "realtime": {
       "source": "elevenlabs/skills",
@@ -41,7 +41,7 @@
       "source": "elevenlabs/skills",
       "sourceType": "github",
       "skillPath": "speech-to-text/SKILL.md",
-      "computedHash": "d29cb5c7e89ea89a33e32cc1653552342cabf092b60b84dc58a42d05cba5da2f"
+      "computedHash": "4b87ca33e1c3f83f3a292e09e3ca5c162aa790f6395eb63ddc97da1bbc6df4a3"
     },
     "text-to-speech": {
       "source": "elevenlabs/skills",
@@ -53,7 +53,7 @@
       "source": "elevenlabs/skills",
       "sourceType": "github",
       "skillPath": "voice-changer/SKILL.md",
-      "computedHash": "c7dbca7fbc40c9216f0065d2d4aaa015e297280922dec2a6659a3ffd4d3b416c"
+      "computedHash": "fdf1cc7d1508d7548b828d36745a2012eb3b425f61de6f7e390131c88f2db2f1"
     },
     "voice-isolator": {
       "source": "elevenlabs/skills",
