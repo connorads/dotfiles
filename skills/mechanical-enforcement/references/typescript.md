@@ -198,7 +198,11 @@ share one checker version.
   (plain `effect-tsgo oxlint` fails closed if a newer `tsrs` is also installed;
   stock `oxlint` fails closed on `"effecttsgo"`). Canary both gates with a
   discarded `Effect.succeed(1)` (`TS377001 effect(floatingEffect)` at exit 2
-  and `effecttsgo(floating-effect)` at exit 1).
+  and `effecttsgo(floating-effect)` at exit 1). Note for `knip`: removing
+  `typescript` disables knip's built-in TS plugin (flagging `compilerOptions.types`
+  packages such as `@cloudflare/workers-types` as unused) and wrapping `oxlint`
+  behind `effect-tsgo` flags `oxlint` as unused; add those to `knip.jsonc`
+  `ignoreDependencies` with a trap comment rather than keeping `typescript`.
 - **Unsupported edges.** `tsrs --init` exits 5; `--watch` is unported on
   Windows. See `typescript` skill `references/toolchain.md` for versioning and
   compatibility details.
@@ -399,9 +403,9 @@ and it reads the frontmatter but misreads the template - `{cond && <script />}`
 trips `no-unused-expressions` because template JSX is parsed as plain JS. Biome
 has the same blind spot.
 
-- **Scope the JS linter to `*.ts` / `*.tsx` / `*.js` / `*.mjs`** and exclude the SFC extension from that step. The glob is the fix.
+- **Scope the JS linter and formatter away from `.astro` templates.** Exclude the SFC extension from `oxlint` (scope to `*.ts` / `*.tsx` / `*.js` / `*.mjs`). Also exclude `**/*.astro` in `.oxfmtrc.json` and keep `prettier` + `prettier-plugin-astro` scoped to `**/*.astro`: verified 2026-12-18 on `oxfmt` 0.83.0, its `.astro` formatter breaks CSS-whitespace-sensitive inline tag hugging.
 - **Let the framework checker own the SFC**, and check its compiler support before promising a gate. Registry-verified 2026-09-03: `@astrojs/check` 0.9.10 declares `typescript: ^5.0.0 || ^6.0.0` and `svelte-check` 4.7.6 declares `^5.0.0 || ^6.0.0`, both excluding TS 7; `vue-tsc` 3.3.11 declares `>=5.0.0`. All three drive the TypeScript JS API through Volar, and that API is absent from `typescript@7` (see [Type checking](#type-checking)), so an SFC project needs the TS 6 side-by-side alias for its checker. Behaviour of `vue-tsc` under TS 7 is unverified.
-- **To lint inside `<script>` blocks**, add the framework's ESLint parser (`astro-eslint-parser` + `eslint-plugin-astro`, `eslint-plugin-vue`, `eslint-plugin-svelte`). oxlint and Biome cannot stand in for it, and the whole route needs the TS 6 alias.
+- **To lint inside `<script>` blocks**, add the framework's ESLint parser (`astro-eslint-parser` + `eslint-plugin-astro`, `eslint-plugin-vue`, `eslint-plugin-svelte`). oxlint and Biome cannot stand in for it, and the whole route needs the TS 6 alias. Verified 2026-12-18 on ESLint 10 + `eslint-plugin-astro`: putting `**/*.{js,ts,...}` in flat-config global `ignores` silently disables virtual inline script linting (`Component.astro/0_0.ts` returns `undefined` under `--print-config`); omit JS/TS from global `ignores` so ESLint matches only `*.astro` and `*.astro/*.{js,ts}`.
 
 ## UI hygiene
 
