@@ -1,3 +1,4 @@
 {
-  "catch-up": "Built for T3 Code (t3_thread_organize, unwatch_pull_request) and treats \"catch me up\" as authority to force-push rebases and close PRs, which conflicts with push-only-when-asked."
+  "catch-up": "Built for T3 Code (t3_thread_organize, unwatch_pull_request) and treats \"catch me up\" as authority to force-push rebases and close PRs, which conflicts with push-only-when-asked.",
+  "full-send": "Grants unattended PR merge on \"full send\", which conflicts with never-merge. Upstream also dropped its leave-unmerged-without-an-answer and no-approval-bypass rails."
 }

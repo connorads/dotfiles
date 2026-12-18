@@ -19,12 +19,6 @@
       "skillPath": "skills/file-pr/SKILL.md",
       "computedHash": "f5a81bf91ea05a08ca28f43a4c2814a4384610bdcb546f6babcc1ee850ce9b9d"
     },
-    "full-send": {
-      "source": "t3dotgg/tstack",
-      "sourceType": "github",
-      "skillPath": "skills/full-send/SKILL.md",
-      "computedHash": "f6497e8960cc1cf42827f99ae01eda49b6f79ae42ef8085a326d4d18cf2f0245"
-    },
     "full-stop": {
       "source": "t3dotgg/tstack",
       "sourceType": "github",
