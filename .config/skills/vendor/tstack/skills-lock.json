@@ -5,13 +5,13 @@
       "source": "t3dotgg/tstack",
       "sourceType": "github",
       "skillPath": "skills/babysit-pr/SKILL.md",
-      "computedHash": "d298ec6620c7a875f8ac7bd7bbb19a81fb630e30c7a1a1712c9c53d71525bf73"
+      "computedHash": "f2a2accd61adca30cbd828ba7690817d59ac84c02cb7a19b83729e2480a1179f"
     },
     "council": {
       "source": "t3dotgg/tstack",
       "sourceType": "github",
       "skillPath": "skills/council/SKILL.md",
-      "computedHash": "7c9113554655ccf8154f81bdc8f47cdee5d7c95c3de5b59b068c018d59199de1"
+      "computedHash": "3b6285136d0d36c0225eaa78006461a73369ba8e7cfb26d6d3c491c49a89e407"
     },
     "file-pr": {
       "source": "t3dotgg/tstack",
@@ -29,7 +29,7 @@
       "source": "t3dotgg/tstack",
       "sourceType": "github",
       "skillPath": "skills/full-stop/SKILL.md",
-      "computedHash": "47354e492c2ea1c899c2c83e573ba555c0472cd326de7ac33179cb83225e8482"
+      "computedHash": "b59c8daf23b4f18e1f07fbfa2f8e45b95d9fd26b4b5d6bfd4741de30b0acacd5"
     },
     "leaving-pr-comments": {
       "source": "t3dotgg/tstack",
@@ -41,13 +41,13 @@
       "source": "t3dotgg/tstack",
       "sourceType": "github",
       "skillPath": "skills/modernize/SKILL.md",
-      "computedHash": "01aceb93a7408157fc0038bc3e84e698e163ff4330a6da9f6358487ce8af3ddd"
+      "computedHash": "0dfcef28bf1f2455748351c498ca3b67fc75e9cdf59524430c909c3965fdcd33"
     },
     "sol-loop": {
       "source": "t3dotgg/tstack",
       "sourceType": "github",
       "skillPath": "skills/sol-loop/SKILL.md",
-      "computedHash": "e219d67eb24285a5b5a305b10a0e46b3554a7915293b23de553a0349b9586ba0"
+      "computedHash": "51532ad0cfc97e7cece0cf616e6322d855789ad1b90448b0f74372f82f1ed415"
     },
     "takeover": {
       "source": "t3dotgg/tstack",
