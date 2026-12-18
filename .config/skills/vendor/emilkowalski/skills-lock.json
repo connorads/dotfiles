@@ -85,6 +85,12 @@
       "skillPath": "skills/improve-animations/SKILL.md",
       "computedHash": "3a6263db7692f53f1718bc95e68cedbcd11dabf0f74aca07da1031d5ea204a93"
     },
+    "interrupt-ui": {
+      "source": "emilkowalski/skills",
+      "sourceType": "github",
+      "skillPath": "skills/interrupt-ui/SKILL.md",
+      "computedHash": "8a61bd5d47d4270cd559a3d9d5aa2316300a300bca9c71adb36ebd111305b702"
+    },
     "learn-taste": {
       "source": "emilkowalski/skills",
       "sourceType": "github",
@@ -120,6 +126,12 @@
       "sourceType": "github",
       "skillPath": "skills/review-animations/SKILL.md",
       "computedHash": "8215466a2b0eda64c03974209488d6e084623e7e867d59180f63cc4f0f794338"
+    },
+    "ui-research": {
+      "source": "emilkowalski/skills",
+      "sourceType": "github",
+      "skillPath": "skills/ui-research/SKILL.md",
+      "computedHash": "8e48f4168e89545e4ae8e392e6d50cb8f8add1dbb1d4a4b77ca54d2510776cc9"
     },
     "write-swift": {
       "source": "emilkowalski/skills",
