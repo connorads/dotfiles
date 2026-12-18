@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import type { BbPluginApi, ExperimentalHostClient, JsonValue as SdkJsonValue } from '@get-bb/plugin-sdk';
-import { Cache, Clock, Context, Deferred, Duration, Effect, Exit, Layer } from 'effect';
+import { Cache, Clock, Deferred, Duration, Effect, Exit, Layer, Schedule } from 'effect';
 import { z } from 'zod';
 import { hostContract, permissionModeSchema, type PermissionMode } from '../contracts.ts';
 import { parseModelSpec } from './core.ts';
@@ -15,6 +15,7 @@ import {
   WorktreeFailed,
 } from './errors.ts';
 import {
+  Ledger,
   McpBridge,
   Synth,
   Workers,
@@ -23,7 +24,7 @@ import {
   type McpBridgeInterface,
   type ProviderCapabilities,
   type RetryDecision,
-  type SpawnWorkerRequest,
+  type SpawnedWorker,
   type SynthInterface,
   type SynthRequest,
   type WorkerTurnResult,
@@ -32,7 +33,7 @@ import {
   type WorkspaceTarget,
   type WorktreeLease,
 } from './ports.ts';
-import { compileStructuredSchema, type CompiledStructuredSchema } from './schema.ts';
+import { compileStructuredSchema, parseThreadMetadata, type CompiledStructuredSchema } from './schema.ts';
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -57,17 +58,21 @@ export const errorText = (cause: unknown): string => {
   }
 };
 
+const propertyOf = (value: unknown, key: string): unknown =>
+  typeof value === 'object' && value !== null && key in value ? Reflect.get(value, key) : undefined;
+
+/** HTTP status of an SDK error, looking through Effect's `UnknownError` wrapper. */
 const httpStatusOf = (cause: unknown): number | null => {
-  if (typeof cause !== 'object' || cause === null) return null;
-  const status = (cause as { status?: unknown }).status;
+  const status = propertyOf(cause, 'status') ?? propertyOf(propertyOf(cause, 'cause'), 'status');
   return typeof status === 'number' ? status : null;
 };
 
 const httpCodeOf = (cause: unknown): string | null => {
-  if (typeof cause !== 'object' || cause === null) return null;
-  const code = (cause as { code?: unknown }).code;
+  const code = propertyOf(cause, 'code');
   return typeof code === 'string' ? code : null;
 };
+
+const isConflict = (cause: unknown): boolean => httpStatusOf(cause) === 409;
 
 const textInput = (text: string): SendArgs['input'] => [{ type: 'text', text, mentions: [] }];
 
@@ -75,6 +80,23 @@ const RATE_LIMIT_PATTERN = /rate[ _-]?limit|429|quota|usage limit|too many reque
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+export const isJsonValue = (value: unknown): value is JsonValue => {
+  if (value === null) return true;
+  switch (typeof value) {
+    case 'string':
+    case 'boolean':
+      return true;
+    case 'number':
+      return Number.isFinite(value);
+    case 'object':
+      return Array.isArray(value) ? value.every(isJsonValue) : Object.values(value).every(isJsonValue);
+    default:
+      return false;
+  }
+};
+
+const jsonValueSchema = z.custom<JsonValue>(isJsonValue, { message: 'Expected a JSON value.' });
 
 /** Parses a model reply as JSON, tolerating Markdown fences and surrounding prose. */
 export function parseJsonReply(text: string): { ok: true; value: unknown } | { ok: false; issue: string } {
@@ -90,7 +112,8 @@ export function parseJsonReply(text: string): { ok: true; value: unknown } | { o
   for (const candidate of candidates) {
     if (candidate === undefined || candidate === '') continue;
     try {
-      return { ok: true, value: JSON.parse(candidate) as unknown };
+      const value: unknown = JSON.parse(candidate);
+      return { ok: true, value };
     } catch {
       continue;
     }
@@ -98,8 +121,11 @@ export function parseJsonReply(text: string): { ok: true; value: unknown } | { o
   return { ok: false, issue: '(root): reply is not valid JSON' };
 }
 
-const valueSchemaOf = (compiled: CompiledStructuredSchema): unknown =>
-  compiled.wrapped ? (compiled.toolSchema['properties'] as Record<string, unknown>)['value'] : compiled.toolSchema;
+const valueSchemaOf = (compiled: CompiledStructuredSchema): unknown => {
+  if (!compiled.wrapped) return compiled.toolSchema;
+  const properties = compiled.toolSchema['properties'];
+  return isPlainRecord(properties) ? properties['value'] : compiled.toolSchema;
+};
 
 const compileOrFail = (label: string, schema: Record<string, unknown>) =>
   Effect.try({
@@ -113,7 +139,8 @@ const compileOrFail = (label: string, schema: Record<string, unknown>) =>
 
 export type TurnEnd =
   | { readonly kind: 'idle'; readonly text: string | null }
-  | { readonly kind: 'failed'; readonly error: string | null };
+  | { readonly kind: 'failed'; readonly error: string | null }
+  | { readonly kind: 'archived' };
 
 /** Buffers terminal events for one thread from the moment it is opened. */
 class TurnSubscription {
@@ -160,6 +187,7 @@ const makeTurnWatcher = (bb: BbPluginApi): TurnWatcher => {
     dispatch(thread.id, { kind: 'idle', text: lastAssistantText }),
   );
   bb.events.on('thread.failed', ({ thread, error }) => dispatch(thread.id, { kind: 'failed', error }));
+  bb.events.on('thread.archived', ({ thread }) => dispatch(thread.id, { kind: 'archived' }));
   return {
     open: (threadId) => {
       const subscription = new TurnSubscription();
@@ -180,16 +208,27 @@ const makeTurnWatcher = (bb: BbPluginApi): TurnWatcher => {
   };
 };
 
+const CONFLICT_RETRY_TIMES = 5;
+const CONFLICT_RETRY_INTERVAL: Duration.Input = '500 millis';
+
+const alreadyArchived = (cause: unknown): boolean => /archiv/i.test(errorText(cause));
+
 const stopAndArchiveThread = (bb: BbPluginApi, threadId: string): Effect.Effect<void> =>
   Effect.gen(function* () {
     yield* Effect.tryPromise((signal) => bb.sdk.threads.stop({ threadId, signal })).pipe(Effect.ignore);
-    yield* Effect.tryPromise((signal) => bb.sdk.threads.archive({ threadId, signal })).pipe(
+    yield* Effect.tryPromise({
+      try: (signal) => bb.sdk.threads.archive({ threadId, signal }),
+      catch: (cause) => cause,
+    }).pipe(
+      Effect.retry({
+        schedule: Schedule.spaced(CONFLICT_RETRY_INTERVAL),
+        times: CONFLICT_RETRY_TIMES,
+        while: (cause) => isConflict(cause) && !alreadyArchived(cause),
+      }),
       Effect.catch((cause) =>
         Effect.sync(() => {
-          const status = httpStatusOf(cause.cause ?? cause);
-          if (status === 404 || status === 409) return;
-          if (/archiv/i.test(errorText(cause.cause ?? cause))) return;
-          bb.log.warn(`bb-codemode: archiving ${threadId} failed: ${errorText(cause.cause ?? cause)}`);
+          if (httpStatusOf(cause) === 404 || alreadyArchived(cause)) return;
+          bb.log.warn(`bb-codemode: archiving ${threadId} failed: ${errorText(cause)}`);
         }),
       ),
     );
@@ -220,10 +259,6 @@ export interface ResultRegistryInterface {
   readonly isStructuredThread: (threadId: string) => boolean;
   readonly unregister: (callId: string) => void;
 }
-
-export class ResultRegistry extends Context.Service<ResultRegistry, ResultRegistryInterface>()(
-  '@bb-codemode/ResultRegistry',
-) {}
 
 interface ResultSlot {
   entry: ResultEntry;
@@ -296,8 +331,6 @@ export function makeResultRegistry(): ResultRegistryInterface {
     },
   };
 }
-
-export const resultRegistryLayer: Layer.Layer<ResultRegistry> = Layer.sync(ResultRegistry, makeResultRegistry);
 
 /** Tool reply text for a `bb_code_result` submission. */
 export function formatResultReply(submission: ResultSubmission): { readonly text: string; readonly isError: boolean } {
@@ -385,10 +418,14 @@ const toSessionOptions = (raw: Record<string, unknown>): Record<string, string |
 const toPluginSubmission = (
   pluginId: string,
   raw: Record<string, unknown>,
-): { pluginId: string; data: SdkJsonValue } =>
-  typeof raw['pluginId'] === 'string' && Object.hasOwn(raw, 'data')
-    ? { pluginId: raw['pluginId'], data: raw['data'] as SdkJsonValue }
-    : { pluginId, data: raw as SdkJsonValue };
+): { pluginId: string; data: SdkJsonValue } | null => {
+  const ownPluginId = raw['pluginId'];
+  const data = raw['data'];
+  if (typeof ownPluginId === 'string' && Object.hasOwn(raw, 'data')) {
+    return isJsonValue(data) ? { pluginId: ownPluginId, data } : null;
+  }
+  return isJsonValue(raw) ? { pluginId, data: raw } : null;
+};
 
 type SdkProvider = Awaited<ReturnType<BbPluginApi['sdk']['providers']['list']>>[number];
 
@@ -484,6 +521,11 @@ export const makeWorkersLayer = (
         while (true) {
           const end = yield* subscription.next;
           if (end.kind === 'idle') return end.text ?? '';
+          if (end.kind === 'archived') {
+            return yield* Effect.fail(
+              workerFailed('The worker thread was archived before its turn finished.', { ...meta, isRateLimit: false }),
+            );
+          }
           const failedAt = yield* Clock.currentTimeMillis;
           const decision = yield* awaitRetryDecision(meta.threadId, failedAt);
           if (decision.status === 'retrying') continue;
@@ -556,14 +598,11 @@ export const makeWorkersLayer = (
             workerFailed('The origin thread has no execution options yet.', { ...meta, providerId: thread.providerId }),
           );
         }
+        const environmentId = thread.environmentId;
         const environment =
-          thread.environmentId === null
+          environmentId === null
             ? null
-            : yield* sdkCall(
-                'environments.get',
-                (signal) => bb.sdk.environments.get({ environmentId: thread.environmentId!, signal }),
-                meta,
-              );
+            : yield* sdkCall('environments.get', (signal) => bb.sdk.environments.get({ environmentId, signal }), meta);
         return {
           providerId: thread.providerId,
           model: execution.model,
@@ -602,10 +641,29 @@ export const makeWorkersLayer = (
           },
         });
 
-      const spawnAndWait: WorkersInterface['spawnAndWait'] = (req: SpawnWorkerRequest) =>
+      interface PendingTurn {
+        readonly subscription: TurnSubscription;
+        readonly compiled: CompiledStructuredSchema | null;
+        readonly callId: string;
+      }
+
+      /** First turns of spawned workers that `waitForTurn` has not taken yet. */
+      const pendingTurns = new Map<string, PendingTurn>();
+
+      const releasePendingTurn = (threadId: string, turn: PendingTurn): void => {
+        if (pendingTurns.get(threadId) === turn) pendingTurns.delete(threadId);
+        watcher.close(threadId, turn.subscription);
+        if (turn.compiled !== null) resultRegistry.unregister(turn.callId);
+      };
+
+      const spawnThread: WorkersInterface['spawnThread'] = (req) =>
         Effect.gen(function* () {
           const compiled = req.schema === null ? null : yield* compileOrFail(req.label, req.schema);
-          if (compiled !== null) resultRegistry.register(req.callId, compiled);
+          const pluginSubmission =
+            req.pluginSubmission === undefined ? undefined : toPluginSubmission(bb.pluginId, req.pluginSubmission);
+          if (pluginSubmission === null) {
+            return yield* Effect.fail(workerFailed('pluginSubmission is not JSON.', { providerId: req.providerId, model: req.model, isRateLimit: false }));
+          }
           const args: SpawnArgs = {
             projectId: req.projectId,
             environment: { type: 'reuse', environmentId: req.environmentId },
@@ -626,33 +684,41 @@ export const makeWorkersLayer = (
               structured: req.schema !== null,
             },
             ...(req.sessionOptions !== undefined ? { sessionOptions: toSessionOptions(req.sessionOptions) } : {}),
-            ...(req.pluginSubmission !== undefined
-              ? { pluginSubmission: toPluginSubmission(bb.pluginId, req.pluginSubmission) }
-              : {}),
+            ...(pluginSubmission !== undefined ? { pluginSubmission } : {}),
           };
-          const { threadId, subscription } = yield* spawnArmed(args, req);
+          if (compiled !== null) resultRegistry.register(req.callId, compiled);
+          const forgetResult = compiled === null ? Effect.void : Effect.sync(() => resultRegistry.unregister(req.callId));
+          const { threadId, subscription } = yield* spawnArmed(args, req).pipe(Effect.tapError(() => forgetResult));
           if (compiled !== null) resultRegistry.bindThread(req.callId, threadId);
-          if (req.onSpawned !== undefined) {
-            yield* req.onSpawned(threadId).pipe(Effect.ignore);
+          pendingTurns.set(threadId, { subscription, compiled, callId: req.callId });
+          return {
+            threadId,
+            callId: req.callId,
+            label: req.label,
+            providerId: req.providerId,
+            model: req.model,
+            reasoningLevel: req.reasoningLevel,
+            schema: req.schema,
+          } satisfies SpawnedWorker;
+        }).pipe(Effect.withSpan('Workers.spawnThread'));
+
+      const waitForTurn: WorkersInterface['waitForTurn'] = ({ worker, timeoutMs }) =>
+        Effect.suspend(() => {
+          const meta = { threadId: worker.threadId, providerId: worker.providerId, model: worker.model };
+          const turn = pendingTurns.get(worker.threadId);
+          if (turn === undefined) {
+            return Effect.fail(workerFailed('The worker has no pending first turn to wait for.', { ...meta, isRateLimit: false }));
           }
-          const meta = { threadId, providerId: req.providerId, model: req.model };
-          return yield* withTimeout(
-            settleTurn({ subscription, meta, callId: req.callId, label: req.label, compiled }),
-            req.timeoutMs,
+          pendingTurns.delete(worker.threadId);
+          return withTimeout(
+            settleTurn({ subscription: turn.subscription, meta, callId: worker.callId, label: worker.label, compiled: turn.compiled }),
+            timeoutMs,
             meta,
           ).pipe(
-            Effect.ensuring(
-              Effect.suspend(() => {
-                watcher.close(threadId, subscription);
-                return req.keepOpen ? Effect.void : stopAndArchiveThread(bb, threadId);
-              }),
-            ),
-            Effect.onInterrupt(() => (req.keepOpen ? stopThread(threadId) : Effect.void)),
+            Effect.onInterrupt(() => stopThread(worker.threadId)),
+            Effect.ensuring(Effect.sync(() => releasePendingTurn(worker.threadId, turn))),
           );
-        }).pipe(
-          Effect.ensuring(Effect.sync(() => (req.schema !== null ? resultRegistry.unregister(req.callId) : undefined))),
-          Effect.withSpan('Workers.spawnAndWait'),
-        );
+        }).pipe(Effect.withSpan('Workers.waitForTurn'));
 
       const stopThread = (threadId: string) =>
         Effect.tryPromise((signal) => bb.sdk.threads.stop({ threadId, signal })).pipe(Effect.ignore);
@@ -682,21 +748,25 @@ export const makeWorkersLayer = (
           Effect.withSpan('Workers.sendAndWait'),
         );
 
-      const stopAndArchive: WorkersInterface['stopAndArchive'] = (threadId) => stopAndArchiveThread(bb, threadId);
+      const stopAndArchive: WorkersInterface['stopAndArchive'] = (threadId) =>
+        Effect.suspend(() => {
+          const leftover = pendingTurns.get(threadId);
+          if (leftover !== undefined) releasePendingTurn(threadId, leftover);
+          return stopAndArchiveThread(bb, threadId);
+        });
 
       const notifyOrigin: WorkersInterface['notifyOrigin'] = ({ threadId, message }) =>
         sdkCall(
           'threads.send',
-          () => bb.sdk.threads.send({ threadId, mode: 'queue-if-active', input: textInput(message) }),
+          () =>
+            bb.sdk.threads.send({
+              threadId,
+              mode: 'steer-if-active',
+              input: [{ type: 'text', text: message, mentions: [], visibility: 'agent-only' }],
+            }),
           { threadId },
         ).pipe(
-          Effect.map((response) => {
-            if (response !== null && typeof response === 'object' && 'queuedMessageId' in response) {
-              const id = (response as { queuedMessageId?: unknown }).queuedMessageId;
-              return typeof id === 'string' && id.length > 0 ? id : null;
-            }
-            return null;
-          }),
+          Effect.map((response) => (response.delivery === 'queued' ? response.queuedMessage.id : null)),
           Effect.catch((error) =>
             Effect.sync(() => {
               bb.log.warn(`bb-codemode: notifying ${threadId} failed: ${error.reason}`);
@@ -705,7 +775,7 @@ export const makeWorkersLayer = (
           ),
         );
 
-      const cancelQueuedNotification: NonNullable<WorkersInterface['cancelQueuedNotification']> = ({
+      const cancelQueuedNotification: WorkersInterface['cancelQueuedNotification'] = ({
         threadId,
         queuedMessageId,
       }) =>
@@ -716,7 +786,8 @@ export const makeWorkersLayer = (
       return Workers.of({
         resolveDefaults,
         listProviders,
-        spawnAndWait,
+        spawnThread,
+        waitForTurn,
         sendAndWait,
         stopAndArchive,
         checkRetryDecision,
@@ -756,12 +827,18 @@ const isEnvironmentGone = (error: unknown): boolean => {
   return status === 404 || /not found/i.test(errorText(error));
 };
 
+export interface WorktreeDeleteTiming {
+  readonly pollInterval?: Duration.Input;
+  readonly deleteTimeout?: Duration.Input;
+}
+
+/** Polls until the environment is destroyed. True when it is gone, false on timeout or a failed poll. */
 const awaitEnvironmentDeleted = (
   bb: BbPluginApi,
   environmentId: string,
   pollInterval: Duration.Input,
   deleteTimeout: Duration.Input,
-): Effect.Effect<void> =>
+): Effect.Effect<boolean> =>
   Effect.gen(function* () {
     while (true) {
       const check = yield* Effect.tryPromise({
@@ -769,27 +846,64 @@ const awaitEnvironmentDeleted = (
         catch: (cause) => cause,
       }).pipe(Effect.result);
       if (check._tag === 'Failure') {
-        if (isEnvironmentGone(check.failure)) return;
+        if (isEnvironmentGone(check.failure)) return true;
         bb.log.warn(`bb-codemode: polling worktree ${environmentId} deletion failed: ${errorText(check.failure)}`);
-        return;
+        return false;
       }
-      if (check.success.status === 'destroyed') return;
+      if (check.success.status === 'destroyed') return true;
       yield* Effect.sleep(pollInterval);
     }
   }).pipe(
     Effect.timeoutOrElse({
       duration: deleteTimeout,
       orElse: () =>
-        Effect.sync(() =>
-          bb.log.warn(`bb-codemode: worktree ${environmentId} still deleting after timeout`),
-        ),
+        Effect.sync(() => {
+          bb.log.warn(`bb-codemode: worktree ${environmentId} still deleting after timeout`);
+          return false;
+        }),
     }),
   );
 
-export const makeWorkspaceHostLayer = (bb: BbPluginApi, options: WorkspaceHostOptions = {}): Layer.Layer<WorkspaceHost> =>
-  Layer.sync(
+/**
+ * Deletes a worktree environment, retrying `409` conflicts, and waits for it to be destroyed.
+ * True only when the environment is confirmed gone.
+ */
+export const deleteWorktreeEnvironment = (
+  bb: BbPluginApi,
+  environmentId: string,
+  timing: WorktreeDeleteTiming = {},
+): Effect.Effect<boolean> => {
+  const pollInterval = timing.pollInterval ?? '500 millis';
+  const deleteTimeout = timing.deleteTimeout ?? '15 seconds';
+  return Effect.tryPromise({
+    try: () => bb.sdk.environments.delete({ environmentId }),
+    catch: (cause) => cause,
+  }).pipe(
+    Effect.retry({ schedule: Schedule.spaced(pollInterval), times: CONFLICT_RETRY_TIMES, while: isConflict }),
+    Effect.matchEffect({
+      onFailure: (cause) =>
+        Effect.sync(() => {
+          if (isEnvironmentGone(cause)) return true;
+          bb.log.warn(`bb-codemode: deleting worktree ${environmentId} failed: ${errorText(cause)}`);
+          return false;
+        }),
+      onSuccess: () => awaitEnvironmentDeleted(bb, environmentId, pollInterval, deleteTimeout),
+    }),
+  );
+};
+
+/**
+ * Worktree records are written by the engine, which knows the run, and removed here once the environment is gone.
+ * A record whose deletion failed stays behind for the boot-time orphan sweep.
+ */
+export const makeWorkspaceHostLayer = (
+  bb: BbPluginApi,
+  options: WorkspaceHostOptions = {},
+): Layer.Layer<WorkspaceHost, never, Ledger> =>
+  Layer.effect(
     WorkspaceHost,
-    () => {
+    Effect.gen(function* () {
+      const ledger = yield* Ledger;
       let client: CodemodeHostClient | undefined = options.hostClient;
       const hostClient = (): CodemodeHostClient => (client ??= bb.hosts.experimental_client({ contract: hostContract }));
       const pollInterval = options.worktreePoll ?? '500 millis';
@@ -881,27 +995,10 @@ export const makeWorkspaceHostLayer = (bb: BbPluginApi, options: WorkspaceHostOp
           catch: hostFailed('diff'),
         });
 
-      const deleteEnvironment = (environmentId: string) =>
-        Effect.gen(function* () {
-          let first = yield* Effect.tryPromise({
-            try: () => bb.sdk.environments.delete({ environmentId }),
-            catch: (cause) => cause,
-          }).pipe(Effect.result);
-          if (first._tag === 'Failure' && httpStatusOf(first.failure) === 409) {
-            yield* Effect.sleep(pollInterval);
-            first = yield* Effect.tryPromise({
-              try: () => bb.sdk.environments.delete({ environmentId }),
-              catch: (cause) => cause,
-            }).pipe(Effect.result);
-          }
-          if (first._tag === 'Failure') {
-            if (!isEnvironmentGone(first.failure)) {
-              bb.log.warn(`bb-codemode: deleting worktree ${environmentId} failed: ${errorText(first.failure)}`);
-            }
-            return;
-          }
-          yield* awaitEnvironmentDeleted(bb, environmentId, pollInterval, deleteTimeout);
-        });
+      const releaseWorktree = (environmentId: string) =>
+        deleteWorktreeEnvironment(bb, environmentId, { pollInterval, deleteTimeout }).pipe(
+          Effect.flatMap((gone) => (gone ? ledger.deleteWorktreeRecord(environmentId) : Effect.void)),
+        );
 
       const awaitReady = (environmentId: string) =>
         Effect.gen(function* () {
@@ -951,13 +1048,14 @@ export const makeWorkspaceHostLayer = (bb: BbPluginApi, options: WorkspaceHostOp
                     },
                   },
                   name: args.label,
+                  // `hold: 'plugin'` would make BB refuse to spawn worker threads into the worktree.
                   hold: 'user',
                   signal,
                 }),
               catch: (cause) => new WorktreeFailed({ phase: 'create', environmentId: null, reason: errorText(cause) }),
             }),
             // Worker threads in the worktree are archived before the scope closes.
-            (environment) => deleteEnvironment(environment.id),
+            (environment) => releaseWorktree(environment.id),
           );
           const ready = created.status === 'ready' ? created : yield* awaitReady(created.id);
           if (ready.path === null) {
@@ -993,7 +1091,7 @@ export const makeWorkspaceHostLayer = (bb: BbPluginApi, options: WorkspaceHostOp
       });
 
       return WorkspaceHost.of({ read, write, list, grep, exec, diff, acquireWorktree, spillToThreadStorage });
-    },
+    }),
   );
 
 // ---------------------------------------------------------------------------
@@ -1197,7 +1295,7 @@ export const makeSynthLayer = (
                 bb.sdk.threads.events.list({ threadId, types: ['item/started'], afterSeq: cursor, limit: 100, order: 'asc', signal }),
               threadId,
             );
-            tools.push(...toolCallsInEvents(rows as ReadonlyArray<{ type: string; data: unknown }>));
+            tools.push(...toolCallsInEvents(rows));
             if (rows.length < 100) break;
             cursor = rows[rows.length - 1]!.seq;
           }
@@ -1209,22 +1307,43 @@ export const makeSynthLayer = (
           return { tools, lastSeq };
         });
 
+      const turnFailureReason = (end: Exclude<TurnEnd, { kind: 'idle' }>): string =>
+        end.kind === 'archived' ? 'The synth thread was archived before its turn finished.' : end.error ?? 'The synth turn failed.';
+
       const threadTurn = (threadId: string, subscription: TurnSubscription, providerId: string, model: string) =>
         subscription.next.pipe(
-          Effect.flatMap((end) =>
-            end.kind === 'idle'
-              ? Effect.succeed(end.text ?? '')
-              : Effect.fail(
-                  new WorkerFailed({
-                    threadId,
-                    providerId,
-                    model,
-                    reason: end.error ?? 'The synth turn failed.',
-                    isRateLimit: RATE_LIMIT_PATTERN.test(end.error ?? ''),
-                    resetAtMs: null,
-                  }),
-                ),
-          ),
+          Effect.flatMap((end) => {
+            if (end.kind === 'idle') return Effect.succeed(end.text ?? '');
+            const reason = turnFailureReason(end);
+            return Effect.fail(
+              new WorkerFailed({
+                threadId,
+                providerId,
+                model,
+                reason,
+                isRateLimit: end.kind === 'failed' && RATE_LIMIT_PATTERN.test(reason),
+                resetAtMs: null,
+              }),
+            );
+          }),
+        );
+
+      /** Synth threads sit one level below the run's origin thread. */
+      const synthDepthOf = (originThreadId: string) =>
+        sdk('threads.getPluginMetadata', (signal) => bb.sdk.threads.getPluginMetadata({ threadId: originThreadId, signal }), originThreadId).pipe(
+          Effect.flatMap((raw) => {
+            const parsed = parseThreadMetadata(raw);
+            switch (parsed.kind) {
+              case 'origin':
+                return Effect.succeed(1);
+              case 'worker':
+                return Effect.succeed(parsed.meta.depth + 1);
+              case 'synth':
+                return Effect.fail(new SynthUnavailable({ reason: 'A synth thread cannot start another synth thread.' }));
+              case 'invalid':
+                return Effect.fail(new SynthUnavailable({ reason: `Origin thread metadata is invalid: ${parsed.reason}` }));
+            }
+          }),
         );
 
       const sendRepair = (threadId: string, providerId: string, issues: ReadonlyArray<string>) =>
@@ -1233,6 +1352,53 @@ export const makeSynthLayer = (
           () => bb.sdk.threads.send({ threadId, mode: 'queue-if-active', input: textInput(repairPrompt(issues)) }),
           threadId,
           providerId,
+        );
+
+      const archiveSynth = (spawned: { readonly threadId: string; readonly subscription: TurnSubscription }) =>
+        Effect.suspend(() => {
+          watcher.close(spawned.threadId, spawned.subscription);
+          return stopAndArchiveThread(bb, spawned.threadId);
+        });
+
+      const synthTurnsUntimed = Effect.fn('Synth.turns')(function* (args: {
+        readonly threadId: string;
+        readonly subscription: TurnSubscription;
+        readonly providerId: string;
+        readonly model: string;
+        readonly compiled: CompiledStructuredSchema | null;
+        readonly label: string;
+      }) {
+        const { threadId, subscription, providerId, model, compiled } = args;
+        let text = yield* threadTurn(threadId, subscription, providerId, model);
+        let scan = yield* toolsUsedSince(threadId, 0);
+        if (scan.tools.length > 0) return yield* Effect.fail(new SynthToolUse({ threadId, toolsCalled: scan.tools }));
+        let settled = settleReply(text, compiled);
+        if (settled.ok) return settled.value;
+        yield* sendRepair(threadId, providerId, settled.issues);
+        text = yield* threadTurn(threadId, subscription, providerId, model);
+        scan = yield* toolsUsedSince(threadId, scan.lastSeq);
+        if (scan.tools.length > 0) return yield* Effect.fail(new SynthToolUse({ threadId, toolsCalled: scan.tools }));
+        settled = settleReply(text, compiled);
+        if (settled.ok) return settled.value;
+        return yield* Effect.fail(new SchemaInvalid({ label: args.label, issues: settled.issues, lastOutput: text }));
+      });
+
+      const synthTurns = (args: Parameters<typeof synthTurnsUntimed>[0]) =>
+        synthTurnsUntimed(args).pipe(
+          Effect.timeoutOrElse({
+            duration: Duration.millis(threadTimeoutMs),
+            orElse: () =>
+              Effect.fail(
+                new WorkerFailed({
+                  threadId: args.threadId,
+                  providerId: args.providerId,
+                  model: args.model,
+                  reason: `Synth thread timed out after ${threadTimeoutMs} ms.`,
+                  isRateLimit: false,
+                  resetAtMs: null,
+                }),
+              ),
+          }),
         );
 
       const threadComplete = Effect.fn('Synth.threadComplete')(function* (
@@ -1257,6 +1423,7 @@ export const makeSynthLayer = (
         }
         const projectId = request.projectId ?? origin.projectId;
         const environmentId = request.environmentId ?? origin.environmentId;
+        const depth = yield* synthDepthOf(request.originThreadId);
         const system = request.system ?? DEFAULT_SYNTH_SYSTEM;
         const spawnArgs: SpawnArgs = {
           projectId,
@@ -1269,9 +1436,9 @@ export const makeSynthLayer = (
           ...(model !== undefined ? { model } : {}),
           ...(reasoningLevel !== undefined ? { reasoningLevel } : {}),
           permissionMode: 'accept-edits',
-          pluginMetadata: { bbCodemodeSynth: 1, runId: request.runId },
+          pluginMetadata: { bbCodemodeSynth: 1, runId: request.runId, depth },
         };
-        const { threadId, subscription } = yield* Effect.tryPromise({
+        const spawnSynth = Effect.tryPromise({
           try: () =>
             bb.sdk.threads.spawn(spawnArgs).then((thread) => ({
               threadId: thread.id,
@@ -1279,41 +1446,12 @@ export const makeSynthLayer = (
             })),
           catch: (cause) => new SynthUnavailable({ reason: `Starting a synth thread failed: ${errorText(cause)}` }),
         });
-        const modelLabel = model ?? '';
-        return yield* Effect.gen(function* () {
-          let text = yield* threadTurn(threadId, subscription, providerId, modelLabel);
-          let scan = yield* toolsUsedSince(threadId, 0);
-          if (scan.tools.length > 0) return yield* Effect.fail(new SynthToolUse({ threadId, toolsCalled: scan.tools }));
-          let settled = settleReply(text, compiled);
-          if (settled.ok) return settled.value;
-          yield* sendRepair(threadId, providerId, settled.ok ? [] : settled.issues);
-          text = yield* threadTurn(threadId, subscription, providerId, modelLabel);
-          scan = yield* toolsUsedSince(threadId, scan.lastSeq);
-          if (scan.tools.length > 0) return yield* Effect.fail(new SynthToolUse({ threadId, toolsCalled: scan.tools }));
-          settled = settleReply(text, compiled);
-          if (settled.ok) return settled.value;
-          return yield* Effect.fail(new SchemaInvalid({ label: request.label, issues: settled.issues, lastOutput: text }));
-        }).pipe(
-          Effect.timeoutOrElse({
-            duration: Duration.millis(threadTimeoutMs),
-            orElse: () =>
-              Effect.fail(
-                new WorkerFailed({
-                  threadId,
-                  providerId,
-                  model: modelLabel,
-                  reason: `Synth thread timed out after ${threadTimeoutMs} ms.`,
-                  isRateLimit: false,
-                  resetAtMs: null,
-                }),
-              ),
-          }),
-          Effect.ensuring(
-            Effect.suspend(() => {
-              watcher.close(threadId, subscription);
-              return stopAndArchiveThread(bb, threadId);
-            }),
+        // The spawn is the uninterruptible acquire; the turns stay interruptible and the release archives.
+        return yield* Effect.acquireRelease(spawnSynth, archiveSynth).pipe(
+          Effect.flatMap(({ threadId, subscription }) =>
+            synthTurns({ threadId, subscription, providerId, model: model ?? '', compiled, label: request.label }),
           ),
+          Effect.scoped,
         );
       });
 
@@ -1370,12 +1508,12 @@ const scriptInteractionSchema = z.object({
   kind: z.enum(['approval', 'input']),
   title: z.string(),
   rendererId: z.string(),
-  payload: z.record(z.string(), z.unknown()),
+  payload: z.record(z.string(), jsonValueSchema),
   timeoutMs: z.number(),
 });
 
 const scriptCallOutcomeSchema = z.union([
-  z.object({ status: z.literal('done'), ok: z.literal(true), value: z.unknown() }),
+  z.object({ status: z.literal('done'), ok: z.literal(true), value: jsonValueSchema.optional() }),
   z.object({ status: z.literal('done'), ok: z.literal(false), error: z.string() }),
   z.object({ status: z.literal('needs-input'), callId: z.string(), interaction: scriptInteractionSchema }),
   z.object({ status: z.literal('running'), callId: z.string() }),
@@ -1445,17 +1583,19 @@ export const makeMcpBridgeLayer = (bb: BbPluginApi, options: McpBridgeOptions = 
       const maxSteps = options.maxSteps ?? 500;
 
       const rpc = (operation: string, method: string, input: Record<string, unknown>) =>
-        Effect.tryPromise({
-          try: (signal) =>
-            bb.sdk.plugins.callRpc({
-              pluginId: EXECUTOR_PLUGIN_ID,
-              method,
-              input: input as SdkJsonValue,
-              outputSchema: scriptCallOutcomeSchema,
-              signal,
-            }),
-          catch: (cause) => new ExecutorBridgeError({ operation, reason: `${method} failed: ${errorText(cause)}` }),
-        });
+        isJsonValue(input)
+          ? Effect.tryPromise({
+              try: (signal) =>
+                bb.sdk.plugins.callRpc({
+                  pluginId: EXECUTOR_PLUGIN_ID,
+                  method,
+                  input,
+                  outputSchema: scriptCallOutcomeSchema,
+                  signal,
+                }),
+              catch: (cause) => new ExecutorBridgeError({ operation, reason: `${method} failed: ${errorText(cause)}` }),
+            })
+          : Effect.fail(new ExecutorBridgeError({ operation, reason: `${method} input is not a JSON value.` }));
 
       const ask = (originThreadId: string, interaction: z.infer<typeof scriptInteractionSchema>) =>
         Effect.tryPromise({
@@ -1465,7 +1605,7 @@ export const makeMcpBridgeLayer = (bb: BbPluginApi, options: McpBridgeOptions = 
                 threadId: originThreadId,
                 rendererId: options.approvalRendererId ?? interaction.rendererId,
                 title: interaction.title,
-                payload: interaction.payload as SdkJsonValue,
+                payload: interaction.payload,
                 timeoutMs: interaction.timeoutMs,
                 describeSubmission: (value) => ({ title: decisionTitle(toScriptDecision(value)) }),
               },
@@ -1499,7 +1639,7 @@ export const makeMcpBridgeLayer = (bb: BbPluginApi, options: McpBridgeOptions = 
             switch (outcome.status) {
               case 'done':
                 activeCallId = null;
-                if (outcome.ok) return (outcome.value ?? null) as JsonValue;
+                if (outcome.ok) return outcome.value ?? null;
                 return yield* Effect.fail(new ExecutorBridgeError({ operation, reason: outcome.error }));
               case 'running':
                 activeCallId = outcome.callId;

@@ -1,4 +1,5 @@
 import { Ajv, type ErrorObject } from 'ajv';
+import { z } from 'zod';
 import type { JsonValue } from './ports.ts';
 
 /**
@@ -93,6 +94,24 @@ const formatIssue = (error: ErrorObject, wrapped: boolean): string => {
   return `${where}: ${error.message ?? 'is invalid'}${extra}`;
 };
 
+const isJsonValue = (value: unknown): value is JsonValue => {
+  if (value === null) return true;
+  switch (typeof value) {
+    case 'string':
+    case 'boolean':
+      return true;
+    case 'number':
+      return Number.isFinite(value);
+    case 'object':
+      return Array.isArray(value) ? value.every(isJsonValue) : Object.values(value).every(isJsonValue);
+    default:
+      return false;
+  }
+};
+
+const acceptJson = (value: unknown): StructuredValidation =>
+  isJsonValue(value) ? { ok: true, value } : { ok: false, issues: ['(root): is not a JSON value'] };
+
 const isWrapperShape = (raw: unknown): raw is { value: unknown } =>
   isPlainObject(raw) && Object.keys(raw).length === 1 && Object.hasOwn(raw, 'value');
 
@@ -121,22 +140,93 @@ export function compileStructuredSchema(rawSchema: Record<string, unknown>): Com
     throw new StructuredSchemaCompileError(`Invalid JSON Schema: ${reason}`, { cause });
   }
 
-  const run = (candidate: unknown): StructuredValidation =>
-    check(candidate)
-      ? { ok: true, value: candidate as JsonValue }
-      : { ok: false, issues: (check.errors ?? []).map((e) => formatIssue(e, wrapped)) };
+  const failure = (): StructuredValidation => ({
+    ok: false,
+    issues: (check.errors ?? []).map((e) => formatIssue(e, wrapped)),
+  });
 
   const validate = (raw: unknown): StructuredValidation => {
-    if (!wrapped) return run(raw);
+    if (!wrapped) return check(raw) ? acceptJson(raw) : failure();
     if (isWrapperShape(raw)) {
-      const asWrapper = run(raw);
-      if (asWrapper.ok) return { ok: true, value: raw.value as JsonValue };
-      const asDirect = run({ value: raw });
-      return asDirect.ok ? { ok: true, value: raw as JsonValue } : asWrapper;
+      if (check(raw)) return acceptJson(raw.value);
+      const asWrapper = failure();
+      return check({ value: raw }) ? acceptJson(raw) : asWrapper;
     }
-    const direct = run({ value: raw });
-    return direct.ok ? { ok: true, value: raw as JsonValue } : direct;
+    return check({ value: raw }) ? acceptJson(raw) : failure();
   };
 
   return { wrapped, toolSchema, validate };
 }
+
+// ---------------------------------------------------------------------------
+// Boundary schemas
+// ---------------------------------------------------------------------------
+
+const depthSchema = z.int().min(1);
+
+/** Plugin metadata on a worker thread spawned by `agent()` or `session()`. */
+export const workerThreadMetadataSchema = z.strictObject({
+  bbCodemodeWorker: z.literal(1),
+  runId: z.string().min(1),
+  callId: z.string().min(1).optional(),
+  depth: depthSchema,
+  structured: z.boolean().optional(),
+  toolSchema: z.record(z.string(), z.unknown()).optional(),
+  wrapped: z.boolean().optional(),
+  label: z.string().optional(),
+});
+export type WorkerThreadMetadata = z.infer<typeof workerThreadMetadataSchema>;
+
+/** Plugin metadata on a hidden tier-2 `llm()` synth thread. */
+export const synthThreadMetadataSchema = z.strictObject({
+  bbCodemodeSynth: z.literal(1),
+  runId: z.string().min(1),
+  depth: depthSchema,
+});
+export type SynthThreadMetadata = z.infer<typeof synthThreadMetadataSchema>;
+
+export const workerMetadataSchema = z.union([workerThreadMetadataSchema, synthThreadMetadataSchema]);
+export type WorkerMetadata = z.infer<typeof workerMetadataSchema>;
+
+export type ParsedThreadMetadata =
+  | { readonly kind: 'origin' }
+  | { readonly kind: 'worker'; readonly meta: WorkerThreadMetadata }
+  | { readonly kind: 'synth'; readonly meta: SynthThreadMetadata }
+  | { readonly kind: 'invalid'; readonly reason: string };
+
+const WORKER_MARKER = 'bbCodemodeWorker';
+const SYNTH_MARKER = 'bbCodemodeSynth';
+
+const decodeAs = <T>(
+  schema: z.ZodType<T>,
+  raw: Record<string, unknown>,
+  wrap: (meta: T) => ParsedThreadMetadata,
+): ParsedThreadMetadata => {
+  const parsed = schema.safeParse(raw);
+  return parsed.success ? wrap(parsed.data) : { kind: 'invalid', reason: z.prettifyError(parsed.error) };
+};
+
+/**
+ * Classifies a thread's Code Mode plugin metadata. Fails closed.
+ * Only `null`, `undefined` or `{}` mean an origin thread. Any other shape that does not decode is `invalid`.
+ */
+export function parseThreadMetadata(raw: unknown): ParsedThreadMetadata {
+  if (raw === null || raw === undefined) return { kind: 'origin' };
+  if (!isPlainObject(raw)) return { kind: 'invalid', reason: 'Thread metadata is not an object.' };
+  const isWorker = Object.hasOwn(raw, WORKER_MARKER);
+  const isSynth = Object.hasOwn(raw, SYNTH_MARKER);
+  if (isWorker && isSynth) return { kind: 'invalid', reason: 'Thread metadata has both worker and synth markers.' };
+  if (isWorker) return decodeAs(workerThreadMetadataSchema, raw, (meta) => ({ kind: 'worker', meta }));
+  if (isSynth) return decodeAs(synthThreadMetadataSchema, raw, (meta) => ({ kind: 'synth', meta }));
+  const keys = Object.keys(raw);
+  return keys.length === 0
+    ? { kind: 'origin' }
+    : { kind: 'invalid', reason: `Thread metadata has keys without a Code Mode marker: ${keys.join(', ')}.` };
+}
+
+/** `isolation` option for `agent()` and `session()`. Unknown values are rejected, never defaulted. */
+export const workerIsolationSchema = z.enum(['shared', 'worktree']);
+export type WorkerIsolation = z.infer<typeof workerIsolationSchema>;
+
+/** `owns` globs for shared-workspace writers. A bare string or empty glob is rejected, never ignored. */
+export const ownsPatternsSchema = z.array(z.string().min(1));

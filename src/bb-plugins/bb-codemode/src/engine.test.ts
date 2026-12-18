@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
+import { DatabaseSync } from 'node:sqlite';
 import {
   Cause,
   Context,
@@ -9,12 +10,13 @@ import {
   Fiber,
   Latch,
   Layer,
+  ManagedRuntime,
   Option,
   Ref,
 } from 'effect';
 import { TestClock } from 'effect/testing';
 import fc from 'fast-check';
-import type { CallView, JournalEntryRecord, RunSummary, RunView } from '../contracts.ts';
+import type { CallView, RunView } from '../contracts.ts';
 import { CodemodeEngine, EngineConfig, type EngineConfigValue } from './engine.ts';
 import {
   ExecutorBridgeError,
@@ -23,6 +25,7 @@ import {
   SynthToolUse,
   WorkerFailed,
 } from './errors.ts';
+import { createSqliteLedger, type LedgerSql } from './ledger.ts';
 import {
   type JsonValue,
   Ledger,
@@ -44,6 +47,20 @@ import {
   type WorkspaceTarget,
   type WorktreeLease,
 } from './ports.ts';
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Narrows a JSON value to an object for property assertions. */
+const asRecord = (value: unknown): Record<string, unknown> => {
+  if (!isRecord(value)) throw new Error(`Expected a JSON object, got ${JSON.stringify(value)}`);
+  return value;
+};
+
+const parseRecord = (text: string | null | undefined): Record<string, unknown> => {
+  if (text === null || text === undefined) throw new Error('Expected JSON text, got nothing');
+  return asRecord(JSON.parse(text));
+};
 
 // ---------------------------------------------------------------------------
 // Shared lifecycle trace for cross-service ordering assertions
@@ -75,7 +92,94 @@ const lifecycleTraceLayer = Layer.effect(
 );
 
 // ---------------------------------------------------------------------------
-// First-class TestService + testLayer for Workers
+// Gates: a blocking port signals entry, then never returns on its own
+// ---------------------------------------------------------------------------
+
+interface GatesInterface {
+  readonly block: (name: string) => Effect.Effect<never>;
+  readonly entered: (name: string) => Effect.Effect<void>;
+}
+
+class Gates extends Context.Service<Gates, GatesInterface>()('@bb-codemode/Test/Gates') {}
+
+const gatesLayer = Layer.effect(
+  Gates,
+  Effect.gen(function* () {
+    const signalsRef = yield* Ref.make<ReadonlyMap<string, Deferred.Deferred<void>>>(new Map());
+    const signalFor = (name: string) =>
+      Effect.gen(function* () {
+        const existing = (yield* Ref.get(signalsRef)).get(name);
+        if (existing !== undefined) return existing;
+        const created = yield* Deferred.make<void>();
+        return yield* Ref.modify(signalsRef, (map) => {
+          const raced = map.get(name);
+          if (raced !== undefined) return [raced, map] as const;
+          return [created, new Map(map).set(name, created)] as const;
+        });
+      });
+    return Gates.of({
+      block: (name) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(yield* signalFor(name), undefined);
+          return yield* Effect.never;
+        }),
+      entered: (name) => Effect.flatMap(signalFor(name), Deferred.await),
+    });
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Ledger: the production SQLite ledger over an in-memory database
+// ---------------------------------------------------------------------------
+
+interface LedgerTestInterface extends LedgerInterface {
+  readonly allRuns: () => Effect.Effect<ReadonlyArray<RunView>>;
+  readonly updateRunCount: () => Effect.Effect<number>;
+  readonly db: DatabaseSync;
+}
+
+class LedgerTest extends Context.Service<LedgerTest, LedgerTestInterface>()(
+  '@bb-codemode/Ledger/Test',
+) {}
+
+const runIdRowSchema = (row: unknown): string => {
+  const record = asRecord(row);
+  const id = record['id'];
+  if (typeof id !== 'string') throw new Error('cm_runs row without id');
+  return id;
+};
+
+const ledgerTestLayer = Layer.effectContext(
+  Effect.sync(() => {
+    const db = new DatabaseSync(':memory:');
+    const { flush: _flush, ...ledger } = createSqliteLedger(db, () => undefined, { logThrottleMs: 0 });
+    let updateRunCount = 0;
+    const service = LedgerTest.of({
+      ...ledger,
+      updateRun: (runId, patch) =>
+        Effect.suspend(() => {
+          updateRunCount += 1;
+          return ledger.updateRun(runId, patch);
+        }),
+      allRuns: () =>
+        Effect.gen(function* () {
+          const ids = db.prepare('SELECT id FROM cm_runs ORDER BY started_at ASC, id ASC').all().map(runIdRowSchema);
+          const runs: RunView[] = [];
+          for (const id of ids) {
+            const run = yield* ledger.getRun(id);
+            if (run !== null) runs.push(run);
+          }
+          return runs;
+        }),
+      updateRunCount: () => Effect.sync(() => updateRunCount),
+      db,
+    });
+    return Context.empty().pipe(Context.add(Ledger, service), Context.add(LedgerTest, service));
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Workers fake: spawnThread records the thread, waitForTurn runs the handler
 // ---------------------------------------------------------------------------
 
 type SpawnHandler = (
@@ -95,7 +199,10 @@ interface WorkersTestInterface extends WorkersInterface {
   readonly setSpawnHandler: (handler: SpawnHandler) => Effect.Effect<void>;
   readonly setSendHandler: (handler: SendHandler) => Effect.Effect<void>;
   readonly setRetryDecision: (threadId: string, decision: RetryDecision) => Effect.Effect<void>;
+  /** Runs inside `stopAndArchive` before the thread counts as archived. */
+  readonly setArchiveDelay: (delay: Effect.Effect<void>) => Effect.Effect<void>;
   readonly spawnedRequests: () => Effect.Effect<ReadonlyArray<SpawnWorkerRequest>>;
+  readonly spawnedThreads: () => Effect.Effect<ReadonlyArray<string>>;
   readonly activeThreads: () => Effect.Effect<ReadonlySet<string>>;
   readonly archivedThreads: () => Effect.Effect<ReadonlyArray<string>>;
   readonly notifications: () => Effect.Effect<
@@ -123,6 +230,14 @@ function partitionSpawnWaiters(
   const remaining = list.filter((w) => count < w.target);
   return [ready, remaining] as const;
 }
+
+const withItem = <A>(set: ReadonlySet<A>, item: A): ReadonlySet<A> => new Set(set).add(item);
+
+const withoutItem = <A>(set: ReadonlySet<A>, item: A): ReadonlySet<A> => {
+  const next = new Set(set);
+  next.delete(item);
+  return next;
+};
 
 class WorkersTest extends Context.Service<WorkersTest, WorkersTestInterface>()(
   '@bb-codemode/Workers/Test',
@@ -153,6 +268,8 @@ const workersTestLayer = Layer.effectContext(
 
     const seqRef = yield* Ref.make(0);
     const spawnedRef = yield* Ref.make<ReadonlyArray<SpawnWorkerRequest>>([]);
+    const spawnedThreadsRef = yield* Ref.make<ReadonlyArray<string>>([]);
+    const pendingRef = yield* Ref.make<ReadonlyMap<string, SpawnWorkerRequest>>(new Map());
     const activeRef = yield* Ref.make<ReadonlySet<string>>(new Set());
     const archivedRef = yield* Ref.make<ReadonlyArray<string>>([]);
     const notificationsRef = yield* Ref.make<
@@ -167,6 +284,7 @@ const workersTestLayer = Layer.effectContext(
     const inFlightRef = yield* Ref.make(0);
     const maxConcurrencyRef = yield* Ref.make(0);
     const firstSpawnLatch = yield* Latch.make();
+    const archiveDelayRef = yield* Ref.make<Effect.Effect<void>>(Effect.void);
     const spawnWaitersRef = yield* Ref.make<ReadonlyArray<SpawnWaiter>>([]);
 
     const spawnHandlerRef = yield* Ref.make<SpawnHandler>((req, threadId) =>
@@ -193,36 +311,54 @@ const workersTestLayer = Layer.effectContext(
         }
       });
 
+    const runTurn = (req: SpawnWorkerRequest, threadId: string) =>
+      Effect.gen(function* () {
+        const current = yield* Ref.updateAndGet(inFlightRef, (n) => n + 1);
+        yield* Ref.update(maxConcurrencyRef, (m) => Math.max(m, current));
+        const handler = yield* Ref.get(spawnHandlerRef);
+        return yield* handler(req, threadId).pipe(
+          Effect.ensuring(Ref.update(inFlightRef, (n) => Math.max(0, n - 1))),
+        );
+      });
+
     const service = WorkersTest.of({
       resolveDefaults: () => Ref.get(defaultsRef),
       listProviders: () => Ref.get(providersRef),
-      spawnAndWait: (req) =>
+      spawnThread: (req) =>
         Effect.gen(function* () {
           const num = yield* Ref.updateAndGet(seqRef, (n) => n + 1);
           const threadId = `thr_worker_${num}`;
           yield* Ref.update(spawnedRef, (list) => [...list, req]);
-          if (req.onSpawned !== undefined) {
-            yield* req.onSpawned(threadId);
-          }
-
-          const current = yield* Ref.updateAndGet(inFlightRef, (n) => n + 1);
-          yield* Ref.update(maxConcurrencyRef, (m) => Math.max(m, current));
-
+          yield* Ref.update(spawnedThreadsRef, (list) => [...list, threadId]);
+          yield* Ref.update(pendingRef, (map) => new Map(map).set(threadId, req));
+          yield* Ref.update(activeRef, (set) => withItem(set, threadId));
+          yield* trace.record({ kind: 'spawn_thread', id: threadId });
           yield* firstSpawnLatch.open;
           yield* notifySpawnWaiters(num);
-
-          const handler = yield* Ref.get(spawnHandlerRef);
-          const result = yield* handler(req, threadId).pipe(
-            Effect.ensuring(Ref.update(inFlightRef, (n) => Math.max(0, n - 1))),
-          );
-
-          yield* Ref.update(activeRef, (set) => {
-            const next = new Set(set);
-            next.add(result.threadId);
-            return next;
-          });
-          yield* trace.record({ kind: 'spawn_thread', id: result.threadId });
-          return result;
+          return {
+            threadId,
+            callId: req.callId,
+            label: req.label,
+            providerId: req.providerId,
+            model: req.model,
+            reasoningLevel: req.reasoningLevel,
+            schema: req.schema,
+          };
+        }),
+      waitForTurn: ({ worker }) =>
+        Effect.gen(function* () {
+          const req = (yield* Ref.get(pendingRef)).get(worker.threadId);
+          if (req === undefined) {
+            return yield* new WorkerFailed({
+              threadId: worker.threadId,
+              providerId: worker.providerId,
+              model: worker.model,
+              reason: 'No pending first turn.',
+              isRateLimit: false,
+              resetAtMs: null,
+            });
+          }
+          return yield* runTurn(req, worker.threadId);
         }),
       sendAndWait: (args) =>
         Effect.gen(function* () {
@@ -231,11 +367,8 @@ const workersTestLayer = Layer.effectContext(
         }),
       stopAndArchive: (threadId) =>
         Effect.gen(function* () {
-          yield* Ref.update(activeRef, (set) => {
-            const next = new Set(set);
-            next.delete(threadId);
-            return next;
-          });
+          yield* Effect.flatten(Ref.get(archiveDelayRef));
+          yield* Ref.update(activeRef, (set) => withoutItem(set, threadId));
           yield* Ref.update(archivedRef, (list) => [...list, threadId]);
           yield* trace.record({ kind: 'archive_thread', id: threadId });
         }),
@@ -267,12 +400,10 @@ const workersTestLayer = Layer.effectContext(
       setSpawnHandler: (handler) => Ref.set(spawnHandlerRef, handler),
       setSendHandler: (handler) => Ref.set(sendHandlerRef, handler),
       setRetryDecision: (threadId, decision) =>
-        Ref.update(retryDecisionsRef, (map) => {
-          const next = new Map(map);
-          next.set(threadId, decision);
-          return next;
-        }),
+        Ref.update(retryDecisionsRef, (map) => new Map(map).set(threadId, decision)),
+      setArchiveDelay: (delay) => Ref.set(archiveDelayRef, delay),
       spawnedRequests: () => Ref.get(spawnedRef),
+      spawnedThreads: () => Ref.get(spawnedThreadsRef),
       activeThreads: () => Ref.get(activeRef),
       archivedThreads: () => Ref.get(archivedRef),
       notifications: () => Ref.get(notificationsRef),
@@ -302,7 +433,7 @@ const workersTestLayer = Layer.effectContext(
 );
 
 // ---------------------------------------------------------------------------
-// First-class TestService + testLayer for WorkspaceHost
+// WorkspaceHost fake: worktree release deletes the ledger record, like the adapter
 // ---------------------------------------------------------------------------
 
 type WorkspaceWriteHandler = (
@@ -311,28 +442,28 @@ type WorkspaceWriteHandler = (
   content: string,
 ) => Effect.Effect<{ readonly bytes: number }, HostExecFailed>;
 
-type WorkspaceExecHandler = (
-  target: WorkspaceTarget,
-  cmd: string,
-) => Effect.Effect<
-  {
-    readonly exitCode: number | null;
-    readonly stdout: string;
-    readonly stderr: string;
-    readonly timedOut: boolean;
-    readonly truncated: boolean;
-  },
-  HostExecFailed
->;
+type ExecResult = {
+  readonly exitCode: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly timedOut: boolean;
+  readonly truncated: boolean;
+};
+
+type WorkspaceExecHandler = (target: WorkspaceTarget, cmd: string) => Effect.Effect<ExecResult, HostExecFailed>;
+
+type WorkspaceDiff = {
+  readonly files: ReadonlyArray<{ readonly path: string; readonly status: string }>;
+  readonly patch: string;
+};
 
 interface WorkspaceHostTestInterface extends WorkspaceHostInterface {
   readonly setFile: (rootPath: string, relPath: string, content: string) => Effect.Effect<void>;
-  readonly setDiff: (
-    rootPath: string,
-    diff: { readonly files: ReadonlyArray<{ readonly path: string; readonly status: string }>; readonly patch: string },
-  ) => Effect.Effect<void>;
+  readonly setDiff: (rootPath: string, diff: WorkspaceDiff) => Effect.Effect<void>;
   readonly setWriteHandler: (handler: WorkspaceWriteHandler) => Effect.Effect<void>;
   readonly setExecHandler: (handler: WorkspaceExecHandler) => Effect.Effect<void>;
+  /** Runs after a worktree is created and before it is ready, like the adapter's readiness poll. */
+  readonly setReadyGate: (gate: Effect.Effect<void>) => Effect.Effect<void>;
   readonly readCalls: () => Effect.Effect<
     ReadonlyArray<{ readonly target: WorkspaceTarget; readonly relPath: string }>
   >;
@@ -344,6 +475,7 @@ interface WorkspaceHostTestInterface extends WorkspaceHostInterface {
   >;
   readonly diffCalls: () => Effect.Effect<ReadonlyArray<WorkspaceTarget>>;
   readonly activeWorktrees: () => Effect.Effect<ReadonlySet<string>>;
+  readonly acquiredWorktrees: () => Effect.Effect<ReadonlyArray<string>>;
   readonly deletedWorktrees: () => Effect.Effect<ReadonlyArray<string>>;
   readonly spilledFiles: () => Effect.Effect<ReadonlyMap<string, string>>;
 }
@@ -355,30 +487,60 @@ function defaultWriteFile(
   content: string,
 ): Effect.Effect<{ readonly bytes: number }> {
   return Effect.gen(function* () {
-    yield* Ref.update(filesRef, (map) => {
-      const next = new Map(map);
-      next.set(`${target.rootPath}::${relPath}`, content);
-      return next;
-    });
+    yield* Ref.update(filesRef, (map) => new Map(map).set(`${target.rootPath}::${relPath}`, content));
     return { bytes: new TextEncoder().encode(content).byteLength };
   });
 }
 
-function releaseWorktreeLease(
-  activeWtRef: Ref.Ref<ReadonlySet<string>>,
-  deletedWtRef: Ref.Ref<ReadonlyArray<string>>,
-  trace: LifecycleTraceInterface,
-  lease: WorktreeLease,
-) {
+interface WorktreeBook {
+  readonly activeWtRef: Ref.Ref<ReadonlySet<string>>;
+  readonly acquiredWtRef: Ref.Ref<ReadonlyArray<string>>;
+  readonly deletedWtRef: Ref.Ref<ReadonlyArray<string>>;
+  readonly trace: LifecycleTraceInterface;
+  readonly ledger: LedgerInterface;
+}
+
+function releaseWorktreeLease(book: WorktreeBook, lease: WorktreeLease) {
   return Effect.gen(function* () {
-    yield* Ref.update(activeWtRef, (set) => {
-      const next = new Set(set);
-      next.delete(lease.environmentId);
-      return next;
-    });
-    yield* Ref.update(deletedWtRef, (list) => [...list, lease.environmentId]);
-    yield* trace.record({ kind: 'delete_worktree', id: lease.environmentId });
+    yield* Ref.update(book.activeWtRef, (set) => withoutItem(set, lease.environmentId));
+    yield* Ref.update(book.deletedWtRef, (list) => [...list, lease.environmentId]);
+    yield* book.trace.record({ kind: 'delete_worktree', id: lease.environmentId });
+    yield* book.ledger.deleteWorktreeRecord(lease.environmentId);
   });
+}
+
+function createWorktreeLease(book: WorktreeBook, seqRef: Ref.Ref<number>, args: { hostId: string; label: string }) {
+  return Effect.gen(function* () {
+    const num = yield* Ref.updateAndGet(seqRef, (n) => n + 1);
+    const environmentId = `env_wt_${num}`;
+    const lease: WorktreeLease = {
+      environmentId,
+      hostId: args.hostId,
+      path: `/workspace/worktrees/${args.label}_${num}`,
+      branchName: `codemode/${args.label}-${num}`,
+    };
+    yield* Ref.update(book.activeWtRef, (set) => withItem(set, environmentId));
+    yield* Ref.update(book.acquiredWtRef, (list) => [...list, environmentId]);
+    yield* book.trace.record({ kind: 'acquire_worktree', id: environmentId });
+    return lease;
+  });
+}
+
+function grepFiles(
+  files: ReadonlyMap<string, string>,
+  rootPath: string,
+  pattern: string,
+): Array<{ path: string; line: number; text: string }> {
+  const prefix = `${rootPath}::`;
+  const regex = new RegExp(pattern);
+  const matches: Array<{ path: string; line: number; text: string }> = [];
+  for (const [key, content] of files.entries()) {
+    if (!key.startsWith(prefix)) continue;
+    content.split('\n').forEach((text, index) => {
+      if (regex.test(text)) matches.push({ path: key.slice(prefix.length), line: index + 1, text });
+    });
+  }
+  return matches;
 }
 
 class WorkspaceHostTest extends Context.Service<WorkspaceHostTest, WorkspaceHostTestInterface>()(
@@ -387,7 +549,13 @@ class WorkspaceHostTest extends Context.Service<WorkspaceHostTest, WorkspaceHost
 
 const workspaceHostTestLayer = Layer.effectContext(
   Effect.gen(function* () {
-    const trace = yield* LifecycleTrace;
+    const book: WorktreeBook = {
+      trace: yield* LifecycleTrace,
+      ledger: yield* Ledger,
+      activeWtRef: yield* Ref.make<ReadonlySet<string>>(new Set()),
+      acquiredWtRef: yield* Ref.make<ReadonlyArray<string>>([]),
+      deletedWtRef: yield* Ref.make<ReadonlyArray<string>>([]),
+    };
 
     const filesRef = yield* Ref.make<ReadonlyMap<string, string>>(
       new Map([
@@ -395,12 +563,7 @@ const workspaceHostTestLayer = Layer.effectContext(
         ['/workspace/origin::src/index.ts', 'export const answer = 42;\n'],
       ]),
     );
-    const diffsRef = yield* Ref.make<
-      ReadonlyMap<
-        string,
-        { readonly files: ReadonlyArray<{ readonly path: string; readonly status: string }>; readonly patch: string }
-      >
-    >(new Map());
+    const diffsRef = yield* Ref.make<ReadonlyMap<string, WorkspaceDiff>>(new Map());
     const readCallsRef = yield* Ref.make<
       ReadonlyArray<{ readonly target: WorkspaceTarget; readonly relPath: string }>
     >([]);
@@ -412,9 +575,8 @@ const workspaceHostTestLayer = Layer.effectContext(
     >([]);
     const diffCallsRef = yield* Ref.make<ReadonlyArray<WorkspaceTarget>>([]);
     const wtSeqRef = yield* Ref.make(0);
-    const activeWtRef = yield* Ref.make<ReadonlySet<string>>(new Set());
-    const deletedWtRef = yield* Ref.make<ReadonlyArray<string>>([]);
     const spilledRef = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
+    const readyGateRef = yield* Ref.make<Effect.Effect<void>>(Effect.void);
 
     const fileKey = (rootPath: string, relPath: string) => `${rootPath}::${relPath}`;
 
@@ -466,25 +628,9 @@ const workspaceHostTestLayer = Layer.effectContext(
         }),
       grep: (target, pattern, _glob, limit) =>
         Effect.gen(function* () {
-          const files = yield* Ref.get(filesRef);
-          const prefix = `${target.rootPath}::`;
-          const matches: Array<{ path: string; line: number; text: string }> = [];
-          const regex = new RegExp(pattern);
-          for (const [k, content] of files.entries()) {
-            if (!k.startsWith(prefix)) continue;
-            const path = k.slice(prefix.length);
-            const lines = content.split('\n');
-            for (let i = 0; i < lines.length; i += 1) {
-              if (regex.test(lines[i]!)) {
-                matches.push({ path, line: i + 1, text: lines[i]! });
-              }
-            }
-          }
+          const matches = grepFiles(yield* Ref.get(filesRef), target.rootPath, pattern);
           const cap = limit ?? 100;
-          return {
-            matches: matches.slice(0, cap),
-            truncated: matches.length > cap,
-          };
+          return { matches: matches.slice(0, cap), truncated: matches.length > cap };
         }),
       exec: (target, cmd) =>
         Effect.gen(function* () {
@@ -504,56 +650,33 @@ const workspaceHostTestLayer = Layer.effectContext(
           );
         }),
       acquireWorktree: ({ hostId, label }) =>
-        Effect.acquireRelease(
-          Effect.gen(function* () {
-            const num = yield* Ref.updateAndGet(wtSeqRef, (n) => n + 1);
-            const environmentId = `env_wt_${num}`;
-            const lease: WorktreeLease = {
-              environmentId,
-              hostId,
-              path: `/workspace/worktrees/${label}_${num}`,
-              branchName: `codemode/${label}-${num}`,
-            };
-            yield* Ref.update(activeWtRef, (set) => {
-              const next = new Set(set);
-              next.add(environmentId);
-              return next;
-            });
-            yield* trace.record({ kind: 'acquire_worktree', id: environmentId });
-            return lease;
-          }),
-          (lease) => releaseWorktreeLease(activeWtRef, deletedWtRef, trace, lease),
-        ),
+        Effect.gen(function* () {
+          const lease = yield* Effect.acquireRelease(
+            createWorktreeLease(book, wtSeqRef, { hostId, label }),
+            (created) => releaseWorktreeLease(book, created),
+          );
+          yield* Effect.flatten(Ref.get(readyGateRef));
+          return lease;
+        }),
       spillToThreadStorage: ({ originThreadId, runId, content }) =>
         Effect.gen(function* () {
           const spillPath = `/thread-storage/${originThreadId}/${runId}-result.json`;
-          yield* Ref.update(spilledRef, (map) => {
-            const next = new Map(map);
-            next.set(spillPath, content);
-            return next;
-          });
+          yield* Ref.update(spilledRef, (map) => new Map(map).set(spillPath, content));
           return spillPath;
         }),
       setFile: (rootPath, relPath, content) =>
-        Ref.update(filesRef, (map) => {
-          const next = new Map(map);
-          next.set(fileKey(rootPath, relPath), content);
-          return next;
-        }),
-      setDiff: (rootPath, diff) =>
-        Ref.update(diffsRef, (map) => {
-          const next = new Map(map);
-          next.set(rootPath, diff);
-          return next;
-        }),
+        Ref.update(filesRef, (map) => new Map(map).set(fileKey(rootPath, relPath), content)),
+      setDiff: (rootPath, diff) => Ref.update(diffsRef, (map) => new Map(map).set(rootPath, diff)),
       setWriteHandler: (handler) => Ref.set(writeHandlerRef, handler),
       setExecHandler: (handler) => Ref.set(execHandlerRef, handler),
+      setReadyGate: (gate) => Ref.set(readyGateRef, gate),
       readCalls: () => Ref.get(readCallsRef),
       writeCalls: () => Ref.get(writeCallsRef),
       execCalls: () => Ref.get(execCallsRef),
       diffCalls: () => Ref.get(diffCallsRef),
-      activeWorktrees: () => Ref.get(activeWtRef),
-      deletedWorktrees: () => Ref.get(deletedWtRef),
+      activeWorktrees: () => Ref.get(book.activeWtRef),
+      acquiredWorktrees: () => Ref.get(book.acquiredWtRef),
+      deletedWorktrees: () => Ref.get(book.deletedWtRef),
       spilledFiles: () => Ref.get(spilledRef),
     });
 
@@ -565,7 +688,7 @@ const workspaceHostTestLayer = Layer.effectContext(
 );
 
 // ---------------------------------------------------------------------------
-// First-class TestService + testLayer for Synth
+// Synth fake
 // ---------------------------------------------------------------------------
 
 type SynthHandler = (
@@ -581,16 +704,15 @@ class SynthTest extends Context.Service<SynthTest, SynthTestInterface>()(
   '@bb-codemode/Synth/Test',
 ) {}
 
+const defaultSynthReply = (req: SynthRequest): JsonValue => {
+  if (req.schema === null) return `synth:${req.prompt}`;
+  return { summary: `synth:${req.prompt}`, count: 1 };
+};
+
 const synthTestLayer = Layer.effectContext(
   Effect.gen(function* () {
     const callsRef = yield* Ref.make<ReadonlyArray<SynthRequest>>([]);
-    const handlerRef = yield* Ref.make<SynthHandler>((req) =>
-      Effect.succeed(
-        req.schema !== null
-          ? ({ summary: `synth:${req.prompt}`, count: 1 } as JsonValue)
-          : `synth:${req.prompt}`,
-      ),
-    );
+    const handlerRef = yield* Ref.make<SynthHandler>((req) => Effect.succeed(defaultSynthReply(req)));
 
     const service = SynthTest.of({
       complete: (req) =>
@@ -608,7 +730,7 @@ const synthTestLayer = Layer.effectContext(
 );
 
 // ---------------------------------------------------------------------------
-// First-class TestService + testLayer for McpBridge
+// McpBridge fake
 // ---------------------------------------------------------------------------
 
 interface McpBridgeTestInterface extends McpBridgeInterface {
@@ -655,130 +777,16 @@ const mcpBridgeTestLayer = Layer.effectContext(
 );
 
 // ---------------------------------------------------------------------------
-// First-class TestService + testLayer for Ledger
-// ---------------------------------------------------------------------------
-
-interface LedgerTestInterface extends LedgerInterface {
-  readonly recordJournalEntry: (entry: JournalEntryRecord) => Effect.Effect<void>;
-  readonly listJournalEntries: (runId: string) => Effect.Effect<ReadonlyArray<JournalEntryRecord>>;
-  readonly allRuns: () => Effect.Effect<ReadonlyArray<RunView>>;
-}
-
-function toRunSummary(r: RunView): RunSummary {
-  return {
-    id: r.id,
-    label: r.label,
-    status: r.status,
-    phase: r.phase,
-    backgrounded: r.backgrounded,
-    startedAt: r.startedAt,
-    updatedAt: r.updatedAt,
-    finishedAt: r.finishedAt,
-    callCount: r.calls.length,
-    runningCallCount: r.calls.filter((c) => c.status === 'running' || c.status === 'retrying')
-      .length,
-    error: r.error,
-    resumedFromRunId: r.resumedFromRunId ?? null,
-  };
-}
-
-function upsertJournalInMap(
-  map: ReadonlyMap<string, ReadonlyArray<JournalEntryRecord>>,
-  entry: JournalEntryRecord,
-): ReadonlyMap<string, ReadonlyArray<JournalEntryRecord>> {
-  const existing = map.get(entry.runId) ?? [];
-  const idx = existing.findIndex((item) => item.seq === entry.seq);
-  const updated =
-    idx >= 0
-      ? [...existing.slice(0, idx), entry, ...existing.slice(idx + 1)]
-      : [...existing, entry];
-  updated.sort((a, b) => a.seq - b.seq);
-  const next = new Map(map);
-  next.set(entry.runId, updated);
-  return next;
-}
-
-class LedgerTest extends Context.Service<LedgerTest, LedgerTestInterface>()(
-  '@bb-codemode/Ledger/Test',
-) {}
-
-const ledgerTestLayer = Layer.effectContext(
-  Effect.gen(function* () {
-    const runsRef = yield* Ref.make<ReadonlyMap<string, RunView>>(new Map());
-    const journalRef = yield* Ref.make<ReadonlyMap<string, ReadonlyArray<JournalEntryRecord>>>(
-      new Map(),
-    );
-
-    const service = LedgerTest.of({
-      createRun: (run) =>
-        Ref.update(runsRef, (map) => {
-          const next = new Map(map);
-          next.set(run.id, run);
-          return next;
-        }),
-      updateRun: (runId, patch) =>
-        Ref.update(runsRef, (map) => {
-          const existing = map.get(runId);
-          if (existing === undefined) return map;
-          const next = new Map(map);
-          next.set(runId, { ...existing, ...patch });
-          return next;
-        }),
-      appendLog: (runId, line) =>
-        Ref.update(runsRef, (map) => {
-          const existing = map.get(runId);
-          if (existing === undefined) return map;
-          const next = new Map(map);
-          next.set(runId, { ...existing, logs: [...existing.logs, line] });
-          return next;
-        }),
-      upsertCall: (runId, call) =>
-        Ref.update(runsRef, (map) => {
-          const existing = map.get(runId);
-          if (existing === undefined) return map;
-          const idx = existing.calls.findIndex((c) => c.id === call.id || c.seq === call.seq);
-          const calls =
-            idx >= 0
-              ? [...existing.calls.slice(0, idx), call, ...existing.calls.slice(idx + 1)]
-              : [...existing.calls, call];
-          const next = new Map(map);
-          next.set(runId, { ...existing, calls });
-          return next;
-        }),
-      getRun: (runId) =>
-        Ref.get(runsRef).pipe(Effect.map((map) => map.get(runId) ?? null)),
-      listRunsForThread: (threadId) =>
-        Ref.get(runsRef).pipe(
-          Effect.map((map) =>
-            [...map.values()].filter((r) => r.originThreadId === threadId).map(toRunSummary),
-          ),
-        ),
-      listRunningRuns: () =>
-        Ref.get(runsRef).pipe(
-          Effect.map((map) => [...map.values()].filter((r) => r.status === 'running')),
-        ),
-      recordJournalEntry: (entry) =>
-        Ref.update(journalRef, (map) => upsertJournalInMap(map, entry)),
-      listJournalEntries: (runId) =>
-        Ref.get(journalRef).pipe(Effect.map((map) => map.get(runId) ?? [])),
-      allRuns: () => Ref.get(runsRef).pipe(Effect.map((map) => [...map.values()])),
-    });
-
-    return Context.empty().pipe(Context.add(Ledger, service), Context.add(LedgerTest, service));
-  }),
-);
-
-// ---------------------------------------------------------------------------
 // Composed test harness layer
 // ---------------------------------------------------------------------------
 
 function makeTestEnv(configOverrides?: EngineConfigValue) {
-  const baseDeps = Layer.mergeAll(
+  const infra = Layer.mergeAll(lifecycleTraceLayer, ledgerTestLayer, gatesLayer);
+  const ports = Layer.mergeAll(
     workersTestLayer,
     workspaceHostTestLayer,
     synthTestLayer,
     mcpBridgeTestLayer,
-    ledgerTestLayer,
     Layer.succeed(EngineConfig, {
       aliases: { fast: 'codex/gpt-5.4-mini#low' },
       maxConcurrency: 6,
@@ -788,9 +796,9 @@ function makeTestEnv(configOverrides?: EngineConfigValue) {
       maxWaitMs: 120_000,
       ...configOverrides,
     }),
-  ).pipe(Layer.provideMerge(lifecycleTraceLayer));
+  ).pipe(Layer.provideMerge(infra));
 
-  return CodemodeEngine.layer.pipe(Layer.provideMerge(baseDeps));
+  return CodemodeEngine.layer.pipe(Layer.provideMerge(ports));
 }
 
 // ---------------------------------------------------------------------------
@@ -870,6 +878,7 @@ return {
 `;
 
         const outcome = yield* engine.startRun({
+         depth: 0,
           originThreadId: 'thr_origin_1',
           label: 'full-composition',
           code,
@@ -932,6 +941,7 @@ const testInlineVsBackground = () =>
 
         // Part A: Fast inline completion (no notifyOrigin)
         const fastOutcome = yield* engine.startRun({
+         depth: 0,
           originThreadId: 'thr_origin_fast',
           label: 'fast-run',
           code: 'const r = await agent("quick"); return { text: r.text };',
@@ -951,6 +961,7 @@ const testInlineVsBackground = () =>
 
         const startFiber = yield* Effect.forkScoped(
           engine.startRun({
+           depth: 0,
             originThreadId: 'thr_origin_bg',
             label: 'slow-run',
             code: 'const r = await agent("take-90s"); return { text: r.text };',
@@ -1010,6 +1021,7 @@ const testStopRunTeardownOrder = () =>
         );
 
         const outcome = yield* engine.startRun({
+         depth: 0,
           originThreadId: 'thr_stop_test',
           label: 'multi-session-stop',
           background: true,
@@ -1063,6 +1075,7 @@ const testErrorAndTimeoutTeardownOrder = () =>
         // Error case: opens two sessions then throws without closing them
         const errExit = yield* engine
           .startRun({
+            depth: 0,
             originThreadId: 'thr_err_teardown',
             label: 'throw-with-open-sessions',
             code: `
@@ -1101,6 +1114,7 @@ const testErrorAndTimeoutTeardownOrder = () =>
         const timeoutFiber = yield* Effect.forkScoped(
           engine
             .startRun({
+              depth: 0,
               originThreadId: 'thr_timeout_teardown',
               label: 'timeout-with-session',
               timeoutMs: 10_000,
@@ -1181,6 +1195,7 @@ const testCircuitBreakerIsolation = () =>
         );
 
         const outcome = yield* engine.startRun({
+         depth: 0,
           originThreadId: 'thr_breaker_test',
           label: 'breaker-isolation',
           code: `
@@ -1239,6 +1254,7 @@ const testCircuitBreakerIsolation = () =>
         // Advance past resetAtMs (60s) -> breaker closes and providerA/model1 succeeds again!
         yield* TestClock.adjust(Duration.seconds(65));
         const afterReset = yield* engine.startRun({
+         depth: 0,
           originThreadId: 'thr_breaker_test',
           label: 'breaker-recovered',
           code: 'const r = await agent("after-reset", { model: "providerA/model1" }); return r.text;',
@@ -1259,6 +1275,7 @@ const testPermissionEscalationAndClamp = () =>
 
         // Part A: Escalation (auto -> full on codex) rejected with Codemode.PermissionEscalation
         const caughtOutcome = yield* engine.startRun({
+         depth: 0,
           originThreadId: 'thr_perm_test',
           label: 'perm-check',
           code: `
@@ -1313,6 +1330,7 @@ const testReturnCapSpill = () =>
         const ledgerTest = yield* LedgerTest;
 
         const outcome = yield* engine.startRun({
+         depth: 0,
           originThreadId: 'thr_spill_test',
           label: 'oversized-return',
           code: `
@@ -1493,6 +1511,7 @@ const testOwnsConcurrencyAndPipeline = () =>
         );
 
         const pipeRes = yield* engine.startRun({
+         depth: 0,
           originThreadId: 'thr_sem_test',
           label: 'sem-and-pipeline',
           code: `
@@ -1537,6 +1556,7 @@ const testOwnsConcurrencyAndPipeline = () =>
         );
 
         const ownsOutcome = yield* engine.startRun({
+         depth: 0,
           originThreadId: 'thr_owns_test',
           label: 'owns-audit',
           code: `
@@ -1573,6 +1593,7 @@ const testCpuLoopAndDepthLimit = () =>
       const engine = yield* CodemodeEngine.Service;
       const cpuExit = yield* engine
         .startRun({
+          depth: 0,
           originThreadId: 'thr_cpu_test',
           label: 'infinite-loop',
           code: 'while (true) {}',
@@ -1737,6 +1758,7 @@ async function runDstScenario(scenario: DstScenario): Promise<void> {
 
           if (scenario.termination === 'stop_midway') {
             const bg = yield* engine.startRun({
+             depth: 0,
               originThreadId: 'thr_dst',
               label: 'dst-stop',
               background: true,
@@ -1753,6 +1775,7 @@ async function runDstScenario(scenario: DstScenario): Promise<void> {
             const fib = yield* Effect.forkScoped(
               engine
                 .startRun({
+                  depth: 0,
                   originThreadId: 'thr_dst',
                   label: 'dst-timeout',
                   timeoutMs: 5_000,
@@ -1769,6 +1792,7 @@ async function runDstScenario(scenario: DstScenario): Promise<void> {
           } else {
             yield* engine
               .startRun({
+                depth: 0,
                 originThreadId: 'thr_dst',
                 label: 'dst-run',
                 code: script,
@@ -1839,6 +1863,7 @@ const testPrefixReplayCacheHitAndSuffixLive = () =>
 
     const firstExit = yield* engine
       .startRun({
+        depth: 0,
         runId: 'cm_replay_1',
         originThreadId: 'thr_replay',
         label: 'three-step',
@@ -1857,6 +1882,7 @@ const testPrefixReplayCacheHitAndSuffixLive = () =>
     expect(yield* synthTest.calls()).toHaveLength(1);
 
     const resumed = yield* engine.startRun({
+     depth: 0,
       runId: 'cm_replay_2',
       originThreadId: 'thr_replay',
       label: 'three-step-resumed',
@@ -1908,6 +1934,7 @@ const testMidScriptEditInvalidatesSuffix = () =>
     `;
 
     const first = yield* engine.startRun({
+     depth: 0,
       runId: 'cm_diverge_1',
       originThreadId: 'thr_diverge',
       label: 'diverge-v1',
@@ -1920,6 +1947,7 @@ const testMidScriptEditInvalidatesSuffix = () =>
 
     // Edit step 2 -> step 1 hits cache, step 2 diverges & runs live, AND step 3 ALSO runs live!
     const second = yield* engine.startRun({
+     depth: 0,
       runId: 'cm_diverge_2',
       originThreadId: 'thr_diverge',
       label: 'diverge-v2',
@@ -1963,6 +1991,7 @@ const testUnknownMutationBlocksResume = () =>
     );
 
     const bg = yield* engine.startRun({
+     depth: 0,
       runId: 'cm_unknown_write',
       originThreadId: 'thr_unknown',
       label: 'interrupted-write',
@@ -1989,6 +2018,7 @@ const testUnknownMutationBlocksResume = () =>
 
     const resumeWriteExit = yield* engine
       .startRun({
+        depth: 0,
         runId: 'cm_resume_blocked_write',
         originThreadId: 'thr_unknown',
         resumeRunId: 'cm_unknown_write',
@@ -2022,6 +2052,7 @@ const testUnknownMutationBlocksResume = () =>
     const execFiber = yield* Effect.forkScoped(
       engine
         .startRun({
+          depth: 0,
           runId: 'cm_unknown_exec',
           originThreadId: 'thr_unknown',
           label: 'timeout-exec',
@@ -2046,6 +2077,7 @@ const testUnknownMutationBlocksResume = () =>
     const execsBefore = (yield* workspaceTest.execCalls()).length;
     const resumeExecExit = yield* engine
       .startRun({
+        depth: 0,
         originThreadId: 'thr_unknown',
         resumeRunId: 'cm_unknown_exec',
         code: `await workspace.exec('npm run deploy'); return { ok: true };`,
@@ -2081,6 +2113,7 @@ return { lines: text.split('\\n').length, head: text.split('\\n')[0] };
 
     // Run by name -> resolves .bb/workflows/review.js, strips export const meta, defaults label to meta.name
     const outcome = yield* engine.startRun({
+     depth: 0,
       originThreadId: 'thr_scripts',
       name: 'review',
       args: { file: 'README.md' },
@@ -2129,6 +2162,7 @@ return { lines: text.split('\\n').length, head: text.split('\\n')[0] };
       'export const meta = { name: "codemode-override" };\nreturn { from: "codemode" };',
     );
     const overrideRes = yield* engine.startRun({
+     depth: 0,
       originThreadId: 'thr_scripts',
       name: 'review',
     });
@@ -2163,6 +2197,7 @@ return await workflow('helper', { x: 99 });
     );
 
     const outcome = yield* engine.startRun({
+     depth: 0,
       originThreadId: 'thr_workflow',
       label: 'parent-workflow',
       code: `
@@ -2185,7 +2220,7 @@ return await workflow('helper', { x: 99 });
       fromName: { doubled: 4, head: '# Origin Readme' },
       fromInline: 12,
     });
-    const record = outcome.value as Record<string, unknown>;
+    const record = asRecord(outcome.value);
     expect(typeof record['depth2Error']).toBe('string');
     expect(record['depth2Error']).toContain('Max workflow nesting depth (1)');
 
@@ -2204,6 +2239,7 @@ const testPagedGetHistory = () =>
     expect(engine.getHistory).toBeDefined();
 
     const outcome = yield* engine.startRun({
+     depth: 0,
       runId: 'cm_history_1',
       originThreadId: 'thr_history',
       label: 'history-run',
@@ -2224,7 +2260,7 @@ const testPagedGetHistory = () =>
     expect(page1.nextCursor).toBe(2);
     expect(page1.lines).toHaveLength(4);
 
-    const parsed1 = page1.lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+    const parsed1 = page1.lines.map((line) => parseRecord(line));
     expect(parsed1[0]).toMatchObject({
       type: 'run',
       runId: 'cm_history_1',
@@ -2251,7 +2287,7 @@ const testPagedGetHistory = () =>
     expect(page2.nextCursor).toBeNull();
     expect(page2.lines).toHaveLength(2);
 
-    const parsed2 = page2.lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+    const parsed2 = page2.lines.map((line) => parseRecord(line));
     expect(parsed2[0]).toMatchObject({ type: 'call', seq: 3, kind: 'llm', status: 'succeeded' });
     expect(parsed2[1]).toMatchObject({
       type: 'page',
@@ -2275,6 +2311,7 @@ const testPhaseAttributionAndParallelFailFast = () =>
     yield* workspaceTest.setFile('/workspace/origin', 'b.txt', 'B');
 
     const outcome = yield* engine.startRun({
+     depth: 0,
       originThreadId: 'thr_origin',
       label: 'phase-and-failfast',
       code: `
@@ -2302,9 +2339,9 @@ const testPhaseAttributionAndParallelFailFast = () =>
 
     expect(outcome.mode).toBe('inline');
     if (outcome.mode !== 'inline') return;
-    const val = outcome.value as { reads: string[]; events: string[] };
-    expect(val.reads).toEqual(['A', 'B']);
-    expect(val.events).not.toContain('queued');
+    const val = asRecord(outcome.value);
+    expect(val['reads']).toEqual(['A', 'B']);
+    expect(val['events']).not.toContain('queued');
 
     const runView = yield* ledgerTest.getRun(outcome.runId);
     expect(runView?.resultJson).toBe(JSON.stringify(outcome.value));
@@ -2319,6 +2356,7 @@ const testVmErrorFormattingAndFailedRunId = () =>
     yield* workspaceTest.setFile('/workspace/origin', 'ok.txt', 'ok');
 
     const errOutcome = yield* engine.startRun({
+     depth: 0,
       originThreadId: 'thr_origin',
       label: 'vm-err-format',
       code: `
@@ -2337,14 +2375,15 @@ const testVmErrorFormattingAndFailedRunId = () =>
     });
     expect(errOutcome.mode).toBe('inline');
     if (errOutcome.mode !== 'inline') return;
-    const info = errOutcome.value as { name: string; code: string; tag: string; str: string };
-    expect(info.name).toBe('Codemode.HostExecFailed');
-    expect(info.code).toBe('HostExecFailed');
-    expect(info.tag).toBe('Codemode.HostExecFailed');
-    expect(info.str.startsWith('Codemode.HostExecFailed: Codemode.HostExecFailed:')).toBe(false);
+    const info = asRecord(errOutcome.value);
+    expect(info['name']).toBe('Codemode.HostExecFailed');
+    expect(info['code']).toBe('HostExecFailed');
+    expect(info['tag']).toBe('Codemode.HostExecFailed');
+    expect(String(info['str']).startsWith('Codemode.HostExecFailed: Codemode.HostExecFailed:')).toBe(false);
 
     const failedErr = yield* Effect.flip(
       engine.startRun({
+       depth: 0,
         originThreadId: 'thr_origin',
         label: 'fail-with-runid',
         code: `throw new Error('explicit-boom');`,
@@ -2362,6 +2401,7 @@ const testBackgroundResultPersistedAndNotified = () =>
     const workersTest = yield* WorkersTest;
 
     const outcome = yield* engine.startRun({
+     depth: 0,
       originThreadId: 'thr_bg_res',
       label: 'bg-result',
       background: true,
@@ -2401,6 +2441,7 @@ const testStreamedThreadIdWhileRunningAndOnFailure = () =>
     );
 
     const outcome = yield* engine.startRun({
+     depth: 0,
       originThreadId: 'thr_origin_stream_tid',
       label: 'live-thread-id',
       background: true,
@@ -2450,6 +2491,7 @@ const testDescriptiveLabelsAndJournalInputs = () =>
     const ledgerTest = yield* LedgerTest;
 
     const outcome = yield* engine.startRun({
+     depth: 0,
       originThreadId: 'thr_origin_inspect',
       label: 'inspectable-calls',
       code: `
@@ -2488,7 +2530,7 @@ const testDescriptiveLabelsAndJournalInputs = () =>
       op: 'list',
       query: 'src/audit',
     });
-    const llmInput = JSON.parse(entries[3]!.inputJson!) as Record<string, unknown>;
+    const llmInput = parseRecord(entries[3]?.inputJson);
     expect(llmInput['_truncated']).toBe(true);
     expect(typeof llmInput['preview']).toBe('string');
   }).pipe(Effect.provide(makeTestEnv()));
@@ -2509,6 +2551,7 @@ const testAcknowledgeCancelsStaleQueuedNotification = () =>
     );
 
     const outcome = yield* engine.startRun({
+     depth: 0,
       originThreadId: 'thr_origin_ack',
       label: 'bg-extract',
       background: true,
@@ -2657,4 +2700,532 @@ describe('CodemodeEngine + QuickJS Sandbox', () => {
     '20. cancels stale queued background notification once origin thread reads finished run status',
     testAcknowledgeCancelsStaleQueuedNotification,
   );
+});
+
+// ---------------------------------------------------------------------------
+// Hardening regressions
+// ---------------------------------------------------------------------------
+
+interface Probe {
+  readonly engine: CodemodeEngine.Interface;
+  readonly workers: WorkersTestInterface;
+  readonly workspace: WorkspaceHostTestInterface;
+  readonly synth: SynthTestInterface;
+  readonly ledger: LedgerTestInterface;
+  readonly gates: GatesInterface;
+}
+
+const probe = Effect.gen(function* () {
+  const result: Probe = {
+    engine: yield* CodemodeEngine.Service,
+    workers: yield* WorkersTest,
+    workspace: yield* WorkspaceHostTest,
+    synth: yield* SynthTest,
+    ledger: yield* LedgerTest,
+    gates: yield* Gates,
+  };
+  return result;
+});
+
+/** Polls the ledger in real time until the run leaves `running`. */
+const awaitTerminal = (ledger: LedgerInterface, runId: string) =>
+  Effect.gen(function* () {
+    for (let attempt = 0; attempt < 400; attempt += 1) {
+      const run = yield* ledger.getRun(runId);
+      if (run !== null && run.status !== 'running') return run;
+      yield* Effect.sleep('5 millis');
+    }
+    return yield* Effect.die(new Error(`Run ${runId} never finished`));
+  });
+
+const sorted = (list: ReadonlyArray<string>): string[] => [...list].sort();
+
+/** Every spawned thread archived once, every acquired worktree deleted once, no leaked worktree rows. */
+const conservation = (p: Probe) =>
+  Effect.gen(function* () {
+    return {
+      spawned: sorted(yield* p.workers.spawnedThreads()),
+      archived: sorted(yield* p.workers.archivedThreads()),
+      activeThreads: [...(yield* p.workers.activeThreads())],
+      acquired: sorted(yield* p.workspace.acquiredWorktrees()),
+      deleted: sorted(yield* p.workspace.deletedWorktrees()),
+      worktreeRows: (yield* p.ledger.listAllWorktrees()).length,
+    };
+  });
+
+interface BlockingPort {
+  readonly name: string;
+  readonly code: string;
+  readonly arm: (p: Probe) => Effect.Effect<void>;
+  /** Threads spawned and worktrees acquired before the port blocks. */
+  readonly holds: { readonly threads: number; readonly worktrees: number };
+}
+
+const BLOCKING_PORTS: ReadonlyArray<BlockingPort> = [
+  {
+    name: 'spawnThread/waitForTurn',
+    code: `await agent('work', { label: 'blocked-agent', isolation: 'worktree' }); return 1;`,
+    arm: (p) => p.workers.setSpawnHandler(() => p.gates.block('spawnThread/waitForTurn')),
+    holds: { threads: 1, worktrees: 1 },
+  },
+  {
+    name: 'sendAndWait',
+    code: `const s = await session({ label: 'blocked-session', isolation: 'worktree' }); await s.send('go'); return 1;`,
+    arm: (p) => p.workers.setSendHandler(() => p.gates.block('sendAndWait')),
+    holds: { threads: 1, worktrees: 1 },
+  },
+  {
+    name: 'synth.complete',
+    code: `await agent('warm-up', { label: 'warm' }); await llm('summarise'); return 1;`,
+    arm: (p) => p.synth.setHandler(() => p.gates.block('synth.complete')),
+    holds: { threads: 1, worktrees: 0 },
+  },
+  {
+    name: 'workspace.exec',
+    code: `await workspace.exec('sleep 3600'); return 1;`,
+    arm: (p) => p.workspace.setExecHandler(() => p.gates.block('workspace.exec')),
+    holds: { threads: 0, worktrees: 0 },
+  },
+  {
+    name: 'acquireWorktree',
+    code: `await agent('work', { label: 'blocked-worktree', isolation: 'worktree' }); return 1;`,
+    arm: (p) => p.workspace.setReadyGate(p.gates.block('acquireWorktree')),
+    holds: { threads: 0, worktrees: 1 },
+  },
+];
+
+type Trigger = 'stopRun' | 'timeoutMs' | 'dispose';
+
+const EXPECTED_STATUS: Record<Trigger, RunView['status']> = {
+  stopRun: 'stopped',
+  timeoutMs: 'failed',
+  dispose: 'interrupted',
+};
+
+type TestRuntime = ManagedRuntime.ManagedRuntime<Layer.Success<ReturnType<typeof makeTestEnv>>, never>;
+
+const fireTrigger = async (
+  runtime: TestRuntime,
+  p: Probe,
+  args: { readonly trigger: Trigger; readonly runId: string },
+): Promise<void> => {
+  if (args.trigger === 'stopRun') expect(await runtime.runPromise(p.engine.stopRun(args.runId))).toBe(true);
+  if (args.trigger === 'dispose') await runtime.dispose();
+};
+
+const runInterruptCase = async (port: BlockingPort, trigger: Trigger): Promise<void> => {
+  const runtime = ManagedRuntime.make(makeTestEnv());
+  const p = await runtime.runPromise(probe);
+  await runtime.runPromise(port.arm(p));
+  const started = await runtime.runPromise(
+    p.engine.startRun({
+      depth: 0,
+      originThreadId: 'thr_matrix',
+      label: `${port.name}/${trigger}`,
+      background: true,
+      code: port.code,
+      ...(trigger === 'timeoutMs' ? { timeoutMs: 150 } : {}),
+    }),
+  );
+  await runtime.runPromise(p.gates.entered(port.name));
+  const blockedAt = Date.now();
+  await fireTrigger(runtime, p, { trigger, runId: started.runId });
+  const run = await Effect.runPromise(awaitTerminal(p.ledger, started.runId));
+  const settledMs = Date.now() - blockedAt;
+  const ledgerState = await Effect.runPromise(conservation(p));
+  if (trigger !== 'dispose') await runtime.dispose();
+
+  expect(run.status).toBe(EXPECTED_STATUS[trigger]);
+  if (trigger === 'timeoutMs') expect(run.error).toContain('timed out');
+  expect(settledMs).toBeLessThan(1_000);
+  expect(ledgerState.spawned).toHaveLength(port.holds.threads);
+  expect(ledgerState.acquired).toHaveLength(port.holds.worktrees);
+  expect(ledgerState.archived).toEqual(ledgerState.spawned);
+  expect(ledgerState.activeThreads).toEqual([]);
+  expect(ledgerState.deleted).toEqual(ledgerState.acquired);
+  expect(ledgerState.worktreeRows).toBe(0);
+};
+
+const cleanExec = (stdout: string): ExecResult => ({ exitCode: 0, stdout, stderr: '', timedOut: false, truncated: false });
+
+const WRITE_ABC = `
+  await workspace.write('a.txt', 'A');
+  await workspace.write('b.txt', 'B');
+  await workspace.write('c.txt', 'C');
+  return 'done';
+`;
+
+const testTransitiveResumeAncestry = () =>
+  Effect.gen(function* () {
+    const p = yield* probe;
+    const runA = yield* p.engine.startRun({ depth: 0, runId: 'cm_chain_a', originThreadId: 'thr_chain', code: WRITE_ABC });
+    expect(runA.mode).toBe('inline');
+    expect(yield* p.workspace.writeCalls()).toHaveLength(3);
+
+    const failedB = yield* Effect.flip(
+      p.engine.startRun({
+        depth: 0,
+        runId: 'cm_chain_b',
+        originThreadId: 'thr_chain',
+        resumeRunId: 'cm_chain_a',
+        code: `
+          await workspace.write('a.txt', 'A');
+          await workspace.write('b.txt', 'B');
+          throw new Error('stopped after two');
+        `,
+      }),
+    );
+    expect(failedB.reason).toContain('stopped after two');
+    const runB = yield* p.ledger.getRun('cm_chain_b');
+    expect(runB?.calls.map((c) => c.cached)).toEqual([true, true]);
+    expect(yield* p.ledger.listJournalEntries('cm_chain_b')).toHaveLength(2);
+
+    const runC = yield* p.engine.startRun({
+      depth: 0,
+      runId: 'cm_chain_c',
+      originThreadId: 'thr_chain',
+      resumeRunId: 'cm_chain_b',
+      code: WRITE_ABC,
+    });
+    expect(runC.mode === 'inline' ? runC.value : null).toBe('done');
+    expect(yield* p.workspace.writeCalls()).toHaveLength(3);
+    const viewC = yield* p.ledger.getRun('cm_chain_c');
+    expect(viewC?.resumedFromRunId).toBe('cm_chain_b');
+    expect(viewC?.calls.map((c) => [c.seq, c.cached])).toEqual([
+      [1, true],
+      [2, true],
+      [3, true],
+    ]);
+  }).pipe(Effect.provide(makeTestEnv()));
+
+const crashedRunWithMutation = (runId: string): RunView => ({
+  id: runId,
+  originThreadId: 'thr_origin',
+  projectId: 'proj_1',
+  environmentId: 'env_origin',
+  label: 'crashed',
+  status: 'running',
+  phase: null,
+  backgrounded: true,
+  startedAt: 1_000,
+  updatedAt: 1_000,
+  finishedAt: null,
+  returnBytes: null,
+  spilledPath: null,
+  error: null,
+  logs: [],
+  calls: [
+    {
+      id: `${runId}_call_1`,
+      seq: 1,
+      kind: 'workspace',
+      durability: 'mutation',
+      label: 'workspace.write:a.txt',
+      phase: null,
+      status: 'succeeded',
+      providerId: null,
+      model: null,
+      reasoningLevel: null,
+      threadId: null,
+      worktreeBranch: null,
+      clampedFull: false,
+      breakerTripped: false,
+      startedAt: 1_000,
+      finishedAt: 1_100,
+      error: null,
+    },
+  ],
+});
+
+const testCorruptedMutationBlocksResume = () =>
+  Effect.gen(function* () {
+    const p = yield* probe;
+    yield* p.ledger.createRun(crashedRunWithMutation('cm_corrupt'));
+    yield* p.ledger.recordJournalEntry({
+      runId: 'cm_corrupt',
+      seq: 1,
+      kind: 'workspace',
+      durability: 'mutation',
+      label: 'workspace.write:a.txt',
+      argsHash: 'hash-a',
+      status: 'succeeded',
+      inputJson: null,
+      resultJson: null,
+      error: null,
+      threadId: null,
+      createdAt: 1_000,
+      updatedAt: 1_100,
+    });
+
+    expect(yield* p.engine.reconcileOnBoot()).toBe(1);
+    const journal = yield* p.ledger.listJournalEntries('cm_corrupt');
+    expect(journal.map((e) => e.status)).toEqual(['unknown']);
+    const run = yield* p.ledger.getRun('cm_corrupt');
+    expect(run?.status).toBe('interrupted');
+    expect(run?.calls[0]?.status).toBe('unknown');
+
+    const refused = yield* Effect.flip(
+      p.engine.startRun({ depth: 0, originThreadId: 'thr_origin', resumeRunId: 'cm_corrupt', code: WRITE_ABC }),
+    );
+    expect(refused.reason).toContain('Codemode.UnknownMutationOutcome');
+    expect(yield* p.workspace.writeCalls()).toHaveLength(0);
+  }).pipe(Effect.provide(makeTestEnv()));
+
+const testReconcileSkipsActiveRuns = () =>
+  Effect.gen(function* () {
+    const p = yield* probe;
+    yield* p.workers.setSpawnHandler(() => p.gates.block('active-agent'));
+    const started = yield* p.engine.startRun({
+      depth: 0,
+      originThreadId: 'thr_active',
+      background: true,
+      code: `await agent('hold', { label: 'holder', isolation: 'worktree' }); return 1;`,
+    });
+    yield* p.gates.entered('active-agent');
+    expect(yield* p.ledger.listWorktreesForRun(started.runId)).toHaveLength(1);
+
+    expect(yield* p.engine.reconcileOnBoot()).toBe(0);
+    expect((yield* p.ledger.getRun(started.runId))?.status).toBe('running');
+    expect(yield* p.workers.archivedThreads()).toEqual([]);
+
+    expect(yield* p.engine.stopRun(started.runId)).toBe(true);
+    const finished = yield* awaitTerminal(p.ledger, started.runId);
+    expect(finished.status).toBe('stopped');
+    expect(yield* p.ledger.listWorktreesForRun(started.runId)).toEqual([]);
+  }).pipe(Effect.provide(makeTestEnv()));
+
+const baseRun = (runId: string): RunView => ({ ...crashedRunWithMutation(runId), calls: [] });
+
+const failingResultSql = (db: DatabaseSync, failing: { on: boolean }): LedgerSql => ({
+  exec: (text) => db.exec(text),
+  prepare: (text) => {
+    const statement = db.prepare(text);
+    const failsHere = text.includes('INSERT INTO cm_run_result');
+    return {
+      run: (...params) => {
+        if (failsHere && failing.on) throw new Error('disk full');
+        return statement.run(...params);
+      },
+      get: (...params) => statement.get(...params),
+      all: (...params) => statement.all(...params),
+    };
+  },
+});
+
+const testFinishRunIsAtomic = () =>
+  Effect.sync(() => {
+    const failing = { on: false };
+    const ledger = createSqliteLedger(failingResultSql(new DatabaseSync(':memory:'), failing), () => undefined, {
+      logThrottleMs: 0,
+    });
+    Effect.runSync(ledger.createRun(baseRun('cm_atomic')));
+    const finish = { status: 'succeeded', finishedAt: 2_000, updatedAt: 2_000, error: null, returnBytes: 4 } as const;
+
+    failing.on = true;
+    expect(Exit.isFailure(Effect.runSyncExit(ledger.finishRun('cm_atomic', finish, '"ok"')))).toBe(true);
+    const rolledBack = Effect.runSync(ledger.getRun('cm_atomic'));
+    expect(rolledBack?.status).toBe('running');
+    expect(rolledBack?.finishedAt).toBeNull();
+    expect(rolledBack?.resultJson ?? null).toBeNull();
+
+    failing.on = false;
+    Effect.runSync(ledger.finishRun('cm_atomic', finish, '"ok"'));
+    const committed = Effect.runSync(ledger.getRun('cm_atomic'));
+    expect(committed?.status).toBe('succeeded');
+    expect(committed?.resultJson).toBe('"ok"');
+  });
+
+const testInvalidWorkerOptionsThrow = () =>
+  Effect.gen(function* () {
+    const p = yield* probe;
+    const cases = [
+      { code: `await agent('x', { isolation: 'sandbox' });`, reason: 'agent(): isolation must be "shared" or "worktree"' },
+      { code: `await agent('x', { owns: 'src/**' });`, reason: 'agent(): owns must be an array of non-empty glob strings' },
+      { code: `await session({ isolation: 42 });`, reason: 'session(): isolation must be "shared" or "worktree"' },
+      { code: `await session({ owns: [''] });`, reason: 'session(): owns must be an array of non-empty glob strings' },
+    ];
+    for (const { code, reason } of cases) {
+      const failure = yield* Effect.flip(p.engine.startRun({ depth: 0, originThreadId: 'thr_opts', code }));
+      expect(failure.reason).toContain(reason);
+    }
+    expect(yield* p.workers.spawnedRequests()).toEqual([]);
+    expect(yield* p.workspace.acquiredWorktrees()).toEqual([]);
+  }).pipe(Effect.provide(makeTestEnv()));
+
+/** Counts in-flight calls through a handler that holds each call briefly. */
+const makeInFlightMeter = () => {
+  let inFlight = 0;
+  let max = 0;
+  const track = <A>(value: A) =>
+    Effect.gen(function* () {
+      inFlight += 1;
+      max = Math.max(max, inFlight);
+      yield* Effect.sleep('10 millis');
+      inFlight -= 1;
+      return value;
+    });
+  return { track, max: () => max };
+};
+
+const testLlmAndExecConcurrencyCaps = () =>
+  Effect.gen(function* () {
+    const p = yield* probe;
+    const llmMeter = makeInFlightMeter();
+    const execMeter = makeInFlightMeter();
+    yield* p.synth.setHandler((req) => llmMeter.track(`synth:${req.prompt}`));
+    yield* p.workspace.setExecHandler((_target, cmd) =>
+      execMeter.track({ exitCode: 0, stdout: cmd, stderr: '', timedOut: false, truncated: false }),
+    );
+    const outcome = yield* p.engine.startRun({
+      depth: 0,
+      originThreadId: 'thr_caps',
+      code: `
+        const summaries = await Promise.all(Array.from({ length: 20 }, (_, i) => llm('p' + i)));
+        const runs = await Promise.all(Array.from({ length: 12 }, (_, i) => workspace.exec('echo ' + i)));
+        return { summaries: summaries.length, runs: runs.length };
+      `,
+    });
+    expect(outcome.mode === 'inline' ? outcome.value : null).toEqual({ summaries: 20, runs: 12 });
+    expect(llmMeter.max()).toBe(8);
+    expect(execMeter.max()).toBe(4);
+  }).pipe(Effect.provide(makeTestEnv()));
+
+const testLogCapDoesNotTouchUpdatedAt = () =>
+  Effect.gen(function* () {
+    const p = yield* probe;
+    const outcome = yield* p.engine.startRun({
+      depth: 0,
+      originThreadId: 'thr_logs',
+      code: `
+        log('x'.repeat(10000));
+        log('é'.repeat(3000));
+        for (let i = 0; i < 40; i += 1) log('line ' + i);
+        return 1;
+      `,
+    });
+    const run = yield* p.ledger.getRun(outcome.runId);
+    const [long, multibyte] = run?.logs ?? [];
+    expect(long?.endsWith(' [truncated]')).toBe(true);
+    expect(Buffer.byteLength(long ?? '', 'utf8')).toBeLessThanOrEqual(4096 + ' [truncated]'.length);
+    expect(multibyte?.endsWith(' [truncated]')).toBe(true);
+    expect(Buffer.byteLength(multibyte ?? '', 'utf8')).toBeLessThanOrEqual(4096 + ' [truncated]'.length);
+    expect(run?.logs).toHaveLength(42);
+    expect(yield* p.ledger.updateRunCount()).toBe(0);
+
+    yield* p.ledger.createRun(baseRun('cm_log_clock'));
+    yield* p.ledger.appendLog('cm_log_clock', 'quiet line');
+    const quiet = yield* p.ledger.getRun('cm_log_clock');
+    expect(quiet?.updatedAt).toBe(1_000);
+    expect(quiet?.logs).toEqual(['quiet line']);
+  }).pipe(Effect.provide(makeTestEnv()));
+
+const testConcurrentSessionCloseSharesTeardown = () =>
+  Effect.gen(function* () {
+    const p = yield* probe;
+    yield* p.workers.setArchiveDelay(Effect.sleep('30 millis'));
+    yield* p.workspace.setExecHandler(() =>
+      Effect.map(p.workers.archivedThreads(), (archived) => cleanExec(archived.join(','))),
+    );
+    const outcome = yield* p.engine.startRun({
+      depth: 0,
+      originThreadId: 'thr_close',
+      code: `
+        const s = await session({ label: 'shared-close', isolation: 'worktree' });
+        const first = s.close();
+        await s.close();
+        const seenByLateCaller = (await workspace.exec('archived?')).stdout;
+        await Promise.all([first, s.close()]);
+        let sendError = null;
+        try { await s.send('after close'); } catch (err) { sendError = err.message; }
+        return { threadId: s.threadId, seenByLateCaller, sendError };
+      `,
+    });
+    const value = asRecord(outcome.mode === 'inline' ? outcome.value : null);
+    expect(value['seenByLateCaller']).toBe(value['threadId']);
+    expect(value['sendError']).toContain('already closed');
+    expect(yield* p.workers.archivedThreads()).toEqual([value['threadId']]);
+    expect(yield* p.workspace.deletedWorktrees()).toHaveLength(1);
+    expect(yield* p.workspace.acquiredWorktrees()).toHaveLength(1);
+  }).pipe(Effect.provide(makeTestEnv()));
+
+const OWNS_AUDIT_SCRIPT = `
+  try {
+    await agent('edit', { label: 'auditor', owns: ['src/owned/**'] });
+    return { code: null, message: null };
+  } catch (err) {
+    return { code: err.code, message: err.message };
+  }
+`;
+
+const dirtyPatch = (body: string) => `diff --git a/src/other.ts b/src/other.ts\n--- a/src/other.ts\n+++ b/src/other.ts\n${body}\n`;
+
+const testAuditCatchesEditToDirtyFile = () =>
+  Effect.gen(function* () {
+    const p = yield* probe;
+    const origin = '/workspace/origin';
+    const files = [{ path: 'src/other.ts', status: 'M' }];
+    yield* p.workspace.setDiff(origin, { files, patch: dirtyPatch('-a\n+dirty') });
+    yield* p.workers.setSpawnHandler((_req, threadId) =>
+      p.workspace
+        .setDiff(origin, { files, patch: dirtyPatch('-a\n+dirty and edited again') })
+        .pipe(Effect.as({ threadId, text: 'edited' })),
+    );
+    const outcome = yield* p.engine.startRun({ depth: 0, originThreadId: 'thr_audit', code: OWNS_AUDIT_SCRIPT });
+    const value = asRecord(outcome.mode === 'inline' ? outcome.value : null);
+    expect(value['code']).toBe('OwnershipConflict');
+    expect(value['message']).toContain('src/other.ts');
+  }).pipe(Effect.provide(makeTestEnv()));
+
+const runCommitAudit = (committed: string) =>
+  Effect.gen(function* () {
+    const p = yield* probe;
+    const head = { sha: 'aaaaaaa1' };
+    yield* p.workspace.setDiff('/workspace/origin', { files: [], patch: '' });
+    yield* p.workspace.setExecHandler((_target, cmd) => {
+      if (cmd === 'git rev-parse HEAD') return Effect.succeed(cleanExec(`${head.sha}\n`));
+      if (cmd === 'git diff --name-only aaaaaaa1 bbbbbbb2') return Effect.succeed(cleanExec(committed));
+      return Effect.succeed(cleanExec(''));
+    });
+    yield* p.workers.setSpawnHandler((_req, threadId) =>
+      Effect.sync(() => {
+        head.sha = 'bbbbbbb2';
+        return { threadId, text: 'committed' };
+      }),
+    );
+    const outcome = yield* p.engine.startRun({ depth: 0, originThreadId: 'thr_audit', code: OWNS_AUDIT_SCRIPT });
+    return asRecord(outcome.mode === 'inline' ? outcome.value : null);
+  }).pipe(Effect.provide(makeTestEnv()));
+
+const testAuditCatchesCommittedEdits = () =>
+  Effect.gen(function* () {
+    const violation = yield* runCommitAudit('src/owned/ok.ts\nsrc/other.ts\n');
+    expect(violation['code']).toBe('OwnershipConflict');
+    expect(violation['message']).toContain('src/other.ts');
+    expect(violation['message']).not.toContain('src/owned/ok.ts');
+
+    const allowed = yield* runCommitAudit('src/owned/ok.ts\n');
+    expect(allowed).toEqual({ code: null, message: null });
+  });
+
+const INTERRUPT_CASES = BLOCKING_PORTS.flatMap((port) =>
+  (['stopRun', 'timeoutMs', 'dispose'] as const).map((trigger) => ({ port, trigger })),
+);
+
+describe('P0-A interruptibility matrix', () => {
+  it.each(INTERRUPT_CASES)('$port.name x $trigger interrupts at once and releases every resource', ({ port, trigger }) =>
+    runInterruptCase(port, trigger),
+  );
+});
+
+describe('hardening regressions', () => {
+  it.effect('P0-C resume replays the whole ancestry: A(1..3) -> B(fails after 2) -> C replays 1..3', testTransitiveResumeAncestry);
+  it.effect('P0-D a succeeded mutation without a result is demoted to unknown and blocks resume', testCorruptedMutationBlocksResume);
+  it.live('P0-D reconcileOnBoot skips runs active in this process and keeps their worktree rows', testReconcileSkipsActiveRuns);
+  it.effect('P0-D finishRun commits terminal status and result in one transaction', testFinishRunIsAtomic);
+  it.effect('P1 invalid isolation or owns options fail the call loudly', testInvalidWorkerOptionsThrow);
+  it.live('P1 llm() and workspace.exec() respect their concurrency caps', testLlmAndExecConcurrencyCaps);
+  it.effect('P1 log() caps each line and never bumps run.updatedAt', testLogCapDoesNotTouchUpdatedAt);
+  it.live('P1 concurrent session.close() calls share one teardown', testConcurrentSessionCloseSharesTeardown);
+  it.effect('P1 ownership audit catches a further edit to an already-dirty file', testAuditCatchesEditToDirtyFile);
+  it.effect('P1 ownership audit catches files committed during the turn', testAuditCatchesCommittedEdits);
 });

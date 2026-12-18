@@ -3,11 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from '@effect/vitest';
-import type { BbPluginApi } from '@get-bb/plugin-sdk';
-import { Effect, Fiber } from 'effect';
+import type { ExperimentalFakeHostRpcCall, FakePluginHost } from '@get-bb/plugin-sdk/testing';
+import { type Duration, Effect, Fiber, Layer } from 'effect';
 import { TestClock } from 'effect/testing';
-import { RUN_CHANGED_CHANNEL, type CallView, type JournalEntryRecord, type RunView } from '../contracts.ts';
+import { z } from 'zod';
+import { RUN_CHANGED_CHANNEL, type CallView, type JournalEntryRecord, type PermissionMode, type RunView } from '../contracts.ts';
 import {
+  deleteWorktreeEnvironment,
   formatResultReply,
   makeMcpBridgeLayer,
   makeResultRegistry,
@@ -21,166 +23,150 @@ import {
   type ResultRegistryInterface,
   type SynthConfig,
 } from './adapters.ts';
-import { createSqliteLedger, LEDGER_MIGRATIONS, type LedgerSql } from './ledger.ts';
-import { McpBridge, Synth, Workers, WorkspaceHost, type SpawnWorkerRequest, type SynthRequest } from './ports.ts';
+import { createSqliteLedger, LEDGER_MIGRATIONS, type LedgerSql, type SqliteLedger } from './ledger.ts';
+import {
+  Ledger,
+  McpBridge,
+  Synth,
+  Workers,
+  WorkspaceHost,
+  type SpawnedWorker,
+  type SpawnWorkerRequest,
+  type SynthRequest,
+} from './ports.ts';
 import { compileStructuredSchema } from './schema.ts';
+import {
+  agentMessageItem,
+  archiveResponse,
+  commandItem,
+  createTypedHost,
+  executionOptions,
+  fileReadResponse,
+  fileWriteResponse,
+  HttpError,
+  itemStartedRow,
+  makeEnvironment,
+  makeProvider,
+  makeThread,
+  operationResponse,
+  queuedResponse,
+  sentResponse,
+  stopResponse,
+  storageLocation,
+  stubSdk,
+  toolCallItem,
+  type TypedSdkStubs,
+} from './test-support/typed-stub.ts';
 
 // ---------------------------------------------------------------------------
-// Fake BB
+// Fake host rig
 // ---------------------------------------------------------------------------
 
-type Handler = (payload: unknown) => void;
-/** Any fake implementation; `never[]` parameters accept every handler signature. */
-type AnyFn = (...args: never[]) => unknown;
-type CallableFn = (...args: unknown[]) => unknown;
+const firstArg = (args: ReadonlyArray<unknown>): unknown => args[0];
 
-interface OutputParser {
-  readonly parse: (value: unknown) => unknown;
-}
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** A recorded SDK argument, loosely indexable so tests can drill into nested fields. */
-interface Recorded {
-  readonly [key: string]: Recorded;
-}
+const methodOf = (args: unknown): unknown => (isRecord(args) ? args['method'] : undefined);
 
-interface Call {
-  readonly method: string;
-  readonly args: Recorded;
-}
+const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
-interface FakeBb {
-  readonly bb: BbPluginApi;
-  readonly calls: Call[];
-  readonly emit: (event: 'thread.idle' | 'thread.failed', payload: unknown) => void;
-  readonly idle: (threadId: string, text: string | null) => void;
-  readonly failed: (threadId: string, error: string | null) => void;
-  readonly called: (method: string) => Recorded[];
-}
-
-/** A plain-object BB with recorded calls. Only the members the adapters touch exist. */
-function fakeBb(impl: Record<string, AnyFn> = {}): FakeBb {
-  const handlers = new Map<string, Handler[]>();
-  const calls: Call[] = [];
-  const record =
-    (method: string, fallback: AnyFn): AnyFn =>
-    (...args: unknown[]) => {
-      calls.push({ method, args: args[0] as Recorded });
-      return ((impl[method] ?? fallback) as CallableFn)(...args);
-    };
-  const emit = (event: string, payload: unknown) => {
-    for (const handler of handlers.get(event) ?? []) handler(payload);
-  };
-  const thread = (id: string) => ({ id });
-  const bb = {
-    pluginId: 'bb-codemode',
-    log: { warn: record('log.warn', () => {}), info: () => {}, error: () => {}, debug: () => {} },
-    events: {
-      on: (event: string, handler: Handler) => {
-        handlers.set(event, [...(handlers.get(event) ?? []), handler]);
-      },
-    },
-    realtime: { publish: record('realtime.publish', () => {}) },
-    ui: { requestInput: record('ui.requestInput', async () => ({ outcome: 'cancelled', reason: 'user' })) },
-    hosts: { experimental_client: record('hosts.experimental_client', () => ({ call: async () => ({}) })) },
-    sdk: {
-      threads: {
-        get: record('threads.get', async ({ threadId }: { threadId: string }) => ({
-          id: threadId,
-          providerId: 'codex',
-          projectId: 'prj_1',
-          environmentId: 'env_origin',
-        })),
-        defaultExecutionOptions: record('threads.defaultExecutionOptions', async () => ({
-          model: 'gpt-5.5',
-          reasoningLevel: 'high',
-          permissionMode: 'auto',
-          serviceTier: '',
-          source: 'client/turn/start',
-        })),
-        spawn: record('threads.spawn', async () => thread('thr_worker')),
-        send: record('threads.send', async () => ({ kind: 'sent' })),
-        queuedMessages: {
-          delete: record('threads.queuedMessages.delete', async () => ({ ok: true })),
-        },
-        stop: record('threads.stop', async () => ({ ok: true, status: 'idle' })),
-        archive: record('threads.archive', async () => ({ archivedThreadIds: [] })),
-        storageLocation: record('threads.storageLocation', async () => ({ hostId: 'host_1', storageRootPath: '/store/thr_o' })),
-        events: { list: record('threads.events.list', async () => []) },
-      },
-      environments: {
-        get: record('environments.get', async ({ environmentId }: { environmentId: string }) => ({
-          id: environmentId,
-          hostId: 'host_1',
-          path: '/repo',
-          status: 'ready',
-          statusMessage: null,
-          branchName: 'main',
-        })),
-        experimental_create: record('environments.experimental_create', async () => ({
-          id: 'env_wt',
-          hostId: 'host_1',
-          path: null,
-          status: 'creating',
-          statusMessage: null,
-          branchName: null,
-        })),
-        delete: record('environments.delete', async () => ({ ok: true })),
-      },
-      files: {
-        read: record('files.read', async () => ({ content: 'hello', contentEncoding: 'utf8' })),
-        list: record('files.list', async () => ({ files: [], truncated: false })),
-        write: record('files.write', async () => ({ outcome: 'written' })),
-      },
-      plugins: { callRpc: record('plugins.callRpc', async () => Promise.reject(new Error('plugin not found'))) },
-      providers: {
-        list: record('providers.list', async () => [
-          { id: 'codex', available: true, capabilities: { permissionModes: ['accept-edits', 'auto', 'full'] } },
-          { id: 'acp-antigravity', available: true, capabilities: { permissionModes: ['full'] } },
-        ]),
-      },
-    },
-  };
-  return {
-    bb: bb as unknown as BbPluginApi,
-    calls,
-    emit,
-    idle: (threadId, text) => emit('thread.idle', { thread: { id: threadId }, lastAssistantText: text }),
-    failed: (threadId, error) => emit('thread.failed', { thread: { id: threadId }, error }),
-    called: (method) => calls.filter((c) => c.method === method).map((c) => c.args),
-  };
-}
+/** Lets pending SDK promises settle; TestClock only drives Effect sleeps. */
+const flushPromises = Effect.promise(tick);
 
 /** Runs `fn` after the current promise chain settles, like a provider turn finishing later. */
-const later = (fn: () => void) => setTimeout(fn, 0);
-
-const methodOf = (args: Recorded): Recorded => args['method'];
-
-const findById = <T extends { readonly id: string }>(items: ReadonlyArray<T>, id: string): T | undefined =>
-  items.find((item) => item.id === id);
-
-/** Never settles unless `signal` aborts, then runs `onAbort` and rejects. */
-const rejectOnAbort = (signal: AbortSignal, onAbort: () => void): Promise<never> =>
-  new Promise((_resolve, reject) => {
-    signal.addEventListener('abort', () => {
-      onAbort();
-      reject(new Error('aborted'));
-    });
-  });
-
-interface ChatBody {
-  readonly model?: string;
-  readonly reasoning_effort?: string;
-  readonly tools?: unknown;
-  readonly messages: ReadonlyArray<{ readonly role: string; readonly content: string }>;
-}
-
-const parseChatBody = (init: RequestInit): ChatBody => {
-  if (typeof init.body !== 'string') throw new Error('Expected a JSON string request body.');
-  return JSON.parse(init.body) as ChatBody;
+const later = (fn: () => unknown): void => {
+  setTimeout(() => void fn(), 0);
 };
 
-const hasReasoningEffort = (body: ChatBody): boolean => body.reasoning_effort !== undefined;
-const lacksReasoningEffort = (body: ChatBody): boolean => body.reasoning_effort === undefined;
+const baseStubs = (): TypedSdkStubs => ({
+  threads: {
+    get: async ({ threadId }) =>
+      makeThread({ id: threadId, providerId: 'codex', projectId: 'prj_1', environmentId: 'env_origin' }),
+    defaultExecutionOptions: async () => executionOptions({ model: 'gpt-5.5', reasoningLevel: 'high' }),
+    getPluginMetadata: async () => ({}),
+    spawn: async () => makeThread({ id: 'thr_worker' }),
+    send: async () => sentResponse(),
+    queuedMessages: { delete: async () => operationResponse() },
+    stop: async () => stopResponse(),
+    archive: async ({ threadId }) => archiveResponse(threadId),
+    storageLocation: async () => storageLocation('/store/thr_o'),
+    events: { list: async () => [] },
+  },
+  environments: {
+    get: async ({ environmentId }) => makeEnvironment({ id: environmentId, path: '/repo', branchName: 'main' }),
+    experimental_create: async () => makeEnvironment({ id: 'env_wt', path: null, status: 'creating' }),
+    delete: async () => operationResponse(),
+  },
+  files: {
+    read: async ({ path }) => fileReadResponse(path, 'hello'),
+    write: async ({ content }) => fileWriteResponse(content),
+  },
+  plugins: {
+    callRpc: async () => {
+      throw new Error('plugin not found');
+    },
+  },
+  providers: {
+    list: async () => [makeProvider({ id: 'codex' }), providerWithModes('acp-antigravity', ['full'])],
+  },
+});
+
+const providerWithModes = (id: string, permissionModes: PermissionMode[]) => {
+  const base = makeProvider({ id });
+  return { ...base, capabilities: { ...base.capabilities, permissionModes } };
+};
+
+const makeRig = (
+  options: { readonly hostRpc?: (call: ExperimentalFakeHostRpcCall) => unknown } = {},
+): FakePluginHost =>
+  createTypedHost({
+    sdk: baseStubs(),
+    ...(options.hostRpc !== undefined ? { experimental_callHostRpc: options.hostRpc } : {}),
+  });
+
+const sdkArgs = (host: FakePluginHost, path: string): unknown[] => host.harness.sdk.callsTo(path).map(firstArg);
+
+const emitIdle = (host: FakePluginHost, threadId: string, text: string | null) =>
+  host.harness.emitThreadEvent('thread.idle', { thread: makeThread({ id: threadId }), lastAssistantText: text });
+
+const emitFailed = (host: FakePluginHost, threadId: string, error: string | null) =>
+  host.harness.emitThreadEvent('thread.failed', { thread: makeThread({ id: threadId }), error });
+
+const emitArchived = (host: FakePluginHost, threadId: string) =>
+  host.harness.emitThreadEvent('thread.archived', { thread: makeThread({ id: threadId }) });
+
+const idleNow = (host: FakePluginHost, threadId: string, text: string | null) =>
+  Effect.promise(() => emitIdle(host, threadId, text));
+
+const failedNow = (host: FakePluginHost, threadId: string, error: string | null) =>
+  Effect.promise(() => emitFailed(host, threadId, error));
+
+const archivedNow = (host: FakePluginHost, threadId: string) => Effect.promise(() => emitArchived(host, threadId));
+
+const warnings = (host: FakePluginHost) => host.harness.logEntries.filter((entry) => entry.level === 'warn');
+
+const environmentIdOf = (record: { readonly environmentId: string }): string => record.environmentId;
+
+const spawnReplying = (host: FakePluginHost, threadId: string, text: string): void =>
+  stubSdk(host.harness.sdk, {
+    threads: {
+      spawn: async () => {
+        later(() => emitIdle(host, threadId, text));
+        return makeThread({ id: threadId });
+      },
+    },
+  });
+
+/** Spawns, then repeats `TestClock.adjust` with promise flushes until the fiber finishes. */
+const driveClock = <A, E>(fiber: Fiber.Fiber<A, E>, step: Duration.Input, steps: number) =>
+  Effect.gen(function* () {
+    for (let i = 0; i < steps; i += 1) {
+      yield* flushPromises;
+      yield* TestClock.adjust(step);
+    }
+    return yield* Fiber.join(fiber);
+  });
 
 // ---------------------------------------------------------------------------
 // Ledger
@@ -198,6 +184,8 @@ const openFileDb = (dbPath: string): { readonly sql: LedgerSql; readonly close: 
     close: () => db.close(),
   };
 };
+
+const memoryLedger = (): SqliteLedger => createSqliteLedger(memoryDb(), () => {});
 
 const journalEntry = (overrides: Partial<JournalEntryRecord> = {}): JournalEntryRecord => ({
   runId: 'run_1',
@@ -256,6 +244,8 @@ const call = (overrides: Partial<CallView> = {}): CallView => ({
   ...overrides,
 });
 
+const runIdOf = (view: { readonly id: string }): string => view.id;
+
 describe('SQLite Ledger', () => {
   const setup = (logThrottleMs = 0) => {
     const published: Array<{ channel: string; payload: { runId: string; threadId: string } }> = [];
@@ -291,23 +281,67 @@ describe('SQLite Ledger', () => {
     expect(published[0]?.payload).toEqual({ runId: 'run_1', threadId: 'thr_o' });
   });
 
-  it('finishes a run and lists summaries for its thread and only running runs', () => {
+  it('appends logs without touching updatedAt', () => {
+    const { ledger } = setup();
+    Effect.runSync(ledger.createRun(run({ updatedAt: 1_000 })));
+    Effect.runSync(ledger.appendLog('run_1', 'line'));
+    expect(Effect.runSync(ledger.getRun('run_1'))).toMatchObject({ updatedAt: 1_000, logs: ['line'] });
+  });
+
+  it('finishes a run atomically and lists summaries for its thread and only running runs', () => {
     const { ledger } = setup();
     Effect.runSync(ledger.createRun(run({ calls: [call(), call({ id: 'c2', seq: 2, status: 'succeeded' })] })));
     Effect.runSync(ledger.createRun(run({ id: 'run_2', startedAt: 2_000 })));
     Effect.runSync(ledger.createRun(run({ id: 'run_other', originThreadId: 'thr_x' })));
     Effect.runSync(
-      ledger.updateRun('run_1', { status: 'failed', finishedAt: 3_000, error: 'boom', returnBytes: 12, spilledPath: '/x.json' }),
+      ledger.finishRun(
+        'run_1',
+        { status: 'failed', finishedAt: 3_000, updatedAt: 3_000, error: 'boom', returnBytes: 12, spilledPath: '/x.json' },
+        '{"partial":true}',
+      ),
     );
 
     const summaries = Effect.runSync(ledger.listRunsForThread('thr_o'));
-    expect(summaries.map((s) => s.id)).toEqual(['run_2', 'run_1']);
+    expect(summaries.map(runIdOf)).toEqual(['run_2', 'run_1']);
     expect(summaries[1]).toMatchObject({ status: 'failed', error: 'boom', callCount: 2, runningCallCount: 1 });
 
     const running = Effect.runSync(ledger.listRunningRuns());
-    expect(running.map((r) => r.id).sort()).toEqual(['run_2', 'run_other']);
-    expect(Effect.runSync(ledger.getRun('run_1'))).toMatchObject({ returnBytes: 12, spilledPath: '/x.json' });
+    expect(running.map(runIdOf).sort()).toEqual(['run_2', 'run_other']);
+    expect(Effect.runSync(ledger.getRun('run_1'))).toMatchObject({
+      status: 'failed',
+      finishedAt: 3_000,
+      returnBytes: 12,
+      spilledPath: '/x.json',
+      resultJson: '{"partial":true}',
+    });
     expect(Effect.runSync(ledger.getRun('missing'))).toBeNull();
+  });
+
+  it('settles a call, its journal entry and run updatedAt together', () => {
+    const { ledger } = setup();
+    Effect.runSync(ledger.createRun(run({ calls: [call()] })));
+    Effect.runSync(
+      ledger.settleCall(
+        'run_1',
+        call({ status: 'succeeded', finishedAt: 1_400 }),
+        journalEntry({ status: 'succeeded', resultJson: '"ok"', updatedAt: 1_400 }),
+        1_400,
+      ),
+    );
+    expect(Effect.runSync(ledger.getRun('run_1'))).toMatchObject({ updatedAt: 1_400, calls: [{ status: 'succeeded' }] });
+    expect(Effect.runSync(ledger.listJournalEntries('run_1'))).toMatchObject([{ status: 'succeeded', resultJson: '"ok"' }]);
+  });
+
+  it('records, lists and deletes worktree rows', () => {
+    const ledger = memoryLedger();
+    Effect.runSync(ledger.recordWorktree({ environmentId: 'env_a', runId: 'run_1', branch: 'cm/a', createdAt: 2 }));
+    Effect.runSync(ledger.recordWorktree({ environmentId: 'env_b', runId: 'run_2', branch: 'cm/b', createdAt: 1 }));
+    expect(Effect.runSync(ledger.listWorktreesForRun('run_1'))).toEqual([
+      { environmentId: 'env_a', runId: 'run_1', branch: 'cm/a', createdAt: 2 },
+    ]);
+    expect(Effect.runSync(ledger.listAllWorktrees()).map((w) => w.environmentId)).toEqual(['env_b', 'env_a']);
+    Effect.runSync(ledger.deleteWorktreeRecord('env_a'));
+    expect(Effect.runSync(ledger.listAllWorktrees()).map((w) => w.environmentId)).toEqual(['env_b']);
   });
 
   it('is idempotent across re-creation on the same database', () => {
@@ -428,15 +462,12 @@ describe('SQLite Ledger', () => {
         ),
       );
       Effect.runSync(
-        ledger.updateRun('run_1', {
-          status: 'succeeded',
-          returnBytes: 18,
-          resultJson: '{"summary":"done"}',
-          updatedAt: 1_500,
-          finishedAt: 1_500,
-        }),
+        ledger.finishRun(
+          'run_1',
+          { status: 'succeeded', returnBytes: 18, updatedAt: 1_500, finishedAt: 1_500, error: null },
+          '{"summary":"done"}',
+        ),
       );
-      // Unknown run is ignored safely.
       Effect.runSync(ledger.recordJournalEntry(journalEntry({ runId: 'missing', seq: 1 })));
     } finally {
       first.close();
@@ -588,32 +619,40 @@ const workerRequest = (overrides: Partial<SpawnWorkerRequest> = {}): SpawnWorker
   permissionMode: 'auto',
   schema: null,
   depth: 1,
-  keepOpen: false,
   ...overrides,
 });
 
-const workersLayer = (fake: FakeBb, registry: ResultRegistryInterface = makeResultRegistry()) =>
-  makeWorkersLayer(fake.bb, registry, { retryDecisionPoll: { attempts: 1, interval: '1 millis' } });
+const workersLayer = (host: FakePluginHost, registry: ResultRegistryInterface = makeResultRegistry()) =>
+  makeWorkersLayer(host.bb, registry, { retryDecisionPoll: { attempts: 1, interval: '1 millis' } });
+
+/** Spawns a worker and awaits its first turn, as the engine does. */
+const spawnAndWait = (request: SpawnWorkerRequest) =>
+  Effect.gen(function* () {
+    const workers = yield* Workers;
+    const worker = yield* workers.spawnThread(request);
+    return yield* workers.waitForTurn({ worker });
+  });
+
+const waitForWorker = (worker: SpawnedWorker, timeoutMs?: number) =>
+  Effect.gen(function* () {
+    const workers = yield* Workers;
+    return yield* workers.waitForTurn({ worker, ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
+  });
 
 describe('Workers adapter', () => {
   it.effect('spawns a visible child with notifications off and forwards session options and submission', () => {
-    const fake = fakeBb({
-      'threads.spawn': async () => {
-        later(() => fake.idle('thr_worker', 'Looks good.'));
-        return { id: 'thr_worker' };
-      },
-    });
+    const host = makeRig();
+    spawnReplying(host, 'thr_worker', 'Looks good.');
     return Effect.gen(function* () {
       const workers = yield* Workers;
-      const result = yield* workers.spawnAndWait(
+      const result = yield* spawnAndWait(
         workerRequest({
           sessionOptions: { fast: true, effort: 'high', budget: 3, nested: { no: 1 } },
           pluginSubmission: { pluginId: 'prompt-library', data: { promptId: 'p1' } },
         }),
       );
       expect(result).toEqual({ threadId: 'thr_worker', text: 'Looks good.' });
-      const [spawn] = fake.called('threads.spawn');
-      expect(spawn).toMatchObject({
+      expect(sdkArgs(host, 'threads.spawn')[0]).toMatchObject({
         projectId: 'prj_1',
         environment: { type: 'reuse', environmentId: 'env_1' },
         parentThreadId: 'thr_o',
@@ -627,147 +666,160 @@ describe('Workers adapter', () => {
         sessionOptions: { fast: true, effort: 'high', budget: '3' },
         pluginSubmission: { pluginId: 'prompt-library', data: { promptId: 'p1' } },
       });
-      expect(fake.called('threads.stop')).toEqual([expect.objectContaining({ threadId: 'thr_worker' })]);
-      expect(fake.called('threads.archive')).toEqual([expect.objectContaining({ threadId: 'thr_worker' })]);
-    }).pipe(Effect.provide(workersLayer(fake)));
+      expect(sdkArgs(host, 'threads.archive')).toHaveLength(0);
+      yield* workers.stopAndArchive('thr_worker');
+      expect(sdkArgs(host, 'threads.stop')).toEqual([expect.objectContaining({ threadId: 'thr_worker' })]);
+      expect(sdkArgs(host, 'threads.archive')).toEqual([expect.objectContaining({ threadId: 'thr_worker' })]);
+    }).pipe(Effect.provide(workersLayer(host)));
   });
 
-  it.effect('invokes onSpawned immediately before the turn settles and preserves threadId on timeout', () => {
-    const spawnedIds: string[] = [];
-    const onSpawned = (threadId: string) =>
-      Effect.sync(() => {
-        spawnedIds.push(threadId);
-      });
-    const fake = fakeBb({
-      'threads.spawn': async () => ({ id: 'thr_live_timeout' }),
-    });
+  it.effect('buffers a turn that ends before waitForTurn and preserves threadId on timeout', () => {
+    const host = makeRig();
+    stubSdk(host.harness.sdk, { threads: { spawn: async () => makeThread({ id: 'thr_live_timeout' }) } });
     return Effect.gen(function* () {
       const workers = yield* Workers;
-      const fiber = yield* Effect.forkChild(
-        Effect.flip(workers.spawnAndWait(workerRequest({ timeoutMs: 5_000, onSpawned }))),
-      );
-      yield* Effect.yieldNow;
-      yield* TestClock.adjust('1 second');
-      expect(spawnedIds).toEqual(['thr_live_timeout']);
+      const worker = yield* workers.spawnThread(workerRequest());
+      expect(worker.threadId).toBe('thr_live_timeout');
+      const fiber = yield* Effect.forkChild(Effect.flip(waitForWorker(worker, 5_000)));
+      yield* TestClock.adjust('4 seconds');
       expect(fiber.pollUnsafe()).toBeUndefined();
-
-      yield* TestClock.adjust('5 seconds');
+      yield* TestClock.adjust('2 seconds');
       const err = yield* Fiber.join(fiber);
       expect(err).toMatchObject({
         _tag: 'Codemode.WorkerFailed',
         threadId: 'thr_live_timeout',
         reason: expect.stringContaining('Timed out after 5000 ms.'),
       });
-    }).pipe(Effect.provide(workersLayer(fake)));
+    }).pipe(Effect.provide(workersLayer(host)));
+  });
+
+  it.effect('stops the thread when waitForTurn is interrupted, leaving archive to the caller', () => {
+    const host = makeRig();
+    return Effect.gen(function* () {
+      const workers = yield* Workers;
+      const worker = yield* workers.spawnThread(workerRequest());
+      const fiber = yield* Effect.forkChild(waitForWorker(worker));
+      yield* Effect.yieldNow;
+      yield* Fiber.interrupt(fiber);
+      expect(sdkArgs(host, 'threads.stop')).toEqual([expect.objectContaining({ threadId: 'thr_worker' })]);
+      expect(sdkArgs(host, 'threads.archive')).toHaveLength(0);
+    }).pipe(Effect.provide(workersLayer(host)));
+  });
+
+  it.effect('settles waitForTurn with WorkerFailed when the worker thread is archived', () => {
+    const host = makeRig();
+    return Effect.gen(function* () {
+      const workers = yield* Workers;
+      const worker = yield* workers.spawnThread(workerRequest());
+      yield* archivedNow(host, 'thr_worker');
+      const err = yield* Effect.flip(workers.waitForTurn({ worker }));
+      expect(err).toMatchObject({
+        _tag: 'Codemode.WorkerFailed',
+        threadId: 'thr_worker',
+        isRateLimit: false,
+        reason: expect.stringContaining('archived'),
+      });
+    }).pipe(Effect.provide(workersLayer(host)));
   });
 
   it.effect('validates bb_code_result in-turn and returns the accepted structured value', () => {
     const registry = makeResultRegistry();
-    const replies: string[] = [];
-    const fake = fakeBb({
-      'threads.spawn': async () => {
-        later(() => {
-          // The worker's first try is wrong; the tool answers at once with the Ajv path.
-          replies.push(formatResultReply(registry.submit({ threadId: 'thr_worker' }, { value: { score: '7' } })).text);
-          replies.push(formatResultReply(registry.submit({ threadId: 'thr_worker' }, { value: { score: 7, verdict: 'pass' } })).text);
-          fake.idle('thr_worker', 'Submitted.');
-        });
-        return { id: 'thr_worker' };
-      },
-    });
+    const host = makeRig();
     return Effect.gen(function* () {
       const workers = yield* Workers;
-      const result = yield* workers.spawnAndWait(workerRequest({ schema: scoreSchema }));
+      const worker = yield* workers.spawnThread(workerRequest({ schema: scoreSchema }));
+      const wrong = formatResultReply(registry.submit({ threadId: 'thr_worker' }, { value: { score: '7' } })).text;
+      const right = formatResultReply(registry.submit({ threadId: 'thr_worker' }, { value: { score: 7, verdict: 'pass' } })).text;
+      yield* idleNow(host, 'thr_worker', 'Submitted.');
+      const result = yield* workers.waitForTurn({ worker });
       expect(result.structuredValue).toEqual({ score: 7, verdict: 'pass' });
-      expect(replies[0]).toContain('/score: must be number');
-      expect(replies[0]).toContain("(root): must have required property 'verdict'");
-      expect(replies[1]).toBe('Result accepted. End your turn now.');
-      const [spawn] = fake.called('threads.spawn');
-      expect(spawn.prompt).toContain('bb_code_result');
-      expect(spawn.pluginMetadata.structured).toBe(true);
-      expect(fake.called('threads.send')).toHaveLength(0);
+      expect(wrong).toContain('/score: must be number');
+      expect(wrong).toContain("(root): must have required property 'verdict'");
+      expect(right).toBe('Result accepted. End your turn now.');
+      expect(sdkArgs(host, 'threads.spawn')[0]).toMatchObject({
+        prompt: expect.stringContaining('bb_code_result'),
+        pluginMetadata: { structured: true },
+      });
+      expect(sdkArgs(host, 'threads.send')).toHaveLength(0);
       expect(registry.submit({ threadId: 'thr_worker' }, { value: {} })).toEqual({ kind: 'not-registered' });
-    }).pipe(Effect.provide(workersLayer(fake, registry)));
+    }).pipe(Effect.provide(workersLayer(host, registry)));
   });
 
   it.effect('sends a corrective follow-up when the worker forgets bb_code_result', () => {
     const registry = makeResultRegistry();
-    const fake = fakeBb({
-      'threads.spawn': async () => {
-        later(() => fake.idle('thr_worker', 'Score 8, pass.'));
-        return { id: 'thr_worker' };
-      },
-      'threads.send': async () => {
-        later(() => {
-          registry.submit({ threadId: 'thr_worker' }, { value: { score: 8, verdict: 'pass' } });
-          fake.idle('thr_worker', 'Done.');
-        });
-        return { kind: 'sent' };
+    const host = makeRig();
+    spawnReplying(host, 'thr_worker', 'Score 8, pass.');
+    stubSdk(host.harness.sdk, {
+      threads: {
+        send: async () => {
+          later(() => {
+            registry.submit({ threadId: 'thr_worker' }, { value: { score: 8, verdict: 'pass' } });
+            return emitIdle(host, 'thr_worker', 'Done.');
+          });
+          return sentResponse();
+        },
       },
     });
     return Effect.gen(function* () {
-      const workers = yield* Workers;
-      const result = yield* workers.spawnAndWait(workerRequest({ schema: scoreSchema }));
+      const result = yield* spawnAndWait(workerRequest({ schema: scoreSchema }));
       expect(result).toEqual({ threadId: 'thr_worker', text: 'Done.', structuredValue: { score: 8, verdict: 'pass' } });
-      const sends = fake.called('threads.send');
+      const sends = sdkArgs(host, 'threads.send');
       expect(sends).toHaveLength(1);
-      expect(sends[0]).toMatchObject({ threadId: 'thr_worker', mode: 'queue-if-active' });
-      expect(sends[0].input[0].text).toContain('without an accepted `bb_code_result` call');
-    }).pipe(Effect.provide(workersLayer(fake, registry)));
+      expect(sends[0]).toMatchObject({
+        threadId: 'thr_worker',
+        mode: 'queue-if-active',
+        input: [{ text: expect.stringContaining('without an accepted `bb_code_result` call') }],
+      });
+    }).pipe(Effect.provide(workersLayer(host, registry)));
   });
 
   it.effect('fails with SchemaInvalid after two unanswered corrections', () => {
-    const fake = fakeBb({
-      'threads.spawn': async () => {
-        later(() => fake.idle('thr_worker', 'no tool'));
-        return { id: 'thr_worker' };
-      },
-      'threads.send': async () => {
-        later(() => fake.idle('thr_worker', 'still no tool'));
-        return { kind: 'sent' };
+    const host = makeRig();
+    spawnReplying(host, 'thr_worker', 'no tool');
+    stubSdk(host.harness.sdk, {
+      threads: {
+        send: async () => {
+          later(() => emitIdle(host, 'thr_worker', 'still no tool'));
+          return sentResponse();
+        },
       },
     });
     return Effect.gen(function* () {
-      const workers = yield* Workers;
-      const error = yield* Effect.flip(workers.spawnAndWait(workerRequest({ schema: scoreSchema })));
+      const error = yield* Effect.flip(spawnAndWait(workerRequest({ schema: scoreSchema })));
       expect(error).toMatchObject({ _tag: 'Codemode.SchemaInvalid', label: 'reviewer', lastOutput: 'still no tool' });
-      expect(fake.called('threads.send')).toHaveLength(2);
-      expect(fake.called('threads.archive')).toHaveLength(1);
-    }).pipe(Effect.provide(workersLayer(fake)));
+      expect(sdkArgs(host, 'threads.send')).toHaveLength(2);
+    }).pipe(Effect.provide(workersLayer(host)));
   });
 
-  it.effect('keeps session threads open and reuses them with sendAndWait', () => {
-    const fake = fakeBb({
-      'threads.spawn': async () => {
-        later(() => fake.idle('thr_worker', 'ready'));
-        return { id: 'thr_worker' };
-      },
-      'threads.send': async () => {
-        later(() => fake.idle('thr_worker', 'fixed'));
-        return { kind: 'sent' };
+  it.effect('keeps threads open between turns and reuses them with sendAndWait', () => {
+    const host = makeRig();
+    spawnReplying(host, 'thr_worker', 'ready');
+    stubSdk(host.harness.sdk, {
+      threads: {
+        send: async () => {
+          later(() => emitIdle(host, 'thr_worker', 'fixed'));
+          return sentResponse();
+        },
       },
     });
     return Effect.gen(function* () {
       const workers = yield* Workers;
-      yield* workers.spawnAndWait(workerRequest({ keepOpen: true }));
+      yield* spawnAndWait(workerRequest());
       const next = yield* workers.sendAndWait({ threadId: 'thr_worker', runId: 'run_1', callId: 'c2', prompt: 'Fix it.', schema: null });
       expect(next.text).toBe('fixed');
-      expect(fake.called('threads.archive')).toHaveLength(0);
+      expect(sdkArgs(host, 'threads.archive')).toHaveLength(0);
       yield* workers.stopAndArchive('thr_worker');
-      expect(fake.called('threads.archive')).toHaveLength(1);
-    }).pipe(Effect.provide(workersLayer(fake)));
+      expect(sdkArgs(host, 'threads.archive')).toHaveLength(1);
+    }).pipe(Effect.provide(workersLayer(host)));
   });
 
   it.effect('reports a failed turn as WorkerFailed with rate-limit detection when provider-retry is absent', () => {
-    const fake = fakeBb({
-      'threads.spawn': async () => {
-        later(() => fake.failed('thr_worker', 'Rate limit reached for gpt-5.5'));
-        return { id: 'thr_worker' };
-      },
-    });
+    const host = makeRig();
     return Effect.gen(function* () {
       const workers = yield* Workers;
-      const error = yield* Effect.flip(workers.spawnAndWait(workerRequest()));
+      const worker = yield* workers.spawnThread(workerRequest());
+      yield* failedNow(host, 'thr_worker', 'Rate limit reached for gpt-5.5');
+      const error = yield* Effect.flip(workers.waitForTurn({ worker }));
       expect(error).toMatchObject({ _tag: 'Codemode.WorkerFailed', threadId: 'thr_worker', isRateLimit: true });
       expect(yield* workers.checkRetryDecision('thr_worker')).toEqual({
         status: 'none',
@@ -775,40 +827,41 @@ describe('Workers adapter', () => {
         resetAtMs: null,
         reason: null,
       });
-    }).pipe(Effect.provide(workersLayer(fake)));
+    }).pipe(Effect.provide(workersLayer(host)));
   });
 
   it.effect('rides through a failure provider-retry is retrying', () => {
-    const fake = fakeBb({
-      'threads.spawn': async () => {
-        later(() => fake.failed('thr_worker', 'overloaded'));
-        return { id: 'thr_worker' };
-      },
-      'plugins.callRpc': async (args: { pluginId: string; method: string; outputSchema: OutputParser }) => {
-        expect(args).toMatchObject({ pluginId: 'provider-retry', method: 'decision.get' });
-        later(() => fake.idle('thr_worker', 'recovered'));
-        return args.outputSchema.parse({
-          requestId: 'r1',
-          observedAt: Date.now() + 60_000,
-          availability: { kind: 'blocked', retryAt: 9_000 },
-          decision: { kind: 'retry', reason: 'overloaded', sendAt: 9_000 },
-        });
+    const host = makeRig();
+    stubSdk(host.harness.sdk, {
+      plugins: {
+        callRpc: async (args) => {
+          expect(args).toMatchObject({ pluginId: 'provider-retry', method: 'decision.get' });
+          later(() => emitIdle(host, 'thr_worker', 'recovered'));
+          return args.outputSchema.parse({
+            requestId: 'r1',
+            observedAt: Date.now() + 60_000,
+            availability: { kind: 'blocked', retryAt: 9_000 },
+            decision: { kind: 'retry', reason: 'overloaded', sendAt: 9_000 },
+          });
+        },
       },
     });
     return Effect.gen(function* () {
       const workers = yield* Workers;
-      expect((yield* workers.spawnAndWait(workerRequest())).text).toBe('recovered');
+      const worker = yield* workers.spawnThread(workerRequest());
+      yield* failedNow(host, 'thr_worker', 'overloaded');
+      expect((yield* workers.waitForTurn({ worker })).text).toBe('recovered');
       expect(yield* workers.checkRetryDecision('thr_worker')).toEqual({
         status: 'retrying',
         isRateLimit: true,
         resetAtMs: 9_000,
         reason: 'overloaded',
       });
-    }).pipe(Effect.provide(workersLayer(fake)));
+    }).pipe(Effect.provide(workersLayer(host)));
   });
 
   it.effect('resolves origin defaults and caches provider capabilities', () => {
-    const fake = fakeBb();
+    const host = makeRig();
     return Effect.gen(function* () {
       const workers = yield* Workers;
       expect(yield* workers.resolveDefaults('thr_o')).toEqual({
@@ -823,28 +876,72 @@ describe('Workers adapter', () => {
       });
       const first = yield* workers.listProviders('env_1');
       yield* workers.listProviders('env_1');
-      expect(findById(first, 'acp-antigravity')?.permissionModes).toEqual(['full']);
-      expect(fake.called('providers.list')).toHaveLength(1);
-      expect(fake.called('providers.list')[0]).toMatchObject({ environmentId: 'env_1' });
-    }).pipe(Effect.provide(workersLayer(fake)));
+      expect(first).toContainEqual({ id: 'acp-antigravity', available: true, permissionModes: ['full'] });
+      expect(sdkArgs(host, 'providers.list')).toHaveLength(1);
+      expect(sdkArgs(host, 'providers.list')[0]).toMatchObject({ environmentId: 'env_1' });
+    }).pipe(Effect.provide(workersLayer(host)));
   });
 
-  it.effect('notifies the origin thread, returns queuedMessageId when queued, and cancels via queuedMessages.delete', () => {
-    const fake = fakeBb({
-      'threads.send': async () => ({ status: 'queued', queuedMessageId: 'qm_stale_1' }),
-    });
+  it.effect('notifyOrigin steers agent-only, returns the queued message id and cancels it via queuedMessages.delete', () => {
+    const host = makeRig();
+    stubSdk(host.harness.sdk, { threads: { send: async () => queuedResponse('qm_1') } });
     return Effect.gen(function* () {
       const workers = yield* Workers;
       const queuedId = yield* workers.notifyOrigin({ threadId: 'thr_o', message: 'Run finished.' });
-      expect(queuedId).toBe('qm_stale_1');
-      expect(fake.called('threads.send')).toEqual([
-        { threadId: 'thr_o', mode: 'queue-if-active', input: [{ type: 'text', text: 'Run finished.', mentions: [] }] },
+      expect(queuedId).toBe('qm_1');
+      expect(sdkArgs(host, 'threads.send')).toEqual([
+        {
+          threadId: 'thr_o',
+          mode: 'steer-if-active',
+          input: [{ type: 'text', text: 'Run finished.', mentions: [], visibility: 'agent-only' }],
+        },
       ]);
-      yield* workers.cancelQueuedNotification!({ threadId: 'thr_o', queuedMessageId: 'qm_stale_1' });
-      expect(fake.called('threads.queuedMessages.delete')).toEqual([
-        expect.objectContaining({ threadId: 'thr_o', queuedMessageId: 'qm_stale_1' }),
+      yield* workers.cancelQueuedNotification({ threadId: 'thr_o', queuedMessageId: 'qm_1' });
+      expect(sdkArgs(host, 'threads.queuedMessages.delete')).toEqual([
+        expect.objectContaining({ threadId: 'thr_o', queuedMessageId: 'qm_1' }),
       ]);
-    }).pipe(Effect.provide(workersLayer(fake)));
+    }).pipe(Effect.provide(workersLayer(host)));
+  });
+
+  it.effect('notifyOrigin returns null when delivered at once or when the send fails', () => {
+    const host = makeRig();
+    return Effect.gen(function* () {
+      const workers = yield* Workers;
+      expect(yield* workers.notifyOrigin({ threadId: 'thr_o', message: 'done' })).toBeNull();
+      stubSdk(host.harness.sdk, {
+        threads: {
+          send: async () => {
+            throw new HttpError(500, 'boom');
+          },
+        },
+      });
+      expect(yield* workers.notifyOrigin({ threadId: 'thr_o', message: 'done' })).toBeNull();
+      expect(host.harness.logEntries).toContainEqual(
+        expect.objectContaining({ level: 'warn', message: expect.stringContaining('notifying thr_o failed') }),
+      );
+    }).pipe(Effect.provide(workersLayer(host)));
+  });
+
+  it.effect('stopAndArchive retries archive 409 conflicts on a schedule, then succeeds', () => {
+    const host = makeRig();
+    let attempts = 0;
+    stubSdk(host.harness.sdk, {
+      threads: {
+        archive: async ({ threadId }) => {
+          attempts += 1;
+          if (attempts <= 2) throw new HttpError(409, 'thread is busy');
+          return archiveResponse(threadId);
+        },
+      },
+    });
+    return Effect.gen(function* () {
+      const workers = yield* Workers;
+      const fiber = yield* Effect.forkChild(workers.stopAndArchive('thr_busy'));
+      yield* driveClock(fiber, '500 millis', 4);
+      expect(attempts).toBe(3);
+      expect(sdkArgs(host, 'threads.stop')).toHaveLength(1);
+      expect(warnings(host)).toEqual([]);
+    }).pipe(Effect.provide(workersLayer(host)));
   });
 });
 
@@ -852,160 +949,174 @@ describe('Workers adapter', () => {
 // WorkspaceHost
 // ---------------------------------------------------------------------------
 
-describe('WorkspaceHost adapter', () => {
-  it.effect('waits through creating to ready on git-worktree and deletes the environment on scope exit', () => {
-    let gets = 0;
-    let deletePolls = 0;
-    let deleted = false;
-    const fake = fakeBb({
-      'environments.delete': async () => {
-        deleted = true;
-        return { ok: true };
+const fastWorktrees = { worktreePoll: '1 millis', worktreeReadyTimeout: '200 millis', worktreeDeleteTimeout: '200 millis' } as const;
+
+const workspaceLayer = (host: FakePluginHost, ledger: SqliteLedger, options = {}) =>
+  makeWorkspaceHostLayer(host.bb, { ...fastWorktrees, ...options }).pipe(Layer.provide(Layer.succeed(Ledger, ledger)));
+
+/** `environments.get` that reports `creating` for `creatingPolls` polls, then ready, and 404 once deleted. */
+const stubWorktreeLifecycle = (host: FakePluginHost, creatingPolls: number) => {
+  const state = { gets: 0, deleted: false, deletePolls: 0 };
+  stubSdk(host.harness.sdk, {
+    environments: {
+      delete: async () => {
+        state.deleted = true;
+        return operationResponse();
       },
-      'environments.get': async ({ environmentId }: { environmentId: string }) => {
-        if (deleted) {
-          deletePolls += 1;
-          if (deletePolls === 1) {
-            return { id: environmentId, hostId: 'host_1', path: '/wt/a', status: 'destroying', statusMessage: null, branchName: 'codemode/a' };
-          }
-          const err = new Error('not found') as Error & { status?: number };
-          err.status = 404;
-          throw err;
+      get: async ({ environmentId }) => {
+        if (state.deleted) {
+          state.deletePolls += 1;
+          if (state.deletePolls === 1) return makeEnvironment({ id: environmentId, status: 'creating' });
+          throw new HttpError(404, 'not found');
         }
-        gets += 1;
-        return gets < 3
-          ? { id: environmentId, hostId: 'host_1', path: null, status: 'creating', statusMessage: null, branchName: null }
-          : { id: environmentId, hostId: 'host_1', path: '/wt/a', status: 'ready', statusMessage: null, branchName: 'codemode/a' };
+        state.gets += 1;
+        return state.gets <= creatingPolls
+          ? makeEnvironment({ id: environmentId, path: null, status: 'creating' })
+          : makeEnvironment({ id: environmentId, path: '/wt/a', status: 'ready', branchName: 'codemode/a' });
       },
-    });
-    const acquireFixerLease = Effect.scoped(
-      Effect.gen(function* () {
-        const host = yield* WorkspaceHost;
-        const lease = yield* host.acquireWorktree({ projectId: 'prj_1', hostId: 'host_1', label: 'fixer', baseBranch: 'main' });
-        return { lease, deletesInsideScope: fake.called('environments.delete').length };
-      }),
-    );
+    },
+  });
+  return state;
+};
+
+const acquireAndRecord = (ledger: SqliteLedger, label: string) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const host = yield* WorkspaceHost;
+      const lease = yield* host.acquireWorktree({ projectId: 'prj_1', hostId: 'host_1', label, baseBranch: 'main' });
+      yield* ledger.recordWorktree({ environmentId: lease.environmentId, runId: 'run_1', branch: lease.branchName, createdAt: 1 });
+      return { lease, recordedInsideScope: yield* ledger.listAllWorktrees() };
+    }),
+  );
+
+describe('WorkspaceHost adapter', () => {
+  it.live('waits through creating to ready, deletes the environment on scope exit and drops its ledger row', () => {
+    const host = makeRig();
+    const ledger = memoryLedger();
+    const state = stubWorktreeLifecycle(host, 2);
     return Effect.gen(function* () {
-      const fiber = yield* Effect.forkChild(acquireFixerLease);
-      yield* TestClock.adjust('3 seconds');
-      const { lease, deletesInsideScope } = yield* Fiber.join(fiber);
+      const { lease, recordedInsideScope } = yield* acquireAndRecord(ledger, 'fixer');
       expect(lease).toEqual({ environmentId: 'env_wt', hostId: 'host_1', path: '/wt/a', branchName: 'codemode/a' });
-      expect(gets).toBe(3);
-      expect(deletePolls).toBe(2);
-      expect(deletesInsideScope).toBe(0);
-      expect(fake.called('environments.delete')).toEqual([{ environmentId: 'env_wt' }]);
-      expect(fake.called('environments.experimental_create')[0]).toMatchObject({
+      expect(state.gets).toBe(3);
+      expect(state.deletePolls).toBe(2);
+      expect(recordedInsideScope).toHaveLength(1);
+      expect(yield* ledger.listAllWorktrees()).toEqual([]);
+      expect(sdkArgs(host, 'environments.delete')).toEqual([expect.objectContaining({ environmentId: 'env_wt' })]);
+      expect(sdkArgs(host, 'environments.experimental_create')[0]).toMatchObject({
         projectId: 'prj_1',
         hostId: 'host_1',
         provider: { id: 'git-worktree', inputs: { branch: { kind: 'named', name: 'main' } } },
         name: 'fixer',
+        hold: 'user',
       });
-    }).pipe(Effect.provide(makeWorkspaceHostLayer(fake.bb)));
+    }).pipe(Effect.provide(workspaceLayer(host, ledger)));
   });
 
-  it.effect('deletes the environment when the worktree never becomes ready', () => {
-    let deleted = false;
-    const fake = fakeBb({
-      'environments.delete': async () => {
-        deleted = true;
-        return { ok: true };
-      },
-      'environments.get': async ({ environmentId }: { environmentId: string }) => {
-        if (deleted) {
-          return { id: environmentId, hostId: 'host_1', path: null, status: 'destroyed', statusMessage: null, branchName: null };
-        }
-        return {
-          id: environmentId,
-          hostId: 'host_1',
-          path: null,
-          status: 'error',
-          statusMessage: 'git worktree add failed',
-          branchName: null,
-        };
+  it.live('keeps the ledger row when the worktree delete fails so the boot sweep can retry', () => {
+    const host = makeRig();
+    const ledger = memoryLedger();
+    stubSdk(host.harness.sdk, {
+      environments: {
+        get: async ({ environmentId }) => makeEnvironment({ id: environmentId, path: '/wt/b', status: 'ready' }),
+        delete: async () => {
+          throw new HttpError(500, 'host offline');
+        },
       },
     });
     return Effect.gen(function* () {
-      const host = yield* WorkspaceHost;
+      yield* acquireAndRecord(ledger, 'leaky');
+      expect((yield* ledger.listAllWorktrees()).map(environmentIdOf)).toEqual(['env_wt']);
+      expect(host.harness.logEntries).toContainEqual(
+        expect.objectContaining({ level: 'warn', message: expect.stringContaining('deleting worktree env_wt failed') }),
+      );
+    }).pipe(Effect.provide(workspaceLayer(host, ledger)));
+  });
+
+  it.live('deleteWorktreeEnvironment retries 409 conflicts, then confirms the environment is gone', () => {
+    const host = makeRig();
+    let deletes = 0;
+    stubSdk(host.harness.sdk, {
+      environments: {
+        delete: async () => {
+          deletes += 1;
+          if (deletes <= 2) throw new HttpError(409, 'environment busy');
+          return operationResponse();
+        },
+        get: async ({ environmentId }) => makeEnvironment({ id: environmentId, status: 'destroyed' }),
+      },
+    });
+    return Effect.gen(function* () {
+      expect(yield* deleteWorktreeEnvironment(host.bb, 'env_busy', { pollInterval: '1 millis', deleteTimeout: '200 millis' })).toBe(true);
+      expect(deletes).toBe(3);
+    });
+  });
+
+  it.live('deletes the environment when the worktree never becomes ready', () => {
+    const host = makeRig();
+    let deleted = false;
+    stubSdk(host.harness.sdk, {
+      environments: {
+        delete: async () => {
+          deleted = true;
+          return operationResponse();
+        },
+        get: async ({ environmentId }) =>
+          deleted
+            ? makeEnvironment({ id: environmentId, path: null, status: 'destroyed' })
+            : makeEnvironment({ id: environmentId, path: null, status: 'error', statusMessage: 'git worktree add failed' }),
+      },
+    });
+    return Effect.gen(function* () {
+      const workspace = yield* WorkspaceHost;
       const error = yield* Effect.flip(
-        Effect.scoped(host.acquireWorktree({ projectId: 'prj_1', hostId: 'host_1', label: 'x' })),
+        Effect.scoped(workspace.acquireWorktree({ projectId: 'prj_1', hostId: 'host_1', label: 'x' })),
       );
       expect(error).toMatchObject({ _tag: 'Codemode.WorktreeFailed', phase: 'ready', reason: 'git worktree add failed' });
-      expect(fake.called('environments.delete')).toEqual([{ environmentId: 'env_wt' }]);
-    }).pipe(Effect.provide(makeWorkspaceHostLayer(fake.bb)));
+      expect(sdkArgs(host, 'environments.delete')).toEqual([expect.objectContaining({ environmentId: 'env_wt' })]);
+    }).pipe(Effect.provide(workspaceLayer(host, memoryLedger())));
   });
 
-  it.effect('times out a worktree stuck in creating after 60 seconds', () => {
-    let deleted = false;
-    const fake = fakeBb({
-      'environments.delete': async () => {
-        deleted = true;
-        return { ok: true };
-      },
-      'environments.get': async ({ environmentId }: { environmentId: string }) => {
-        if (deleted) {
-          return { id: environmentId, hostId: 'host_1', path: null, status: 'destroyed', statusMessage: null, branchName: null };
-        }
-        return {
-          id: environmentId,
-          hostId: 'host_1',
-          path: null,
-          status: 'creating',
-          statusMessage: null,
-          branchName: null,
-        };
-      },
-    });
+  it.live('times out a worktree stuck in creating and deletes it', () => {
+    const host = makeRig();
+    stubWorktreeLifecycle(host, Number.POSITIVE_INFINITY);
     return Effect.gen(function* () {
-      const host = yield* WorkspaceHost;
-      const fiber = yield* Effect.forkChild(
-        Effect.flip(Effect.scoped(host.acquireWorktree({ projectId: 'prj_1', hostId: 'host_1', label: 'x' }))),
+      const workspace = yield* WorkspaceHost;
+      const error = yield* Effect.flip(
+        Effect.scoped(workspace.acquireWorktree({ projectId: 'prj_1', hostId: 'host_1', label: 'x' })),
       );
-      yield* TestClock.adjust('59 seconds');
-      expect(fiber.pollUnsafe()).toBeUndefined();
-      yield* TestClock.adjust('2 seconds');
-      const error = yield* Fiber.join(fiber);
       expect(error).toMatchObject({ _tag: 'Codemode.WorktreeFailed', phase: 'ready', environmentId: 'env_wt' });
       expect(error.reason).toContain('not ready within');
-      expect(fake.called('environments.delete')).toHaveLength(1);
-    }).pipe(Effect.provide(makeWorkspaceHostLayer(fake.bb)));
+      expect(sdkArgs(host, 'environments.delete')).toHaveLength(1);
+    }).pipe(Effect.provide(workspaceLayer(host, memoryLedger(), { worktreeReadyTimeout: '20 millis' })));
   });
 
   it.effect('reads through bb.sdk.files, confines paths and runs host RPCs with hostId', () => {
-    const hostCalls: Array<{ method: string; input: unknown; options: unknown }> = [];
-    const fake = fakeBb();
-    const hostClient = {
-      call: async (method: string, input: unknown, options: unknown) => {
-        hostCalls.push({ method, input, options });
-        if (method === 'exec') return { exitCode: 0, stdout: 'ok', stderr: '', timedOut: false, truncated: false };
-        if (method === 'writeFile') return { bytes: 5 };
-        if (method === 'listFiles') return { files: ['src/a.ts'], truncated: false };
-        return {};
-      },
-    } as never;
+    const host = makeRig({ hostRpc: answerHostRpc });
     const target = { hostId: 'host_1', rootPath: '/repo', environmentId: 'env_1' };
     return Effect.gen(function* () {
-      const host = yield* WorkspaceHost;
-      expect(yield* host.read(target, 'src/a.ts')).toBe('hello');
-      expect(fake.called('files.read')[0]).toMatchObject({ hostId: 'host_1', rootPath: '/repo', path: '/repo/src/a.ts' });
-      const escape = yield* Effect.flip(host.read(target, '../etc/passwd'));
+      const workspace = yield* WorkspaceHost;
+      expect(yield* workspace.read(target, 'src/a.ts')).toBe('hello');
+      expect(sdkArgs(host, 'files.read')[0]).toMatchObject({ hostId: 'host_1', rootPath: '/repo', path: '/repo/src/a.ts' });
+      const escape = yield* Effect.flip(workspace.read(target, '../etc/passwd'));
       expect(escape).toMatchObject({ _tag: 'Codemode.HostExecFailed', operation: 'read' });
-      expect((yield* host.exec(target, 'pnpm test', { timeoutMs: 1_000 })).stdout).toBe('ok');
-      expect(yield* host.write(target, 'a.txt', 'hello')).toEqual({ bytes: 5 });
-      expect(yield* host.list(target, 'src', 10)).toEqual(['src/a.ts']);
-      expect(hostCalls[0]).toMatchObject({
+      expect((yield* workspace.exec(target, 'pnpm test', { timeoutMs: 1_000 })).stdout).toBe('ok');
+      expect(yield* workspace.write(target, 'a.txt', 'hello')).toEqual({ bytes: 5 });
+      expect(yield* workspace.list(target, 'src', 10)).toEqual(['src/a.ts']);
+      expect(host.harness.experimental_hostRpcCalls[0]).toMatchObject({
         method: 'exec',
         input: { rootPath: '/repo', cmd: 'pnpm test', timeoutMs: 1_000 },
-        options: { hostId: 'host_1', timeoutMs: 16_000 },
+        hostId: 'host_1',
+        timeoutMs: 16_000,
       });
-      expect(hostCalls[2]).toMatchObject({
+      expect(host.harness.experimental_hostRpcCalls[2]).toMatchObject({
         method: 'listFiles',
         input: { rootPath: '/repo', query: 'src', limit: 10 },
-        options: { hostId: 'host_1' },
+        hostId: 'host_1',
       });
-      const spilled = yield* host.spillToThreadStorage({ originThreadId: 'thr_o', runId: 'run/1', content: '{}' });
+      const spilled = yield* workspace.spillToThreadStorage({ originThreadId: 'thr_o', runId: 'run/1', content: '{}' });
       expect(spilled).toBe('/store/thr_o/bb-codemode/run_1.json');
-      expect(fake.called('files.write')[0]).toMatchObject({ hostId: 'host_1', path: spilled, createParents: true });
-    }).pipe(Effect.provide(makeWorkspaceHostLayer(fake.bb, { hostClient })));
+      expect(sdkArgs(host, 'files.write')[0]).toMatchObject({ hostId: 'host_1', path: spilled, createParents: true });
+    }).pipe(Effect.provide(workspaceLayer(host, memoryLedger())));
   });
 
   it('resolveWithinRoot rejects escapes', () => {
@@ -1015,6 +1126,19 @@ describe('WorkspaceHost adapter', () => {
     expect(resolveWithinRoot('/repo', '/etc/passwd')).toBeNull();
   });
 });
+
+function answerHostRpc(call: ExperimentalFakeHostRpcCall): unknown {
+  switch (call.method) {
+    case 'exec':
+      return { exitCode: 0, stdout: 'ok', stderr: '', timedOut: false, truncated: false };
+    case 'writeFile':
+      return { bytes: 5 };
+    case 'listFiles':
+      return { files: ['src/a.ts'], truncated: false };
+    default:
+      throw new Error(`unexpected host rpc ${call.method}`);
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Synth
@@ -1034,20 +1158,43 @@ const synthRequest = (overrides: Partial<SynthRequest> = {}): SynthRequest => ({
 
 const httpConfig: SynthConfig = { synthBaseUrl: 'https://llm.test/v1/', synthApiKey: 'sk-test', synthModel: 'cheap-1' };
 
+const chatBodySchema = z.object({
+  model: z.string().optional(),
+  reasoning_effort: z.string().optional(),
+  tools: z.unknown().optional(),
+  messages: z.array(z.object({ role: z.string(), content: z.string() })),
+});
+type ChatBody = z.infer<typeof chatBodySchema>;
+
+const parseChatBody = (init: RequestInit | undefined): ChatBody => {
+  if (typeof init?.body !== 'string') throw new Error('Expected a JSON string request body.');
+  return chatBodySchema.parse(JSON.parse(init.body));
+};
+
+const urlOf = (input: string | URL | Request): string => (input instanceof Request ? input.url : String(input));
+
+const hasReasoningEffort = (body: ChatBody): boolean => body.reasoning_effort !== undefined;
+const lacksReasoningEffort = (body: ChatBody): boolean => body.reasoning_effort === undefined;
+
 const chatReply = (content: string) =>
   new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content } }] }), { status: 200 });
 
+const synthEvents = (host: FakePluginHost, rows: Parameters<typeof itemStartedRow>[2][]) =>
+  stubSdk(host.harness.sdk, {
+    threads: { events: { list: async ({ threadId }) => rows.map((item, index) => itemStartedRow(threadId, index + 1, item)) } },
+  });
+
 describe('Synth adapter', () => {
   it.effect('Tier 1 posts a stateless completion, repairs once and validates the schema', () => {
-    const fake = fakeBb();
+    const host = makeRig();
     const bodies: ChatBody[] = [];
     const replies = ['Sure! Here is the summary.', '```json\n{"summary":"two findings"}\n```'];
-    const fetchFake = (async (url: string, init: RequestInit) => {
-      expect(url).toBe('https://llm.test/v1/chat/completions');
-      expect((init.headers as Record<string, string>)['authorization']).toBe('Bearer sk-test');
+    const fetchFake: typeof fetch = async (input, init) => {
+      expect(urlOf(input)).toBe('https://llm.test/v1/chat/completions');
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer sk-test');
       bodies.push(parseChatBody(init));
-      return chatReply(replies[bodies.length - 1]!);
-    }) as unknown as typeof fetch;
+      return chatReply(replies[bodies.length - 1] ?? '');
+    };
     return Effect.gen(function* () {
       const synth = yield* Synth;
       expect(yield* synth.complete(synthRequest())).toEqual({ summary: 'two findings' });
@@ -1055,43 +1202,36 @@ describe('Synth adapter', () => {
       expect(bodies[0]).toMatchObject({ model: 'cheap-1', reasoning_effort: 'low' });
       expect(bodies[0]?.tools).toBeUndefined();
       expect(bodies[1]?.messages.at(-1)?.content).toContain('did not match the schema');
-      expect(fake.called('threads.spawn')).toHaveLength(0);
-    }).pipe(Effect.provide(makeSynthLayer(fake.bb, () => httpConfig, { fetch: fetchFake })));
+      expect(sdkArgs(host, 'threads.spawn')).toHaveLength(0);
+    }).pipe(Effect.provide(makeSynthLayer(host.bb, () => httpConfig, { fetch: fetchFake })));
   });
 
   it.effect('Tier 1 drops reasoning_effort when the endpoint rejects it and fails after repairs', () => {
-    const fake = fakeBb();
+    const host = makeRig();
     const bodies: ChatBody[] = [];
-    const fetchFake = (async (_url: string, init: RequestInit) => {
+    const fetchFake: typeof fetch = async (_input, init) => {
       const body = parseChatBody(init);
       bodies.push(body);
       if (body.reasoning_effort !== undefined) return new Response('Unsupported parameter: reasoning_effort', { status: 400 });
       return chatReply('{"wrong": true}');
-    }) as unknown as typeof fetch;
+    };
     return Effect.gen(function* () {
       const synth = yield* Synth;
       const error = yield* Effect.flip(synth.complete(synthRequest()));
       expect(error).toMatchObject({ _tag: 'Codemode.SchemaInvalid', label: 'summarise' });
       expect(bodies.filter(hasReasoningEffort)).toHaveLength(1);
       expect(bodies.filter(lacksReasoningEffort)).toHaveLength(3);
-    }).pipe(Effect.provide(makeSynthLayer(fake.bb, () => httpConfig, { fetch: fetchFake })));
+    }).pipe(Effect.provide(makeSynthLayer(host.bb, () => httpConfig, { fetch: fetchFake })));
   });
 
-  it.effect('Tier 2 spawns a fresh hidden thread, validates JSON and archives it', () => {
-    const fake = fakeBb({
-      'threads.spawn': async () => {
-        later(() => fake.idle('thr_synth', '{"summary":"ok"}'));
-        return { id: 'thr_synth' };
-      },
-      'threads.events.list': async () => [
-        { seq: 1, type: 'item/started', data: { item: { type: 'userMessage' } } },
-        { seq: 2, type: 'item/started', data: { item: { type: 'agentMessage' } } },
-      ],
-    });
+  it.effect('Tier 2 spawns a fresh hidden synth thread tagged bbCodemodeSynth one level below the origin and archives it', () => {
+    const host = makeRig();
+    spawnReplying(host, 'thr_synth', '{"summary":"ok"}');
+    synthEvents(host, [agentMessageItem('{"summary":"ok"}')]);
     return Effect.gen(function* () {
       const synth = yield* Synth;
       expect(yield* synth.complete(synthRequest())).toEqual({ summary: 'ok' });
-      const [spawn] = fake.called('threads.spawn');
+      const spawn = sdkArgs(host, 'threads.spawn')[0];
       expect(spawn).toMatchObject({
         visibility: 'hidden',
         lifecycleOwnerThreadId: 'thr_o',
@@ -1100,23 +1240,57 @@ describe('Synth adapter', () => {
         reasoningLevel: 'low',
         permissionMode: 'accept-edits',
         environment: { type: 'reuse', environmentId: 'env_1' },
+        pluginMetadata: { bbCodemodeSynth: 1, runId: 'run_1', depth: 1 },
       });
-      expect(spawn.parentThreadId).toBeUndefined();
-      expect(fake.called('threads.archive')).toEqual([expect.objectContaining({ threadId: 'thr_synth' })]);
-    }).pipe(Effect.provide(makeSynthLayer(fake.bb, () => ({ synthProfile: 'claude-code/haiku#low' }))));
+      expect(spawn).not.toHaveProperty('parentThreadId');
+      expect(sdkArgs(host, 'threads.archive')).toEqual([expect.objectContaining({ threadId: 'thr_synth' })]);
+    }).pipe(Effect.provide(makeSynthLayer(host.bb, () => ({ synthProfile: 'claude-code/haiku#low' }))));
+  });
+
+  it.effect('Tier 2 places a synth thread under a worker origin at the worker depth plus one', () => {
+    const host = makeRig();
+    spawnReplying(host, 'thr_synth', '{"summary":"ok"}');
+    stubSdk(host.harness.sdk, {
+      threads: { getPluginMetadata: async () => ({ bbCodemodeWorker: 1, runId: 'run_0', depth: 1 }) },
+    });
+    return Effect.gen(function* () {
+      const synth = yield* Synth;
+      yield* synth.complete(synthRequest());
+      expect(sdkArgs(host, 'threads.spawn')[0]).toMatchObject({ pluginMetadata: { bbCodemodeSynth: 1, depth: 2 } });
+    }).pipe(Effect.provide(makeSynthLayer(host.bb, () => ({}))));
+  });
+
+  it.effect('Tier 2 fails closed without spawning when origin metadata is corrupt, a synth, or unreadable', () => {
+    const host = makeRig();
+    const failWith = (metadata: TypedSdkStubs) =>
+      Effect.gen(function* () {
+        stubSdk(host.harness.sdk, metadata);
+        const synth = yield* Synth;
+        return yield* Effect.flip(synth.complete(synthRequest()));
+      });
+    return Effect.gen(function* () {
+      const corrupt = yield* failWith({ threads: { getPluginMetadata: async () => ({ depth: 0 }) } });
+      expect(corrupt).toMatchObject({ _tag: 'Codemode.SynthUnavailable', reason: expect.stringContaining('invalid') });
+      const nested = yield* failWith({
+        threads: { getPluginMetadata: async () => ({ bbCodemodeSynth: 1, runId: 'run_0', depth: 1 }) },
+      });
+      expect(nested).toMatchObject({ _tag: 'Codemode.SynthUnavailable' });
+      const unreadable = yield* failWith({
+        threads: {
+          getPluginMetadata: async () => {
+            throw new HttpError(500, 'metadata store down');
+          },
+        },
+      });
+      expect(unreadable).toMatchObject({ reason: expect.stringContaining('threads.getPluginMetadata failed') });
+      expect(sdkArgs(host, 'threads.spawn')).toHaveLength(0);
+    }).pipe(Effect.provide(makeSynthLayer(host.bb, () => ({}))));
   });
 
   it.effect('Tier 2 rejects SynthToolUse when the timeline shows a tool call and still archives', () => {
-    const fake = fakeBb({
-      'threads.spawn': async () => {
-        later(() => fake.idle('thr_synth', '{"summary":"ok"}'));
-        return { id: 'thr_synth' };
-      },
-      'threads.events.list': async () => [
-        { seq: 3, type: 'item/started', data: { item: { type: 'commandExecution', command: 'ls' } } },
-        { seq: 4, type: 'item/started', data: { item: { type: 'toolCall', tool: 'read_file', server: 'fs' } } },
-      ],
-    });
+    const host = makeRig();
+    spawnReplying(host, 'thr_synth', '{"summary":"ok"}');
+    synthEvents(host, [commandItem('ls'), toolCallItem('read_file')]);
     return Effect.gen(function* () {
       const synth = yield* Synth;
       const error = yield* Effect.flip(synth.complete(synthRequest()));
@@ -1125,28 +1299,46 @@ describe('Synth adapter', () => {
         threadId: 'thr_synth',
         toolsCalled: ['commandExecution', 'read_file'],
       });
-      expect(fake.called('threads.archive')).toEqual([expect.objectContaining({ threadId: 'thr_synth' })]);
-    }).pipe(Effect.provide(makeSynthLayer(fake.bb, () => ({}))));
+      expect(sdkArgs(host, 'threads.archive')).toEqual([expect.objectContaining({ threadId: 'thr_synth' })]);
+    }).pipe(Effect.provide(makeSynthLayer(host.bb, () => ({}))));
+  });
+
+  it.effect('Tier 2 fails when the synth thread is archived mid-turn', () => {
+    const host = makeRig();
+    stubSdk(host.harness.sdk, {
+      threads: {
+        spawn: async () => {
+          later(() => emitArchived(host, 'thr_synth'));
+          return makeThread({ id: 'thr_synth' });
+        },
+      },
+    });
+    return Effect.gen(function* () {
+      const synth = yield* Synth;
+      const error = yield* Effect.flip(synth.complete(synthRequest()));
+      expect(error).toMatchObject({ _tag: 'Codemode.WorkerFailed', reason: expect.stringContaining('archived') });
+      expect(sdkArgs(host, 'threads.archive')).toHaveLength(1);
+    }).pipe(Effect.provide(makeSynthLayer(host.bb, () => ({}))));
   });
 
   it.effect('Tier 2 falls back to the origin provider and model and repairs once', () => {
-    const fake = fakeBb({
-      'threads.spawn': async () => {
-        later(() => fake.idle('thr_synth', 'not json'));
-        return { id: 'thr_synth' };
-      },
-      'threads.send': async () => {
-        later(() => fake.idle('thr_synth', '{"summary":"fixed"}'));
-        return { kind: 'sent' };
+    const host = makeRig();
+    spawnReplying(host, 'thr_synth', 'not json');
+    stubSdk(host.harness.sdk, {
+      threads: {
+        send: async () => {
+          later(() => emitIdle(host, 'thr_synth', '{"summary":"fixed"}'));
+          return sentResponse();
+        },
       },
     });
     return Effect.gen(function* () {
       const synth = yield* Synth;
       expect(yield* synth.complete(synthRequest())).toEqual({ summary: 'fixed' });
-      expect(fake.called('threads.spawn')[0]).toMatchObject({ providerId: 'codex', model: 'gpt-5.5' });
-      expect(fake.called('threads.send')).toHaveLength(1);
-      expect(fake.called('threads.archive')).toHaveLength(1);
-    }).pipe(Effect.provide(makeSynthLayer(fake.bb, () => ({}))));
+      expect(sdkArgs(host, 'threads.spawn')[0]).toMatchObject({ providerId: 'codex', model: 'gpt-5.5' });
+      expect(sdkArgs(host, 'threads.send')).toHaveLength(1);
+      expect(sdkArgs(host, 'threads.archive')).toHaveLength(1);
+    }).pipe(Effect.provide(makeSynthLayer(host.bb, () => ({}))));
   });
 
   it('detects tool items in thread events', () => {
@@ -1165,96 +1357,110 @@ describe('Synth adapter', () => {
 // McpBridge
 // ---------------------------------------------------------------------------
 
-describe('McpBridge adapter', () => {
-  const interaction = {
-    kind: 'approval',
-    title: 'Approve Gmail / send',
-    rendererId: 'executor-approval',
-    payload: { kind: 'approval', connectionId: 'c', connectionName: 'Main', appId: 'gmail', appName: 'Gmail', tool: 'send', arguments: {} },
-    timeoutMs: 60_000,
-  };
+const interaction = {
+  kind: 'approval',
+  title: 'Approve Gmail / send',
+  rendererId: 'executor-approval',
+  payload: { kind: 'approval', connectionId: 'c', connectionName: 'Main', appId: 'gmail', appName: 'Gmail', tool: 'send', arguments: {} },
+  timeoutMs: 60_000,
+};
 
+/** Waits until the bridge has asked for input and returns the pending interaction id. */
+const awaitInteraction = (host: FakePluginHost) =>
+  Effect.promise(async () => {
+    while (host.harness.pendingInteractions.length === 0) await tick();
+    return host.harness.pendingInteractions[0]?.id ?? '';
+  });
+
+const rpcInput = (host: FakePluginHost, index: number): unknown => {
+  const args = sdkArgs(host, 'plugins.callRpc')[index];
+  return isRecord(args) ? args['input'] : undefined;
+};
+
+describe('McpBridge adapter', () => {
   it.effect('drives start -> needs-input -> requestInput -> respond -> done', () => {
-    const fake = fakeBb({
-      'plugins.callRpc': async (args: { pluginId: string; method: string; input: unknown; outputSchema: OutputParser }) => {
-        expect(args.pluginId).toBe('executor');
-        switch (args.method) {
-          case 'scriptCallStart':
-            return args.outputSchema.parse({ status: 'running', callId: 'sc_1' });
-          case 'scriptCallWait':
-            return args.outputSchema.parse({ status: 'needs-input', callId: 'sc_1', interaction });
-          case 'scriptCallRespond':
-            return args.outputSchema.parse({ status: 'done', ok: true, value: { sent: true } });
-        }
-        throw new Error(`unexpected ${args.method}`);
+    const host = makeRig();
+    stubSdk(host.harness.sdk, {
+      plugins: {
+        callRpc: async (args) => {
+          expect(args.pluginId).toBe('executor');
+          switch (args.method) {
+            case 'scriptCallStart':
+              return args.outputSchema.parse({ status: 'running', callId: 'sc_1' });
+            case 'scriptCallWait':
+              return args.outputSchema.parse({ status: 'needs-input', callId: 'sc_1', interaction });
+            case 'scriptCallRespond':
+              return args.outputSchema.parse({ status: 'done', ok: true, value: { sent: true } });
+          }
+          throw new Error(`unexpected ${args.method}`);
+        },
       },
-      'ui.requestInput': async () => ({ outcome: 'submitted', value: { action: 'allow-thread', scope: 'tool' } }),
     });
     return Effect.gen(function* () {
       const bridge = yield* McpBridge;
-      const value = yield* bridge.call({ originThreadId: 'thr_o', projectId: 'prj_1', path: 'tools.gmail.send', input: { to: 'a' } });
-      expect(value).toEqual({ sent: true });
-      const rpcs = fake.called('plugins.callRpc');
-      expect(rpcs.map(methodOf)).toEqual(['scriptCallStart', 'scriptCallWait', 'scriptCallRespond']);
-      expect(rpcs[0].input).toEqual({
-        threadId: 'thr_o',
-        projectId: 'prj_1',
-        toolName: 'call',
-        args: { calls: { path: 'tools.gmail.send', input: { to: 'a' } } },
-      });
-      expect(rpcs[2].input).toEqual({ callId: 'sc_1', decision: { kind: 'approve', scope: 'session' } });
-      expect(fake.called('ui.requestInput')[0]).toMatchObject({
+      const fiber = yield* Effect.forkChild(
+        bridge.call({ originThreadId: 'thr_o', projectId: 'prj_1', path: 'tools.gmail.send', input: { to: 'a' } }),
+      );
+      const id = yield* awaitInteraction(host);
+      expect(host.harness.pendingInteractions[0]).toMatchObject({
         threadId: 'thr_o',
         rendererId: 'executor-approval',
         title: 'Approve Gmail / send',
         payload: interaction.payload,
         timeoutMs: 60_000,
       });
-    }).pipe(Effect.provide(makeMcpBridgeLayer(fake.bb)));
+      host.harness.submitInteraction(id, { action: 'allow-thread', scope: 'tool' });
+      expect(yield* Fiber.join(fiber)).toEqual({ sent: true });
+      expect(sdkArgs(host, 'plugins.callRpc').map(methodOf)).toEqual(['scriptCallStart', 'scriptCallWait', 'scriptCallRespond']);
+      expect(rpcInput(host, 0)).toEqual({
+        threadId: 'thr_o',
+        projectId: 'prj_1',
+        toolName: 'call',
+        args: { calls: { path: 'tools.gmail.send', input: { to: 'a' } } },
+      });
+      expect(rpcInput(host, 2)).toEqual({ callId: 'sc_1', decision: { kind: 'approve', scope: 'session' } });
+    }).pipe(Effect.provide(makeMcpBridgeLayer(host.bb)));
   });
 
   it.effect('maps a failed done to ExecutorBridgeError and a cancelled form to cancel', () => {
-    const fake = fakeBb({
-      'plugins.callRpc': async (args: { method: string; input: unknown; outputSchema: OutputParser }) =>
-        args.method === 'scriptCallStart'
-          ? args.outputSchema.parse({ status: 'needs-input', callId: 'sc_2', interaction })
-          : args.outputSchema.parse({ status: 'done', ok: false, error: 'Cancelled by the user.' }),
+    const host = makeRig();
+    stubSdk(host.harness.sdk, {
+      plugins: {
+        callRpc: async (args) =>
+          args.method === 'scriptCallStart'
+            ? args.outputSchema.parse({ status: 'needs-input', callId: 'sc_2', interaction })
+            : args.outputSchema.parse({ status: 'done', ok: false, error: 'Cancelled by the user.' }),
+      },
     });
     return Effect.gen(function* () {
       const bridge = yield* McpBridge;
-      const error = yield* Effect.flip(bridge.execute({ originThreadId: 'thr_o', projectId: null, code: 'return 1' }));
+      const fiber = yield* Effect.forkChild(Effect.flip(bridge.execute({ originThreadId: 'thr_o', projectId: null, code: 'return 1' })));
+      host.harness.cancelInteraction(yield* awaitInteraction(host));
+      const error = yield* Fiber.join(fiber);
       expect(error).toMatchObject({ _tag: 'Codemode.ExecutorBridgeError', operation: 'execute', reason: 'Cancelled by the user.' });
-      expect(fake.called('plugins.callRpc')[1].input).toEqual({ callId: 'sc_2', decision: { kind: 'cancel' } });
-    }).pipe(Effect.provide(makeMcpBridgeLayer(fake.bb)));
+      expect(rpcInput(host, 1)).toEqual({ callId: 'sc_2', decision: { kind: 'cancel' } });
+    }).pipe(Effect.provide(makeMcpBridgeLayer(host.bb)));
   });
 
-  it.effect('calls scriptCallCancel when the run is interrupted mid-approval', () => {
-    let asked!: () => void;
-    const askedPromise = new Promise<void>((resolve) => (asked = resolve));
-    let aborted = false;
-    const fake = fakeBb({
-      'plugins.callRpc': async (args: { method: string; outputSchema: OutputParser }) =>
-        args.method === 'scriptCallCancel'
-          ? args.outputSchema.parse({ cancelled: true })
-          : args.outputSchema.parse({ status: 'needs-input', callId: 'sc_3', interaction }),
-      'ui.requestInput': (_request: unknown, options: { signal: AbortSignal }) => {
-        asked();
-        return rejectOnAbort(options.signal, () => {
-          aborted = true;
-        });
+  it.effect('calls scriptCallCancel and aborts the form when the run is interrupted mid-approval', () => {
+    const host = makeRig();
+    stubSdk(host.harness.sdk, {
+      plugins: {
+        callRpc: async (args) =>
+          args.method === 'scriptCallCancel'
+            ? args.outputSchema.parse({ cancelled: true })
+            : args.outputSchema.parse({ status: 'needs-input', callId: 'sc_3', interaction }),
       },
     });
-    const waitUntilAsked = Effect.promise(() => askedPromise);
     return Effect.gen(function* () {
       const bridge = yield* McpBridge;
       const fiber = yield* Effect.forkChild(bridge.search({ originThreadId: 'thr_o', projectId: null, query: 'gmail' }));
-      yield* waitUntilAsked;
+      yield* awaitInteraction(host);
       yield* Fiber.interrupt(fiber);
-      expect(aborted).toBe(true);
-      const rpcs = fake.called('plugins.callRpc');
-      expect(rpcs.map(methodOf)).toEqual(['scriptCallStart', 'scriptCallCancel']);
-      expect(rpcs[1].input).toEqual({ callId: 'sc_3' });
-    }).pipe(Effect.provide(makeMcpBridgeLayer(fake.bb)));
+      expect(host.harness.pendingInteractions).toHaveLength(0);
+      expect(sdkArgs(host, 'plugins.callRpc').map(methodOf)).toEqual(['scriptCallStart', 'scriptCallCancel']);
+      expect(rpcInput(host, 1)).toEqual({ callId: 'sc_3' });
+    }).pipe(Effect.provide(makeMcpBridgeLayer(host.bb)));
   });
 
   it('maps renderer and direct decisions', () => {

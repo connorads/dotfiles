@@ -1,9 +1,11 @@
 import { cliCommand, defineCli, type BbPluginApi } from '@get-bb/plugin-sdk';
 import { Cause, Effect, Exit, Layer, ManagedRuntime, Option } from 'effect';
 import { z } from 'zod';
-import { rpcContract, RUN_DIRECTIVE } from './contracts.ts';
+import { rpcContract, RUN_DIRECTIVE, type RunView } from './contracts.ts';
 import {
+  deleteWorktreeEnvironment,
   formatResultReply,
+  isJsonValue,
   makeMcpBridgeLayer,
   makeResultRegistry,
   makeSynthLayer,
@@ -26,9 +28,12 @@ import {
 import { makeLedgerLayer } from './src/ledger.ts';
 import { Ledger, type JsonValue } from './src/ports.ts';
 import { formatHostError } from './src/sandbox.ts';
+import { parseThreadMetadata, type ParsedThreadMetadata } from './src/schema.ts';
 
 const CODE_TOOL_NAME = 'bb_code';
 const MAX_CLI_JSON_LIMIT = 50;
+/** Parent hops followed when checking whether a thread descends from a run's origin. */
+const MAX_THREAD_ANCESTRY = 16;
 
 const bbCodeInputSchema = z.object({
   action: z
@@ -115,19 +120,29 @@ function parseAliasesJson(raw: string | undefined): Record<string, string> {
 function parseJsonArg(raw: string | undefined): { ok: true; value: JsonValue | undefined } | { ok: false; error: string } {
   if (raw === undefined || raw.trim() === '') return { ok: true, value: undefined };
   try {
-    return { ok: true, value: JSON.parse(raw) as JsonValue };
+    const parsed: unknown = JSON.parse(raw);
+    return isJsonValue(parsed) ? { ok: true, value: parsed } : { ok: false, error: 'Invalid --args JSON: not a JSON value.' };
   } catch (cause) {
     return { ok: false, error: `Invalid --args JSON: ${cause instanceof Error ? cause.message : String(cause)}` };
   }
 }
 
-function threadDepthOf(metadata: Record<string, unknown> | null | undefined): number {
-  const raw = metadata?.['depth'];
-  return typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 ? raw : 0;
+/** Code Mode depth a thread may start a run at. Synth threads and unreadable metadata are refused. */
+function runDepthOf(parsed: ParsedThreadMetadata): { ok: true; depth: number } | { ok: false; reason: string } {
+  switch (parsed.kind) {
+    case 'origin':
+      return { ok: true, depth: 0 };
+    case 'worker':
+      return { ok: true, depth: parsed.meta.depth };
+    case 'synth':
+      return { ok: false, reason: 'llm() synth threads cannot start bb_code runs.' };
+    case 'invalid':
+      return { ok: false, reason: `This thread's Code Mode metadata is invalid: ${parsed.reason}` };
+  }
 }
 
-function isStructuredWorkerMeta(metadata: Record<string, unknown> | null | undefined): boolean {
-  return metadata?.['bbCodemodeWorker'] === 1 && metadata?.['structured'] === true;
+function isTerminal(run: RunView): boolean {
+  return run.status !== 'running';
 }
 
 function textResult(text: string, isError = false) {
@@ -249,28 +264,30 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
     },
   });
 
+  const depthLimitOf = (cur: Awaited<ReturnType<typeof settings.get>>): number =>
+    Math.max(1, Math.floor(cur.depthLimit ?? DEFAULT_DEPTH_LIMIT));
+
   const toEngineConfig = (
     cur: Awaited<ReturnType<typeof settings.get>>,
   ): Omit<EngineConfigValue, 'loadConfig'> => ({
     aliases: parseAliasesJson(cur.aliasesJson),
     maxConcurrency: Math.max(1, Math.floor(cur.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY)),
     returnBudgetBytes: Math.max(1024, Math.floor(cur.returnBudgetBytes ?? DEFAULT_RETURN_BUDGET_BYTES)),
-    depthLimit: Math.max(1, Math.floor(cur.depthLimit ?? DEFAULT_DEPTH_LIMIT)),
+    depthLimit: depthLimitOf(cur),
     defaultWaitMs: DEFAULT_WAIT_MS,
     maxWaitMs: MAX_WAIT_MS,
     ...(cur.defaultSynthModel?.trim() ? { defaultSynthModel: cur.defaultSynthModel.trim() } : {}),
   });
 
   const initialSettings = await settings.get();
-  let currentDepthLimit = Math.max(1, Math.floor(initialSettings.depthLimit ?? DEFAULT_DEPTH_LIMIT));
+  let currentDepthLimit = depthLimitOf(initialSettings);
+  settings.onChange((next) => {
+    currentDepthLimit = depthLimitOf(next);
+  });
+  // The engine reloads settings for every run and the synth reads them for every call.
   const engineConfig: EngineConfigValue = {
     ...toEngineConfig(initialSettings),
-    loadConfig: async () => {
-      const fresh = await settings.get();
-      const next = toEngineConfig(fresh);
-      currentDepthLimit = next.depthLimit ?? DEFAULT_DEPTH_LIMIT;
-      return next;
-    },
+    loadConfig: async () => toEngineConfig(await settings.get()),
   };
 
   const getSynthConfig = async (): Promise<SynthConfig> => {
@@ -291,7 +308,7 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
     : (() => {
         const ledgerLayer = makeLedgerLayer(bb);
         const workersLayer = makeWorkersLayer(bb, resultRegistry);
-        const workspaceLayer = makeWorkspaceHostLayer(bb);
+        const workspaceLayer = makeWorkspaceHostLayer(bb).pipe(Layer.provide(ledgerLayer));
         const synthLayer = makeSynthLayer(bb, getSynthConfig);
         const mcpLayer = makeMcpBridgeLayer(bb);
         const configLayer = Layer.succeed(EngineConfig, engineConfig);
@@ -315,27 +332,67 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
 
   const getRun = (runId: string) => runEffect(Effect.flatMap(Ledger, ledger => ledger.getRun(runId)));
   const listRuns = (threadId: string) => runEffect(Effect.flatMap(Ledger, ledger => ledger.listRunsForThread(threadId)));
-  const listJournal = (runId: string) =>
-    runEffect(
-      Effect.flatMap(Ledger, ledger =>
-        ledger.listJournalEntries ? ledger.listJournalEntries(runId) : Effect.succeed([]),
-      ),
-    );
+  const listJournal = (runId: string) => runEffect(Effect.flatMap(Ledger, ledger => ledger.listJournalEntries(runId)));
   const stopRunById = (runId: string) => runEffect(Effect.flatMap(CodemodeEngine.Service, engine => engine.stopRun(runId)));
   const acknowledgeRun = (runId: string, readerThreadId: string) =>
-    runEffect(
-      Effect.flatMap(CodemodeEngine.Service, engine =>
-        engine.acknowledgeRun
-          ? engine.acknowledgeRun({ runId, readerThreadId })
-          : Effect.void,
-      ),
-    );
+    runEffect(Effect.flatMap(CodemodeEngine.Service, engine => engine.acknowledgeRun({ runId, readerThreadId })));
   const fetchHistory = (args: { runId: string; cursor?: number; limit?: number }) =>
-    runEffect(
-      Effect.flatMap(CodemodeEngine.Service, engine =>
-        engine.getHistory ? engine.getHistory(args) : Effect.succeed(null),
-      ),
-    );
+    runEffect(Effect.flatMap(CodemodeEngine.Service, engine => engine.getHistory(args)));
+
+  /** Worktree records whose run is not active in this process, after `reconcileOnBoot` has interrupted stale runs. */
+  const reapOrphanWorktrees = Effect.gen(function* () {
+    const ledger = yield* Ledger;
+    let reaped = 0;
+    for (const record of yield* ledger.listAllWorktrees()) {
+      const run = yield* ledger.getRun(record.runId);
+      if (run !== null && !isTerminal(run)) continue;
+      if (yield* deleteWorktreeEnvironment(bb, record.environmentId)) {
+        yield* ledger.deleteWorktreeRecord(record.environmentId);
+        reaped += 1;
+      }
+    }
+    return reaped;
+  });
+
+  const readThreadMetadata = async (threadId: string): Promise<ParsedThreadMetadata> => {
+    try {
+      return parseThreadMetadata(await bb.sdk.threads.getPluginMetadata({ threadId }));
+    } catch (cause) {
+      return { kind: 'invalid', reason: `Reading thread metadata failed: ${cause instanceof Error ? cause.message : String(cause)}` };
+    }
+  };
+
+  const resolveRunDepth = async (threadId: string) => runDepthOf(await readThreadMetadata(threadId));
+
+  /** True when `threadId` is `ancestorId` or one of its descendants. Lookup failures deny. */
+  const descendsFrom = async (threadId: string, ancestorId: string): Promise<boolean> => {
+    let current: string | null = threadId;
+    for (let hop = 0; current !== null && hop <= MAX_THREAD_ANCESTRY; hop += 1) {
+      if (current === ancestorId) return true;
+      try {
+        const thread = await bb.sdk.threads.get({ threadId: current });
+        current = thread.parentThreadId;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  };
+
+  /** Loads a run the calling thread may read: its origin or a descendant of the origin. */
+  const readableRun = async (runId: string, threadId: string): Promise<{ run: RunView } | { error: string }> => {
+    const run = await getRun(runId);
+    if (run === null) return { error: `Run "${runId}" not found.` };
+    if (!(await descendsFrom(threadId, run.originThreadId))) {
+      return { error: `Run "${runId}" belongs to another thread. Only its origin thread and that thread's workers can read it.` };
+    }
+    return { run };
+  };
+
+  /** A terminal run read by its origin thread suppresses any pending completion notice. */
+  const acknowledgeIfOrigin = async (run: RunView, threadId: string) => {
+    if (isTerminal(run) && run.originThreadId === threadId) await acknowledgeRun(run.id, threadId);
+  };
 
   bb.onDispose(async () => {
     await runtime.dispose();
@@ -345,15 +402,19 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
     const action = raw.action ?? 'run';
     if (action === 'status') {
       if (!raw.runId) return textResult('status requires `runId`.', true);
-      const run = await getRun(raw.runId);
-      if (run && run.status !== 'running' && run.originThreadId === threadId) {
-        await acknowledgeRun(raw.runId, threadId);
-      }
-      return run ? textResult(JSON.stringify(run)) : textResult(`Run "${raw.runId}" not found.`, true);
+      const readable = await readableRun(raw.runId, threadId);
+      if ('error' in readable) return textResult(readable.error, true);
+      await acknowledgeIfOrigin(readable.run, threadId);
+      return textResult(JSON.stringify(readable.run));
     }
 
     if (action === 'stop') {
       if (!raw.runId) return textResult('stop requires `runId`.', true);
+      const run = await getRun(raw.runId);
+      if (run === null) return textResult(`Run "${raw.runId}" not found.`, true);
+      if (run.originThreadId !== threadId) {
+        return textResult(`Run "${raw.runId}" was started by another thread. Only its origin thread can stop it.`, true);
+      }
       const stopped = await stopRunById(raw.runId);
       return textResult(JSON.stringify({ runId: raw.runId, stopped }));
     }
@@ -365,13 +426,15 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
 
     if (action === 'history') {
       if (!raw.runId) return textResult('history requires `runId`.', true);
+      const readable = await readableRun(raw.runId, threadId);
+      if ('error' in readable) return textResult(readable.error, true);
       const page = await fetchHistory({
         runId: raw.runId,
         ...(raw.cursor !== undefined ? { cursor: raw.cursor } : {}),
         ...(raw.limit !== undefined ? { limit: raw.limit } : {}),
       });
       if (!page) return textResult(`Run "${raw.runId}" not found.`, true);
-      await acknowledgeRun(raw.runId, threadId);
+      await acknowledgeIfOrigin(readable.run, threadId);
       return textResult(page.lines.join('\n'));
     }
 
@@ -380,17 +443,14 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
         return textResult('validate requires exactly one of `code`, `name`, or `scriptPath`.', true);
       }
       const exit = await runEffectExit(
-        Effect.flatMap(CodemodeEngine.Service, engine => {
-          if (!engine.validateScript) {
-            return Effect.succeed({ valid: false, bytes: 0, meta: null, errors: ['validateScript is unavailable'], resolvedPath: null });
-          }
-          return engine.validateScript({
+        Effect.flatMap(CodemodeEngine.Service, engine =>
+          engine.validateScript({
             originThreadId: threadId,
             ...(raw.code !== undefined ? { code: raw.code } : {}),
             ...(raw.name !== undefined ? { name: raw.name } : {}),
             ...(raw.scriptPath !== undefined ? { scriptPath: raw.scriptPath } : {}),
-          });
-        }),
+          }),
+        ),
       );
       if (Exit.isFailure(exit)) {
         return textResult(JSON.stringify(formatExitFailure(exit.cause)), true);
@@ -402,17 +462,10 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
       return textResult('run requires exactly one of `code`, `name`, or `scriptPath`.', true);
     }
 
-    let depth = 0;
-    try {
-      const meta = await bb.sdk.threads.getPluginMetadata({ threadId });
-      const data =
-        typeof meta === 'object' && meta !== null && !Array.isArray(meta)
-          ? (meta as Record<string, unknown>)
-          : null;
-      depth = threadDepthOf(data);
-    } catch {
-      depth = 0;
-    }
+    const runDepth = await resolveRunDepth(threadId);
+    if (!runDepth.ok) return textResult(JSON.stringify({ error: 'Codemode.RunRefused', reason: runDepth.reason }), true);
+    if (raw.args !== undefined && !isJsonValue(raw.args)) return textResult('`args` must be a JSON value.', true);
+    const args = raw.args;
 
     const exit = await runEffectExit(
       Effect.flatMap(CodemodeEngine.Service, engine =>
@@ -423,11 +476,11 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
           ...(raw.scriptPath !== undefined ? { scriptPath: raw.scriptPath } : {}),
           ...(raw.resumeRunId !== undefined ? { resumeRunId: raw.resumeRunId } : {}),
           ...(raw.label ? { label: raw.label } : {}),
-          ...(raw.args !== undefined ? { args: raw.args as JsonValue } : {}),
+          ...(args !== undefined ? { args } : {}),
           ...(raw.wait !== undefined ? { waitMs: Math.round(raw.wait * 1000) } : {}),
           ...(raw.background !== undefined ? { background: raw.background } : {}),
           ...(raw.timeoutMs !== undefined ? { timeoutMs: raw.timeoutMs } : {}),
-          depth,
+          depth: runDepth.depth,
         }),
       ),
     );
@@ -472,31 +525,29 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
     },
   });
 
+  const noTools = { tools: [], skills: [], instructions: '' };
+
   bb.agents.configure(ctx => {
-    const meta = (ctx.pluginMetadata ?? null) as Record<string, unknown> | null;
-    const depth = threadDepthOf(meta);
-    const canDelegate = depth < currentDepthLimit;
-    if (isStructuredWorkerMeta(meta)) {
-      return canDelegate
-        ? {
-            tools: [RESULT_TOOL_NAME, CODE_TOOL_NAME],
-            skills: ['bb-codemode'],
-            instructions: `${WORKER_STRUCTURED_INSTRUCTIONS}\n\n${COORDINATOR_INSTRUCTIONS}`,
-          }
-        : {
-            tools: [RESULT_TOOL_NAME],
-            skills: [],
-            instructions: WORKER_STRUCTURED_INSTRUCTIONS,
-          };
+    const parsed = parseThreadMetadata(ctx.pluginMetadata);
+    switch (parsed.kind) {
+      case 'synth':
+        return noTools;
+      case 'invalid':
+        bb.log.warn(`bb-codemode: withholding tools from a thread with invalid metadata: ${parsed.reason}`);
+        return noTools;
+      case 'origin':
+        return { tools: [CODE_TOOL_NAME], skills: ['bb-codemode'], instructions: COORDINATOR_INSTRUCTIONS };
+      case 'worker': {
+        const canDelegate = parsed.meta.depth < currentDepthLimit;
+        const structured = parsed.meta.structured === true;
+        const tools = [...(structured ? [RESULT_TOOL_NAME] : []), ...(canDelegate ? [CODE_TOOL_NAME] : [])];
+        const instructions = [
+          ...(structured ? [WORKER_STRUCTURED_INSTRUCTIONS] : []),
+          ...(canDelegate ? [COORDINATOR_INSTRUCTIONS] : []),
+        ].join('\n\n');
+        return { tools, skills: canDelegate ? ['bb-codemode'] : [], instructions };
+      }
     }
-    if (!canDelegate) {
-      return { tools: [], skills: [], instructions: '' };
-    }
-    return {
-      tools: [CODE_TOOL_NAME],
-      skills: ['bb-codemode'],
-      instructions: COORDINATOR_INSTRUCTIONS,
-    };
   });
 
   bb.rpc.register(rpcContract, {
@@ -558,15 +609,12 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
             }
             const threadId = opts.thread ?? ctx.threadId ?? process.env['BB_THREAD_ID'];
             const exit = await runEffectExit(
-              Effect.flatMap(CodemodeEngine.Service, engine => {
-                if (!engine.validateScript) {
-                  return Effect.succeed({ valid: false, bytes: 0, meta: null, errors: ['validateScript is unavailable'], resolvedPath: null });
-                }
-                return engine.validateScript({
+              Effect.flatMap(CodemodeEngine.Service, engine =>
+                engine.validateScript({
                   ...(threadId ? { originThreadId: threadId } : {}),
                   ...sel,
-                });
-              }),
+                }),
+              ),
             );
             if (Exit.isFailure(exit)) {
               const failure = formatExitFailure(exit.cause);
@@ -600,6 +648,8 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
             }
             const parsedArgs = parseJsonArg(opts.args);
             if (!parsedArgs.ok) return { exitCode: 1, stderr: `${parsedArgs.error}\n` };
+            const runDepth = await resolveRunDepth(threadId);
+            if (!runDepth.ok) return { exitCode: 1, stderr: `${runDepth.reason}\n` };
             const exit = await runEffectExit(
               Effect.flatMap(CodemodeEngine.Service, engine =>
                 engine.startRun({
@@ -609,6 +659,7 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
                   ...(parsedArgs.value !== undefined ? { args: parsedArgs.value } : {}),
                   waitMs: opts.wait * 1000,
                   background: opts.background,
+                  depth: runDepth.depth,
                 }),
               ),
             );
@@ -659,6 +710,8 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
           Effect.flatMap(CodemodeEngine.Service, engine => engine.reconcileOnBoot()),
         );
         if (count > 0) bb.log.info(`reconciled ${count} interrupted bb-codemode run(s)`);
+        const reaped = await runEffect(reapOrphanWorktrees);
+        if (reaped > 0) bb.log.info(`deleted ${reaped} orphaned bb-codemode worktree(s)`);
       } catch (cause) {
         bb.log.warn(`reconcile failed: ${cause instanceof Error ? cause.message : String(cause)}`);
       }

@@ -1,325 +1,426 @@
+import { dirname, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+import {
+  experimental_scanPublicSdkOnly,
+  makePluginAgentConfigurationContext,
+  type FakePluginHarness,
+  type FakePluginHost,
+} from '@get-bb/plugin-sdk/testing';
 import { Effect, Layer } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { RunView } from '../contracts.ts';
 import { createPlugin } from '../server.ts';
-import type { BbPluginApi } from '@get-bb/plugin-sdk';
+import type { ResultRegistryInterface } from './adapters.ts';
 import { CodemodeEngine, type StartRunInput, type StartRunOutcome } from './engine.ts';
+import { ScriptExecutionError } from './errors.ts';
+import { createSqliteLedger, type SqliteLedger } from './ledger.ts';
 import { Ledger } from './ports.ts';
 import { compileStructuredSchema } from './schema.ts';
-import type { RunSummary, RunView } from '../contracts.ts';
+import {
+  createTypedHost,
+  HttpError,
+  makeThread,
+  operationResponse,
+  type Sdk,
+  type TypedSdkStubs,
+} from './test-support/typed-stub.ts';
 
-function makeFakeBb() {
-  const tools = new Map<string, { execute: (params: unknown, ctx: { threadId: string }) => Promise<{ content: Array<{ text: string }>; isError?: boolean }> }>();
-  let configureFn: ((ctx: { pluginMetadata?: Record<string, unknown> }) => { tools: string[]; skills: string[]; instructions: string }) | null = null;
-  let rpcHandlers: Record<string, (input: unknown) => Promise<unknown>> = {};
-  let cliSpec: { run: (argv: string[], ctx: { threadId?: string }) => Promise<{ exitCode: number; stdout?: string; stderr?: string }> } | null = null;
-  let reconcileStart: (() => Promise<void>) | null = null;
-  const disposeHooks: Array<() => Promise<void> | void> = [];
-  const metaByThread = new Map<string, Record<string, unknown>>();
+type ToolResult = Awaited<ReturnType<FakePluginHarness['callAgentTool']>>;
+type Metadata = Awaited<ReturnType<Sdk['threads']['getPluginMetadata']>>;
 
-  const bb = {
-    pluginId: 'bb-codemode',
-    log: { info: () => undefined, warn: () => undefined, error: () => undefined },
-    settings: {
-      define: () => ({
-        get: async () => ({
-          aliasesJson: '{"synth":"codex/gpt-6.3-astra#low"}',
-          defaultSynthModel: '',
-          synthBaseUrl: '',
-          synthApiKey: '',
-          synthModel: '',
-          synthReasoningEffort: 'low',
-          maxConcurrency: 4,
-          returnBudgetBytes: 8192,
-          depthLimit: 2,
-        }),
-      }),
-    },
-    agents: {
-      registerTool: (tool: { name: string; execute: (params: unknown, ctx: { threadId: string }) => Promise<{ content: Array<{ text: string }>; isError?: boolean }> }) => {
-        tools.set(tool.name, tool);
-      },
-      configure: (fn: (ctx: { pluginMetadata?: Record<string, unknown> }) => { tools: string[]; skills: string[]; instructions: string }) => {
-        configureFn = fn;
-      },
-    },
-    rpc: {
-      register: (_contract: unknown, handlers: Record<string, (input: unknown) => Promise<unknown>>) => {
-        rpcHandlers = handlers;
-      },
-    },
-    cli: {
-      register: (spec: { run: (argv: string[], ctx: { threadId?: string }) => Promise<{ exitCode: number; stdout?: string; stderr?: string }> }) => {
-        cliSpec = spec;
-      },
-    },
-    background: {
-      service: (_name: string, svc: { start: () => Promise<void> }) => {
-        reconcileStart = svc.start;
-      },
-    },
-    onDispose: (fn: () => Promise<void> | void) => {
-      disposeHooks.push(fn);
-    },
-    sdk: {
-      threads: {
-        getPluginMetadata: async ({ threadId }: { threadId: string }) =>
-          metaByThread.get(threadId) ?? {},
-      },
-    },
-  } as unknown as BbPluginApi;
+const ORIGIN = 'thr_origin';
+const DONE_RUN = 'cm_done';
+const LIVE_RUN = 'cm_live';
 
-  return {
-    bb,
-    tools,
-    getConfigure: () => configureFn!,
-    getRpc: () => rpcHandlers,
-    getCli: () => cliSpec!,
-    runReconcile: () => reconcileStart?.(),
-    dispose: async () => {
-      for (const fn of disposeHooks) await fn();
-    },
-    setMeta: (threadId: string, data: Record<string, unknown>) => metaByThread.set(threadId, data),
-  };
+// ---------------------------------------------------------------------------
+// Rig: fake host, stub engine, real SQLite ledger
+// ---------------------------------------------------------------------------
+
+interface EngineSpy {
+  readonly started: StartRunInput[];
+  readonly stopped: string[];
+  readonly acknowledged: Array<{ readonly runId: string; readonly readerThreadId: string }>;
+  reconciled: number;
 }
 
-describe('bb-codemode server plugin wiring', () => {
-  it('gates tools by worker metadata and depth, runs bb_code, validates bb_code_result, and handles rpc/cli/reconcile', async () => {
-    const fake = makeFakeBb();
-    const startedInputs: StartRunInput[] = [];
-    const stoppedIds: string[] = [];
-    const acknowledged: Array<{ runId: string; readerThreadId: string }> = [];
-    let reconciledCalls = 0;
+const inlineOutcome: StartRunOutcome = {
+  mode: 'inline',
+  runId: 'cm_new',
+  value: { ok: true },
+  bytes: 11,
+  spilledPath: null,
+  directive: '::bb-codemode-run{id="cm_new"}',
+};
 
-    const sampleRun: RunView = {
-      id: 'cm_test1',
-      originThreadId: 'thr_origin',
-      projectId: 'proj_1',
-      environmentId: 'env_1',
-      label: 'demo',
-      status: 'succeeded',
-      phase: 'Done',
-      backgrounded: false,
-      startedAt: 1000,
-      updatedAt: 1200,
-      finishedAt: 1200,
-      returnBytes: 12,
-      spilledPath: null,
-      error: null,
-      logs: ['ok'],
-      calls: [],
-    };
-    const sampleSummary: RunSummary = {
-      id: sampleRun.id,
-      label: sampleRun.label,
-      status: sampleRun.status,
-      phase: sampleRun.phase,
-      backgrounded: false,
-      startedAt: 1000,
-      updatedAt: 1200,
-      finishedAt: 1200,
-      callCount: 0,
-      runningCallCount: 0,
-      error: null,
-    };
+const stubEngine = (spy: EngineSpy, overrides: Partial<CodemodeEngine.Interface>): CodemodeEngine.Interface => ({
+  startRun: (input) =>
+    Effect.sync(() => {
+      spy.started.push(input);
+      return inlineOutcome;
+    }),
+  stopRun: (runId) =>
+    Effect.sync(() => {
+      spy.stopped.push(runId);
+      return true;
+    }),
+  reconcileOnBoot: () =>
+    Effect.sync(() => {
+      spy.reconciled += 1;
+      return 0;
+    }),
+  validateScript: (input) =>
+    Effect.succeed({
+      valid: input.code?.includes('return') === true,
+      bytes: input.code?.length ?? 0,
+      meta: null,
+      errors: input.code?.includes('return') === true ? [] : ['missing return'],
+      resolvedPath: null,
+    }),
+  getHistory: ({ runId }) =>
+    Effect.succeed(
+      runId.startsWith('cm_')
+        ? { lines: [`{"type":"run","runId":"${runId}"}`, '{"type":"page","nextCursor":null}'], nextCursor: null, total: 0 }
+        : null,
+    ),
+  acknowledgeRun: (args) =>
+    Effect.sync(() => {
+      spy.acknowledged.push(args);
+    }),
+  ...overrides,
+});
 
-    let capturedRegistry: import('./adapters.ts').ResultRegistryInterface | null = null;
-    const plugin = createPlugin({
-      makeLayers: ({ resultRegistry }) => {
-        capturedRegistry = resultRegistry;
-        const engineLayer = Layer.succeed(CodemodeEngine.Service, {
-          startRun: (input) => {
-            startedInputs.push(input);
-            const outcome: StartRunOutcome = {
-              mode: 'inline',
-              runId: 'cm_test1',
-              value: { ok: true },
-              bytes: 11,
-              spilledPath: null,
-              directive: '::bb-codemode-run{id="cm_test1"}',
-            };
-            return Effect.succeed(outcome);
-          },
-          stopRun: (runId) => {
-            stoppedIds.push(runId);
-            return Effect.succeed(runId === 'cm_test1');
-          },
-          reconcileOnBoot: () => {
-            reconciledCalls += 1;
-            return Effect.succeed(1);
-          },
-          validateScript: (input) =>
-            Effect.succeed({
-              valid: Boolean(input.code?.includes('return')),
-              bytes: input.code?.length ?? 0,
-              meta: input.name ? { name: input.name } : null,
-              errors: input.code?.includes('return') ? [] : ['missing return'],
-              resolvedPath: input.name ? `.bb/workflows/${input.name}.js` : null,
-            }),
-          getHistory: ({ runId }) =>
-            Effect.succeed(
-              runId === 'cm_test1'
-                ? { lines: ['{"type":"run","runId":"cm_test1"}', '{"type":"page","nextCursor":null}'], nextCursor: null, total: 0 }
-                : null,
-            ),
-          acknowledgeRun: (args) =>
-            Effect.sync(() => {
-              acknowledged.push(args);
-            }),
-        });
-        const ledgerLayer = Layer.succeed(Ledger, {
-          createRun: () => Effect.void,
-          updateRun: () => Effect.void,
-          appendLog: () => Effect.void,
-          upsertCall: () => Effect.void,
-          getRun: (id) => Effect.succeed(id === 'cm_test1' ? sampleRun : null),
-          listRunsForThread: (tid) => Effect.succeed(tid === 'thr_origin' ? [sampleSummary] : []),
-          listRunningRuns: () => Effect.succeed([]),
-          listJournalEntries: (id) => Effect.succeed(id === 'cm_test1' ? [] : []),
-        });
-        return Layer.merge(engineLayer, ledgerLayer);
-      },
-    });
+const runView = (overrides: Partial<RunView> = {}): RunView => ({
+  id: DONE_RUN,
+  originThreadId: ORIGIN,
+  projectId: 'proj_1',
+  environmentId: 'env_1',
+  label: 'demo',
+  status: 'running',
+  phase: null,
+  backgrounded: false,
+  startedAt: 1_000,
+  updatedAt: 1_000,
+  finishedAt: null,
+  returnBytes: null,
+  spilledPath: null,
+  error: null,
+  logs: ['ok'],
+  calls: [],
+  ...overrides,
+});
 
-    await plugin(fake.bb);
+const seededLedger = (): SqliteLedger => {
+  const db = new DatabaseSync(':memory:');
+  const ledger = createSqliteLedger(db, () => {}, { logThrottleMs: 0 });
+  Effect.runSync(ledger.createRun(runView()));
+  Effect.runSync(
+    ledger.finishRun(DONE_RUN, { status: 'succeeded', finishedAt: 1_200, updatedAt: 1_200, error: null, returnBytes: 11 }, '{"ok":true}'),
+  );
+  Effect.runSync(ledger.createRun(runView({ id: LIVE_RUN, startedAt: 2_000, updatedAt: 2_000 })));
+  return ledger;
+};
 
-    const configure = fake.getConfigure();
-    expect(configure({}).tools).toEqual(['bb_code']);
-    expect(configure({ pluginMetadata: { depth: 2 } }).tools).toEqual([]);
-    expect(configure({ pluginMetadata: { bbCodemodeWorker: 1, structured: true, depth: 1 } })).toMatchObject({
-      tools: ['bb_code_result', 'bb_code'],
+/** Thread graph: metadata per thread and parent links for ancestry checks. */
+interface ThreadGraph {
+  readonly metadata: Map<string, Metadata>;
+  readonly parents: Map<string, string>;
+}
+
+const graphStubs = (graph: ThreadGraph): TypedSdkStubs => ({
+  threads: {
+    getPluginMetadata: async ({ threadId }) => graph.metadata.get(threadId) ?? {},
+    get: async ({ threadId }) => makeThread({ id: threadId, parentThreadId: graph.parents.get(threadId) ?? null }),
+  },
+  environments: {
+    delete: async () => operationResponse(),
+    get: async () => {
+      throw new HttpError(404, 'environment not found');
+    },
+  },
+});
+
+interface Rig {
+  readonly host: FakePluginHost;
+  readonly harness: FakePluginHarness;
+  readonly ledger: SqliteLedger;
+  readonly spy: EngineSpy;
+  readonly graph: ThreadGraph;
+  readonly registry: () => ResultRegistryInterface;
+}
+
+const rigs: Rig[] = [];
+
+afterEach(async () => {
+  for (const rig of rigs.splice(0)) await rig.harness.dispose();
+});
+
+const loadRig = async (
+  options: { readonly engine?: Partial<CodemodeEngine.Interface>; readonly sdk?: TypedSdkStubs } = {},
+): Promise<Rig> => {
+  const graph: ThreadGraph = { metadata: new Map(), parents: new Map() };
+  const host = createTypedHost({ sdk: { ...graphStubs(graph), ...options.sdk }, settings: { depthLimit: 2 } });
+  const ledger = seededLedger();
+  const spy: EngineSpy = { started: [], stopped: [], acknowledged: [], reconciled: 0 };
+  let registry: ResultRegistryInterface | null = null;
+  await createPlugin({
+    makeLayers: (args) => {
+      registry = args.resultRegistry;
+      return Layer.merge(
+        Layer.succeed(CodemodeEngine.Service, stubEngine(spy, options.engine ?? {})),
+        Layer.succeed(Ledger, ledger),
+      );
+    },
+  })(host.bb);
+  const rig: Rig = {
+    host,
+    harness: host.harness,
+    ledger,
+    spy,
+    graph,
+    registry: () => {
+      if (registry === null) throw new Error('makeLayers was not called');
+      return registry;
+    },
+  };
+  rigs.push(rig);
+  return rig;
+};
+
+const textOf = (result: ToolResult): string => {
+  if (typeof result === 'string') return result;
+  const first = result.content[0];
+  return first?.type === 'text' ? first.text : '';
+};
+
+const isErrorResult = (result: ToolResult): boolean => typeof result !== 'string' && result.isError === true;
+
+const callCode = (rig: Rig, input: Record<string, unknown>, threadId: string) =>
+  rig.harness.callAgentTool('bb_code', input, { threadId });
+
+const configureFor = async (rig: Rig, pluginMetadata: Metadata) => {
+  const resolved = await rig.harness.resolveAgentConfiguration(makePluginAgentConfigurationContext({ pluginMetadata }));
+  return { tools: resolved.tools.map((tool) => tool.name).sort(), skills: resolved.skills, instructions: resolved.instructions };
+};
+
+const workerMeta = (depth: number, structured = false): Metadata => ({ bbCodemodeWorker: 1, runId: 'cm_parent', depth, structured });
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+describe('bb-codemode server: agent configuration', () => {
+  it('gates tools by thread metadata and depth, withholding everything from synth and invalid threads', async () => {
+    const rig = await loadRig();
+    expect(await configureFor(rig, {})).toMatchObject({ tools: ['bb_code'], skills: ['bb-codemode'] });
+    expect(await configureFor(rig, { bbCodemodeSynth: 1, runId: 'cm_x', depth: 1 })).toMatchObject({ tools: [], skills: [] });
+    expect(await configureFor(rig, { depth: 2 })).toMatchObject({ tools: [], skills: [] });
+    expect(await configureFor(rig, workerMeta(1, true))).toMatchObject({
+      tools: ['bb_code', 'bb_code_result'],
       skills: ['bb-codemode'],
     });
-    expect(configure({ pluginMetadata: { bbCodemodeWorker: 1, structured: true, depth: 2 } })).toMatchObject({
-      tools: ['bb_code_result'],
-      skills: [],
-    });
-
-    fake.setMeta('thr_origin', { depth: 1 });
-    const runRes = await fake.tools.get('bb_code')!.execute(
-      { code: 'return { ok: true }', label: 'demo', wait: 30 },
-      { threadId: 'thr_origin' },
+    expect(await configureFor(rig, workerMeta(2, true))).toMatchObject({ tools: ['bb_code_result'], skills: [] });
+    expect(rig.harness.logEntries).toContainEqual(
+      expect.objectContaining({ level: 'warn', message: expect.stringContaining('invalid metadata') }),
     );
-    expect(runRes.isError).toBeUndefined();
-    expect(JSON.parse(runRes.content[0]!.text)).toMatchObject({ mode: 'inline', runId: 'cm_test1', value: { ok: true } });
-    expect(startedInputs[0]).toMatchObject({ originThreadId: 'thr_origin', depth: 1, waitMs: 30_000 });
+  });
 
-    const compiled = compileStructuredSchema({
-      type: 'object',
-      required: ['score'],
-      properties: { score: { type: 'integer' } },
-      additionalProperties: false,
-    });
-    capturedRegistry!.register('call_1', compiled);
-    capturedRegistry!.bindThread('call_1', 'thr_worker');
+  it('applies a live depthLimit settings change to configure() without a reload', async () => {
+    const rig = await loadRig();
+    expect((await configureFor(rig, workerMeta(2))).tools).toEqual([]);
+    await rig.harness.setSettings({ depthLimit: 3 });
+    expect(await configureFor(rig, workerMeta(2))).toMatchObject({ tools: ['bb_code'], skills: ['bb-codemode'] });
+  });
+});
 
-    const badSubmit = await fake.tools.get('bb_code_result')!.execute({ value: { score: 'nope' } }, { threadId: 'thr_worker' });
-    expect(badSubmit.isError).toBe(true);
-    expect(badSubmit.content[0]!.text).toContain('/score');
-
-    const goodSubmit = await fake.tools.get('bb_code_result')!.execute({ value: { score: 9 } }, { threadId: 'thr_worker' });
-    expect(goodSubmit.isError).toBeUndefined();
-    expect(capturedRegistry!.accepted('call_1')).toEqual({ value: { score: 9 } });
-
-    const rpc = fake.getRpc();
-    expect(await rpc['runView']!({ runId: 'cm_test1' })).toEqual({ run: sampleRun });
-    expect(await rpc['threadRuns']!({ threadId: 'thr_origin' })).toEqual({ runs: [sampleSummary] });
-    expect(await rpc['stopRun']!({ runId: 'cm_test1' })).toEqual({ stopped: true });
-    expect(await rpc['runJournal']!({ runId: 'cm_test1' })).toEqual({ entries: [] });
-    expect(stoppedIds).toEqual(['cm_test1']);
-
-    const validateOk = await fake.tools.get('bb_code')!.execute(
-      { action: 'validate', code: 'return 1;' },
-      { threadId: 'thr_origin' },
-    );
-    expect(validateOk.isError).toBeUndefined();
-    expect(JSON.parse(validateOk.content[0]!.text)).toMatchObject({ valid: true });
-
-    const statusRes = await fake.tools.get('bb_code')!.execute(
-      { action: 'status', runId: 'cm_test1' },
-      { threadId: 'thr_origin' },
-    );
-    expect(statusRes.isError).toBeUndefined();
-    const historyRes = await fake.tools.get('bb_code')!.execute(
-      { action: 'history', runId: 'cm_test1' },
-      { threadId: 'thr_origin' },
-    );
-    expect(historyRes.isError).toBeUndefined();
-    expect(historyRes.content[0]!.text).toContain('"type":"run"');
-    expect(acknowledged).toEqual([
-      { runId: 'cm_test1', readerThreadId: 'thr_origin' },
-      { runId: 'cm_test1', readerThreadId: 'thr_origin' },
+describe('bb-codemode server: bb_code run', () => {
+  it('runs from an origin at depth 0 and from a worker at its own depth', async () => {
+    const rig = await loadRig();
+    rig.graph.metadata.set('thr_worker', workerMeta(1));
+    const fromOrigin = await callCode(rig, { code: 'return { ok: true }', label: 'demo', wait: 30 }, ORIGIN);
+    expect(isErrorResult(fromOrigin)).toBe(false);
+    expect(JSON.parse(textOf(fromOrigin))).toMatchObject({ mode: 'inline', runId: 'cm_new', value: { ok: true } });
+    await callCode(rig, { code: 'return 1' }, 'thr_worker');
+    expect(rig.spy.started).toEqual([
+      expect.objectContaining({ originThreadId: ORIGIN, depth: 0, waitMs: 30_000, label: 'demo' }),
+      expect.objectContaining({ originThreadId: 'thr_worker', depth: 1 }),
     ]);
+  });
 
-    const cli = fake.getCli();
-    const statusCli = await cli.run(['status', 'cm_test1'], {});
-    expect(statusCli.exitCode).toBe(0);
-    const missingCli = await cli.run(['status', 'cm_missing'], {});
-    expect(missingCli.exitCode).toBe(1);
-    const listCli = await cli.run(['list'], { threadId: 'thr_origin' });
-    expect(listCli.exitCode).toBe(0);
-    expect(listCli.stdout).toContain('cm_test1');
-    const historyCli = await cli.run(['history', 'cm_test1', '--cursor', '0', '--limit', '10'], {});
-    expect(historyCli.exitCode).toBe(0);
-    expect(historyCli.stdout).toContain('"type":"page"');
-    const validateCli = await cli.run(['validate', '--script', 'return 42;'], { threadId: 'thr_origin' });
-    expect(validateCli.exitCode).toBe(0);
-    const resumeCli = await cli.run(['resume', 'cm_test1', '--script', 'return 42;'], { threadId: 'thr_origin' });
-    expect(resumeCli.exitCode).toBe(0);
-    expect(startedInputs[1]).toMatchObject({ resumeRunId: 'cm_test1', originThreadId: 'thr_origin' });
+  it('fails closed on corrupt, synth or unreadable metadata and never starts a run', async () => {
+    const rig = await loadRig({
+      sdk: {
+        threads: {
+          getPluginMetadata: async ({ threadId }): Promise<Metadata> => {
+            if (threadId === 'thr_unreadable') throw new HttpError(500, 'metadata store down');
+            if (threadId === 'thr_synth') return { bbCodemodeSynth: 1, runId: 'cm_x', depth: 1 };
+            return { depth: 0 };
+          },
+        },
+      },
+    });
+    for (const threadId of ['thr_corrupt', 'thr_synth', 'thr_unreadable']) {
+      const result = await callCode(rig, { code: 'return 1' }, threadId);
+      expect(isErrorResult(result)).toBe(true);
+      expect(JSON.parse(textOf(result))).toMatchObject({ error: 'Codemode.RunRefused' });
+    }
+    const cli = await rig.harness.runCli(['resume', DONE_RUN, '--script', 'return 1;'], { threadId: 'thr_corrupt' });
+    expect(cli.exitCode).toBe(1);
+    expect(cli.stderr).toContain('metadata is invalid');
+    expect(rig.spy.started).toEqual([]);
+  });
 
-    await fake.runReconcile();
-    expect(reconciledCalls).toBe(1);
-
-    await fake.dispose();
+  it('validates bb_code_result submissions against the registered schema in-turn', async () => {
+    const rig = await loadRig();
+    const registry = rig.registry();
+    registry.register(
+      'call_1',
+      compileStructuredSchema({ type: 'object', required: ['score'], properties: { score: { type: 'integer' } }, additionalProperties: false }),
+    );
+    registry.bindThread('call_1', 'thr_worker');
+    const bad = await rig.harness.callAgentTool('bb_code_result', { value: { score: 'nope' } }, { threadId: 'thr_worker' });
+    expect(isErrorResult(bad)).toBe(true);
+    expect(textOf(bad)).toContain('/score');
+    const good = await rig.harness.callAgentTool('bb_code_result', { value: { score: 9 } }, { threadId: 'thr_worker' });
+    expect(isErrorResult(good)).toBe(false);
+    expect(registry.accepted('call_1')).toEqual({ value: { score: 9 } });
   });
 
   it('surfaces structured error reason and runId on failed bb_code and CLI resume calls', async () => {
-    const fake = makeFakeBb();
-    const { ScriptExecutionError } = await import('./errors.ts');
-    await createPlugin({
-      makeLayers: () =>
-        Layer.merge(
-          Layer.succeed(CodemodeEngine.Service, {
-            startRun: () =>
-              Effect.fail(
-                new ScriptExecutionError({
-                  runId: 'cm_fail_99',
-                  reason: 'Codemode.UnknownMutationOutcome: mutation #1 unknown',
-                }),
-              ),
-            stopRun: () => Effect.succeed(false),
-            reconcileOnBoot: () => Effect.succeed(0),
-            validateScript: () => Effect.succeed({ valid: true, bytes: 0, meta: null, errors: [], resolvedPath: null }),
-            getHistory: () => Effect.succeed(null),
-          }),
-          Layer.succeed(Ledger, {
-            createRun: () => Effect.void,
-            updateRun: () => Effect.void,
-            appendLog: () => Effect.void,
-            upsertCall: () => Effect.void,
-            getRun: () => Effect.succeed(null),
-            listRunsForThread: () => Effect.succeed([]),
-            listRunningRuns: () => Effect.succeed([]),
-          }),
-        ),
-    })(fake.bb);
-
-    const toolRes = await fake.tools.get('bb_code')!.execute(
-      { code: 'throw new Error("boom")' },
-      { threadId: 'thr_origin' },
-    );
-    expect(toolRes.isError).toBe(true);
-    expect(JSON.parse(toolRes.content[0]!.text)).toEqual({
+    const rig = await loadRig({
+      engine: {
+        startRun: () =>
+          Effect.fail(new ScriptExecutionError({ runId: 'cm_fail_99', reason: 'Codemode.UnknownMutationOutcome: mutation #1 unknown' })),
+      },
+    });
+    const toolRes = await callCode(rig, { code: 'throw new Error("boom")' }, ORIGIN);
+    expect(isErrorResult(toolRes)).toBe(true);
+    expect(JSON.parse(textOf(toolRes))).toEqual({
       error: 'Codemode.ScriptExecutionError',
       reason: 'Codemode.UnknownMutationOutcome: mutation #1 unknown',
       runId: 'cm_fail_99',
     });
-
-    const cliRes = await fake.getCli().run(['resume', 'cm_fail_99', '--script', 'return 1;'], { threadId: 'thr_origin' });
+    const cliRes = await rig.harness.runCli(['resume', 'cm_fail_99', '--script', 'return 1;'], { threadId: ORIGIN });
     expect(cliRes.exitCode).toBe(1);
     expect(cliRes.stderr).toContain('Codemode.UnknownMutationOutcome');
     expect(cliRes.stderr).toContain('cm_fail_99');
+  });
+});
 
-    await fake.dispose();
+describe('bb-codemode server: run access', () => {
+  const withFamily = async () => {
+    const rig = await loadRig();
+    rig.graph.parents.set('thr_child', ORIGIN);
+    rig.graph.parents.set('thr_grandchild', 'thr_child');
+    return rig;
+  };
+
+  it('lets only the origin thread stop a run', async () => {
+    const rig = await withFamily();
+    const foreign = await callCode(rig, { action: 'stop', runId: LIVE_RUN }, 'thr_child');
+    expect(isErrorResult(foreign)).toBe(true);
+    expect(textOf(foreign)).toContain('Only its origin thread can stop it');
+    expect(rig.spy.stopped).toEqual([]);
+    const own = await callCode(rig, { action: 'stop', runId: LIVE_RUN }, ORIGIN);
+    expect(JSON.parse(textOf(own))).toEqual({ runId: LIVE_RUN, stopped: true });
+    expect(rig.spy.stopped).toEqual([LIVE_RUN]);
+  });
+
+  it('lets the origin and its descendants read status and history, and denies unrelated threads', async () => {
+    const rig = await withFamily();
+    for (const threadId of [ORIGIN, 'thr_child', 'thr_grandchild']) {
+      const status = await callCode(rig, { action: 'status', runId: DONE_RUN }, threadId);
+      expect(isErrorResult(status)).toBe(false);
+      expect(JSON.parse(textOf(status))).toMatchObject({ id: DONE_RUN, status: 'succeeded', resultJson: '{"ok":true}' });
+      const history = await callCode(rig, { action: 'history', runId: DONE_RUN }, threadId);
+      expect(textOf(history)).toContain('"type":"run"');
+    }
+    for (const action of ['status', 'history']) {
+      const denied = await callCode(rig, { action, runId: DONE_RUN }, 'thr_stranger');
+      expect(isErrorResult(denied)).toBe(true);
+      expect(textOf(denied)).toContain('belongs to another thread');
+    }
+  });
+
+  it('acknowledges only terminal runs read by their origin, never running runs or descendant reads', async () => {
+    const rig = await withFamily();
+    await callCode(rig, { action: 'history', runId: LIVE_RUN }, ORIGIN);
+    await callCode(rig, { action: 'status', runId: LIVE_RUN }, ORIGIN);
+    expect(rig.spy.acknowledged).toEqual([]);
+    await callCode(rig, { action: 'history', runId: DONE_RUN }, 'thr_child');
+    await callCode(rig, { action: 'status', runId: DONE_RUN }, 'thr_child');
+    expect(rig.spy.acknowledged).toEqual([]);
+    await callCode(rig, { action: 'history', runId: DONE_RUN }, ORIGIN);
+    expect(rig.spy.acknowledged).toEqual([{ runId: DONE_RUN, readerThreadId: ORIGIN }]);
+  });
+});
+
+describe('bb-codemode server: rpc, cli and lifecycle', () => {
+  it('serves rpc reads and stop from the ledger and engine', async () => {
+    const rig = await loadRig();
+    expect(await rig.harness.callRpc('runView', { runId: DONE_RUN })).toMatchObject({ run: { id: DONE_RUN, status: 'succeeded' } });
+    expect(await rig.harness.callRpc('runView', { runId: 'cm_missing' })).toEqual({ run: null });
+    expect(await rig.harness.callRpc('threadRuns', { threadId: ORIGIN })).toMatchObject({
+      runs: [{ id: LIVE_RUN }, { id: DONE_RUN }],
+    });
+    expect(await rig.harness.callRpc('runJournal', { runId: DONE_RUN })).toEqual({ entries: [] });
+    expect(await rig.harness.callRpc('stopRun', { runId: LIVE_RUN })).toEqual({ stopped: true });
+    expect(rig.spy.stopped).toEqual([LIVE_RUN]);
+  });
+
+  it('runs CLI status, list, history, validate and resume', async () => {
+    const rig = await loadRig();
+    expect((await rig.harness.runCli(['status', DONE_RUN], {})).exitCode).toBe(0);
+    expect((await rig.harness.runCli(['status', 'cm_missing'], {})).exitCode).toBe(1);
+    const list = await rig.harness.runCli(['list'], { threadId: ORIGIN });
+    expect(list.stdout).toContain(DONE_RUN);
+    const history = await rig.harness.runCli(['history', DONE_RUN, '--cursor', '0', '--limit', '10'], {});
+    expect(history.stdout).toContain('"type":"page"');
+    expect((await rig.harness.runCli(['validate', '--script', 'return 42;'], { threadId: ORIGIN })).exitCode).toBe(0);
+    const resume = await rig.harness.runCli(['resume', DONE_RUN, '--script', 'return 42;'], { threadId: ORIGIN });
+    expect(resume.exitCode).toBe(0);
+    expect(rig.spy.started).toEqual([expect.objectContaining({ resumeRunId: DONE_RUN, originThreadId: ORIGIN, depth: 0 })]);
+  });
+
+  it('reconcile reaps worktrees of terminal and missing runs but keeps those of running runs', async () => {
+    const rig = await loadRig();
+    const record = (environmentId: string, runId: string, createdAt: number) =>
+      Effect.runSync(rig.ledger.recordWorktree({ environmentId, runId, branch: `cm/${environmentId}`, createdAt }));
+    record('env_terminal', DONE_RUN, 1);
+    record('env_running', LIVE_RUN, 2);
+    record('env_orphan', 'cm_ghost', 3);
+    await rig.harness.runService('reconcile').done;
+    expect(rig.spy.reconciled).toBe(1);
+    expect(Effect.runSync(rig.ledger.listAllWorktrees()).map((w) => w.environmentId)).toEqual(['env_running']);
+    expect(rig.harness.sdk.callsTo('environments.delete')).toEqual([
+      [expect.objectContaining({ environmentId: 'env_terminal' })],
+      [expect.objectContaining({ environmentId: 'env_orphan' })],
+    ]);
+    expect(rig.harness.logEntries).toContainEqual(
+      expect.objectContaining({ level: 'info', message: expect.stringContaining('deleted 2 orphaned') }),
+    );
+  });
+});
+
+describe('bb-codemode package', () => {
+  it('imports only the public SDK surface and declared public dependencies', () => {
+    const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+    const scan = experimental_scanPublicSdkOnly(root, {
+      allow: [
+        /^effect(?:\/testing)?$/u,
+        /^@effect\/vitest$/u,
+        /^ajv$/u,
+        /^quickjs-emscripten-core$/u,
+        /^@jitl\/quickjs-singlefile-cjs-release-sync$/u,
+        /^fast-check$/u,
+        /^react$/u,
+        /^vitest\/config$/u,
+      ],
+    });
+    const isTestSupportImport = (violation: { readonly file: string; readonly specifier: string }) =>
+      violation.file.startsWith('src/test-support/') && violation.specifier === '@get-bb/plugin-sdk/testing';
+    expect(scan.files).toContain('server.ts');
+    expect(scan.violations.filter((violation) => !isTestSupportImport(violation))).toEqual([]);
+    expect(scan.privateDependencies).toEqual([]);
   });
 });

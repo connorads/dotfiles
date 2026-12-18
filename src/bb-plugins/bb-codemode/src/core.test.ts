@@ -21,7 +21,13 @@ import {
   type RunMachineEvent,
   type RunMachineState,
 } from './core.ts';
-import { compileStructuredSchema, stripRegexPatterns } from './schema.ts';
+import {
+  compileStructuredSchema,
+  ownsPatternsSchema,
+  parseThreadMetadata,
+  stripRegexPatterns,
+  workerIsolationSchema,
+} from './schema.ts';
 
 const MODES: ReadonlyArray<PermissionMode> = ['accept-edits', 'auto', 'full'];
 const modeArb = fc.constantFrom(...MODES);
@@ -515,6 +521,19 @@ const callEvent = (type: 'settle' | 'fail' | 'cancel' | 'retrying', seq: number)
   }
 };
 
+const CALL_EVENT_STATUS: Record<'settle' | 'fail' | 'cancel' | 'retrying', CallStatus> = {
+  settle: 'succeeded',
+  fail: 'failed',
+  cancel: 'cancelled',
+  retrying: 'retrying',
+};
+
+const END_RUN_STATUS: Record<'crash' | 'stop' | 'complete', RunStatus> = {
+  crash: 'interrupted',
+  stop: 'stopped',
+  complete: 'succeeded',
+};
+
 class DispatchCommand implements fc.Command<Model, Real> {
   constructor(readonly seq: number, readonly durability: CallDurability) {}
   check = (): boolean => true;
@@ -534,7 +553,7 @@ class CallCommand implements fc.Command<Model, Real> {
   run(model: Model, real: Real): void {
     const call = model.calls.get(this.seq);
     if (model.runStatus === 'running' && call !== undefined && !TERMINAL_CALL.has(call.status)) {
-      call.status = { settle: 'succeeded', fail: 'failed', cancel: 'cancelled', retrying: 'retrying' }[this.type] as CallStatus;
+      call.status = CALL_EVENT_STATUS[this.type];
     }
     real.state = reduceRunMachine(real.state, callEvent(this.type, this.seq));
     checkAgainstModel(model, real);
@@ -552,7 +571,7 @@ class EndCommand implements fc.Command<Model, Real> {
       (c) => c.durability === 'mutation' && (c.status === 'running' || c.status === 'retrying'),
     );
     if (wasRunning) {
-      model.runStatus = { crash: 'interrupted', stop: 'stopped', complete: 'succeeded' }[this.type] as RunStatus;
+      model.runStatus = END_RUN_STATUS[this.type];
       for (const call of model.calls.values()) {
         if (!TERMINAL_CALL.has(call.status)) call.status = call.durability === 'mutation' ? 'unknown' : 'cancelled';
       }
@@ -776,5 +795,86 @@ describe('compileStructuredSchema', () => {
         expect(compiled.toolSchema['type']).toBe('object');
       }),
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Boundary schemas
+// ---------------------------------------------------------------------------
+
+describe('parseThreadMetadata', () => {
+  const worker = { bbCodemodeWorker: 1, runId: 'run_1', callId: 'call_1', depth: 1, structured: true };
+
+  it('treats missing or empty metadata as an origin thread', () => {
+    expect(parseThreadMetadata(null)).toStrictEqual({ kind: 'origin' });
+    expect(parseThreadMetadata(undefined)).toStrictEqual({ kind: 'origin' });
+    expect(parseThreadMetadata({})).toStrictEqual({ kind: 'origin' });
+  });
+
+  it('decodes worker metadata as spawned by agent() and session()', () => {
+    expect(parseThreadMetadata(worker)).toStrictEqual({ kind: 'worker', meta: worker });
+    const full = { ...worker, toolSchema: { type: 'object' }, wrapped: false, label: 'review' };
+    expect(parseThreadMetadata(full)).toStrictEqual({ kind: 'worker', meta: full });
+  });
+
+  it('decodes synth metadata', () => {
+    const synth = { bbCodemodeSynth: 1, runId: 'run_1', depth: 2 };
+    expect(parseThreadMetadata(synth)).toStrictEqual({ kind: 'synth', meta: synth });
+  });
+
+  it.each([
+    ['a non-object', 'worker'],
+    ['an array', []],
+    ['a worker without depth', { bbCodemodeWorker: 1, runId: 'run_1' }],
+    ['a worker at depth 0', { ...worker, depth: 0 }],
+    ['a fractional depth', { ...worker, depth: 1.5 }],
+    ['a string depth', { ...worker, depth: '1' }],
+    ['a wrong marker value', { ...worker, bbCodemodeWorker: true }],
+    ['an unknown worker key', { ...worker, extra: 1 }],
+    ['a synth without depth', { bbCodemodeSynth: 1, runId: 'run_1' }],
+    ['both markers', { ...worker, bbCodemodeSynth: 1 }],
+    ['keys without a marker', { depth: 3 }],
+  ])('fails closed on %s', (_name, raw) => {
+    const parsed = parseThreadMetadata(raw);
+    expect(parsed.kind).toBe('invalid');
+    if (parsed.kind === 'invalid') expect(parsed.reason).not.toBe('');
+  });
+
+  it('never classifies a marked object as origin', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom('bbCodemodeWorker', 'bbCodemodeSynth'),
+        fc.dictionary(fc.string(), fc.jsonValue(), { maxKeys: 4 }),
+        fc.jsonValue(),
+        (marker, rest, value) => {
+          const raw: Record<string, unknown> = { ...rest };
+          Object.defineProperty(raw, marker, { value, enumerable: true, configurable: true, writable: true });
+          expect(parseThreadMetadata(raw).kind).not.toBe('origin');
+        },
+      ),
+    );
+  });
+});
+
+describe('workerIsolationSchema', () => {
+  it('accepts shared and worktree only', () => {
+    expect(workerIsolationSchema.parse('shared')).toBe('shared');
+    expect(workerIsolationSchema.parse('worktree')).toBe('worktree');
+    for (const bad of ['Worktree', 'none', '', 1, null, undefined]) {
+      expect(workerIsolationSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+});
+
+describe('ownsPatternsSchema', () => {
+  it('accepts arrays of non-empty globs', () => {
+    expect(ownsPatternsSchema.parse([])).toStrictEqual([]);
+    expect(ownsPatternsSchema.parse(['src/auth/**', 'README.md'])).toStrictEqual(['src/auth/**', 'README.md']);
+  });
+
+  it('rejects a bare string, empty globs and non-string entries', () => {
+    for (const bad of ['src/**', [''], ['src/**', 3], [null], null, undefined, { 0: 'src/**' }]) {
+      expect(ownsPatternsSchema.safeParse(bad).success).toBe(false);
+    }
   });
 });

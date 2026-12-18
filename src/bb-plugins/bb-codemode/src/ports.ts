@@ -1,5 +1,5 @@
 import { Context, type Effect, type Scope } from 'effect';
-import type { CallView, JournalEntryRecord, PermissionMode, RunSummary, RunView } from '../contracts.ts';
+import type { CallView, JournalEntryRecord, PermissionMode, RunStatus, RunSummary, RunView } from '../contracts.ts';
 import type {
   ExecutorBridgeError,
   HostExecFailed,
@@ -59,9 +59,17 @@ export interface SpawnWorkerRequest {
   readonly depth: number;
   readonly sessionOptions?: Record<string, unknown>;
   readonly pluginSubmission?: Record<string, unknown>;
-  readonly keepOpen: boolean;
-  readonly timeoutMs?: number;
-  readonly onSpawned?: (threadId: string) => Effect.Effect<void>;
+}
+
+/** A spawned worker thread whose first turn has not been awaited yet. */
+export interface SpawnedWorker {
+  readonly threadId: string;
+  readonly callId: string;
+  readonly label: string;
+  readonly providerId: string;
+  readonly model: string;
+  readonly reasoningLevel: string | null;
+  readonly schema: Record<string, unknown> | null;
 }
 
 export interface WorkerTurnResult {
@@ -84,9 +92,15 @@ export interface WorkersInterface {
   readonly listProviders: (
     environmentId: string | null,
   ) => Effect.Effect<ReadonlyArray<ProviderCapabilities>, WorkerFailed>;
-  readonly spawnAndWait: (
+  /** Spawns the thread and starts its first turn. Keep this short and uninterruptible, then release with `stopAndArchive`. */
+  readonly spawnThread: (
     request: SpawnWorkerRequest,
-  ) => Effect.Effect<WorkerTurnResult, WorkerFailed | SchemaInvalid | PermissionEscalation>;
+  ) => Effect.Effect<SpawnedWorker, WorkerFailed | SchemaInvalid | PermissionEscalation>;
+  /** Awaits the first turn of a spawned worker. Interruptible; interruption stops the thread but does not archive it. */
+  readonly waitForTurn: (args: {
+    readonly worker: SpawnedWorker;
+    readonly timeoutMs?: number;
+  }) => Effect.Effect<WorkerTurnResult, WorkerFailed | SchemaInvalid>;
   readonly sendAndWait: (args: {
     readonly threadId: string;
     readonly runId: string;
@@ -101,7 +115,7 @@ export interface WorkersInterface {
     readonly threadId: string;
     readonly message: string;
   }) => Effect.Effect<string | null>;
-  readonly cancelQueuedNotification?: (args: {
+  readonly cancelQueuedNotification: (args: {
     readonly threadId: string;
     readonly queuedMessageId: string;
   }) => Effect.Effect<void>;
@@ -226,19 +240,56 @@ export class McpBridge extends Context.Service<McpBridge, McpBridgeInterface>()(
   '@bb-codemode/McpBridge',
 ) {}
 
+export type TerminalRunStatus = Exclude<RunStatus, 'running'>;
+
+/** Non-terminal run progress. Terminal transitions go through `finishRun`. */
+export interface RunProgressPatch {
+  readonly updatedAt: number;
+  readonly phase?: string | null;
+  readonly backgrounded?: boolean;
+}
+
+export interface RunFinish {
+  readonly status: TerminalRunStatus;
+  readonly finishedAt: number;
+  readonly updatedAt: number;
+  readonly error: string | null;
+  readonly returnBytes?: number | null;
+  readonly spilledPath?: string | null;
+}
+
+/** A worktree environment a run created. Recorded before use so crash recovery can delete it. */
+export interface WorktreeRecord {
+  readonly environmentId: string;
+  readonly runId: string;
+  readonly branch: string;
+  readonly createdAt: number;
+}
+
 export interface LedgerInterface {
   readonly createRun: (run: RunView) => Effect.Effect<void>;
-  readonly updateRun: (
-    runId: string,
-    patch: Partial<Pick<RunView, 'status' | 'phase' | 'backgrounded' | 'updatedAt' | 'finishedAt' | 'returnBytes' | 'spilledPath' | 'error' | 'resultJson'>>,
-  ) => Effect.Effect<void>;
+  readonly updateRun: (runId: string, patch: RunProgressPatch) => Effect.Effect<void>;
+  /** Terminal status and result commit in one transaction. */
+  readonly finishRun: (runId: string, finish: RunFinish, resultJson: string | null) => Effect.Effect<void>;
+  /** Appends a log line without touching `updatedAt`, so log signals stay coalesced. */
   readonly appendLog: (runId: string, line: string) => Effect.Effect<void>;
   readonly upsertCall: (runId: string, call: CallView) => Effect.Effect<void>;
+  /** Call row, optional journal entry and run `updatedAt` commit in one transaction. */
+  readonly settleCall: (
+    runId: string,
+    call: CallView,
+    journalEntry: JournalEntryRecord | null,
+    updatedAt: number,
+  ) => Effect.Effect<void>;
   readonly getRun: (runId: string) => Effect.Effect<RunView | null>;
   readonly listRunsForThread: (threadId: string) => Effect.Effect<ReadonlyArray<RunSummary>>;
   readonly listRunningRuns: () => Effect.Effect<ReadonlyArray<RunView>>;
-  readonly recordJournalEntry?: (entry: JournalEntryRecord) => Effect.Effect<void>;
-  readonly listJournalEntries?: (runId: string) => Effect.Effect<ReadonlyArray<JournalEntryRecord>>;
+  readonly recordJournalEntry: (entry: JournalEntryRecord) => Effect.Effect<void>;
+  readonly listJournalEntries: (runId: string) => Effect.Effect<ReadonlyArray<JournalEntryRecord>>;
+  readonly recordWorktree: (record: WorktreeRecord) => Effect.Effect<void>;
+  readonly deleteWorktreeRecord: (environmentId: string) => Effect.Effect<void>;
+  readonly listWorktreesForRun: (runId: string) => Effect.Effect<ReadonlyArray<WorktreeRecord>>;
+  readonly listAllWorktrees: () => Effect.Effect<ReadonlyArray<WorktreeRecord>>;
 }
 
 export class Ledger extends Context.Service<Ledger, LedgerInterface>()(

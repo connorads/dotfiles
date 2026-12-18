@@ -28,8 +28,7 @@ export interface JournalEntry {
 
 type JsonWritable = { readonly toJSON: (key: string) => unknown };
 
-const hasToJson = (value: object): value is JsonWritable =>
-  typeof (value as Partial<JsonWritable>).toJSON === 'function';
+const hasToJson = (value: object): value is JsonWritable => 'toJSON' in value && typeof value.toJSON === 'function';
 
 const writeCanonical = (raw: unknown, key: string, stack: Set<object>): string | undefined => {
   const value = typeof raw === 'object' && raw !== null && hasToJson(raw) ? raw.toJSON(key) : raw;
@@ -61,10 +60,9 @@ const writeCanonicalObject = (value: object, stack: Set<object>): string => {
       }
       return `[${items.join(',')}]`;
     }
-    const record = value as Record<string, unknown>;
     const parts: string[] = [];
-    for (const key of Object.keys(record).sort()) {
-      const written = writeCanonical(record[key], key, stack);
+    for (const key of Object.keys(value).sort()) {
+      const written = writeCanonical(Reflect.get(value, key), key, stack);
       if (written !== undefined) parts.push(`${JSON.stringify(key)}:${written}`);
     }
     return `{${parts.join(',')}}`;
@@ -91,20 +89,74 @@ export function hashCallArgs(kind: CallKind, label: string, payload: unknown): s
 // Resume safety
 // ---------------------------------------------------------------------------
 
+/** `unknown`: the outcome was never recorded. `missing-result`: it succeeded but its result row is empty. */
+export type UnsafeMutationReason = 'unknown' | 'missing-result';
+
 export type JournalResumeSafety =
   | { readonly safe: true }
-  | { readonly safe: false; readonly unknownCalls: Array<{ seq: number; label: string }> };
+  | {
+      readonly safe: false;
+      readonly unknownCalls: Array<{ seq: number; label: string; reason: UnsafeMutationReason }>;
+    };
+
+const unsafeMutationReason = (entry: JournalEntry): UnsafeMutationReason | null => {
+  if (entry.durability !== 'mutation') return null;
+  if (entry.status === 'unknown') return 'unknown';
+  if (entry.status === 'succeeded' && entry.resultJson === null) return 'missing-result';
+  return null;
+};
 
 /**
- * A run can resume only when no mutation has an unknown outcome.
+ * A run can resume only when every mutation has a known, replayable outcome.
  * An unknown mutation may or may not have landed, so neither replaying nor repeating it is safe.
+ * A succeeded mutation without a recorded result landed but cannot be replayed, so it is unsafe too.
  */
 export function checkJournalResumeSafety(priorEntries: ReadonlyArray<JournalEntry>): JournalResumeSafety {
-  const unknownCalls = priorEntries
-    .filter((entry) => entry.durability === 'mutation' && entry.status === 'unknown')
-    .sort((a, b) => a.seq - b.seq)
-    .map((entry) => ({ seq: entry.seq, label: entry.label }));
+  const unknownCalls: Array<{ seq: number; label: string; reason: UnsafeMutationReason }> = [];
+  for (const entry of [...priorEntries].sort((a, b) => a.seq - b.seq)) {
+    const reason = unsafeMutationReason(entry);
+    if (reason !== null) unknownCalls.push({ seq: entry.seq, label: entry.label, reason });
+  }
   return unknownCalls.length === 0 ? { safe: true } : { safe: false, unknownCalls };
+}
+
+// ---------------------------------------------------------------------------
+// Resume ancestry
+// ---------------------------------------------------------------------------
+
+const isSameCall = (a: JournalEntry, b: JournalEntry): boolean =>
+  a.kind === b.kind && a.durability === b.durability && a.argsHash === b.argsHash;
+
+const overlayJournal = (
+  older: ReadonlyArray<JournalEntry>,
+  newer: ReadonlyArray<JournalEntry>,
+): ReadonlyArray<JournalEntry> => {
+  const olderBySeq = new Map(older.map((entry) => [entry.seq, entry]));
+  const newerSeqs = new Set(newer.map((entry) => entry.seq));
+  let divergedAt = Number.POSITIVE_INFINITY;
+  for (const entry of newer) {
+    const prior = olderBySeq.get(entry.seq);
+    if (prior !== undefined && !isSameCall(prior, entry)) divergedAt = Math.min(divergedAt, entry.seq);
+  }
+  const inherited = older.filter((entry) => !newerSeqs.has(entry.seq) && entry.seq < divergedAt);
+  return [...inherited, ...newer].sort((a, b) => a.seq - b.seq);
+};
+
+/**
+ * Effective prior journal for a resume across a whole `resumedFromRunId` chain, ordered oldest to newest.
+ *
+ * - A newer run's entry for a `seq` overrides every older one, so a newer `failed` or `unknown` status wins.
+ * - Older entries the newer run never reached are inherited. An interrupted resume therefore keeps its
+ *   ancestors' later succeeded mutations instead of repeating them.
+ * - Once a newer run diverges from an older one at some `seq`, the older entries from that `seq` on are dropped,
+ *   because they ran against a different history.
+ */
+export function mergeAncestorJournals(
+  chainOldestToNewest: ReadonlyArray<ReadonlyArray<JournalEntry>>,
+): ReadonlyArray<JournalEntry> {
+  let merged: ReadonlyArray<JournalEntry> = [];
+  for (const journal of chainOldestToNewest) merged = overlayJournal(merged, journal);
+  return merged;
 }
 
 // ---------------------------------------------------------------------------
@@ -118,10 +170,10 @@ export interface ReplayRequest {
   readonly argsHash: string;
 }
 
-export type ReplayMissReason = 'diverged' | 'exhausted' | 'not-cacheable' | 'not-succeeded';
+export type ReplayMissReason = 'diverged' | 'exhausted' | 'not-cacheable' | 'not-succeeded' | 'missing-result';
 
 export type ReplayMatch =
-  | { readonly hit: true; readonly resultJson: string | null; readonly threadId: string | null }
+  | { readonly hit: true; readonly resultJson: string; readonly threadId: string | null }
   | { readonly hit: false; readonly reason: ReplayMissReason };
 
 export interface ReplayPlanner {
@@ -148,7 +200,8 @@ export const DEFAULT_CACHEABLE_KINDS: ReadonlyArray<CallKind> = ['agent', 'llm',
  *
  * Invariants:
  * - A hit needs the same `seq`, `kind`, `durability` and `argsHash` as the next prior entry, a cacheable kind,
- *   and prior `status === 'succeeded'`.
+ *   prior `status === 'succeeded'` and a recorded `resultJson`. A succeeded row without a result misses with
+ *   `missing-result` instead of replaying as `null`.
  * - This holds for every durability. A succeeded `read` or `agent` call is replayed to save work.
  *   A succeeded `mutation` is replayed because its side effect already landed, so running it again would
  *   apply it twice.
@@ -178,6 +231,7 @@ export function createReplayPlanner(
     if (!sameCall) return { hit: false, reason: 'diverged' };
     if (!cacheable.has(prior.kind)) return { hit: false, reason: 'not-cacheable' };
     if (prior.status !== 'succeeded') return { hit: false, reason: 'not-succeeded' };
+    if (prior.resultJson === null) return { hit: false, reason: 'missing-result' };
     return { hit: true, resultJson: prior.resultJson, threadId: prior.threadId };
   };
 

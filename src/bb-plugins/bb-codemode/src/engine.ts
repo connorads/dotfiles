@@ -59,6 +59,7 @@ import {
   formatHistoryPage,
   hashCallArgs,
   type HistoryPage,
+  mergeAncestorJournals,
   type ReplayPlanner,
 } from './journal.ts';
 import {
@@ -86,7 +87,10 @@ import {
 import {
   type CompiledStructuredSchema,
   compileStructuredSchema,
+  ownsPatternsSchema,
   StructuredSchemaCompileError,
+  type WorkerIsolation,
+  workerIsolationSchema,
 } from './schema.ts';
 import {
   extractWorkflowMeta,
@@ -100,6 +104,11 @@ export const DEFAULT_DEPTH_LIMIT = 2;
 export const DEFAULT_WAIT_MS = 60_000;
 export const MAX_WAIT_MS = 120_000;
 export const MAX_WORKFLOW_NESTING_DEPTH = 1;
+export const MAX_CONCURRENT_LLM_CALLS = 8;
+export const MAX_CONCURRENT_EXEC_CALLS = 4;
+export const MAX_LOG_LINE_BYTES = 4096;
+export const MAX_LOG_LINES = 1000;
+export const MAX_RESUME_CHAIN_LENGTH = 64;
 
 export interface EngineConfigValue {
   readonly aliases?: Readonly<Record<string, string>>;
@@ -142,7 +151,8 @@ export interface StartRunInput {
   readonly waitMs?: number;
   readonly background?: boolean;
   readonly timeoutMs?: number;
-  readonly depth?: number;
+  /** Code Mode depth of the origin thread: 0 for a user thread, `n` for a worker spawned at depth `n`. */
+  readonly depth: number;
 }
 
 export interface ValidateScriptInput {
@@ -187,11 +197,11 @@ export interface Interface {
   readonly startRun: (input: StartRunInput) => Effect.Effect<StartRunOutcome, ScriptExecutionError>;
   readonly stopRun: (runId: string) => Effect.Effect<boolean>;
   readonly reconcileOnBoot: () => Effect.Effect<number>;
-  readonly validateScript?: (
+  readonly validateScript: (
     input: ValidateScriptInput,
   ) => Effect.Effect<ValidateScriptResult, ScriptExecutionError>;
-  readonly getHistory?: (args: GetHistoryInput) => Effect.Effect<HistoryPage | null>;
-  readonly acknowledgeRun?: (args: {
+  readonly getHistory: (args: GetHistoryInput) => Effect.Effect<HistoryPage | null>;
+  readonly acknowledgeRun: (args: {
     readonly runId: string;
     readonly readerThreadId: string;
   }) => Effect.Effect<void>;
@@ -228,7 +238,7 @@ interface NormalizedWorkerOptions {
   readonly providerId?: string;
   readonly reasoningLevel?: string;
   readonly permissionMode?: PermissionMode;
-  readonly isolation: 'shared' | 'worktree';
+  readonly isolation: WorkerIsolation;
   readonly baseBranch?: string;
   readonly owns: ReadonlyArray<string>;
   readonly schema: Record<string, unknown> | null;
@@ -310,6 +320,10 @@ interface RunContext {
   readonly stoppedRef: Ref.Ref<boolean>;
   readonly completionDeferred: Deferred.Deferred<CompletedRunResult>;
   readonly agentSemaphore: Semaphore.Semaphore;
+  readonly llmSemaphore: Semaphore.Semaphore;
+  readonly execSemaphore: Semaphore.Semaphore;
+  /** Lines accepted by `log()` so far. Counted synchronously so dropped lines never queue. */
+  readonly logBox: { lines: number };
 }
 
 interface RunScopes {
@@ -325,9 +339,8 @@ interface SessionHandleContext {
   readonly sessionTarget: WorkspaceTarget;
   readonly threadId: string;
   readonly closedRef: Ref.Ref<boolean>;
-  readonly closeDeferred: Deferred.Deferred<void>;
-  readonly sessionThreadScope: Scope.Closeable;
-  readonly sessionWorktreeScope: Scope.Closeable;
+  /** Shared teardown. Concurrent `close()` callers all wait for the same completion. */
+  readonly close: Effect.Effect<void>;
   readonly runHostPromise: RunHostPromise;
 }
 
@@ -357,6 +370,21 @@ function asStringArray(value: unknown): ReadonlyArray<string> {
   return value.filter((item): item is string => typeof item === 'string' && item.length > 0);
 }
 
+export function isJsonValue(value: unknown): value is JsonValue {
+  if (value === null) return true;
+  switch (typeof value) {
+    case 'string':
+    case 'boolean':
+      return true;
+    case 'number':
+      return Number.isFinite(value);
+    case 'object':
+      return Array.isArray(value) ? value.every(isJsonValue) : Object.values(value).every(isJsonValue);
+    default:
+      return false;
+  }
+}
+
 function parseExecOpts(
   execOpts: unknown,
 ):
@@ -375,53 +403,105 @@ function parseExecOpts(
   };
 }
 
+function optionError(fn: string, reason: string): ScriptExecutionError {
+  return new ScriptExecutionError({ reason: `${fn}(): ${reason}` });
+}
+
+function describeValue(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
+/** Splits `(prompt, opts)` and `({ prompt, ...opts })` call forms. */
+function splitPromptAndOptions(
+  first: unknown,
+  second: unknown,
+): { readonly prompt: string; readonly opts: Record<string, unknown> } {
+  if (typeof first === 'string') {
+    return { prompt: first, opts: isPlainRecord(second) ? second : {} };
+  }
+  if (isPlainRecord(first)) {
+    return { prompt: typeof first['prompt'] === 'string' ? first['prompt'] : '', opts: first };
+  }
+  return { prompt: '', opts: {} };
+}
+
+function decodeIsolation(fn: string, raw: unknown): Effect.Effect<WorkerIsolation, ScriptExecutionError> {
+  if (raw === undefined) return Effect.succeed('shared');
+  const parsed = workerIsolationSchema.safeParse(raw);
+  return parsed.success
+    ? Effect.succeed(parsed.data)
+    : Effect.fail(optionError(fn, `isolation must be "shared" or "worktree", got ${describeValue(raw)}.`));
+}
+
+function decodeOwns(fn: string, raw: unknown): Effect.Effect<ReadonlyArray<string>, ScriptExecutionError> {
+  if (raw === undefined) return Effect.succeed([]);
+  const parsed = ownsPatternsSchema.safeParse(raw);
+  return parsed.success
+    ? Effect.succeed(parsed.data)
+    : Effect.fail(optionError(fn, `owns must be an array of non-empty glob strings, got ${describeValue(raw)}.`));
+}
+
+function decodePermissionMode(
+  fn: string,
+  raw: unknown,
+): Effect.Effect<PermissionMode | undefined, ScriptExecutionError> {
+  if (raw === undefined) return Effect.succeed(undefined);
+  const mode = asPermissionMode(raw);
+  return mode !== undefined
+    ? Effect.succeed(mode)
+    : Effect.fail(optionError(fn, `permissionMode must be "accept-edits", "auto" or "full", got ${describeValue(raw)}.`));
+}
+
+function decodeSchemaOption(
+  fn: string,
+  raw: unknown,
+): Effect.Effect<Record<string, unknown> | null, ScriptExecutionError> {
+  if (raw === undefined || raw === null) return Effect.succeed(null);
+  return isPlainRecord(raw)
+    ? Effect.succeed(raw)
+    : Effect.fail(optionError(fn, `schema must be a JSON Schema object, got ${describeValue(raw)}.`));
+}
+
 function normalizeWorkerOptions(
   first: unknown,
   second: unknown,
-  defaultLabel: string,
-): NormalizedWorkerOptions {
-  let prompt = '';
-  let opts: Record<string, unknown> = {};
-  if (typeof first === 'string') {
-    prompt = first;
-    if (isPlainRecord(second)) {
-      opts = second;
-    }
-  } else if (isPlainRecord(first)) {
-    opts = first;
-    if (typeof opts['prompt'] === 'string') {
-      prompt = opts['prompt'];
-    }
-  }
+  fn: 'agent' | 'session',
+): Effect.Effect<NormalizedWorkerOptions, ScriptExecutionError> {
+  return Effect.gen(function* () {
+    const { prompt, opts } = splitPromptAndOptions(first, second);
+    const label = asOptionalString(opts['label']) ?? fn;
+    const model = asOptionalString(opts['model']);
+    const providerId = asOptionalString(opts['providerId']) ?? asOptionalString(opts['provider']);
+    const reasoningLevel =
+      asOptionalString(opts['reasoningLevel']) ?? asOptionalString(opts['reasoning']);
+    const permissionMode = yield* decodePermissionMode(fn, opts['permissionMode']);
+    const isolation = yield* decodeIsolation(fn, opts['isolation']);
+    const baseBranch = asOptionalString(opts['baseBranch']);
+    const owns = yield* decodeOwns(fn, opts['owns']);
+    const schema = yield* decodeSchemaOption(fn, opts['schema']);
+    const timeoutMs = asOptionalNumber(opts['timeoutMs']);
 
-  const label = asOptionalString(opts['label']) ?? defaultLabel;
-  const model = asOptionalString(opts['model']);
-  const providerId = asOptionalString(opts['providerId']) ?? asOptionalString(opts['provider']);
-  const reasoningLevel =
-    asOptionalString(opts['reasoningLevel']) ?? asOptionalString(opts['reasoning']);
-  const permissionMode = asPermissionMode(opts['permissionMode']);
-  const isolation = opts['isolation'] === 'worktree' ? 'worktree' : 'shared';
-  const baseBranch = asOptionalString(opts['baseBranch']);
-  const owns = asStringArray(opts['owns']);
-  const schema = isPlainRecord(opts['schema']) ? opts['schema'] : null;
-  const timeoutMs = asOptionalNumber(opts['timeoutMs']);
-
-  return {
-    prompt,
-    label,
-    ...(model !== undefined ? { model } : {}),
-    ...(providerId !== undefined ? { providerId } : {}),
-    ...(reasoningLevel !== undefined ? { reasoningLevel } : {}),
-    ...(permissionMode !== undefined ? { permissionMode } : {}),
-    isolation,
-    ...(baseBranch !== undefined ? { baseBranch } : {}),
-    owns,
-    schema,
-    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-  };
+    return {
+      prompt,
+      label,
+      ...(model !== undefined ? { model } : {}),
+      ...(providerId !== undefined ? { providerId } : {}),
+      ...(reasoningLevel !== undefined ? { reasoningLevel } : {}),
+      ...(permissionMode !== undefined ? { permissionMode } : {}),
+      isolation,
+      ...(baseBranch !== undefined ? { baseBranch } : {}),
+      owns,
+      schema,
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    };
+  });
 }
 
-function normalizeLlmOptions(first: unknown, second: unknown): {
+interface NormalizedLlmOptions {
   readonly prompt: string;
   readonly label: string;
   readonly system?: string;
@@ -429,37 +509,38 @@ function normalizeLlmOptions(first: unknown, second: unknown): {
   readonly schema: Record<string, unknown> | null;
   readonly model?: string;
   readonly maxTokens?: number;
-} {
-  let prompt = '';
-  let opts: Record<string, unknown> = {};
-  if (typeof first === 'string') {
-    prompt = first;
-    if (isPlainRecord(second)) {
-      opts = second;
-    }
-  } else if (isPlainRecord(first)) {
-    opts = first;
-    if (typeof opts['prompt'] === 'string') {
-      prompt = opts['prompt'];
-    }
-  }
+}
 
-  const label = asOptionalString(opts['label']) ?? 'llm';
-  const system = asOptionalString(opts['system']);
-  const schema = isPlainRecord(opts['schema']) ? opts['schema'] : null;
-  const model = asOptionalString(opts['model']);
-  const maxTokens = asOptionalNumber(opts['maxTokens']);
-  const hasInput = Object.hasOwn(opts, 'input') && opts['input'] !== undefined;
+function normalizeLlmOptions(
+  first: unknown,
+  second: unknown,
+): Effect.Effect<NormalizedLlmOptions, ScriptExecutionError> {
+  return Effect.gen(function* () {
+    const { prompt, opts } = splitPromptAndOptions(first, second);
+    const label = asOptionalString(opts['label']) ?? 'llm';
+    const system = asOptionalString(opts['system']);
+    const schema = yield* decodeSchemaOption('llm', opts['schema']);
+    const model = asOptionalString(opts['model']);
+    const rawMaxTokens = opts['maxTokens'];
+    if (rawMaxTokens !== undefined && !(Number.isInteger(rawMaxTokens) && typeof rawMaxTokens === 'number' && rawMaxTokens > 0)) {
+      return yield* optionError('llm', `maxTokens must be a positive integer, got ${describeValue(rawMaxTokens)}.`);
+    }
+    const maxTokens = typeof rawMaxTokens === 'number' ? rawMaxTokens : undefined;
+    const rawInput = opts['input'];
+    if (rawInput !== undefined && !isJsonValue(rawInput)) {
+      return yield* optionError('llm', 'input must be a JSON value.');
+    }
 
-  return {
-    prompt,
-    label,
-    ...(system !== undefined ? { system } : {}),
-    ...(hasInput ? { input: opts['input'] as JsonValue } : {}),
-    schema,
-    ...(model !== undefined ? { model } : {}),
-    ...(maxTokens !== undefined ? { maxTokens } : {}),
-  };
+    return {
+      prompt,
+      label,
+      ...(system !== undefined ? { system } : {}),
+      ...(rawInput !== undefined ? { input: rawInput } : {}),
+      schema,
+      ...(model !== undefined ? { model } : {}),
+      ...(maxTokens !== undefined ? { maxTokens } : {}),
+    };
+  });
 }
 
 function tryParseJson(text: string): unknown {
@@ -587,7 +668,7 @@ function deleteQueuedNotificationIfPresent(
       next.delete(runId);
       return [entry, next] as const;
     });
-    if (pending !== null && deps.workers.cancelQueuedNotification !== undefined) {
+    if (pending !== null) {
       yield* deps.workers.cancelQueuedNotification(pending);
     }
   });
@@ -619,21 +700,6 @@ function sendBackgroundSummaryOnce(
       }
     }
   });
-}
-
-function recordJournal(deps: EngineDeps, entry: JournalEntryRecord): Effect.Effect<void> {
-  return deps.ledger.recordJournalEntry !== undefined
-    ? deps.ledger.recordJournalEntry(entry)
-    : Effect.void;
-}
-
-function listJournal(
-  deps: EngineDeps,
-  runId: string,
-): Effect.Effect<ReadonlyArray<JournalEntryRecord>> {
-  return deps.ledger.listJournalEntries !== undefined
-    ? deps.ledger.listJournalEntries(runId)
-    : Effect.succeed([]);
 }
 
 const MAX_JOURNAL_INPUT_BYTES = 8192;
@@ -672,96 +738,143 @@ function serializeJournalResult(value: unknown): string {
   }
 }
 
-function parseJournalResult<A>(resultJson: string | null): A {
+function parseJournalResult(resultJson: string | null): unknown {
   if (resultJson === null) {
-    return null as A;
+    return null;
   }
-  return JSON.parse(resultJson) as A;
+  const parsed: unknown = JSON.parse(resultJson);
+  return parsed;
 }
 
-function writeJournalEntry(ctx: RunContext, entry: JournalEntryRecord): Effect.Effect<void> {
-  return Effect.gen(function* () {
-    yield* Ref.update(ctx.journalRef, (map) => {
-      const next = new Map(map);
-      next.set(entry.seq, entry);
-      return next;
-    });
-    yield* recordJournal(ctx.deps, entry);
+type JournalPatch = Partial<Pick<JournalEntryRecord, 'status' | 'resultJson' | 'error' | 'threadId'>>;
+
+/** One call transition. The call row, its journal entry and run `updatedAt` commit together. */
+interface CallUpdate {
+  readonly call: Partial<CallView>;
+  readonly event?: CallStateEvent;
+  readonly journal?: JournalPatch;
+}
+
+function reduceCallEvent(state: RunMachineState, seq: number, event: CallStateEvent, at: number): RunMachineState {
+  switch (event.type) {
+    case 'settle':
+      return reduceRunMachine(state, { type: 'settle', seq, at });
+    case 'fail':
+      return reduceRunMachine(state, { type: 'fail', seq, at, error: event.error });
+    case 'retrying':
+      return reduceRunMachine(state, { type: 'retrying', seq, at, reason: event.reason });
+    case 'cancel':
+      return reduceRunMachine(state, { type: 'cancel', seq, at });
+  }
+}
+
+function patchMapEntry<K, V>(
+  ref: Ref.Ref<ReadonlyMap<K, V>>,
+  key: K,
+  patch: (current: V) => V,
+): Effect.Effect<V | null> {
+  return Ref.modify(ref, (map) => {
+    const existing = map.get(key);
+    if (existing === undefined) {
+      return [null, map] as const;
+    }
+    const next = patch(existing);
+    const nextMap = new Map(map);
+    nextMap.set(key, next);
+    return [next, nextMap] as const;
   });
 }
 
-function updateJournalEntry(
-  ctx: RunContext,
-  seq: number,
-  patch: Partial<Pick<JournalEntryRecord, 'status' | 'resultJson' | 'error' | 'threadId' | 'updatedAt'>>,
-): Effect.Effect<void> {
+function updateCallState(ctx: RunContext, seq: number, update: CallUpdate): Effect.Effect<void> {
   return Effect.gen(function* () {
-    const updated = yield* Ref.modify(ctx.journalRef, (map) => {
-      const existing = map.get(seq);
-      if (existing === undefined) {
-        return [null, map] as const;
-      }
-      const nextEntry: JournalEntryRecord = { ...existing, ...patch };
-      const nextMap = new Map(map);
-      nextMap.set(seq, nextEntry);
-      return [nextEntry, nextMap] as const;
-    });
-    if (updated !== null) {
-      yield* recordJournal(ctx.deps, updated);
+    const now = yield* Clock.currentTimeMillis;
+    const event = update.event;
+    if (event !== undefined) {
+      yield* Ref.update(ctx.machineRef, (state) => reduceCallEvent(state, seq, event, now));
+    }
+    const call = yield* patchMapEntry(ctx.callsRef, seq, (existing) => ({ ...existing, ...update.call }));
+    const journalPatch = update.journal;
+    const journal =
+      journalPatch === undefined
+        ? null
+        : yield* patchMapEntry(ctx.journalRef, seq, (existing) => ({ ...existing, ...journalPatch, updatedAt: now }));
+    if (call !== null) {
+      yield* ctx.deps.ledger.settleCall(ctx.runId, call, journal, now);
+      ctx.deps.notifyChanged(ctx.runId);
+    } else if (journal !== null) {
+      yield* ctx.deps.ledger.recordJournalEntry(journal);
     }
   });
 }
 
+/** Sweeps calls the run machine settled at run end, writing each call with its journal entry. */
 function syncSweptCallsToLedger(
   ctx: RunContext,
   nextMachine: RunMachineState,
 ): Effect.Effect<void> {
   return Effect.gen(function* () {
-    const currentCalls = yield* Ref.get(ctx.callsRef);
-    const updatedMap = new Map(currentCalls);
-    const changedCalls: CallView[] = [];
     for (const mc of nextMachine.calls) {
-      const existing = updatedMap.get(mc.seq);
+      const calls = yield* Ref.get(ctx.callsRef);
+      const existing = calls.get(mc.seq);
       if (existing === undefined) continue;
-      if (
-        existing.status !== mc.status ||
-        existing.finishedAt !== mc.finishedAt ||
-        existing.error !== mc.error
-      ) {
-        const updated: CallView = {
-          ...existing,
-          status: mc.status,
-          finishedAt: mc.finishedAt,
-          error: mc.error,
-        };
-        updatedMap.set(mc.seq, updated);
-        changedCalls.push(updated);
-      }
-    }
-    if (changedCalls.length > 0) {
-      yield* Ref.set(ctx.callsRef, updatedMap);
-      for (const call of changedCalls) {
-        yield* ctx.deps.ledger.upsertCall(ctx.runId, call);
-      }
-    }
-    const currentJournal = yield* Ref.get(ctx.journalRef);
-    for (const mc of nextMachine.calls) {
-      const entry = currentJournal.get(mc.seq);
-      if (entry === undefined) continue;
-      if (entry.status !== 'running' && entry.status !== 'retrying') continue;
-      if (entry.status !== mc.status || entry.error !== mc.error) {
-        yield* updateJournalEntry(ctx, mc.seq, {
-          status: mc.status,
-          error: mc.error,
-          updatedAt: mc.finishedAt ?? nextMachine.finishedAt ?? entry.updatedAt,
-        });
-      }
+      const callChanged =
+        existing.status !== mc.status || existing.finishedAt !== mc.finishedAt || existing.error !== mc.error;
+      const entry = (yield* Ref.get(ctx.journalRef)).get(mc.seq);
+      const journalChanged =
+        entry !== undefined &&
+        (entry.status === 'running' || entry.status === 'retrying') &&
+        (entry.status !== mc.status || entry.error !== mc.error);
+      if (!callChanged && !journalChanged) continue;
+      yield* updateCallState(ctx, mc.seq, {
+        call: { status: mc.status, finishedAt: mc.finishedAt, error: mc.error },
+        ...(journalChanged ? { journal: { status: mc.status, error: mc.error } } : {}),
+      });
     }
   });
 }
 
 function allocateCallSeq(ctx: RunContext): Effect.Effect<number> {
   return Ref.updateAndGet(ctx.seqRef, (n) => n + 1);
+}
+
+function newCallView(ctx: RunContext, seq: number, spec: DispatchCallSpec, now: number): CallView {
+  return {
+    id: `${ctx.runId}_c${seq}`,
+    seq,
+    kind: spec.kind,
+    durability: spec.durability,
+    label: spec.label,
+    phase: ctx.phaseBox.current,
+    status: 'running',
+    providerId: spec.providerId ?? null,
+    model: spec.model ?? null,
+    reasoningLevel: spec.reasoningLevel ?? null,
+    threadId: spec.threadId ?? null,
+    worktreeBranch: spec.worktreeBranch ?? null,
+    clampedFull: spec.clampedFull ?? false,
+    breakerTripped: false,
+    startedAt: now,
+    finishedAt: null,
+    error: null,
+    cached: false,
+  };
+}
+
+/** Records a new call and its journal entry in one ledger transaction. */
+function recordNewCall(
+  ctx: RunContext,
+  call: CallView,
+  journalEntry: JournalEntryRecord | null,
+  now: number,
+): Effect.Effect<void> {
+  return Effect.gen(function* () {
+    yield* Ref.update(ctx.callsRef, (map) => new Map(map).set(call.seq, call));
+    if (journalEntry !== null) {
+      yield* Ref.update(ctx.journalRef, (map) => new Map(map).set(journalEntry.seq, journalEntry));
+    }
+    yield* ctx.deps.ledger.settleCall(ctx.runId, call, journalEntry, now);
+    ctx.deps.notifyChanged(ctx.runId);
+  });
 }
 
 function dispatchCallWithSeq(
@@ -771,27 +884,7 @@ function dispatchCallWithSeq(
 ): Effect.Effect<CallView> {
   return Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
-    const currentPhase = ctx.phaseBox.current;
-    const call: CallView = {
-      id: `${ctx.runId}_c${seq}`,
-      seq,
-      kind: spec.kind,
-      durability: spec.durability,
-      label: spec.label,
-      phase: currentPhase,
-      status: 'running',
-      providerId: spec.providerId ?? null,
-      model: spec.model ?? null,
-      reasoningLevel: spec.reasoningLevel ?? null,
-      threadId: spec.threadId ?? null,
-      worktreeBranch: spec.worktreeBranch ?? null,
-      clampedFull: spec.clampedFull ?? false,
-      breakerTripped: false,
-      startedAt: now,
-      finishedAt: null,
-      error: null,
-      cached: false,
-    };
+    const call = newCallView(ctx, seq, spec, now);
     yield* Ref.update(ctx.machineRef, (state) =>
       reduceRunMachine(state, {
         type: 'dispatch',
@@ -801,73 +894,53 @@ function dispatchCallWithSeq(
         at: now,
       }),
     );
-    yield* Ref.update(ctx.callsRef, (map) => {
-      const next = new Map(map);
-      next.set(seq, call);
-      return next;
-    });
-    yield* ctx.deps.ledger.upsertCall(ctx.runId, call);
-    if (spec.argsHash !== undefined) {
-      yield* writeJournalEntry(ctx, {
-        runId: ctx.runId,
-        seq,
-        kind: spec.kind,
-        durability: spec.durability,
-        label: spec.label,
-        argsHash: spec.argsHash,
-        status: 'running',
-        inputJson: spec.inputJson ?? null,
-        resultJson: null,
-        error: null,
-        threadId: spec.threadId ?? null,
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-    yield* ctx.deps.ledger.updateRun(ctx.runId, { updatedAt: now });
-    ctx.deps.notifyChanged(ctx.runId);
+    const journalEntry: JournalEntryRecord | null =
+      spec.argsHash === undefined
+        ? null
+        : {
+            runId: ctx.runId,
+            seq,
+            kind: spec.kind,
+            durability: spec.durability,
+            label: spec.label,
+            argsHash: spec.argsHash,
+            status: 'running',
+            inputJson: spec.inputJson ?? null,
+            resultJson: null,
+            error: null,
+            threadId: spec.threadId ?? null,
+            createdAt: now,
+            updatedAt: now,
+          };
+    yield* recordNewCall(ctx, call, journalEntry, now);
     return call;
   });
 }
 
-function recordCachedCall<A>(
-  ctx: RunContext,
-  args: {
-    readonly seq: number;
-    readonly kind: CallKind;
-    readonly durability: CallDurability;
-    readonly label: string;
-    readonly argsHash: string;
-    readonly inputJson?: string | null;
-    readonly resultJson: string | null;
-    readonly threadId: string | null;
-    readonly providerId?: string | null;
-    readonly model?: string | null;
-    readonly reasoningLevel?: string | null;
-    readonly clampedFull?: boolean;
-  },
-): Effect.Effect<A> {
+interface CachedCallArgs {
+  readonly seq: number;
+  readonly kind: CallKind;
+  readonly durability: CallDurability;
+  readonly label: string;
+  readonly argsHash: string;
+  readonly inputJson?: string | null;
+  readonly resultJson: string;
+  readonly threadId: string | null;
+  readonly providerId?: string | null;
+  readonly model?: string | null;
+  readonly reasoningLevel?: string | null;
+  readonly clampedFull?: boolean;
+}
+
+/** Records a call served from the prior journal and returns its parsed result. */
+function recordCachedCall(ctx: RunContext, args: CachedCallArgs): Effect.Effect<unknown> {
   return Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
-    const currentPhase = ctx.phaseBox.current;
     const call: CallView = {
-      id: `${ctx.runId}_c${args.seq}`,
-      seq: args.seq,
-      kind: args.kind,
-      durability: args.durability,
-      label: args.label,
-      phase: currentPhase,
+      ...newCallView(ctx, args.seq, args, now),
       status: 'succeeded',
-      providerId: args.providerId ?? null,
-      model: args.model ?? null,
-      reasoningLevel: args.reasoningLevel ?? null,
       threadId: args.threadId,
-      worktreeBranch: null,
-      clampedFull: args.clampedFull ?? false,
-      breakerTripped: false,
-      startedAt: now,
       finishedAt: now,
-      error: null,
       cached: true,
     };
     yield* Ref.update(ctx.machineRef, (state) => {
@@ -880,80 +953,27 @@ function recordCachedCall<A>(
       });
       return reduceRunMachine(dispatched, { type: 'settle', seq: args.seq, at: now });
     });
-    yield* Ref.update(ctx.callsRef, (map) => {
-      const next = new Map(map);
-      next.set(args.seq, call);
-      return next;
-    });
-    yield* ctx.deps.ledger.upsertCall(ctx.runId, call);
-    yield* writeJournalEntry(ctx, {
-      runId: ctx.runId,
-      seq: args.seq,
-      kind: args.kind,
-      durability: args.durability,
-      label: args.label,
-      argsHash: args.argsHash,
-      status: 'succeeded',
-      inputJson: args.inputJson ?? null,
-      resultJson: args.resultJson,
-      error: null,
-      threadId: args.threadId,
-      createdAt: now,
-      updatedAt: now,
-    });
-    yield* ctx.deps.ledger.updateRun(ctx.runId, { updatedAt: now });
-    ctx.deps.notifyChanged(ctx.runId);
-    return parseJournalResult<A>(args.resultJson);
-  });
-}
-
-function updateCallState(
-  ctx: RunContext,
-  seq: number,
-  patch: Partial<CallView>,
-  event?: CallStateEvent,
-): Effect.Effect<void> {
-  return Effect.gen(function* () {
-    const now = yield* Clock.currentTimeMillis;
-    if (event !== undefined) {
-      yield* Ref.update(ctx.machineRef, (state) => {
-        switch (event.type) {
-          case 'settle':
-            return reduceRunMachine(state, { type: 'settle', seq, at: now });
-          case 'fail':
-            return reduceRunMachine(state, {
-              type: 'fail',
-              seq,
-              at: now,
-              error: event.error,
-            });
-          case 'retrying':
-            return reduceRunMachine(state, {
-              type: 'retrying',
-              seq,
-              at: now,
-              reason: event.reason,
-            });
-          case 'cancel':
-            return reduceRunMachine(state, { type: 'cancel', seq, at: now });
-        }
-      });
-    }
-    const updated = yield* Ref.modify(ctx.callsRef, (map) => {
-      const existing = map.get(seq);
-      if (existing === undefined) {
-        return [null, map] as const;
-      }
-      const nextCall: CallView = { ...existing, ...patch };
-      const nextMap = new Map(map);
-      nextMap.set(seq, nextCall);
-      return [nextCall, nextMap] as const;
-    });
-    if (updated !== null) {
-      yield* ctx.deps.ledger.upsertCall(ctx.runId, updated);
-      yield* ctx.deps.ledger.updateRun(ctx.runId, { updatedAt: now });
-      ctx.deps.notifyChanged(ctx.runId);
-    }
+    yield* recordNewCall(
+      ctx,
+      call,
+      {
+        runId: ctx.runId,
+        seq: args.seq,
+        kind: args.kind,
+        durability: args.durability,
+        label: args.label,
+        argsHash: args.argsHash,
+        status: 'succeeded',
+        inputJson: args.inputJson ?? null,
+        resultJson: args.resultJson,
+        error: null,
+        threadId: args.threadId,
+        createdAt: now,
+        updatedAt: now,
+      },
+      now,
+    );
+    return parseJournalResult(args.resultJson);
   });
 }
 
@@ -965,33 +985,17 @@ function succeedCall(
 ): Effect.Effect<void> {
   return Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
-    yield* updateCallState(
-      ctx,
-      seq,
-      {
-        status: 'succeeded',
-        ...(threadId !== undefined ? { threadId } : {}),
-        finishedAt: now,
-        error: null,
-      },
-      { type: 'settle' },
-    );
-    yield* updateJournalEntry(ctx, seq, {
-      status: 'succeeded',
-      resultJson: serializeJournalResult(result),
-      error: null,
-      ...(threadId !== undefined ? { threadId } : {}),
-      updatedAt: now,
+    const thread = threadId !== undefined ? { threadId } : {};
+    yield* updateCallState(ctx, seq, {
+      call: { status: 'succeeded', ...thread, finishedAt: now, error: null },
+      event: { type: 'settle' },
+      journal: { status: 'succeeded', resultJson: serializeJournalResult(result), error: null, ...thread },
     });
   });
 }
 
 function recordSpawnedThread(ctx: RunContext, seq: number, threadId: string): Effect.Effect<void> {
-  return Effect.gen(function* () {
-    const now = yield* Clock.currentTimeMillis;
-    yield* updateCallState(ctx, seq, { threadId });
-    yield* updateJournalEntry(ctx, seq, { threadId, updatedAt: now });
-  });
+  return updateCallState(ctx, seq, { call: { threadId }, journal: { threadId } });
 }
 
 function failCallWithError(ctx: RunContext, seq: number, err: unknown): Effect.Effect<void> {
@@ -999,22 +1003,11 @@ function failCallWithError(ctx: RunContext, seq: number, err: unknown): Effect.E
     const now = yield* Clock.currentTimeMillis;
     const message = formatHostError(err).message;
     const errThreadId = err instanceof WorkerFailed && err.threadId ? err.threadId : undefined;
-    yield* updateCallState(
-      ctx,
-      seq,
-      {
-        status: 'failed',
-        ...(errThreadId !== undefined ? { threadId: errThreadId } : {}),
-        finishedAt: now,
-        error: message,
-      },
-      { type: 'fail', error: message },
-    );
-    yield* updateJournalEntry(ctx, seq, {
-      status: 'failed',
-      ...(errThreadId !== undefined ? { threadId: errThreadId } : {}),
-      error: message,
-      updatedAt: now,
+    const thread = errThreadId !== undefined ? { threadId: errThreadId } : {};
+    yield* updateCallState(ctx, seq, {
+      call: { status: 'failed', ...thread, finishedAt: now, error: message },
+      event: { type: 'fail', error: message },
+      journal: { status: 'failed', ...thread, error: message },
     });
   });
 }
@@ -1027,32 +1020,12 @@ function interruptCall(
   return Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const isMutation = durability === 'mutation';
-    const nextStatus = isMutation ? 'unknown' : 'cancelled';
-    const reason = isMutation
-      ? 'Interrupted while mutation was in flight'
-      : 'Call interrupted';
-    if (isMutation) {
-      yield* updateCallState(ctx, seq, {
-        status: nextStatus,
-        finishedAt: now,
-        error: reason,
-      });
-    } else {
-      yield* updateCallState(
-        ctx,
-        seq,
-        {
-          status: nextStatus,
-          finishedAt: now,
-          error: reason,
-        },
-        { type: 'cancel' },
-      );
-    }
-    yield* updateJournalEntry(ctx, seq, {
-      status: nextStatus,
-      error: reason,
-      updatedAt: now,
+    const status = isMutation ? 'unknown' : 'cancelled';
+    const reason = isMutation ? 'Interrupted while mutation was in flight' : 'Call interrupted';
+    yield* updateCallState(ctx, seq, {
+      call: { status, finishedAt: now, error: reason },
+      ...(isMutation ? {} : { event: { type: 'cancel' } }),
+      journal: { status, error: reason },
     });
   });
 }
@@ -1117,17 +1090,97 @@ function releaseOwnershipClaim(ctx: RunContext, claimId: string | null): Effect.
     : Ref.update(ctx.activeClaimsRef, (claims) => claims.filter((c) => c.claimId !== claimId));
 }
 
-function snapshotDirtyFiles(
+/** Pre-turn workspace state for the ownership audit. */
+interface WorkspaceSnapshot {
+  readonly head: string | null;
+  /** Per-file patch text against `HEAD`, keyed by path. */
+  readonly patches: ReadonlyMap<string, string>;
+}
+
+const EMPTY_SNAPSHOT: WorkspaceSnapshot = { head: null, patches: new Map() };
+const GIT_SHA_PATTERN = /^[0-9a-f]{7,64}$/;
+const AUDIT_EXEC_TIMEOUT_MS = 15_000;
+
+/** Splits a unified diff into per-file sections keyed by the post-image path. */
+function splitPatchByFile(patch: string): ReadonlyMap<string, string> {
+  const sections = new Map<string, string>();
+  const headers = [...patch.matchAll(/^diff --git a\/.+? b\/(.+)$/gm)];
+  headers.forEach((header, index) => {
+    const path = header[1];
+    if (path === undefined) return;
+    const next = headers[index + 1];
+    sections.set(path, patch.slice(header.index, next === undefined ? patch.length : next.index));
+  });
+  return sections;
+}
+
+function readHead(ctx: RunContext, target: WorkspaceTarget): Effect.Effect<string | null> {
+  return ctx.deps.workspaceHost.exec(target, 'git rev-parse HEAD', { timeoutMs: AUDIT_EXEC_TIMEOUT_MS }).pipe(
+    Effect.map((result) => {
+      const sha = result.stdout.trim();
+      return result.exitCode === 0 && GIT_SHA_PATTERN.test(sha) ? sha : null;
+    }),
+    Effect.catch(() => Effect.succeed(null)),
+  );
+}
+
+function snapshotWorkspace(
   ctx: RunContext,
   target: WorkspaceTarget | null,
-): Effect.Effect<ReadonlySet<string>> {
+): Effect.Effect<WorkspaceSnapshot> {
   if (target === null) {
-    return Effect.succeed(new Set<string>());
+    return Effect.succeed(EMPTY_SNAPSHOT);
   }
-  return ctx.deps.workspaceHost.diff(target).pipe(
-    Effect.map((d) => new Set(d.files.map((f) => f.path))),
-    Effect.catch(() => Effect.succeed(new Set<string>())),
-  );
+  return Effect.gen(function* () {
+    const head = yield* readHead(ctx, target);
+    const diff = yield* ctx.deps.workspaceHost.diff(target).pipe(
+      Effect.catch(() => Effect.succeed({ files: [], patch: '' })),
+    );
+    const sections = splitPatchByFile(diff.patch);
+    const patches = new Map(diff.files.map((file) => [file.path, sections.get(file.path) ?? file.status]));
+    return { head, patches };
+  });
+}
+
+/** Files committed between two `HEAD`s. */
+function committedFiles(
+  ctx: RunContext,
+  target: WorkspaceTarget,
+  range: { readonly from: string; readonly to: string },
+): Effect.Effect<ReadonlyArray<string>> {
+  return ctx.deps.workspaceHost
+    .exec(target, `git diff --name-only ${range.from} ${range.to}`, { timeoutMs: AUDIT_EXEC_TIMEOUT_MS })
+    .pipe(
+      Effect.map((result) =>
+        result.exitCode === 0 ? result.stdout.split('\n').map((line) => line.trim()).filter((line) => line !== '') : [],
+      ),
+      Effect.catch(() => Effect.succeed([])),
+    );
+}
+
+/**
+ * Files changed since `baseline`: new or edited diff sections, dirty files that became clean,
+ * and files in commits made since the baseline `HEAD`.
+ */
+function changedSinceSnapshot(
+  ctx: RunContext,
+  target: WorkspaceTarget,
+  baseline: WorkspaceSnapshot,
+): Effect.Effect<ReadonlyArray<string>> {
+  return Effect.gen(function* () {
+    const current = yield* snapshotWorkspace(ctx, target);
+    const changed = new Set<string>();
+    for (const [path, patch] of current.patches) {
+      if (baseline.patches.get(path) !== patch) changed.add(path);
+    }
+    for (const path of baseline.patches.keys()) {
+      if (!current.patches.has(path)) changed.add(path);
+    }
+    if (baseline.head !== null && current.head !== null && baseline.head !== current.head) {
+      for (const path of yield* committedFiles(ctx, target, { from: baseline.head, to: current.head })) changed.add(path);
+    }
+    return [...changed];
+  });
 }
 
 function verifyOwnershipDiff(
@@ -1136,18 +1189,13 @@ function verifyOwnershipDiff(
     readonly target: WorkspaceTarget | null;
     readonly owns: ReadonlyArray<string>;
     readonly ownerLabel: string;
-    readonly baselineFiles: ReadonlySet<string>;
+    readonly baseline: WorkspaceSnapshot;
   },
 ): Effect.Effect<void, OwnershipConflict> {
   return Effect.gen(function* () {
     if (args.owns.length === 0 || args.target === null) return;
-    const postDiff = yield* ctx.deps.workspaceHost
-      .diff(args.target)
-      .pipe(Effect.catch(() => Effect.succeed({ files: [], patch: '' })));
-    const newlyChanged = postDiff.files
-      .map((f) => f.path)
-      .filter((file) => !args.baselineFiles.has(file));
-    const audit = auditOwnershipDiff(args.owns, newlyChanged);
+    const changed = yield* changedSinceSnapshot(ctx, args.target, args.baseline);
+    const audit = auditOwnershipDiff(args.owns, changed);
     if (audit.violations.length > 0) {
       return yield* new OwnershipConflict({
         requested: [...args.owns],
@@ -1229,20 +1277,10 @@ function handleWorkerRateLimit(
 
       if (decision.status === 'retrying') {
         const retryReason = decision.reason ?? err.reason ?? formatted;
-        yield* updateCallState(
-          ctx,
-          seq,
-          {
-            status: 'retrying',
-            breakerTripped: false,
-            error: retryReason,
-          },
-          { type: 'retrying', reason: retryReason },
-        );
-        yield* updateJournalEntry(ctx, seq, {
-          status: 'retrying',
-          error: retryReason,
-          updatedAt: now,
+        yield* updateCallState(ctx, seq, {
+          call: { status: 'retrying', breakerTripped: false, error: retryReason },
+          event: { type: 'retrying', reason: retryReason },
+          journal: { status: 'retrying', error: retryReason },
         });
         return;
       }
@@ -1258,39 +1296,18 @@ function handleWorkerRateLimit(
           reason: tripReason,
         }),
       );
-      yield* updateCallState(
-        ctx,
-        seq,
-        {
-          status: 'failed',
-          breakerTripped: true,
-          finishedAt: now,
-          error: formatted,
-        },
-        { type: 'fail', error: formatted },
-      );
-      yield* updateJournalEntry(ctx, seq, {
-        status: 'failed',
-        error: formatted,
-        updatedAt: now,
+      yield* updateCallState(ctx, seq, {
+        call: { status: 'failed', breakerTripped: true, finishedAt: now, error: formatted },
+        event: { type: 'fail', error: formatted },
+        journal: { status: 'failed', error: formatted },
       });
       return;
     }
 
-    yield* updateCallState(
-      ctx,
-      seq,
-      {
-        status: 'failed',
-        finishedAt: now,
-        error: formatted,
-      },
-      { type: 'fail', error: formatted },
-    );
-    yield* updateJournalEntry(ctx, seq, {
-      status: 'failed',
-      error: formatted,
-      updatedAt: now,
+    yield* updateCallState(ctx, seq, {
+      call: { status: 'failed', finishedAt: now, error: formatted },
+      event: { type: 'fail', error: formatted },
+      journal: { status: 'failed', error: formatted },
     });
   });
 }
@@ -1313,21 +1330,10 @@ function checkBreaker(
         reason: status.reason,
       });
       const message = formatHostError(err).message;
-      yield* updateCallState(
-        ctx,
-        seq,
-        {
-          status: 'failed',
-          breakerTripped: true,
-          finishedAt: now,
-          error: message,
-        },
-        { type: 'fail', error: message },
-      );
-      yield* updateJournalEntry(ctx, seq, {
-        status: 'failed',
-        error: message,
-        updatedAt: now,
+      yield* updateCallState(ctx, seq, {
+        call: { status: 'failed', breakerTripped: true, finishedAt: now, error: message },
+        event: { type: 'fail', error: message },
+        journal: { status: 'failed', error: message },
       });
       return yield* err;
     }
@@ -1346,6 +1352,93 @@ function requireOriginTarget(
           reason: 'Origin thread has no bound workspace target.',
         }),
       );
+}
+
+/**
+ * Acquires a worktree into `scope` and records it in the ledger before anything can interrupt in between.
+ * The adapter's release deletes the environment and then the record.
+ */
+function acquireRecordedWorktree(
+  ctx: RunContext,
+  scope: Scope.Scope,
+  args: { readonly projectId: string; readonly hostId: string; readonly opts: NormalizedWorkerOptions },
+): Effect.Effect<WorktreeLease, WorktreeFailed> {
+  return Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const lease = yield* restore(
+        ctx.deps.workspaceHost
+          .acquireWorktree({
+            projectId: args.projectId,
+            hostId: args.hostId,
+            label: args.opts.label,
+            ...(args.opts.baseBranch !== undefined ? { baseBranch: args.opts.baseBranch } : {}),
+          })
+          .pipe(Scope.provide(scope)),
+      );
+      const createdAt = yield* Clock.currentTimeMillis;
+      yield* ctx.deps.ledger.recordWorktree({
+        environmentId: lease.environmentId,
+        runId: ctx.runId,
+        branch: lease.branchName,
+        createdAt,
+      });
+      return lease;
+    }),
+  );
+}
+
+interface WorkerTurnArgs {
+  readonly seq: number;
+  readonly callId: string;
+  readonly environmentId: string;
+  readonly opts: NormalizedWorkerOptions;
+  readonly resolved: ResolvedWorkerTarget;
+  readonly compiled: CompiledStructuredSchema | null;
+}
+
+/**
+ * Spawns a worker into `scope` and awaits its first turn.
+ * Only the spawn is uninterruptible. The wait can be interrupted, and closing `scope` stops and archives the thread.
+ */
+function spawnWorkerTurn(ctx: RunContext, scope: Scope.Scope, args: WorkerTurnArgs) {
+  const { workers } = ctx.deps;
+  return Effect.acquireRelease(
+    workers.spawnThread({
+      runId: ctx.runId,
+      callId: args.callId,
+      originThreadId: ctx.originThreadId,
+      projectId: ctx.defaults.projectId ?? '',
+      environmentId: args.environmentId,
+      label: args.opts.label,
+      prompt: args.opts.prompt,
+      providerId: args.resolved.providerId,
+      model: args.resolved.model,
+      reasoningLevel: args.resolved.reasoningLevel,
+      permissionMode: args.resolved.permissionMode,
+      schema: args.compiled?.toolSchema ?? null,
+      depth: ctx.depth + 1,
+    }),
+    (worker) => workers.stopAndArchive(worker.threadId),
+  ).pipe(
+    Effect.tap((worker) => recordSpawnedThread(ctx, args.seq, worker.threadId)),
+    Effect.flatMap((worker) =>
+      workers.waitForTurn({
+        worker,
+        ...(args.opts.timeoutMs !== undefined ? { timeoutMs: args.opts.timeoutMs } : {}),
+      }),
+    ),
+    Scope.provide(scope),
+    (turn) => ctx.agentSemaphore.withPermit(turn),
+    Effect.tapError((err) =>
+      handleWorkerRateLimit(ctx, {
+        seq: args.seq,
+        providerId: args.resolved.providerId,
+        model: args.resolved.model,
+        err,
+      }),
+    ),
+    Effect.onInterrupt(() => interruptCall(ctx, args.seq, 'agent')),
+  );
 }
 
 interface AgentCallResources {
@@ -1443,15 +1536,11 @@ function runAgentBody(
         return yield* wtErr;
       }
       resources.callWorktreeScope = yield* Scope.fork(scopes.worktreesScope);
-      resources.lease = yield* ctx.deps.workspaceHost
-        .acquireWorktree({
-          projectId: ctx.defaults.projectId,
-          hostId: ctx.defaults.hostId,
-          label: opts.label,
-          ...(opts.baseBranch !== undefined ? { baseBranch: opts.baseBranch } : {}),
-        })
-        .pipe(
-          Scope.provide(resources.callWorktreeScope),
+      resources.lease = yield* acquireRecordedWorktree(ctx, resources.callWorktreeScope, {
+        projectId: ctx.defaults.projectId,
+        hostId: ctx.defaults.hostId,
+        opts,
+      }).pipe(
           Effect.tapError((err) =>
             recordFailedWorkerResolution(ctx, {
               seq,
@@ -1511,57 +1600,28 @@ function runAgentBody(
 
     yield* checkBreaker(ctx, call.seq, resolved.providerId, resolved.model);
 
-    const baselineDirty =
-      opts.owns.length > 0 && opts.isolation !== 'worktree'
-        ? yield* snapshotDirtyFiles(ctx, auditTarget)
-        : new Set<string>();
+    const audited = opts.owns.length > 0 && opts.isolation !== 'worktree';
+    const baseline = audited ? yield* snapshotWorkspace(ctx, auditTarget) : EMPTY_SNAPSHOT;
 
     resources.callThreadScope = yield* Scope.fork(scopes.sessionsScope);
 
-    const turnResult = yield* ctx.agentSemaphore
-      .withPermit(
-        Effect.acquireRelease(
-          ctx.deps.workers.spawnAndWait({
-            runId: ctx.runId,
-            callId: call.id,
-            originThreadId: ctx.originThreadId,
-            projectId: ctx.defaults.projectId ?? '',
-            environmentId: targetEnvironmentId ?? '',
-            label: opts.label,
-            prompt: opts.prompt,
-            providerId: resolved.providerId,
-            model: resolved.model,
-            reasoningLevel: resolved.reasoningLevel,
-            permissionMode: resolved.permissionMode,
-            schema: compiled?.toolSchema ?? null,
-            depth: ctx.depth + 1,
-            keepOpen: false,
-            onSpawned: (threadId) => recordSpawnedThread(ctx, call.seq, threadId),
-            ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
-          }),
-          (result) => ctx.deps.workers.stopAndArchive(result.threadId),
-        ).pipe(Scope.provide(resources.callThreadScope)),
-      )
-      .pipe(
-        Effect.tapError((err) =>
-          handleWorkerRateLimit(ctx, {
-            seq: call.seq,
-            providerId: resolved.providerId,
-            model: resolved.model,
-            err,
-          }),
-        ),
-        Effect.onInterrupt(() => interruptCall(ctx, call.seq, 'agent')),
-      );
+    const turnResult = yield* spawnWorkerTurn(ctx, resources.callThreadScope, {
+      seq: call.seq,
+      callId: call.id,
+      environmentId: targetEnvironmentId ?? '',
+      opts,
+      resolved,
+      compiled,
+    });
 
-    yield* updateCallState(ctx, call.seq, { threadId: turnResult.threadId });
+    yield* updateCallState(ctx, call.seq, { call: { threadId: turnResult.threadId } });
 
-    if (opts.owns.length > 0 && opts.isolation !== 'worktree') {
+    if (audited) {
       yield* verifyOwnershipDiff(ctx, {
         target: auditTarget,
         owns: opts.owns,
         ownerLabel: opts.label,
-        baselineFiles: baselineDirty,
+        baseline,
       }).pipe(Effect.tapError((err) => failCallWithError(ctx, call.seq, err)));
     }
 
@@ -1605,7 +1665,7 @@ function runAgentEffect(
   second: unknown,
 ) {
   return Effect.gen(function* () {
-    const opts = normalizeWorkerOptions(first, second, 'agent');
+    const opts = yield* normalizeWorkerOptions(first, second, 'agent');
     const compiled = yield* compileSchemaOrFail(opts.label, opts.schema);
     const argsHash = hashCallArgs('agent', opts.label, workerArgsPayload(opts));
     const seq = yield* allocateCallSeq(ctx);
@@ -1702,10 +1762,8 @@ function sessionSendEffect(
     });
     yield* checkBreaker(sh.ctx, call.seq, sh.resolved.providerId, sh.resolved.model);
 
-    const turnBaseline =
-      sh.opts.owns.length > 0 && sh.opts.isolation !== 'worktree'
-        ? yield* snapshotDirtyFiles(sh.ctx, sh.sessionTarget)
-        : new Set<string>();
+    const audited = sh.opts.owns.length > 0 && sh.opts.isolation !== 'worktree';
+    const baseline = audited ? yield* snapshotWorkspace(sh.ctx, sh.sessionTarget) : EMPTY_SNAPSHOT;
 
     const turn = yield* sh.ctx.agentSemaphore
       .withPermit(
@@ -1730,12 +1788,12 @@ function sessionSendEffect(
         Effect.onInterrupt(() => interruptCall(sh.ctx, call.seq, 'agent')),
       );
 
-    if (sh.opts.owns.length > 0 && sh.opts.isolation !== 'worktree') {
+    if (audited) {
       yield* verifyOwnershipDiff(sh.ctx, {
         target: sh.sessionTarget,
         owns: sh.opts.owns,
         ownerLabel: sh.opts.label,
-        baselineFiles: turnBaseline,
+        baseline,
       }).pipe(Effect.tapError((err) => failCallWithError(sh.ctx, call.seq, err)));
     }
 
@@ -1806,22 +1864,16 @@ function runSessionWorkspaceCall<A, E>(
   });
 }
 
-function sessionCloseEffect(sh: SessionHandleContext): Effect.Effect<void> {
+/** Archives the session thread strictly before deleting its worktree. */
+function makeSessionTeardown(
+  closedRef: Ref.Ref<boolean>,
+  resources: SessionOpenResources,
+): Effect.Effect<void> {
   return Effect.gen(function* () {
-    const wasClosed = yield* Ref.getAndSet(sh.closedRef, true);
-    if (wasClosed) {
-      yield* Deferred.await(sh.closeDeferred);
-      return;
-    }
-    yield* Effect.ensuring(
-      Effect.gen(function* () {
-        // Archive thread strictly BEFORE deleting its worktree.
-        yield* Scope.close(sh.sessionThreadScope, Exit.void);
-        yield* Scope.close(sh.sessionWorktreeScope, Exit.void);
-      }),
-      Deferred.succeed(sh.closeDeferred, undefined).pipe(Effect.ignore),
-    );
-  });
+    yield* Ref.set(closedRef, true);
+    yield* Scope.close(resources.sessionThreadScope, Exit.void);
+    yield* Scope.close(resources.sessionWorktreeScope, Exit.void);
+  }).pipe(Effect.uninterruptible);
 }
 
 function makeSessionHandle(sh: SessionHandleContext): SandboxSessionHandle {
@@ -1845,7 +1897,7 @@ function makeSessionHandle(sh: SessionHandleContext): SandboxSessionHandle {
         runSessionWorkspaceCall(
           sh,
           { op: 'exec', durability: 'mutation', payload: { op: 'exec', cmd, opts: parsed ?? null } },
-          sh.ctx.deps.workspaceHost.exec(sh.sessionTarget, cmd, parsed),
+          sh.ctx.execSemaphore.withPermit(sh.ctx.deps.workspaceHost.exec(sh.sessionTarget, cmd, parsed)),
         ),
       );
     },
@@ -1873,7 +1925,7 @@ function makeSessionHandle(sh: SessionHandleContext): SandboxSessionHandle {
           sh.ctx.deps.workspaceHost.diff(sh.sessionTarget),
         ),
       ),
-    close: () => sh.runHostPromise(sessionCloseEffect(sh)),
+    close: () => sh.runHostPromise(sh.close),
   };
 }
 
@@ -1926,15 +1978,11 @@ function openSessionBody(
         });
         return yield* wtErr;
       }
-      resources.lease = yield* ctx.deps.workspaceHost
-        .acquireWorktree({
-          projectId: ctx.defaults.projectId,
-          hostId: ctx.defaults.hostId,
-          label: opts.label,
-          ...(opts.baseBranch !== undefined ? { baseBranch: opts.baseBranch } : {}),
-        })
-        .pipe(
-          Scope.provide(resources.sessionWorktreeScope),
+      resources.lease = yield* acquireRecordedWorktree(ctx, resources.sessionWorktreeScope, {
+        projectId: ctx.defaults.projectId,
+        hostId: ctx.defaults.hostId,
+        opts,
+      }).pipe(
           Effect.tapError((err) =>
             recordFailedWorkerResolution(ctx, {
               seq,
@@ -2011,53 +2059,24 @@ function openSessionBody(
 
     yield* checkBreaker(ctx, openCall.seq, resolved.providerId, resolved.model);
 
-    const baselineDirty =
-      opts.owns.length > 0 && opts.isolation !== 'worktree'
-        ? yield* snapshotDirtyFiles(ctx, sessionTarget)
-        : new Set<string>();
+    const audited = opts.owns.length > 0 && opts.isolation !== 'worktree';
+    const baseline = audited ? yield* snapshotWorkspace(ctx, sessionTarget) : EMPTY_SNAPSHOT;
 
-    const spawned = yield* ctx.agentSemaphore
-      .withPermit(
-        Effect.acquireRelease(
-          ctx.deps.workers.spawnAndWait({
-            runId: ctx.runId,
-            callId: openCall.id,
-            originThreadId: ctx.originThreadId,
-            projectId: ctx.defaults.projectId ?? '',
-            environmentId: sessionTarget.environmentId,
-            label: opts.label,
-            prompt: opts.prompt,
-            providerId: resolved.providerId,
-            model: resolved.model,
-            reasoningLevel: resolved.reasoningLevel,
-            permissionMode: resolved.permissionMode,
-            schema: compiled?.toolSchema ?? null,
-            depth: ctx.depth + 1,
-            keepOpen: true,
-            onSpawned: (threadId) => recordSpawnedThread(ctx, openCall.seq, threadId),
-            ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
-          }),
-          (result) => ctx.deps.workers.stopAndArchive(result.threadId),
-        ).pipe(Scope.provide(resources.sessionThreadScope)),
-      )
-      .pipe(
-        Effect.tapError((err) =>
-          handleWorkerRateLimit(ctx, {
-            seq: openCall.seq,
-            providerId: resolved.providerId,
-            model: resolved.model,
-            err,
-          }),
-        ),
-        Effect.onInterrupt(() => interruptCall(ctx, openCall.seq, 'agent')),
-      );
+    const spawned = yield* spawnWorkerTurn(ctx, resources.sessionThreadScope, {
+      seq: openCall.seq,
+      callId: openCall.id,
+      environmentId: sessionTarget.environmentId,
+      opts,
+      resolved,
+      compiled,
+    });
 
-    if (opts.owns.length > 0 && opts.isolation !== 'worktree') {
+    if (audited) {
       yield* verifyOwnershipDiff(ctx, {
         target: sessionTarget,
         owns: opts.owns,
         ownerLabel: opts.label,
-        baselineFiles: baselineDirty,
+        baseline,
       }).pipe(Effect.tapError((err) => failCallWithError(ctx, openCall.seq, err)));
     }
 
@@ -2072,7 +2091,7 @@ function openSessionBody(
     );
 
     const closedRef = yield* Ref.make(false);
-    const closeDeferred = yield* Deferred.make<void>();
+    const close = yield* Effect.cached(makeSessionTeardown(closedRef, resources));
 
     return makeSessionHandle({
       ctx,
@@ -2082,9 +2101,7 @@ function openSessionBody(
       sessionTarget,
       threadId: spawned.threadId,
       closedRef,
-      closeDeferred,
-      sessionThreadScope: resources.sessionThreadScope,
-      sessionWorktreeScope: resources.sessionWorktreeScope,
+      close,
       runHostPromise,
     });
   });
@@ -2097,7 +2114,7 @@ function openSessionEffect(
   rawOpts: unknown,
 ): Effect.Effect<SandboxSessionHandle, unknown> {
   return Effect.gen(function* () {
-    const opts = normalizeWorkerOptions(rawOpts, undefined, 'session');
+    const opts = yield* normalizeWorkerOptions(rawOpts, undefined, 'session');
     const compiled = yield* compileSchemaOrFail(opts.label, opts.schema);
     const argsHash = hashCallArgs('session', opts.label, workerArgsPayload(opts));
     const seq = yield* allocateCallSeq(ctx);
@@ -2130,7 +2147,7 @@ function openSessionEffect(
 
 function runLlmEffect(ctx: RunContext, first: unknown, second: unknown) {
   return Effect.gen(function* () {
-    const opts = normalizeLlmOptions(first, second);
+    const opts = yield* normalizeLlmOptions(first, second);
     const compiled = yield* compileSchemaOrFail(opts.label, opts.schema);
     const effectiveModel = opts.model ?? ctx.deps.config.defaultSynthModel;
     const argsHash = hashCallArgs('llm', opts.label, {
@@ -2157,7 +2174,7 @@ function runLlmEffect(ctx: RunContext, first: unknown, second: unknown) {
       hasSchema: opts.schema !== null,
     });
     if (replayMatch?.hit === true) {
-      return yield* recordCachedCall<JsonValue | string>(ctx, {
+      return yield* recordCachedCall(ctx, {
         seq,
         kind: 'llm',
         durability: 'read',
@@ -2179,8 +2196,8 @@ function runLlmEffect(ctx: RunContext, first: unknown, second: unknown) {
       model: effectiveModel ?? null,
     });
 
-    const raw = yield* ctx.deps.synth
-      .complete({
+    const raw = yield* ctx.llmSemaphore
+      .withPermit(ctx.deps.synth.complete({
         originThreadId: ctx.originThreadId,
         projectId: ctx.defaults.projectId,
         environmentId: ctx.defaults.environmentId,
@@ -2192,7 +2209,7 @@ function runLlmEffect(ctx: RunContext, first: unknown, second: unknown) {
         schema: compiled?.toolSchema ?? null,
         ...(effectiveModel !== undefined ? { model: effectiveModel } : {}),
         ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
-      })
+      }))
       .pipe(
         Effect.tapError((err) => failCallWithError(ctx, call.seq, err)),
         Effect.onInterrupt(() => interruptCall(ctx, call.seq, 'read')),
@@ -2219,15 +2236,27 @@ function runLlmEffect(ctx: RunContext, first: unknown, second: unknown) {
   });
 }
 
+interface HostCallMeta<A> {
+  readonly kind: CallKind;
+  readonly durability: CallDurability;
+  readonly label: string;
+  readonly payload: unknown;
+  /** Checks a replayed journal result has the live call's shape. */
+  readonly isResult: (value: unknown) => value is A;
+}
+
+function decodeCachedResult<A>(meta: HostCallMeta<A>, value: unknown): Effect.Effect<A, ScriptExecutionError> {
+  return meta.isResult(value)
+    ? Effect.succeed(value)
+    : Effect.fail(
+        new ScriptExecutionError({ reason: `Cached result for ${meta.label} does not match the call's result shape.` }),
+      );
+}
+
 function wrapHostCall<A, E>(
   ctx: RunContext,
   runHostPromise: RunHostPromise,
-  meta: {
-    readonly kind: CallKind;
-    readonly durability: CallDurability;
-    readonly label: string;
-    readonly payload: unknown;
-  },
+  meta: HostCallMeta<A>,
   effect: Effect.Effect<A, E>,
 ): Promise<A> {
   return runHostPromise(
@@ -2242,7 +2271,7 @@ function wrapHostCall<A, E>(
       });
       const inputJson = serializeJournalInput(meta.payload);
       if (replayMatch?.hit === true) {
-        return yield* recordCachedCall<A>(ctx, {
+        const cached = yield* recordCachedCall(ctx, {
           seq,
           kind: meta.kind,
           durability: meta.durability,
@@ -2252,6 +2281,7 @@ function wrapHostCall<A, E>(
           resultJson: replayMatch.resultJson,
           threadId: replayMatch.threadId,
         });
+        return yield* decodeCachedResult(meta, cached);
       }
       const call = yield* dispatchCallWithSeq(ctx, seq, {
         kind: meta.kind,
@@ -2359,20 +2389,16 @@ function parseWorkflowRef(ref: unknown): Effect.Effect<ScriptRefInput, ScriptExe
       }),
     );
   }
-  const hasCode = typeof ref['code'] === 'string';
-  const hasScript = typeof ref['script'] === 'string';
-  if (hasCode && hasScript) {
+  const rawCode = ref['code'];
+  const rawScript = ref['script'];
+  if (typeof rawCode === 'string' && typeof rawScript === 'string') {
     return Effect.fail(
       new ScriptExecutionError({
         reason: 'workflow() reference must not specify both code and script.',
       }),
     );
   }
-  const code = hasCode
-    ? (ref['code'] as string)
-    : hasScript
-      ? (ref['script'] as string)
-      : undefined;
+  const code = typeof rawCode === 'string' ? rawCode : typeof rawScript === 'string' ? rawScript : undefined;
   const name = asOptionalString(ref['name']);
   const scriptPath = asOptionalString(ref['scriptPath']);
   return Effect.succeed({
@@ -2402,6 +2428,10 @@ function runChildWorkflowEffect(
         reason: `Max workflow nesting depth (${MAX_WORKFLOW_NESTING_DEPTH}) reached: nested workflow() calls are not allowed.`,
       });
     }
+    if (subArgs !== undefined && !isJsonValue(subArgs)) {
+      return yield* new ScriptExecutionError({ reason: 'workflow() args must be a JSON value.' });
+    }
+    const childArgs = subArgs === undefined ? null : subArgs;
     const parsedRef = yield* parseWorkflowRef(ref);
     const resolved = yield* resolveScriptSource(ctx.deps, ctx.originTarget, parsedRef);
     const prepared = yield* prepareScriptSource(resolved.rawCode);
@@ -2416,7 +2446,7 @@ function runChildWorkflowEffect(
       try: (signal) =>
         runSandbox({
           code: prepared.executableCode,
-          args: subArgs === undefined ? null : (subArgs as JsonValue),
+          args: childArgs,
           inputs: prepared.inputs,
           bindings: childBindings,
           signal,
@@ -2440,13 +2470,55 @@ function recordPhaseUpdate(ctx: RunContext, title: string): Effect.Effect<void> 
 }
 
 function recordLogLine(ctx: RunContext, line: string): Effect.Effect<void> {
-  return Effect.gen(function* () {
-    const now = yield* Clock.currentTimeMillis;
-    yield* ctx.deps.ledger.appendLog(ctx.runId, line);
-    yield* ctx.deps.ledger.updateRun(ctx.runId, { updatedAt: now });
-    ctx.deps.notifyChanged(ctx.runId);
-  });
+  return ctx.deps.ledger.appendLog(ctx.runId, line).pipe(
+    Effect.tap(() => Effect.sync(() => ctx.deps.notifyChanged(ctx.runId))),
+  );
 }
+
+/** Caps one `log()` line, or returns null once the run's log is full. The last accepted line says so. */
+function admitLogLine(ctx: RunContext, line: string): string | null {
+  if (ctx.logBox.lines >= MAX_LOG_LINES) return null;
+  ctx.logBox.lines += 1;
+  if (ctx.logBox.lines === MAX_LOG_LINES) return `[log limit of ${MAX_LOG_LINES} lines reached; later lines are dropped]`;
+  return utf8ByteLength(line) > MAX_LOG_LINE_BYTES ? `${truncateUtf8(line, MAX_LOG_LINE_BYTES)} [truncated]` : line;
+}
+
+type ExecResult = Effect.Success<ReturnType<WorkspaceHostInterface['exec']>>;
+type GrepResult = Effect.Success<ReturnType<WorkspaceHostInterface['grep']>>;
+type DiffResult = Effect.Success<ReturnType<WorkspaceHostInterface['diff']>>;
+
+const isString = (value: unknown): value is string => typeof value === 'string';
+
+const isWriteResult = (value: unknown): value is { readonly bytes: number } =>
+  isPlainRecord(value) && typeof value['bytes'] === 'number';
+
+const isStringList = (value: unknown): value is ReadonlyArray<string> => Array.isArray(value) && value.every(isString);
+
+const isGrepMatch = (value: unknown): boolean =>
+  isPlainRecord(value) &&
+  typeof value['path'] === 'string' &&
+  typeof value['line'] === 'number' &&
+  typeof value['text'] === 'string';
+
+const isGrepResult = (value: unknown): value is GrepResult =>
+  isPlainRecord(value) &&
+  typeof value['truncated'] === 'boolean' &&
+  Array.isArray(value['matches']) &&
+  value['matches'].every(isGrepMatch);
+
+const isExecResult = (value: unknown): value is ExecResult =>
+  isPlainRecord(value) &&
+  (value['exitCode'] === null || typeof value['exitCode'] === 'number') &&
+  typeof value['stdout'] === 'string' &&
+  typeof value['stderr'] === 'string' &&
+  typeof value['timedOut'] === 'boolean' &&
+  typeof value['truncated'] === 'boolean';
+
+const isDiffFile = (value: unknown): boolean =>
+  isPlainRecord(value) && typeof value['path'] === 'string' && typeof value['status'] === 'string';
+
+const isDiffResult = (value: unknown): value is DiffResult =>
+  isPlainRecord(value) && typeof value['patch'] === 'string' && Array.isArray(value['files']) && value['files'].every(isDiffFile);
 
 function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBindings {
   const { ctx, scopes, runHostPromise, enqueueMeta } = bindingOpts;
@@ -2466,6 +2538,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             durability: 'read',
             label: `workspace.read:${relPath}`,
             payload: { op: 'read', relPath },
+            isResult: isString,
           },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.read'), (target) =>
             ctx.deps.workspaceHost.read(target, relPath),
@@ -2480,6 +2553,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             durability: 'mutation',
             label: `workspace.write:${relPath}`,
             payload: { op: 'write', relPath, content },
+            isResult: isWriteResult,
           },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.write'), (target) =>
             ctx.deps.workspaceHost.write(target, relPath, content),
@@ -2494,6 +2568,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             durability: 'read',
             label: formatCallLabel('workspace.list', query),
             payload: { op: 'list', query: query ?? null, limit: limit ?? null },
+            isResult: isStringList,
           },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.list'), (target) =>
             ctx.deps.workspaceHost.list(target, query, limit),
@@ -2508,6 +2583,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             durability: 'read',
             label: formatCallLabel('workspace.grep', glob ? `${pattern} (${glob})` : pattern),
             payload: { op: 'grep', pattern, glob: glob ?? null, limit: limit ?? null },
+            isResult: isGrepResult,
           },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.grep'), (target) =>
             ctx.deps.workspaceHost.grep(target, pattern, glob, limit),
@@ -2523,9 +2599,10 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             durability: 'mutation',
             label: formatCallLabel('workspace.exec', cmd),
             payload: { op: 'exec', cmd, opts: parsed ?? null },
+            isResult: isExecResult,
           },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.exec'), (target) =>
-            ctx.deps.workspaceHost.exec(target, cmd, parsed),
+            ctx.execSemaphore.withPermit(ctx.deps.workspaceHost.exec(target, cmd, parsed)),
           ),
         );
       },
@@ -2538,6 +2615,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             durability: 'read',
             label: 'workspace.diff',
             payload: { op: 'diff' },
+            isResult: isDiffResult,
           },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.diff'), (target) =>
             ctx.deps.workspaceHost.diff(target),
@@ -2562,6 +2640,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
               namespace: namespace ?? null,
               limit: limit ?? null,
             },
+            isResult: isJsonValue,
           },
           ctx.deps.mcpBridge.search({
             originThreadId: ctx.originThreadId,
@@ -2586,6 +2665,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             durability: 'read',
             label: formatCallLabel('mcp.describe', paths.join(', ')),
             payload: { op: 'describe', paths },
+            isResult: isJsonValue,
           },
           ctx.deps.mcpBridge.describe({
             originThreadId: ctx.originThreadId,
@@ -2603,6 +2683,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             durability: 'mutation',
             label: `mcp.call:${path}`,
             payload: { op: 'call', path, input: callInput ?? null },
+            isResult: isJsonValue,
           },
           ctx.deps.mcpBridge.call({
             originThreadId: ctx.originThreadId,
@@ -2620,6 +2701,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             durability: 'mutation',
             label: formatCallLabel('mcp.execute', scriptCode),
             payload: { op: 'execute', code: scriptCode },
+            isResult: isJsonValue,
           },
           ctx.deps.mcpBridge.execute({
             originThreadId: ctx.originThreadId,
@@ -2633,7 +2715,8 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
       enqueueMeta(recordPhaseUpdate(ctx, title));
     },
     log: (line) => {
-      enqueueMeta(recordLogLine(ctx, line));
+      const admitted = admitLogLine(ctx, line);
+      if (admitted !== null) enqueueMeta(recordLogLine(ctx, admitted));
     },
   };
 }
@@ -2716,12 +2799,11 @@ function completeRunFailure(
       reduceRunMachine(state, { type: 'complete', at: finishedAt, error: reason }),
     );
     yield* syncSweptCallsToLedger(ctx, nextMachine);
-    yield* ctx.deps.ledger.updateRun(ctx.runId, {
-      status: 'failed',
-      finishedAt,
-      updatedAt: finishedAt,
-      error: reason,
-    });
+    yield* ctx.deps.ledger.finishRun(
+      ctx.runId,
+      { status: 'failed', finishedAt, updatedAt: finishedAt, error: reason },
+      null,
+    );
     ctx.deps.notifyChanged(ctx.runId);
     const failedResult: CompletedRunResult = { ok: false, reason, stopped: false };
     yield* Deferred.succeed(ctx.completionDeferred, failedResult);
@@ -2766,7 +2848,8 @@ function finalizeRun(
       let hint: string | undefined;
 
       if (budget.kind === 'inline') {
-        value = JSON.parse(budget.json) as JsonValue;
+        const parsed: unknown = JSON.parse(budget.json);
+        value = isJsonValue(parsed) ? parsed : null;
         resultJson = budget.json;
       } else {
         const spillAttempt = yield* ctx.deps.workspaceHost
@@ -2796,15 +2879,11 @@ function finalizeRun(
         reduceRunMachine(state, { type: 'complete', at: finishedAt, error: null }),
       );
       yield* syncSweptCallsToLedger(ctx, nextMachine);
-      yield* ctx.deps.ledger.updateRun(ctx.runId, {
-        status: 'succeeded',
-        returnBytes: budget.bytes,
-        spilledPath,
+      yield* ctx.deps.ledger.finishRun(
+        ctx.runId,
+        { status: 'succeeded', returnBytes: budget.bytes, spilledPath, finishedAt, updatedAt: finishedAt, error: null },
         resultJson,
-        finishedAt,
-        updatedAt: finishedAt,
-        error: null,
-      });
+      );
       ctx.deps.notifyChanged(ctx.runId);
 
       const okResult: CompletedRunResult = {
@@ -2837,12 +2916,16 @@ function finalizeRun(
             }),
       );
       yield* syncSweptCallsToLedger(ctx, nextMachine);
-      yield* ctx.deps.ledger.updateRun(ctx.runId, {
-        status: wasStopped ? 'stopped' : 'interrupted',
-        finishedAt,
-        updatedAt: finishedAt,
-        error: wasStopped ? null : 'Run interrupted',
-      });
+      yield* ctx.deps.ledger.finishRun(
+        ctx.runId,
+        {
+          status: wasStopped ? 'stopped' : 'interrupted',
+          finishedAt,
+          updatedAt: finishedAt,
+          error: wasStopped ? null : 'Run interrupted',
+        },
+        null,
+      );
       ctx.deps.notifyChanged(ctx.runId);
       yield* Deferred.succeed(ctx.completionDeferred, {
         ok: false,
@@ -2858,35 +2941,72 @@ function finalizeRun(
   });
 }
 
+/**
+ * The resume chain from `resumeRunId` back to its oldest ancestor, returned oldest first.
+ * A missing ancestor ends the chain. A cycle or an over-long chain is refused.
+ */
+function loadResumeChain(
+  deps: EngineDeps,
+  resumeRunId: string,
+): Effect.Effect<ReadonlyArray<RunView>, ScriptExecutionError> {
+  return Effect.gen(function* () {
+    const chain: RunView[] = [];
+    const visited = new Set<string>();
+    let nextId: string | null = resumeRunId;
+    while (nextId !== null) {
+      if (visited.has(nextId)) {
+        return yield* new ScriptExecutionError({
+          reason: `Cannot resume run "${resumeRunId}": its resume chain loops back to "${nextId}".`,
+        });
+      }
+      if (chain.length >= MAX_RESUME_CHAIN_LENGTH) {
+        return yield* new ScriptExecutionError({
+          reason: `Cannot resume run "${resumeRunId}": its resume chain is longer than ${MAX_RESUME_CHAIN_LENGTH} runs.`,
+        });
+      }
+      visited.add(nextId);
+      const run: RunView | null = yield* deps.ledger.getRun(nextId);
+      if (run === null) break;
+      chain.push(run);
+      nextId = run.resumedFromRunId ?? null;
+    }
+    return chain.reverse();
+  });
+}
+
 function prepareReplayPlanner(
   deps: EngineDeps,
   defaults: ResolvedExecutionDefaults,
   resumeRunId: string,
 ): Effect.Effect<ReplayPlanner, ScriptExecutionError> {
   return Effect.gen(function* () {
-    const priorRun = yield* deps.ledger.getRun(resumeRunId);
-    if (priorRun === null) {
+    const chain = yield* loadResumeChain(deps, resumeRunId);
+    const priorRun = chain[chain.length - 1];
+    if (priorRun === undefined || priorRun.id !== resumeRunId) {
       return yield* new ScriptExecutionError({
         reason: `Cannot resume: prior run "${resumeRunId}" not found.`,
       });
     }
-    if (
-      priorRun.projectId !== defaults.projectId ||
-      priorRun.environmentId !== defaults.environmentId
-    ) {
-      return yield* new ScriptExecutionError({
-        reason: `Cannot resume run "${resumeRunId}": project/environment mismatch.`,
-      });
+    for (const run of chain) {
+      if (run.projectId !== defaults.projectId || run.environmentId !== defaults.environmentId) {
+        return yield* new ScriptExecutionError({
+          reason: `Cannot resume run "${resumeRunId}": project/environment mismatch with run "${run.id}".`,
+        });
+      }
+      if (run.status === 'running') {
+        return yield* new ScriptExecutionError({
+          reason: `Cannot resume run "${resumeRunId}": run "${run.id}" is still running.`,
+        });
+      }
     }
-    if (priorRun.status === 'running') {
-      return yield* new ScriptExecutionError({
-        reason: `Cannot resume run "${resumeRunId}": run is still running.`,
-      });
+    const journals: Array<ReadonlyArray<JournalEntryRecord>> = [];
+    for (const run of chain) {
+      journals.push(yield* deps.ledger.listJournalEntries(run.id));
     }
-    const priorEntries = yield* listJournal(deps, resumeRunId);
+    const priorEntries = mergeAncestorJournals(journals);
     const safety = checkJournalResumeSafety(priorEntries);
     if (!safety.safe) {
-      const details = safety.unknownCalls.map((c) => `#${c.seq} (${c.label})`).join(', ');
+      const details = safety.unknownCalls.map((c) => `#${c.seq} (${c.label}: ${c.reason})`).join(', ');
       return yield* new ScriptExecutionError({
         reason: `Codemode.UnknownMutationOutcome: cannot safely resume run "${resumeRunId}" because mutation call(s) have unknown outcome: ${details}.`,
       });
@@ -2925,7 +3045,7 @@ function makeStartRun(baseDeps: EngineDeps) {
     input: StartRunInput,
   ): Effect.fn.Return<StartRunOutcome, ScriptExecutionError> {
     const deps = yield* resolveRunDeps(baseDeps);
-    const depth = input.depth ?? 0;
+    const depth = input.depth;
     if (depth >= deps.depthLimit) {
       return yield* new ScriptExecutionError({
         reason: `Max nesting depth (${deps.depthLimit}) reached.`,
@@ -3017,6 +3137,9 @@ function makeStartRun(baseDeps: EngineDeps) {
       stoppedRef,
       completionDeferred: yield* Deferred.make<CompletedRunResult>(),
       agentSemaphore: Semaphore.makeUnsafe(deps.maxConcurrency),
+      llmSemaphore: Semaphore.makeUnsafe(MAX_CONCURRENT_LLM_CALLS),
+      execSemaphore: Semaphore.makeUnsafe(MAX_CONCURRENT_EXEC_CALLS),
+      logBox: { lines: 0 },
     };
 
     yield* Ref.update(deps.stopFlagsRef, (map) => {
@@ -3090,71 +3213,73 @@ function makeStopRun(deps: EngineDeps) {
   });
 }
 
+/**
+ * Journal status after a crash. An in-flight mutation, or a succeeded one whose result was never written,
+ * may or may not have landed, so it becomes `unknown`. Other in-flight calls become `failed`.
+ */
+function demotedJournalStatus(entry: JournalEntryRecord): JournalEntryRecord['status'] | null {
+  const inFlight = entry.status === 'running' || entry.status === 'retrying';
+  if (entry.durability === 'mutation') {
+    return inFlight || (entry.status === 'succeeded' && entry.resultJson === null) ? 'unknown' : null;
+  }
+  return inFlight ? 'failed' : null;
+}
+
+const RECONCILE_REASON = 'Process restarted while run was active';
+
+function reconcileRun(deps: EngineDeps, run: RunView, now: number): Effect.Effect<void> {
+  return Effect.gen(function* () {
+    const nextMachine = reduceRunMachine(runViewToMachineState(run), { type: 'crash', at: now, reason: RECONCILE_REASON });
+    const sweptBySeq = new Map(nextMachine.calls.map((mc) => [mc.seq, mc]));
+    const journalBySeq = new Map((yield* deps.ledger.listJournalEntries(run.id)).map((e) => [e.seq, e]));
+
+    for (const call of run.calls) {
+      const swept = sweptBySeq.get(call.seq);
+      const entry = journalBySeq.get(call.seq);
+      const demoted = entry === undefined ? null : demotedJournalStatus(entry);
+      const status = demoted === 'unknown' ? 'unknown' : swept?.status ?? call.status;
+      const nextCall: CallView = {
+        ...call,
+        status,
+        finishedAt: swept?.finishedAt ?? call.finishedAt ?? now,
+        error: swept?.error ?? call.error ?? (demoted === null ? null : RECONCILE_REASON),
+      };
+      const callChanged =
+        nextCall.status !== call.status || nextCall.finishedAt !== call.finishedAt || nextCall.error !== call.error;
+      const nextEntry =
+        entry === undefined || demoted === null
+          ? null
+          : { ...entry, status: demoted, error: entry.error ?? `Interrupted: ${RECONCILE_REASON}`, updatedAt: now };
+      if (callChanged || nextEntry !== null) {
+        yield* deps.ledger.settleCall(run.id, nextCall, nextEntry, now);
+      }
+    }
+
+    for (const threadId of new Set(run.calls.flatMap((c) => (c.threadId === null ? [] : [c.threadId])))) {
+      yield* deps.workers.stopAndArchive(threadId);
+    }
+
+    yield* deps.ledger.finishRun(
+      run.id,
+      { status: 'interrupted', finishedAt: now, updatedAt: now, error: nextMachine.error },
+      null,
+    );
+    deps.notifyChanged(run.id);
+  });
+}
+
+/** Interrupts ledger runs left `running` by a previous process. Runs active in this process are skipped. */
 function makeReconcileOnBoot(deps: EngineDeps) {
   return Effect.fn('CodemodeEngine.reconcileOnBoot')(function* (): Effect.fn.Return<number> {
     const running = yield* deps.ledger.listRunningRuns();
     const now = yield* Clock.currentTimeMillis;
-
+    let reconciled = 0;
     for (const run of running) {
-      const currentMachine = runViewToMachineState(run);
-      const nextMachine = reduceRunMachine(currentMachine, {
-        type: 'crash',
-        at: now,
-        reason: 'Process restarted while run was active',
-      });
-
-      const threadIds = new Set<string>();
-      const callsBySeq = new Map(run.calls.map((c) => [c.seq, c]));
-      const journalEntries = yield* listJournal(deps, run.id);
-      const journalBySeq = new Map(journalEntries.map((e) => [e.seq, e]));
-
-      for (const call of run.calls) {
-        if (call.threadId !== null) {
-          threadIds.add(call.threadId);
-        }
-      }
-
-      for (const mc of nextMachine.calls) {
-        const existing = callsBySeq.get(mc.seq);
-        if (existing !== undefined) {
-          if (
-            existing.status !== mc.status ||
-            existing.finishedAt !== mc.finishedAt ||
-            existing.error !== mc.error
-          ) {
-            yield* deps.ledger.upsertCall(run.id, {
-              ...existing,
-              status: mc.status,
-              finishedAt: mc.finishedAt,
-              error: mc.error,
-            });
-          }
-        }
-        const entry = journalBySeq.get(mc.seq);
-        if (entry !== undefined && (entry.status !== mc.status || entry.error !== mc.error)) {
-          yield* recordJournal(deps, {
-            ...entry,
-            status: mc.status,
-            error: mc.error,
-            updatedAt: now,
-          });
-        }
-      }
-
-      for (const threadId of threadIds) {
-        yield* deps.workers.stopAndArchive(threadId);
-      }
-
-      yield* deps.ledger.updateRun(run.id, {
-        status: 'interrupted',
-        finishedAt: now,
-        updatedAt: now,
-        error: nextMachine.error,
-      });
-      deps.notifyChanged(run.id);
+      if (yield* FiberMap.has(deps.activeRuns, run.id)) continue;
+      yield* reconcileRun(deps, run, now);
+      reconciled += 1;
     }
-
-    return running.length;
+    return reconciled;
   });
 }
 
@@ -3202,7 +3327,7 @@ function makeGetHistory(deps: EngineDeps) {
     if (run === null) {
       return null;
     }
-    const entries = yield* listJournal(deps, args.runId);
+    const entries = yield* deps.ledger.listJournalEntries(args.runId);
     return formatHistoryPage({
       run,
       entries,

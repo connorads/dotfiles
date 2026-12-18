@@ -203,6 +203,10 @@ export function formatHostError(error: unknown): {
 
 function toVmError(vm: QuickJSContext, error: unknown): QuickJSHandle {
   const formatted = formatHostError(error);
+  const code =
+    isPlainRecord(error) && Object.hasOwn(error, 'code') && typeof error['code'] === 'string'
+      ? error['code']
+      : formatted.code;
   const handle = vm.newError({ name: formatted.name, message: formatted.detail });
   if (formatted.tag !== undefined) {
     const tagHandle = vm.newString(formatted.tag);
@@ -210,65 +214,59 @@ function toVmError(vm: QuickJSContext, error: unknown): QuickJSHandle {
     vm.setProp(handle, 'tag', tagHandle);
     tagHandle.dispose();
   }
-  if (formatted.code !== undefined) {
-    const codeHandle = vm.newString(formatted.code);
+  if (code !== undefined) {
+    const codeHandle = vm.newString(code);
     vm.setProp(handle, 'code', codeHandle);
     codeHandle.dispose();
   }
   return handle;
 }
 
+function* ownEntries(value: object): Generator<[string, unknown]> {
+  if (!Array.isArray(value)) {
+    yield* Object.entries(value);
+    return;
+  }
+  for (let i = 0; i < value.length; i += 1) {
+    yield [String(i), Object.hasOwn(value, i) ? value[i] : null];
+  }
+}
+
 function toVmValue(
   vm: QuickJSContext,
+  defineData: QuickJSHandle,
   value: unknown,
   seen: WeakSet<object> = new WeakSet(),
 ): QuickJSHandle {
-  if (value === null || value === undefined) {
-    return vm.null;
-  }
-  switch (typeof value) {
-    case 'boolean':
-      return value ? vm.true : vm.false;
-    case 'number':
-      return Number.isFinite(value) ? vm.newNumber(value) : vm.null;
-    case 'string':
-      return vm.newString(value);
-    case 'bigint':
-      return vm.newString(value.toString());
-    case 'object': {
-      if (value instanceof Error || (isPlainRecord(value) && typeof value['_tag'] === 'string')) {
-        return toVmError(vm, value);
+  if (typeof value === 'boolean') return value ? vm.true : vm.false;
+  if (typeof value === 'number') return Number.isFinite(value) ? vm.newNumber(value) : vm.null;
+  if (typeof value === 'string') return vm.newString(value);
+  if (typeof value === 'bigint') return vm.newString(value.toString());
+  if (typeof value !== 'object' || value === null || seen.has(value)) return vm.null;
+  if (value instanceof Error) return toVmError(vm, value);
+
+  const obj = Array.isArray(value) ? vm.newArray() : vm.newObject();
+  seen.add(value);
+  try {
+    for (const [key, entry] of ownEntries(value)) {
+      if (!Array.isArray(value) && (typeof entry === 'function' || typeof entry === 'symbol')) {
+        continue;
       }
-      if (seen.has(value)) {
-        return vm.null;
-      }
-      seen.add(value);
+      const item = toVmValue(vm, defineData, entry, seen);
+      const prop = vm.newString(key);
       try {
-        if (Array.isArray(value)) {
-          const arr = vm.newArray();
-          for (let i = 0; i < value.length; i += 1) {
-            const itemHandle = toVmValue(vm, value[i], seen);
-            vm.setProp(arr, i, itemHandle);
-            itemHandle.dispose();
-          }
-          return arr;
-        }
-        const obj = vm.newObject();
-        for (const [key, entry] of Object.entries(value)) {
-          if (typeof entry === 'function' || typeof entry === 'symbol') {
-            continue;
-          }
-          const valHandle = toVmValue(vm, entry, seen);
-          vm.setProp(obj, key, valHandle);
-          valHandle.dispose();
-        }
-        return obj;
+        vm.unwrapResult(vm.callFunction(defineData, vm.undefined, obj, prop, item)).dispose();
       } finally {
-        seen.delete(value);
+        prop.dispose();
+        item.dispose();
       }
     }
-    default:
-      return vm.null;
+    return obj;
+  } catch (error) {
+    obj.dispose();
+    throw error;
+  } finally {
+    seen.delete(value);
   }
 }
 
@@ -292,14 +290,21 @@ function sanitizeJsonValue(value: unknown, seen: WeakSet<object> = new WeakSet()
     seen.add(value);
     try {
       if (Array.isArray(value)) {
-        return value.map((item) => sanitizeJsonValue(item, seen));
+        return Array.from({ length: value.length }, (_, i) =>
+          Object.hasOwn(value, i) ? sanitizeJsonValue(value[i], seen) : null,
+        );
       }
       const out: { [key: string]: JsonValue } = {};
       for (const [key, entry] of Object.entries(value)) {
         if (entry === undefined || typeof entry === 'function' || typeof entry === 'symbol') {
           continue;
         }
-        out[key] = sanitizeJsonValue(entry, seen);
+        Object.defineProperty(out, key, {
+          value: sanitizeJsonValue(entry, seen),
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
       }
       return out;
     } finally {
@@ -366,6 +371,14 @@ function buildPrelude(defaultConcurrency: number): string {
   return `
 (() => {
   const DEFAULT_CONCURRENCY = ${limitDefault};
+
+  function freezeInput(value) {
+    if (value === null || typeof value !== 'object') return;
+    for (const child of Object.values(value)) freezeInput(child);
+    Object.freeze(value);
+  }
+  freezeInput(args);
+  freezeInput(inputs);
 
   function toErrorString(err) {
     if (err && typeof err === 'object' && typeof err.message === 'string' && err.message.length > 0) {
@@ -580,9 +593,9 @@ export async function runSandbox(options: RunSandboxOptions): Promise<JsonValue>
 
   let turnDeadlineMs = Number.POSITIVE_INFINITY;
   let interruptedReason: string | null = null;
-  let disposed = false;
+  let finished = false;
 
-  runtime.setInterruptHandler(() => {
+  const shouldInterrupt = () => {
     if (signal?.aborted) {
       interruptedReason = 'Script aborted';
       return true;
@@ -592,7 +605,8 @@ export async function runSandbox(options: RunSandboxOptions): Promise<JsonValue>
       return true;
     }
     return false;
-  });
+  };
+  runtime.setInterruptHandler(shouldInterrupt);
 
   const enterSyncTurn = () => {
     turnDeadlineMs = Date.now() + maxTurnCpuMs;
@@ -603,37 +617,51 @@ export async function runSandbox(options: RunSandboxOptions): Promise<JsonValue>
 
   const vm = runtime.newContext();
   const pendingDeferreds = new Set<QuickJSDeferredPromise>();
-  let rejectJobFailure: ((err: Error) => void) | null = null;
-  let pendingJobFailure: Error | null = null;
-  const jobFailurePromise = new Promise<never>((_resolve, reject) => {
-    rejectJobFailure = reject;
+  // QuickJSContext.defineProp cannot request writable data properties.
+  const defineData = vm.evalCode(`
+    ((define) => (obj, key, value) => define(obj, key, {
+      __proto__: null, value, enumerable: true, configurable: true, writable: true
+    }))(Object.defineProperty)
+  `);
+  const marshal = (value: unknown) => toVmValue(vm, defineData.unwrap(), value);
+  let script: QuickJSHandle | undefined;
+  let resolveRun: (result: JsonValue) => void;
+  let rejectRun: (reason: unknown) => void;
+  const completion = new Promise<JsonValue>((resolve, reject) => {
+    resolveRun = (value) => {
+      finished = true;
+      resolve(value);
+    };
+    rejectRun = (error) => {
+      finished = true;
+      reject(error);
+    };
   });
-  jobFailurePromise.catch(() => {});
-
-  const failJob = (err: Error) => {
-    if (pendingJobFailure !== null) return;
-    pendingJobFailure = err;
-    rejectJobFailure?.(err);
-  };
+  const onAbort = () => rejectRun(new SandboxError('Script aborted'));
 
   const pumpJobs = () => {
-    if (disposed || !vm.alive || !runtime.alive) {
-      return;
-    }
+    if (finished || !script) return;
     enterSyncTurn();
     try {
-      while (!disposed && runtime.alive && runtime.hasPendingJob()) {
+      while (interruptedReason === null && runtime.hasPendingJob() && !shouldInterrupt()) {
         const res = runtime.executePendingJobs(1);
         if (res.error) {
-          const err =
-            interruptedReason !== null
-              ? new SandboxError(interruptedReason)
-              : readVmError(vm, res.error);
-          res.error.dispose();
-          failJob(err);
-          break;
+          throw res.error.consume((handle) => readVmError(vm, handle));
         }
       }
+      if (interruptedReason !== null) throw new SandboxError(interruptedReason);
+      if (signal?.aborted) return onAbort();
+
+      // Inspect the async wrapper directly so an abort cannot orphan a resolved VM handle.
+      const state = vm.getPromiseState(script);
+      if (state.type === 'pending') return;
+      if (state.type === 'rejected') {
+        throw state.error.consume((handle) => readVmError(vm, handle));
+      }
+      const dumped: unknown = state.value.consume((handle) => vm.dump(handle));
+      resolveRun(sanitizeJsonValue(dumped));
+    } catch (error) {
+      rejectRun(interruptedReason === null ? error : new SandboxError(interruptedReason));
     } finally {
       leaveSyncTurn();
     }
@@ -725,51 +753,46 @@ export async function runSandbox(options: RunSandboxOptions): Promise<JsonValue>
       const dumpedArgs = argHandles.map((handle) => vm.dump(handle));
       const deferred = vm.newPromise();
       pendingDeferreds.add(deferred);
-      void deferred.settled.finally(() => {
+      const cancelled = () => interruptedReason !== null || signal?.aborted;
+      const settle = (value: QuickJSHandle, deliver: (handle: QuickJSHandle) => void) => {
+        try {
+          deliver(value);
+        } finally {
+          value.dispose();
+        }
         pendingDeferreds.delete(deferred);
-      });
+        pumpJobs();
+      };
 
       Promise.resolve()
-        .then(() => handler(...dumpedArgs))
+        .then(() => (cancelled() ? undefined : handler(...dumpedArgs)))
         .then(
           (result) => {
-            if (disposed || !vm.alive || signal?.aborted) {
-              return;
-            }
-            const valueHandle = isSandboxSessionHandle(result)
+            if (finished || cancelled()) return;
+            const value = name === 'session' && isSandboxSessionHandle(result)
               ? toSessionVmHandle(result)
               : result === undefined
                 ? vm.undefined
-                : toVmValue(vm, result);
-            deferred.resolve(valueHandle);
-            valueHandle.dispose();
-            pumpJobs();
+                : marshal(result);
+            settle(value, deferred.resolve);
           },
           (error: unknown) => {
-            if (disposed || !vm.alive || signal?.aborted) {
-              return;
-            }
-            const errHandle = toVmError(vm, error);
-            deferred.reject(errHandle);
-            errHandle.dispose();
-            pumpJobs();
+            if (!finished && !cancelled()) settle(toVmError(vm, error), deferred.reject);
           },
-        );
+        )
+        .catch((error: unknown) => {
+          if (!finished && !cancelled()) rejectRun(error);
+        });
 
       return deferred.handle;
     });
 
-  let onAbort: (() => void) | null = null;
-
   try {
-    // Inject globals: args, inputs
-    const argsHandle = toVmValue(vm, args);
-    vm.setProp(vm.global, 'args', argsHandle);
-    argsHandle.dispose();
-
-    const inputsHandle = toVmValue(vm, inputs);
-    vm.setProp(vm.global, 'inputs', inputsHandle);
-    inputsHandle.dispose();
+    for (const [key, data] of Object.entries({ args, inputs })) {
+      const value = marshal(data);
+      vm.defineProp(vm.global, key, { value, enumerable: true, configurable: false });
+      value.dispose();
+    }
 
     // Inject agent, session, llm
     const agentFn = makeAsyncHostFn('agent', (...callArgs) => bindings.agent(...callArgs));
@@ -915,45 +938,15 @@ export async function runSandbox(options: RunSandboxOptions): Promise<JsonValue>
       throw err;
     }
 
-    const resultHandle = evalResult.value;
-    const settledPromise = vm.resolvePromise(resultHandle);
-    settledPromise.catch(() => {});
-    resultHandle.dispose();
+    script = evalResult.value;
+    signal?.addEventListener('abort', onAbort, { once: true });
     pumpJobs();
-
-    const abortPromise = new Promise<never>((_resolve, reject) => {
-      if (signal?.aborted) {
-        reject(new SandboxError('Script aborted'));
-        return;
-      }
-      onAbort = () => {
-        reject(new SandboxError('Script aborted'));
-      };
-      signal?.addEventListener('abort', onAbort, { once: true });
-    });
-
-    if (pendingJobFailure !== null) {
-      throw pendingJobFailure;
-    }
-
-    const settled = await Promise.race([settledPromise, abortPromise, jobFailurePromise]);
-    if (settled.error) {
-      const err = readVmError(vm, settled.error);
-      settled.error.dispose();
-      if (interruptedReason !== null) {
-        throw new SandboxError(interruptedReason);
-      }
-      throw err;
-    }
-
-    const dumped = vm.dump(settled.value);
-    settled.value.dispose();
-    return sanitizeJsonValue(dumped);
+    return await completion;
   } finally {
-    disposed = true;
-    if (onAbort !== null) {
-      signal?.removeEventListener('abort', onAbort);
-    }
+    finished = true;
+    signal?.removeEventListener('abort', onAbort);
+    script?.dispose();
+    if (defineData.alive) defineData.dispose();
     for (const deferred of pendingDeferreds) {
       if (deferred.alive) {
         deferred.dispose();

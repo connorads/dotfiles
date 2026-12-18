@@ -52,6 +52,7 @@ export const DEFAULT_LIST_FILES_LIMIT = 200;
 
 export interface HostCallOptions {
   readonly signal?: AbortSignal;
+  readonly killEscalationMs?: number;
 }
 
 export interface GrepCallOptions extends HostCallOptions {
@@ -324,10 +325,12 @@ interface SpawnCapturedOptions {
   readonly maxStdoutBytes: number;
   readonly maxStderrBytes: number;
   readonly signal?: AbortSignal;
+  readonly killEscalationMs?: number;
 }
 
 function spawnCapturedProcess(options: SpawnCapturedOptions): Promise<ExecOutput> {
   const { command, args, cwd, timeoutMs, maxStdoutBytes, maxStderrBytes, signal } = options;
+  const killEscalationMs = Math.max(0, options.killEscalationMs ?? KILL_ESCALATION_MS);
 
   if (signal?.aborted) {
     return Promise.reject(createAbortError(signal));
@@ -371,7 +374,7 @@ function spawnCapturedProcess(options: SpawnCapturedOptions): Promise<ExecOutput
         if (!closed || isProcessGroupAlive(pid)) {
           signalProcessGroup(pid, 'SIGKILL');
         }
-      }, KILL_ESCALATION_MS);
+      }, killEscalationMs);
       escalationTimer.unref();
     };
 
@@ -421,7 +424,7 @@ function spawnCapturedProcess(options: SpawnCapturedOptions): Promise<ExecOutput
 
       const finish = async () => {
         if ((timedOut || aborted) && child.pid !== undefined && termSentAt !== null) {
-          await ensureProcessGroupDead(child.pid, termSentAt, KILL_ESCALATION_MS);
+          await ensureProcessGroupDead(child.pid, termSentAt, killEscalationMs);
         }
         cleanup();
 
@@ -476,6 +479,7 @@ export async function exec(
     maxStdoutBytes: maxOutputBytes,
     maxStderrBytes: maxOutputBytes,
     signal: options?.signal,
+    killEscalationMs: options?.killEscalationMs,
   });
 }
 
@@ -603,16 +607,16 @@ function buildLineMatcher(pattern: string): (line: string) => boolean {
   }
 }
 
-interface RgMatchMessage {
-  readonly type: 'match';
-  readonly data: {
-    readonly path?: { readonly text?: string };
-    readonly lines?: { readonly text?: string };
-    readonly line_number?: number;
-  };
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
 }
 
-function parseRgMatchLine(line: string): { path: string; line: number; text: string } | null {
+type RgParsedLine =
+  | { readonly kind: 'match'; readonly match: { path: string; line: number; text: string } }
+  | { readonly kind: 'summary' }
+  | null;
+
+function parseRgJsonLine(line: string): RgParsedLine {
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);
@@ -620,19 +624,22 @@ function parseRgMatchLine(line: string): { path: string; line: number; text: str
     return null;
   }
 
-  if (
-    typeof parsed !== 'object' ||
-    parsed === null ||
-    !('type' in parsed) ||
-    (parsed as { type: unknown }).type !== 'match'
-  ) {
+  if (!isRecord(parsed)) {
     return null;
   }
 
-  const msg = parsed as RgMatchMessage;
-  const rawPath = msg.data?.path?.text;
-  const lineNumber = msg.data?.line_number;
-  const lineText = msg.data?.lines?.text;
+  if (parsed.type === 'summary') {
+    return { kind: 'summary' };
+  }
+
+  if (parsed.type !== 'match' || !isRecord(parsed.data)) {
+    return null;
+  }
+
+  const data = parsed.data;
+  const rawPath = isRecord(data.path) ? data.path.text : undefined;
+  const lineNumber = data.line_number;
+  const lineText = isRecord(data.lines) ? data.lines.text : undefined;
 
   if (
     typeof rawPath !== 'string' ||
@@ -645,9 +652,12 @@ function parseRgMatchLine(line: string): { path: string; line: number; text: str
   }
 
   return {
-    path: toPosixRelativePath(rawPath),
-    line: lineNumber,
-    text: lineText.replace(/\r?\n$/, ''),
+    kind: 'match',
+    match: {
+      path: toPosixRelativePath(rawPath),
+      line: lineNumber,
+      text: lineText.replace(/\r?\n$/, ''),
+    },
   };
 }
 
@@ -663,8 +673,10 @@ function runRipgrep(args: {
   readonly limit: number;
   readonly fixedStrings: boolean;
   readonly signal?: AbortSignal;
+  readonly killEscalationMs?: number;
 }): Promise<RgAttemptResult> {
   const { rootReal, pattern, glob, limit, fixedStrings, signal } = args;
+  const killEscalationMs = Math.max(0, args.killEscalationMs ?? KILL_ESCALATION_MS);
 
   if (signal?.aborted) {
     return Promise.reject(createAbortError(signal));
@@ -709,6 +721,7 @@ function runRipgrep(args: {
     const stderrCollector = createCappedCollector(16_384);
     let remainder = '';
     let truncated = false;
+    let sawSummary = false;
     let stoppedForLimit = false;
     let aborted = false;
     let timedOut = false;
@@ -729,7 +742,7 @@ function runRipgrep(args: {
         if (!closed || isProcessGroupAlive(pid)) {
           signalProcessGroup(pid, 'SIGKILL');
         }
-      }, KILL_ESCALATION_MS);
+      }, killEscalationMs);
       escalationTimer.unref();
     };
 
@@ -758,10 +771,15 @@ function runRipgrep(args: {
       if (stoppedForLimit || line.length === 0) {
         return;
       }
-      const match = parseRgMatchLine(line);
-      if (match === null) {
+      const parsed = parseRgJsonLine(line);
+      if (parsed === null) {
         return;
       }
+      if (parsed.kind === 'summary') {
+        sawSummary = true;
+        return;
+      }
+      const { match } = parsed;
       // Defence-in-depth: ignore any relative path escaping root.
       if (
         match.path.startsWith('/') ||
@@ -833,7 +851,7 @@ function runRipgrep(args: {
           child.pid !== undefined &&
           termSentAt !== null
         ) {
-          await ensureProcessGroupDead(child.pid, termSentAt, KILL_ESCALATION_MS);
+          await ensureProcessGroupDead(child.pid, termSentAt, killEscalationMs);
         }
         cleanup();
 
@@ -856,7 +874,9 @@ function runRipgrep(args: {
           return;
         }
 
-        if (matches.length > 0) {
+        // With --no-messages, rg still exits 2 after skipping unreadable dirs (EPERM/EACCES),
+        // emitting a JSON summary line once traversal completes.
+        if (matches.length > 0 || (code === 2 && sawSummary)) {
           resolvePromise({ kind: 'ok', output: { matches, truncated } });
           return;
         }
@@ -1011,6 +1031,7 @@ export async function grep(
       limit,
       fixedStrings: false,
       signal: options?.signal,
+      killEscalationMs: options?.killEscalationMs,
     });
 
     if (attempt.kind === 'ok') {
@@ -1025,6 +1046,7 @@ export async function grep(
         limit,
         fixedStrings: true,
         signal: options?.signal,
+        killEscalationMs: options?.killEscalationMs,
       });
       if (literalAttempt.kind === 'ok') {
         return literalAttempt.output;
@@ -1142,47 +1164,181 @@ export function parseGitStatusPorcelain(
   return files;
 }
 
-async function appendUntrackedPatches(
-  rootReal: string,
-  files: ReadonlyArray<{ path: string; status: string }>,
-  basePatch: string,
-  signal?: AbortSignal,
-): Promise<string> {
-  const untracked = files.filter((file) => file.status === '??');
-  if (untracked.length === 0) return basePatch;
+function appendBoundedPatch(
+  base: string,
+  addition: string,
+  maxBytes: number,
+): { readonly patch: string; readonly truncated: boolean } {
+  if (addition.length === 0) {
+    return { patch: base, truncated: false };
+  }
+  const baseBytes = Buffer.byteLength(base, 'utf8');
+  const remaining = maxBytes - baseBytes;
+  if (remaining <= 0) {
+    return { patch: base, truncated: true };
+  }
+  const sepPrefix = base.length > 0 && !base.endsWith('\n') ? '\n' : '';
+  const combinedAddition = `${sepPrefix}${addition}`;
+  const addBytes = Buffer.byteLength(combinedAddition, 'utf8');
+  if (addBytes <= remaining) {
+    return { patch: `${base}${combinedAddition}`, truncated: false };
+  }
+  const clipped = trimIncompleteUtf8Tail(
+    Buffer.from(combinedAddition, 'utf8').subarray(0, remaining),
+  ).toString('utf8');
+  return { patch: `${base}${clipped}`, truncated: true };
+}
 
-  let patch = basePatch;
-  let remaining = MAX_DIFF_PATCH_BYTES - Buffer.byteLength(patch, 'utf8');
+interface GitCommandOptions {
+  readonly cwd: string;
+  readonly args: ReadonlyArray<string>;
+  readonly maxStdoutBytes: number;
+  readonly maxStderrBytes?: number;
+  readonly signal?: AbortSignal;
+  readonly killEscalationMs?: number;
+}
+
+function runGitCommand(options: GitCommandOptions): Promise<ExecOutput> {
+  return spawnCapturedProcess({
+    command: 'git',
+    args: ['-c', 'core.quotepath=false', ...options.args],
+    cwd: options.cwd,
+    timeoutMs: DIFF_TIMEOUT_MS,
+    maxStdoutBytes: options.maxStdoutBytes,
+    maxStderrBytes: options.maxStderrBytes ?? 16_384,
+    signal: options.signal,
+    killEscalationMs: options.killEscalationMs,
+  });
+}
+
+async function hasGitHead(options: {
+  readonly cwd: string;
+  readonly signal?: AbortSignal;
+  readonly killEscalationMs?: number;
+}): Promise<boolean> {
+  const headCheck = await runGitCommand({
+    cwd: options.cwd,
+    args: ['rev-parse', '--verify', '--quiet', 'HEAD'],
+    maxStdoutBytes: 1024,
+    maxStderrBytes: 4096,
+    signal: options.signal,
+    killEscalationMs: options.killEscalationMs,
+  });
+  if (headCheck.timedOut) {
+    throw new Error(`git rev-parse timed out after ${DIFF_TIMEOUT_MS}ms`);
+  }
+  return headCheck.exitCode === 0;
+}
+
+async function collectTrackedDiff(options: {
+  readonly cwd: string;
+  readonly signal?: AbortSignal;
+  readonly killEscalationMs?: number;
+}): Promise<{ readonly patch: string; readonly truncated: boolean }> {
+  const headDiff = await runGitCommand({
+    cwd: options.cwd,
+    args: ['diff', 'HEAD', '--'],
+    maxStdoutBytes: MAX_DIFF_PATCH_BYTES,
+    signal: options.signal,
+    killEscalationMs: options.killEscalationMs,
+  });
+
+  if (headDiff.timedOut) {
+    throw new Error(`git diff timed out after ${DIFF_TIMEOUT_MS}ms`);
+  }
+  if (headDiff.exitCode === 0) {
+    return { patch: headDiff.stdout, truncated: headDiff.truncated };
+  }
+
+  // Unborn HEAD (no commits yet) rejects `git diff HEAD`; combine cached and unstaged diffs.
+  if (await hasGitHead(options)) {
+    throw new Error(
+      `git diff failed (exit ${String(headDiff.exitCode)}): ${headDiff.stderr.trim()}`,
+    );
+  }
+
+  const cachedDiff = await runGitCommand({
+    cwd: options.cwd,
+    args: ['diff', '--cached', '--'],
+    maxStdoutBytes: MAX_DIFF_PATCH_BYTES,
+    signal: options.signal,
+    killEscalationMs: options.killEscalationMs,
+  });
+  if (cachedDiff.timedOut) {
+    throw new Error(`git diff --cached timed out after ${DIFF_TIMEOUT_MS}ms`);
+  }
+  if (cachedDiff.exitCode !== 0) {
+    throw new Error(
+      `git diff --cached failed (exit ${String(cachedDiff.exitCode)}): ${cachedDiff.stderr.trim()}`,
+    );
+  }
+
+  let patch = cachedDiff.stdout;
+  let truncated = cachedDiff.truncated;
+  const remaining = MAX_DIFF_PATCH_BYTES - Buffer.byteLength(patch, 'utf8');
+  if (!truncated && remaining > 0) {
+    const unstagedDiff = await runGitCommand({
+      cwd: options.cwd,
+      args: ['diff', '--'],
+      maxStdoutBytes: remaining,
+      signal: options.signal,
+      killEscalationMs: options.killEscalationMs,
+    });
+    if (unstagedDiff.timedOut) {
+      throw new Error(`git diff timed out after ${DIFF_TIMEOUT_MS}ms`);
+    }
+    if (unstagedDiff.exitCode !== 0) {
+      throw new Error(
+        `git diff failed (exit ${String(unstagedDiff.exitCode)}): ${unstagedDiff.stderr.trim()}`,
+      );
+    }
+    const merged = appendBoundedPatch(patch, unstagedDiff.stdout, MAX_DIFF_PATCH_BYTES);
+    patch = merged.patch;
+    truncated = merged.truncated || unstagedDiff.truncated;
+  }
+
+  return { patch, truncated };
+}
+
+async function appendUntrackedPatches(options: {
+  readonly rootReal: string;
+  readonly files: ReadonlyArray<{ path: string; status: string }>;
+  readonly basePatch: string;
+  readonly baseTruncated: boolean;
+  readonly signal?: AbortSignal;
+  readonly killEscalationMs?: number;
+}): Promise<string> {
+  if (options.baseTruncated) return options.basePatch;
+
+  const untracked = options.files.filter((file) => file.status === '??');
+  if (untracked.length === 0) return options.basePatch;
+
+  let patch = options.basePatch;
   for (const file of untracked) {
-    if (remaining <= 0 || signal?.aborted) break;
-    const resolved = resolve(rootReal, file.path);
-    if (!isPathWithin(rootReal, resolved)) continue;
+    const remaining = MAX_DIFF_PATCH_BYTES - Buffer.byteLength(patch, 'utf8');
+    if (remaining <= 0 || options.signal?.aborted) break;
+    const resolved = resolve(options.rootReal, file.path);
+    if (!isPathWithin(options.rootReal, resolved)) continue;
     const info = await lstat(resolved).catch(() => null);
     if (info === null || !info.isFile()) continue;
 
-    const res = await spawnCapturedProcess({
-      command: 'git',
-      args: ['-c', 'core.quotepath=false', 'diff', '--no-index', '--', '/dev/null', file.path],
-      cwd: rootReal,
-      timeoutMs: DIFF_TIMEOUT_MS,
+    const res = await runGitCommand({
+      cwd: options.rootReal,
+      args: ['diff', '--no-index', '--', '/dev/null', file.path],
       maxStdoutBytes: remaining,
       maxStderrBytes: 4096,
-      signal,
+      signal: options.signal,
+      killEscalationMs: options.killEscalationMs,
     }).catch(() => null);
     if (res === null || res.timedOut) continue;
     if (res.exitCode !== 0 && res.exitCode !== 1) continue;
     if (res.stdout.length === 0) continue;
 
-    const sepPrefix = patch.length > 0 && !patch.endsWith('\n') ? '\n' : '';
-    const addition = `${sepPrefix}${res.stdout}`;
-    const addBytes = Buffer.byteLength(addition, 'utf8');
-    if (addBytes > remaining) {
-      patch += trimIncompleteUtf8Tail(Buffer.from(addition, 'utf8').subarray(0, remaining)).toString('utf8');
-      remaining = 0;
+    const merged = appendBoundedPatch(patch, res.stdout, MAX_DIFF_PATCH_BYTES);
+    patch = merged.patch;
+    if (merged.truncated || res.truncated) {
       break;
     }
-    patch += addition;
-    remaining -= addBytes;
   }
   return patch;
 }
@@ -1201,14 +1357,12 @@ export async function diff(
     throw new Error(`Workspace root is not a directory: ${input.rootPath}`);
   }
 
-  const statusResult = await spawnCapturedProcess({
-    command: 'git',
-    args: ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-uall'],
+  const statusResult = await runGitCommand({
     cwd: rootReal,
-    timeoutMs: DIFF_TIMEOUT_MS,
+    args: ['status', '--porcelain=v1', '-uall'],
     maxStdoutBytes: MAX_DIFF_PATCH_BYTES,
-    maxStderrBytes: 16_384,
     signal: options?.signal,
+    killEscalationMs: options?.killEscalationMs,
   });
 
   if (statusResult.timedOut) {
@@ -1220,27 +1374,21 @@ export async function diff(
     );
   }
 
-  const diffResult = await spawnCapturedProcess({
-    command: 'git',
-    args: ['-c', 'core.quotepath=false', 'diff'],
+  const tracked = await collectTrackedDiff({
     cwd: rootReal,
-    timeoutMs: DIFF_TIMEOUT_MS,
-    maxStdoutBytes: MAX_DIFF_PATCH_BYTES,
-    maxStderrBytes: 16_384,
     signal: options?.signal,
+    killEscalationMs: options?.killEscalationMs,
   });
 
-  if (diffResult.timedOut) {
-    throw new Error(`git diff timed out after ${DIFF_TIMEOUT_MS}ms`);
-  }
-  if (diffResult.exitCode !== 0) {
-    throw new Error(
-      `git diff failed (exit ${String(diffResult.exitCode)}): ${diffResult.stderr.trim()}`,
-    );
-  }
-
   const files = parseGitStatusPorcelain(statusResult.stdout);
-  const patch = await appendUntrackedPatches(rootReal, files, diffResult.stdout, options?.signal);
+  const patch = await appendUntrackedPatches({
+    rootReal,
+    files,
+    basePatch: tracked.patch,
+    baseTruncated: tracked.truncated,
+    signal: options?.signal,
+    killEscalationMs: options?.killEscalationMs,
+  });
   return { files, patch };
 }
 
@@ -1296,7 +1444,10 @@ export async function listFiles(
     if (options?.signal?.aborted) {
       throw createAbortError(options.signal);
     }
-    const dir = queue.shift()!;
+    const dir = queue.shift();
+    if (dir === undefined) {
+      break;
+    }
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });

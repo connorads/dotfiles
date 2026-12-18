@@ -5,6 +5,7 @@ import {
   canonicalJson,
   checkJournalResumeSafety,
   createReplayPlanner,
+  mergeAncestorJournals,
   formatHistoryPage,
   hashCallArgs,
   HISTORY_RESULT_MAX_BYTES,
@@ -85,7 +86,7 @@ const permuteKeys = (value: unknown, seed: number): unknown => {
   const out: Record<string, unknown> = {};
   for (const key of rotated) {
     Object.defineProperty(out, key, {
-      value: permuteKeys((value as Record<string, unknown>)[key], seed + 1),
+      value: permuteKeys(Reflect.get(value, key), seed + 1),
       enumerable: true,
       configurable: true,
       writable: true,
@@ -185,10 +186,19 @@ describe('checkJournalResumeSafety', () => {
     expect(result).toStrictEqual({
       safe: false,
       unknownCalls: [
-        { seq: 1, label: 'write a' },
-        { seq: 4, label: 'write b' },
+        { seq: 1, label: 'write a', reason: 'unknown' },
+        { seq: 4, label: 'write b', reason: 'unknown' },
       ],
     });
+  });
+
+  it('flags a succeeded mutation whose result row is empty', () => {
+    const corrupt = entry({ seq: 2, kind: 'workspace', durability: 'mutation', resultJson: null, label: 'write' });
+    expect(checkJournalResumeSafety([entry({ seq: 0 }), corrupt])).toStrictEqual({
+      safe: false,
+      unknownCalls: [{ seq: 2, label: 'write', reason: 'missing-result' }],
+    });
+    expect(checkJournalResumeSafety([{ ...corrupt, durability: 'read' }])).toStrictEqual({ safe: true });
   });
 
   it('is unsafe exactly when some mutation is unknown', () => {
@@ -308,6 +318,21 @@ describe('createReplayPlanner', () => {
     }
   });
 
+  it('never replays a succeeded row without a result as null', () => {
+    fc.assert(
+      fc.property(cacheableSucceededArb, fc.nat(), (base, at) => {
+        const k = at % base.length;
+        const prior = base.slice();
+        prior[k] = { ...prior[k]!, resultJson: null };
+        const planner = createReplayPlanner(prior);
+        const requests = prior.map(requestFor);
+        for (let i = 0; i < k; i += 1) expect(planner.tryMatch(requests[i]!).hit).toBe(true);
+        expect(planner.tryMatch(requests[k]!)).toStrictEqual({ hit: false, reason: 'missing-result' });
+        expect(missesForRest(planner, requests.slice(k + 1))).toBe(true);
+      }),
+    );
+  });
+
   it('never replays session calls by default', () => {
     const session = entry({ seq: 0, kind: 'session', durability: 'mutation' });
     const planner = createReplayPlanner([session, entry({ seq: 1 })]);
@@ -338,9 +363,16 @@ const run: RunView = {
 
 type PageLine = { type: string } & Record<string, unknown>;
 
+const isPageLine = (value: unknown): value is PageLine =>
+  typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string';
+
 const parseLines = (lines: ReadonlyArray<string>): PageLine[] => {
   const out: PageLine[] = [];
-  for (const line of lines) out.push(JSON.parse(line) as PageLine);
+  for (const line of lines) {
+    const parsed: unknown = JSON.parse(line);
+    if (!isPageLine(parsed)) throw new TypeError(`Not a history record: ${line}`);
+    out.push(parsed);
+  }
   return out;
 };
 
@@ -358,7 +390,8 @@ const walkHistory = (entries: ReadonlyArray<JournalEntry>, limit: number): { seq
     expect(footer).toMatchObject({ type: 'page', cursor, limit, total: entries.length, nextCursor: page.nextCursor });
     for (const record of records) {
       if (record.type === 'run') runRecords += 1;
-      if (record.type === 'call') seqs.push(record['seq'] as number);
+      const seq = record['seq'];
+      if (record.type === 'call' && typeof seq === 'number') seqs.push(seq);
     }
     expect(footer['returned']).toBe(records.filter(isCallRecord).length);
     expect(page.total).toBe(entries.length);
@@ -378,7 +411,8 @@ const shuffledEntriesArb = fc
 
 describe('formatHistoryPage', () => {
   it('writes run, call and page records', () => {
-    const page = formatHistoryPage({ run: { ...run, resumedFromRunId: 'run_0' } as RunView, entries: [entry({ seq: 0 })] });
+    const resumed: RunView = { ...run, resumedFromRunId: 'run_0' };
+    const page = formatHistoryPage({ run: resumed, entries: [entry({ seq: 0 })] });
     expect(parseLines(page.lines)).toStrictEqual([
       {
         type: 'run',
@@ -414,7 +448,7 @@ describe('formatHistoryPage', () => {
     const big = entry({ seq: 0, resultJson: JSON.stringify('x'.repeat(HISTORY_RESULT_MAX_BYTES * 2)) });
     const [, call] = parseLines(formatHistoryPage({ run, entries: [big] }).lines);
     expect(call).toMatchObject({ resultTruncated: true });
-    expect((call!['resultJson'] as string).length).toBe(HISTORY_RESULT_MAX_BYTES);
+    expect(call!['resultJson']).toHaveLength(HISTORY_RESULT_MAX_BYTES);
   });
 
   it('visits every entry once, in seq order, across any page size', () => {
@@ -425,5 +459,104 @@ describe('formatHistoryPage', () => {
         expect(seqs).toStrictEqual(range(entries.length));
       }),
     );
+  });
+});
+
+const seqOf = (e: JournalEntry): number => e.seq;
+
+describe('mergeAncestorJournals', () => {
+  const write = (runId: string, seq: number, overrides: Partial<JournalEntry> = {}): JournalEntry =>
+    entry({ runId, seq, kind: 'workspace', durability: 'mutation', label: `write-${seq}`, ...overrides });
+
+  /** Replays every entry of `journal` in seq order and returns the seqs served from cache. */
+  const replayedSeqs = (prior: ReadonlyArray<JournalEntry>, calls: ReadonlyArray<JournalEntry>): number[] => {
+    const planner = createReplayPlanner(prior);
+    const out: number[] = [];
+    for (const call of calls) {
+      if (planner.tryMatch(requestFor(call)).hit) out.push(call.seq);
+    }
+    return out;
+  };
+
+  it('keeps an ancestor mutation that an interrupted resume never reached', () => {
+    const runA = [write('run_a', 1), write('run_a', 2), write('run_a', 3)];
+    const runB = [write('run_b', 1), write('run_b', 2)];
+    const merged = mergeAncestorJournals([runA, runB]);
+
+    expect(merged.map((e) => [e.seq, e.runId])).toStrictEqual([
+      [1, 'run_b'],
+      [2, 'run_b'],
+      [3, 'run_a'],
+    ]);
+    expect(checkJournalResumeSafety(merged)).toStrictEqual({ safe: true });
+    expect(replayedSeqs(merged, runA)).toStrictEqual([1, 2, 3]);
+    expect(replayedSeqs(runB, runA)).toStrictEqual([1, 2]);
+  });
+
+  it('lets a newer unknown mutation override an older success and block resume', () => {
+    const runA = [write('run_a', 1), write('run_a', 2), write('run_a', 3)];
+    const runB = [write('run_b', 1), write('run_b', 2, { status: 'unknown', resultJson: null })];
+    const merged = mergeAncestorJournals([runA, runB]);
+
+    expect(merged.find((e) => e.seq === 2)).toMatchObject({ runId: 'run_b', status: 'unknown' });
+    expect(checkJournalResumeSafety(merged)).toStrictEqual({
+      safe: false,
+      unknownCalls: [{ seq: 2, label: 'write-2', reason: 'unknown' }],
+    });
+  });
+
+  it('lets a newer failure override an older success', () => {
+    const runA = [write('run_a', 1), write('run_a', 2)];
+    const runB = [write('run_b', 1, { status: 'failed', resultJson: null })];
+    const merged = mergeAncestorJournals([runA, runB]);
+
+    expect(merged.map((e) => e.status)).toStrictEqual(['failed', 'succeeded']);
+    expect(replayedSeqs(merged, runA)).toStrictEqual([]);
+  });
+
+  it('drops ancestor entries from the seq where a newer run diverged', () => {
+    const runA = [write('run_a', 1), write('run_a', 2), write('run_a', 3), write('run_a', 4)];
+    const runB = [write('run_b', 1), write('run_b', 2, { argsHash: 'changed' })];
+    const runC = [write('run_c', 1)];
+    const merged = mergeAncestorJournals([runA, runB, runC]);
+
+    expect(merged.map((e) => [e.seq, e.runId, e.argsHash])).toStrictEqual([
+      [1, 'run_c', 'hash-1'],
+      [2, 'run_b', 'changed'],
+    ]);
+  });
+
+  it('is the identity for a single journal and empty for no journals', () => {
+    fc.assert(
+      fc.property(entriesArb, (entries) => {
+        expect(mergeAncestorJournals([entries])).toStrictEqual(entries);
+      }),
+    );
+    expect(mergeAncestorJournals([])).toStrictEqual([]);
+  });
+
+  it('always keeps every entry of the newest run', () => {
+    fc.assert(
+      fc.property(fc.array(entriesArb, { minLength: 1, maxLength: 4 }), (chain) => {
+        const newest = chain.at(-1)!;
+        const merged = mergeAncestorJournals(chain);
+        for (const e of newest) expect(merged).toContain(e);
+        expect(new Set(merged.map(seqOf)).size).toBe(merged.length);
+      }),
+    );
+  });
+
+  it('never repeats a corrupt null-result ancestor row', () => {
+    const runA = [write('run_a', 1), write('run_a', 2, { resultJson: null })];
+    const runB = [write('run_b', 1)];
+    const merged = mergeAncestorJournals([runA, runB]);
+
+    expect(checkJournalResumeSafety(merged)).toStrictEqual({
+      safe: false,
+      unknownCalls: [{ seq: 2, label: 'write-2', reason: 'missing-result' }],
+    });
+    const planner = createReplayPlanner(merged);
+    expect(planner.tryMatch(requestFor(runA[0]!)).hit).toBe(true);
+    expect(planner.tryMatch(requestFor(runA[1]!))).toStrictEqual({ hit: false, reason: 'missing-result' });
   });
 });

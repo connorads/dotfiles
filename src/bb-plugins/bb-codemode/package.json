@@ -24,7 +24,10 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "build": "bb plugin build",
-    "dev": "bb plugin dev"
+    "dev": "bb plugin dev",
+    "verify:dst": "vitest run --config vitest.dst.config.ts",
+    "verify:ui": "node scripts/verify-ui.mjs",
+    "verify:live": "node scripts/verify-live.mjs"
   },
   "dependencies": {
     "@jitl/quickjs-singlefile-cjs-release-sync": "0.32.0",

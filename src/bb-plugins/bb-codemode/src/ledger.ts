@@ -1,5 +1,6 @@
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
 import { Effect, Layer } from 'effect';
+import { z } from 'zod';
 import {
   RUN_CHANGED_CHANNEL,
   callDurabilitySchema,
@@ -11,7 +12,7 @@ import {
   type RunSummary,
   type RunView,
 } from '../contracts.ts';
-import { Ledger, type LedgerInterface } from './ports.ts';
+import { Ledger, type LedgerInterface, type WorktreeRecord } from './ports.ts';
 
 /**
  * SQLite run ledger. Synchronous SQLite calls are wrapped in `Effect.sync`.
@@ -115,74 +116,107 @@ export const LEDGER_MIGRATIONS: string[] = [
     input_json TEXT,
     PRIMARY KEY (run_id, seq)
   )`,
+  `CREATE TABLE IF NOT EXISTS cm_worktrees (
+    environment_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS cm_worktrees_run ON cm_worktrees (run_id)`,
 ];
 
 const DEFAULT_LOG_THROTTLE_MS = 250;
 const DEFAULT_MAX_LOG_LINES = 500;
 const THREAD_RUNS_LIMIT = 50;
 
-interface RunRow {
-  id: string;
-  origin_thread_id: string;
-  project_id: string | null;
-  environment_id: string | null;
-  label: string;
-  status: string;
-  phase: string | null;
-  backgrounded: number;
-  started_at: number;
-  updated_at: number;
-  finished_at: number | null;
-  return_bytes: number | null;
-  spilled_path: string | null;
-  error: string | null;
-  logs: string;
-  resumed_from_run_id: string | null;
-  result_json: string | null;
-}
+const runRowSchema = z.object({
+  id: z.string(),
+  origin_thread_id: z.string(),
+  project_id: z.string().nullable(),
+  environment_id: z.string().nullable(),
+  label: z.string(),
+  status: runStatusSchema,
+  phase: z.string().nullable(),
+  backgrounded: z.number(),
+  started_at: z.number(),
+  updated_at: z.number(),
+  finished_at: z.number().nullable(),
+  return_bytes: z.number().nullable(),
+  spilled_path: z.string().nullable(),
+  error: z.string().nullable(),
+  logs: z.string(),
+  resumed_from_run_id: z.string().nullable().optional(),
+  result_json: z.string().nullable().optional(),
+});
+type RunRow = z.infer<typeof runRowSchema>;
 
-interface CallRow {
-  run_id: string;
-  id: string;
-  seq: number;
-  kind: string;
-  durability: string;
-  label: string;
-  phase: string | null;
-  status: string;
-  provider_id: string | null;
-  model: string | null;
-  reasoning_level: string | null;
-  thread_id: string | null;
-  worktree_branch: string | null;
-  clamped_full: number;
-  breaker_tripped: number;
-  started_at: number;
-  finished_at: number | null;
-  error: string | null;
-  cached: number;
-}
+const callRowSchema = z.object({
+  id: z.string(),
+  seq: z.number(),
+  kind: callKindSchema,
+  durability: callDurabilitySchema,
+  label: z.string(),
+  phase: z.string().nullable(),
+  status: callStatusSchema,
+  provider_id: z.string().nullable(),
+  model: z.string().nullable(),
+  reasoning_level: z.string().nullable(),
+  thread_id: z.string().nullable(),
+  worktree_branch: z.string().nullable(),
+  clamped_full: z.number(),
+  breaker_tripped: z.number(),
+  started_at: z.number(),
+  finished_at: z.number().nullable(),
+  error: z.string().nullable(),
+  cached: z.number(),
+});
+type CallRow = z.infer<typeof callRowSchema>;
 
-interface JournalRow {
-  run_id: string;
-  seq: number;
-  kind: string;
-  durability: string;
-  label: string;
-  args_hash: string;
-  status: string;
-  input_json?: string | null;
-  result_json: string | null;
-  error: string | null;
-  thread_id: string | null;
-  created_at: number;
-  updated_at: number;
-}
+const journalRowSchema = z.object({
+  run_id: z.string(),
+  seq: z.number(),
+  kind: callKindSchema,
+  durability: callDurabilitySchema,
+  label: z.string(),
+  args_hash: z.string(),
+  status: callStatusSchema,
+  input_json: z.string().nullable().optional(),
+  result_json: z.string().nullable(),
+  error: z.string().nullable(),
+  thread_id: z.string().nullable(),
+  created_at: z.number(),
+  updated_at: z.number(),
+});
+type JournalRow = z.infer<typeof journalRowSchema>;
 
-interface SummaryRow extends RunRow {
-  call_count: number;
-  running_call_count: number;
-}
+const summaryRowSchema = runRowSchema.extend({
+  call_count: z.number(),
+  running_call_count: z.number(),
+});
+type SummaryRow = z.infer<typeof summaryRowSchema>;
+
+const logsRowSchema = z.object({ logs: z.string(), origin_thread_id: z.string() });
+const threadRowSchema = z.object({ origin_thread_id: z.string() });
+
+const worktreeRowSchema = z.object({
+  environment_id: z.string(),
+  run_id: z.string(),
+  branch: z.string(),
+  created_at: z.number(),
+});
+
+const toWorktreeRecord = (row: z.infer<typeof worktreeRowSchema>): WorktreeRecord => ({
+  environmentId: row.environment_id,
+  runId: row.run_id,
+  branch: row.branch,
+  createdAt: row.created_at,
+});
+
+const decodeRow = <T>(schema: z.ZodType<T>, row: unknown): T | null =>
+  row === undefined ? null : schema.parse(row);
+
+const decodeRows = <T>(schema: z.ZodType<T>, rows: ReadonlyArray<unknown>): T[] =>
+  rows.map((row) => schema.parse(row));
 
 const parseLogs = (raw: string): string[] => {
   try {
@@ -196,11 +230,11 @@ const parseLogs = (raw: string): string[] => {
 const toCallView = (row: CallRow): CallView => ({
   id: row.id,
   seq: row.seq,
-  kind: callKindSchema.parse(row.kind),
-  durability: callDurabilitySchema.parse(row.durability),
+  kind: row.kind,
+  durability: row.durability,
   label: row.label,
   phase: row.phase,
-  status: callStatusSchema.parse(row.status),
+  status: row.status,
   providerId: row.provider_id,
   model: row.model,
   reasoningLevel: row.reasoning_level,
@@ -217,11 +251,11 @@ const toCallView = (row: CallRow): CallView => ({
 const toJournalEntry = (row: JournalRow): JournalEntryRecord => ({
   runId: row.run_id,
   seq: row.seq,
-  kind: callKindSchema.parse(row.kind),
-  durability: callDurabilitySchema.parse(row.durability),
+  kind: row.kind,
+  durability: row.durability,
   label: row.label,
   argsHash: row.args_hash,
-  status: callStatusSchema.parse(row.status),
+  status: row.status,
   inputJson: row.input_json ?? null,
   resultJson: row.result_json,
   error: row.error,
@@ -236,7 +270,7 @@ const toRunView = (row: RunRow, calls: ReadonlyArray<CallRow>): RunView => ({
   projectId: row.project_id,
   environmentId: row.environment_id,
   label: row.label,
-  status: runStatusSchema.parse(row.status),
+  status: row.status,
   phase: row.phase,
   backgrounded: row.backgrounded !== 0,
   startedAt: row.started_at,
@@ -254,7 +288,7 @@ const toRunView = (row: RunRow, calls: ReadonlyArray<CallRow>): RunView => ({
 const toSummary = (row: SummaryRow): RunSummary => ({
   id: row.id,
   label: row.label,
-  status: runStatusSchema.parse(row.status),
+  status: row.status,
   phase: row.phase,
   backgrounded: row.backgrounded !== 0,
   startedAt: row.started_at,
@@ -266,27 +300,12 @@ const toSummary = (row: SummaryRow): RunSummary => ({
   resumedFromRunId: row.resumed_from_run_id ?? null,
 });
 
-type RunPatch = Parameters<LedgerInterface['updateRun']>[1];
-
-const PATCH_COLUMNS: ReadonlyArray<readonly [keyof RunPatch, string, (value: never) => SqlParam]> = [
-  ['status', 'status', (v: string) => v],
-  ['phase', 'phase', (v: string | null) => v],
-  ['backgrounded', 'backgrounded', (v: boolean) => (v ? 1 : 0)],
-  ['updatedAt', 'updated_at', (v: number) => v],
-  ['finishedAt', 'finished_at', (v: number | null) => v],
-  ['returnBytes', 'return_bytes', (v: number | null) => v],
-  ['spilledPath', 'spilled_path', (v: string | null) => v],
-  ['error', 'error', (v: string | null) => v],
-];
-
 /** Runs the idempotent schema statements. Safe on a database `bb.storage.migrate` already prepared. */
 export function ensureLedgerSchema(db: LedgerSql): void {
   for (const statement of LEDGER_MIGRATIONS) db.exec(statement);
 }
 
 export interface SqliteLedger extends LedgerInterface {
-  readonly recordJournalEntry: (entry: JournalEntryRecord) => Effect.Effect<void>;
-  readonly listJournalEntries: (runId: string) => Effect.Effect<ReadonlyArray<JournalEntryRecord>>;
   readonly flush: () => void;
 }
 
@@ -395,6 +414,43 @@ export function createSqliteLedger(
      ORDER BY r.started_at ASC`,
   );
   const selectThreadOf = db.prepare(`SELECT origin_thread_id FROM cm_runs WHERE id = ?`);
+  const updateProgressStmt = db.prepare(
+    `UPDATE cm_runs SET
+       updated_at = ?,
+       phase = CASE WHEN ? = 1 THEN ? ELSE phase END,
+       backgrounded = COALESCE(?, backgrounded)
+     WHERE id = ?`,
+  );
+  const finishRunStmt = db.prepare(
+    `UPDATE cm_runs SET status = ?, finished_at = ?, updated_at = ?, error = ?, return_bytes = ?, spilled_path = ?
+     WHERE id = ?`,
+  );
+  const touchRunStmt = db.prepare(`UPDATE cm_runs SET updated_at = ? WHERE id = ?`);
+  const upsertWorktreeStmt = db.prepare(
+    `INSERT INTO cm_worktrees (environment_id, run_id, branch, created_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(environment_id) DO UPDATE SET
+       run_id = excluded.run_id, branch = excluded.branch, created_at = excluded.created_at`,
+  );
+  const deleteWorktreeStmt = db.prepare(`DELETE FROM cm_worktrees WHERE environment_id = ?`);
+  const selectRunWorktrees = db.prepare(
+    `SELECT * FROM cm_worktrees WHERE run_id = ? ORDER BY created_at ASC, environment_id ASC`,
+  );
+  const selectAllWorktrees = db.prepare(
+    `SELECT * FROM cm_worktrees ORDER BY created_at ASC, environment_id ASC`,
+  );
+
+  const transaction = <A>(body: () => A): A => {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = body();
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  };
 
   const pendingLogSignals = new Map<string, { threadId: string; timer: ReturnType<typeof setTimeout> }>();
 
@@ -418,75 +474,15 @@ export function createSqliteLedger(
     pendingLogSignals.set(runId, { threadId, timer });
   };
 
-  const threadOf = (runId: string): string | null => {
-    const row = selectThreadOf.get(runId) as { origin_thread_id: string } | undefined;
-    return row?.origin_thread_id ?? null;
-  };
+  const threadOf = (runId: string): string | null =>
+    decodeRow(threadRowSchema, selectThreadOf.get(runId))?.origin_thread_id ?? null;
+
+  const readCalls = (runId: string): CallRow[] => decodeRows(callRowSchema, selectCalls.all(runId));
 
   const readRun = (runId: string): RunView | null => {
-    const row = selectRun.get(runId) as RunRow | undefined;
-    if (row === undefined) return null;
-    return toRunView(row, selectCalls.all(runId) as CallRow[]);
+    const row = decodeRow(runRowSchema, selectRun.get(runId));
+    return row === null ? null : toRunView(row, readCalls(runId));
   };
-
-  const createRun: LedgerInterface['createRun'] = (run) =>
-    Effect.sync(() => {
-      const logs = run.logs.slice(-maxLogLines);
-      insertRun.run(
-        run.id,
-        run.originThreadId,
-        run.projectId,
-        run.environmentId,
-        run.label,
-        run.status,
-        run.phase,
-        run.backgrounded ? 1 : 0,
-        run.startedAt,
-        run.updatedAt,
-        run.finishedAt,
-        run.returnBytes,
-        run.spilledPath,
-        run.error,
-        JSON.stringify(logs),
-      );
-      upsertRunMeta.run(run.id, run.resumedFromRunId ?? null);
-      if (run.resultJson !== undefined) upsertRunResult.run(run.id, run.resultJson);
-      for (const call of run.calls) writeCall(run.id, call);
-      signal(run.id, run.originThreadId);
-    });
-
-  const updateRun: LedgerInterface['updateRun'] = (runId, patch) =>
-    Effect.sync(() => {
-      const sets: string[] = [];
-      const params: SqlParam[] = [];
-      for (const [key, column, encode] of PATCH_COLUMNS) {
-        if (!Object.hasOwn(patch, key)) continue;
-        const value = patch[key];
-        if (value === undefined) continue;
-        sets.push(`${column} = ?`);
-        params.push((encode as (v: unknown) => SqlParam)(value));
-      }
-      const hasResult = Object.hasOwn(patch, 'resultJson') && patch.resultJson !== undefined;
-      if (sets.length === 0 && !hasResult) return;
-      if (sets.length > 0) {
-        db.prepare(`UPDATE cm_runs SET ${sets.join(', ')} WHERE id = ?`).run(...params, runId);
-      }
-      if (hasResult && threadOf(runId) !== null) {
-        upsertRunResult.run(runId, patch.resultJson ?? null);
-      }
-      const threadId = threadOf(runId);
-      if (threadId !== null) signal(runId, threadId);
-    });
-
-  const appendLog: LedgerInterface['appendLog'] = (runId, line) =>
-    Effect.sync(() => {
-      const row = selectLogs.get(runId) as { logs: string; origin_thread_id: string } | undefined;
-      if (row === undefined) return;
-      const logs = parseLogs(row.logs);
-      logs.push(line);
-      writeLogs.run(JSON.stringify(logs.slice(-maxLogLines)), runId);
-      signalLog(runId, row.origin_thread_id);
-    });
 
   const writeCall = (runId: string, call: CallView): void => {
     upsertCallStmt.run(
@@ -512,48 +508,143 @@ export function createSqliteLedger(
     upsertCallMetaStmt.run(runId, call.id, call.cached === true ? 1 : 0);
   };
 
+  const writeJournal = (entry: JournalEntryRecord): void => {
+    upsertJournalStmt.run(
+      entry.runId,
+      entry.seq,
+      entry.kind,
+      entry.durability,
+      entry.label,
+      entry.argsHash,
+      entry.status,
+      entry.resultJson,
+      entry.error,
+      entry.threadId,
+      entry.createdAt,
+      entry.updatedAt,
+    );
+    if (entry.inputJson !== undefined) {
+      upsertJournalInputStmt.run(entry.runId, entry.seq, entry.inputJson);
+    }
+  };
+
+  const createRun: LedgerInterface['createRun'] = (run) =>
+    Effect.sync(() => {
+      transaction(() => {
+        insertRun.run(
+          run.id,
+          run.originThreadId,
+          run.projectId,
+          run.environmentId,
+          run.label,
+          run.status,
+          run.phase,
+          run.backgrounded ? 1 : 0,
+          run.startedAt,
+          run.updatedAt,
+          run.finishedAt,
+          run.returnBytes,
+          run.spilledPath,
+          run.error,
+          JSON.stringify(run.logs.slice(-maxLogLines)),
+        );
+        upsertRunMeta.run(run.id, run.resumedFromRunId ?? null);
+        if (run.resultJson !== undefined) upsertRunResult.run(run.id, run.resultJson);
+        for (const call of run.calls) writeCall(run.id, call);
+      });
+      signal(run.id, run.originThreadId);
+    });
+
+  const updateRun: LedgerInterface['updateRun'] = (runId, patch) =>
+    Effect.sync(() => {
+      const threadId = threadOf(runId);
+      if (threadId === null) return;
+      const backgrounded = patch.backgrounded === undefined ? null : Number(patch.backgrounded);
+      updateProgressStmt.run(patch.updatedAt, patch.phase === undefined ? 0 : 1, patch.phase ?? null, backgrounded, runId);
+      signal(runId, threadId);
+    });
+
+  const finishRun: LedgerInterface['finishRun'] = (runId, finish, resultJson) =>
+    Effect.sync(() => {
+      const threadId = threadOf(runId);
+      if (threadId === null) return;
+      transaction(() => {
+        finishRunStmt.run(
+          finish.status,
+          finish.finishedAt,
+          finish.updatedAt,
+          finish.error,
+          finish.returnBytes ?? null,
+          finish.spilledPath ?? null,
+          runId,
+        );
+        upsertRunResult.run(runId, resultJson);
+      });
+      signal(runId, threadId);
+    });
+
+  const appendLog: LedgerInterface['appendLog'] = (runId, line) =>
+    Effect.sync(() => {
+      const row = decodeRow(logsRowSchema, selectLogs.get(runId));
+      if (row === null) return;
+      const logs = parseLogs(row.logs);
+      logs.push(line);
+      writeLogs.run(JSON.stringify(logs.slice(-maxLogLines)), runId);
+      signalLog(runId, row.origin_thread_id);
+    });
+
   const upsertCall: LedgerInterface['upsertCall'] = (runId, call) =>
     Effect.sync(() => {
       const threadId = threadOf(runId);
       if (threadId === null) return;
-      writeCall(runId, call);
+      transaction(() => writeCall(runId, call));
       signal(runId, threadId);
     });
 
-  const recordJournalEntry: SqliteLedger['recordJournalEntry'] = (entry) =>
+  const settleCall: LedgerInterface['settleCall'] = (runId, call, journalEntry, updatedAt) =>
     Effect.sync(() => {
-      if (threadOf(entry.runId) === null) return;
-      upsertJournalStmt.run(
-        entry.runId,
-        entry.seq,
-        entry.kind,
-        entry.durability,
-        entry.label,
-        entry.argsHash,
-        entry.status,
-        entry.resultJson,
-        entry.error,
-        entry.threadId,
-        entry.createdAt,
-        entry.updatedAt,
-      );
-      if (entry.inputJson !== undefined) {
-        upsertJournalInputStmt.run(entry.runId, entry.seq, entry.inputJson);
-      }
+      const threadId = threadOf(runId);
+      if (threadId === null) return;
+      transaction(() => {
+        writeCall(runId, call);
+        if (journalEntry !== null) writeJournal(journalEntry);
+        touchRunStmt.run(updatedAt, runId);
+      });
+      signal(runId, threadId);
     });
 
-  const listJournalEntries: SqliteLedger['listJournalEntries'] = (runId) =>
-    Effect.sync(() => (selectJournal.all(runId) as JournalRow[]).map(toJournalEntry));
+  const recordJournalEntry: LedgerInterface['recordJournalEntry'] = (entry) =>
+    Effect.sync(() => {
+      if (threadOf(entry.runId) === null) return;
+      transaction(() => writeJournal(entry));
+    });
+
+  const listJournalEntries: LedgerInterface['listJournalEntries'] = (runId) =>
+    Effect.sync(() => decodeRows(journalRowSchema, selectJournal.all(runId)).map(toJournalEntry));
 
   const getRun: LedgerInterface['getRun'] = (runId) => Effect.sync(() => readRun(runId));
 
   const listRunsForThread: LedgerInterface['listRunsForThread'] = (threadId) =>
-    Effect.sync(() => (selectThreadRuns.all(threadId) as SummaryRow[]).map(toSummary));
+    Effect.sync(() => decodeRows(summaryRowSchema, selectThreadRuns.all(threadId)).map(toSummary));
 
   const listRunningRuns: LedgerInterface['listRunningRuns'] = () =>
-    Effect.sync(() =>
-      (selectRunning.all() as RunRow[]).map((row) => toRunView(row, selectCalls.all(row.id) as CallRow[])),
-    );
+    Effect.sync(() => decodeRows(runRowSchema, selectRunning.all()).map((row) => toRunView(row, readCalls(row.id))));
+
+  const recordWorktree: LedgerInterface['recordWorktree'] = (record) =>
+    Effect.sync(() => {
+      upsertWorktreeStmt.run(record.environmentId, record.runId, record.branch, record.createdAt);
+    });
+
+  const deleteWorktreeRecord: LedgerInterface['deleteWorktreeRecord'] = (environmentId) =>
+    Effect.sync(() => {
+      deleteWorktreeStmt.run(environmentId);
+    });
+
+  const listWorktreesForRun: LedgerInterface['listWorktreesForRun'] = (runId) =>
+    Effect.sync(() => decodeRows(worktreeRowSchema, selectRunWorktrees.all(runId)).map(toWorktreeRecord));
+
+  const listAllWorktrees: LedgerInterface['listAllWorktrees'] = () =>
+    Effect.sync(() => decodeRows(worktreeRowSchema, selectAllWorktrees.all()).map(toWorktreeRecord));
 
   /** Sends every pending coalesced log signal now. Call on dispose. */
   const flush = (): void => {
@@ -567,13 +658,19 @@ export function createSqliteLedger(
   return {
     createRun,
     updateRun,
+    finishRun,
     appendLog,
     upsertCall,
+    settleCall,
     getRun,
     listRunsForThread,
     listRunningRuns,
     recordJournalEntry,
     listJournalEntries,
+    recordWorktree,
+    deleteWorktreeRecord,
+    listWorktreesForRun,
+    listAllWorktrees,
     flush,
   };
 }

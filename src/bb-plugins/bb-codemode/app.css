@@ -24,6 +24,11 @@
   font-size: 13px;
 }
 
+:where(.cm-card, .cm-panel, .cm-banner-stack),
+:where(.cm-card, .cm-panel, .cm-banner-stack) * {
+  box-sizing: border-box;
+}
+
 :where(.cm-card, .cm-panel, .cm-banner-stack) button {
   font: inherit;
   cursor: pointer;
@@ -552,6 +557,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  min-width: 0;
   margin: 3px 6px 6px 26px;
   padding: 8px 10px;
   border-radius: 6px;
@@ -564,19 +570,25 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 
 .cm-detail-pill {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
+  max-width: 100%;
+  min-width: 0;
   height: 18px;
   padding: 0 6px;
+  overflow: hidden;
   border-radius: 999px;
   background: color-mix(in oklch, var(--muted-foreground) 12%, transparent);
   color: var(--muted-foreground);
   font-size: 10.5px;
   font-weight: 500;
+  line-height: 18px;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  vertical-align: middle;
 }
 
 .cm-detail-pill[data-tone='succeeded'] {
@@ -598,6 +610,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;
+  min-width: 0;
 }
 
 .cm-detail-head {
@@ -668,11 +681,23 @@
 
 .cm-detail-err {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   color: var(--cm-failed);
   font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.cm-detail-err > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cm-detail-err > button {
+  flex: none;
 }
 
 /* Compact unboxed per-call metadata line */
@@ -867,6 +892,25 @@
 .cm-panel-refresh {
   margin-top: 10px;
   border: 1px solid color-mix(in oklch, var(--cm-warning-bg) 25%, transparent);
+  border-radius: 6px;
+}
+
+.cm-status-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--cm-seam);
+  background: var(--cm-recessed);
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.cm-panel-status {
+  margin-top: 10px;
+  border: 1px solid var(--cm-seam);
   border-radius: 6px;
 }
 
@@ -1106,6 +1150,12 @@
   border-radius: var(--radius, 8px);
   border: 1px solid var(--border);
   background: var(--cm-raised);
+}
+
+.cm-banner-single,
+.cm-banner-single-body,
+.cm-banner-single-list {
+  min-width: 0;
 }
 
 .cm-banner-group-body[data-open='true'] {

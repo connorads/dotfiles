@@ -40,6 +40,47 @@ const RUN_DIRECTIVE = 'bb-codemode-run';
 const RUN_TAB_ID = 'codemode-run';
 const RUN_ID_PATTERN = /^[A-Za-z0-9_-]{3,128}$/;
 const MAX_PROGRESS_SEGMENTS = 16;
+const MAX_DISPLAYED_LOG_LINES = 200;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseProviderIcon(value: unknown): ProviderRecord['icon'] {
+  if (typeof value === 'string') return value;
+  if (isRecord(value) && typeof value['glyph'] === 'string') {
+    return { glyph: value['glyph'] };
+  }
+  return null;
+}
+
+function callListSignature(run: RunView): string {
+  const parts: string[] = [];
+  for (const c of run.calls) {
+    parts.push(`${c.seq}:${c.status}:${c.finishedAt ?? ''}:${c.error ?? ''}:${c.threadId ?? ''}`);
+  }
+  return `${run.id}|${run.status}|${run.calls.length}|${parts.join(';')}`;
+}
+
+function pruneSeqs(
+  prev: ReadonlySet<number>,
+  disallowed: ReadonlySet<number>,
+): ReadonlySet<number> {
+  if (prev.size === 0 || disallowed.size === 0) return prev;
+  let changed = false;
+  for (const seq of prev) {
+    if (disallowed.has(seq)) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return prev;
+  const next = new Set<number>();
+  for (const seq of prev) {
+    if (!disallowed.has(seq)) next.add(seq);
+  }
+  return next;
+}
 
 /* ------------------------------- formatting ------------------------------- */
 
@@ -294,13 +335,7 @@ function useRun(runId: string) {
 
   const onRealtime = useCallback(
     (payload: unknown) => {
-      if (
-        payload !== null &&
-        typeof payload === 'object' &&
-        'runId' in payload &&
-        typeof (payload as { runId?: unknown }).runId === 'string' &&
-        (payload as { runId: string }).runId !== runId
-      ) {
+      if (isRecord(payload) && typeof payload['runId'] === 'string' && payload['runId'] !== runId) {
         return;
       }
       load();
@@ -332,7 +367,7 @@ function useRunJournal(
   runId: string | null,
   rpcRef: { current: ReturnType<typeof useRpc<typeof rpcContract>> },
   enabled: boolean,
-  refreshKey: number,
+  refreshKey: string,
 ): JournalState {
   const [entriesBySeq, setEntriesBySeq] = useState<ReadonlyMap<number, JournalEntryRecord>>(
     () => new Map(),
@@ -340,20 +375,26 @@ function useRunJournal(
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const latest = useRef(0);
+  const lastLoadedKeyRef = useRef<string | null>(null);
+  const refreshKeyRef = useRef(refreshKey);
+  refreshKeyRef.current = refreshKey;
 
   const load = useCallback(() => {
     if (!runId) return;
     const seq = ++latest.current;
+    const targetKey = refreshKeyRef.current;
     setLoading(true);
     rpcRef.current.call('runJournal', { runId }).then(
       result => {
         if (seq !== latest.current) return;
+        lastLoadedKeyRef.current = targetKey;
         setEntriesBySeq(indexJournalEntries(result.entries));
         setError(null);
         setLoading(false);
       },
       cause => {
         if (seq !== latest.current) return;
+        lastLoadedKeyRef.current = null;
         setError(cause instanceof Error ? cause.message : String(cause));
         setLoading(false);
       },
@@ -362,6 +403,7 @@ function useRunJournal(
 
   useEffect(() => {
     latest.current += 1;
+    lastLoadedKeyRef.current = null;
     setEntriesBySeq(new Map());
     setError(null);
     setLoading(false);
@@ -369,6 +411,7 @@ function useRunJournal(
 
   useEffect(() => {
     if (!enabled || !runId) return;
+    if (lastLoadedKeyRef.current === refreshKey) return;
     load();
   }, [enabled, runId, refreshKey, load]);
 
@@ -457,11 +500,9 @@ function useActiveThreadRuns(threadId: string | null) {
   const onRealtime = useCallback(
     (payload: unknown) => {
       if (
-        payload !== null &&
-        typeof payload === 'object' &&
-        'threadId' in payload &&
-        typeof (payload as { threadId?: unknown }).threadId === 'string' &&
-        (payload as { threadId: string }).threadId !== threadId
+        isRecord(payload) &&
+        typeof payload['threadId'] === 'string' &&
+        payload['threadId'] !== threadId
       ) {
         return;
       }
@@ -496,6 +537,7 @@ function useStopRun(
 ) {
   const [stoppingIds, setStoppingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [stopError, setStopError] = useState<string | null>(null);
+  const [stopNotice, setStopNotice] = useState<{ runId: string; message: string } | null>(null);
   const inFlightRef = useRef<Set<string>>(new Set());
   const reloadRef = useRef(reload);
   reloadRef.current = reload;
@@ -514,6 +556,7 @@ function useStopRun(
     inFlightRef.current = new Set();
     setStoppingIds(new Set());
     setStopError(null);
+    setStopNotice(null);
   }, [scopeKey]);
 
   const stop = useCallback(
@@ -523,11 +566,18 @@ function useStopRun(
       inFlightRef.current.add(runId);
       setStoppingIds(prev => addIdToSet(prev, runId));
       setStopError(null);
+      setStopNotice(prev => (prev?.runId === runId ? null : prev));
       rpcRef.current.call('stopRun', { runId }).then(
-        () => {
+        result => {
           if (!mountedRef.current || gen !== scopeGenRef.current) return;
           inFlightRef.current.delete(runId);
           setStoppingIds(prev => removeIdFromSet(prev, runId));
+          if (!result.stopped) {
+            setStopNotice({
+              runId,
+              message: 'Run was not active on the server; status refreshed.',
+            });
+          }
           reloadRef.current();
         },
         cause => {
@@ -541,7 +591,7 @@ function useStopRun(
     [rpcRef],
   );
 
-  return { stoppingIds, stopError, stop };
+  return { stoppingIds, stopError, stopNotice, stop };
 }
 
 function useLiveClock(active: boolean): number {
@@ -577,7 +627,7 @@ function useProviderMap() {
       map.set(p.id, {
         id: p.id,
         logoUrl: 'logoUrl' in p && typeof p.logoUrl === 'string' ? p.logoUrl : null,
-        icon: 'icon' in p && p.icon ? (p.icon as ProviderRecord['icon']) : null,
+        icon: 'icon' in p ? parseProviderIcon(p.icon) : null,
       });
     }
     return map;
@@ -880,10 +930,7 @@ function tryParseRecord(raw: string | null | undefined): Record<string, unknown>
   if (!raw) return null;
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-    return null;
+    return isRecord(parsed) ? parsed : null;
   } catch {
     return null;
   }
@@ -961,10 +1008,7 @@ function ExecDetailBody({
   onCopy: (key: string, text: string) => void;
 }) {
   const cmd = typeof input?.['cmd'] === 'string' ? input['cmd'] : null;
-  const opts =
-    input?.['opts'] !== null && typeof input?.['opts'] === 'object'
-      ? (input['opts'] as Record<string, unknown>)
-      : null;
+  const opts = isRecord(input?.['opts']) ? input['opts'] : null;
   const cwd = typeof opts?.['cwd'] === 'string' ? opts['cwd'] : null;
   const exitCode = typeof result?.['exitCode'] === 'number' ? result['exitCode'] : null;
   const timedOut = result?.['timedOut'] === true;
@@ -977,7 +1021,11 @@ function ExecDetailBody({
     <>
       {(cwd !== null || exitCode !== null || timedOut || truncated) && (
         <div className="cm-detail-meta">
-          {cwd !== null && <span className="cm-detail-pill cm-mono">cwd: {cwd}</span>}
+          {cwd !== null && (
+            <span className="cm-detail-pill cm-mono" title={cwd}>
+              cwd: {cwd}
+            </span>
+          )}
           {exitCode !== null && (
             <span className="cm-detail-pill" data-tone={exitCode === 0 ? 'succeeded' : 'danger'}>
               exit {exitCode}
@@ -1346,11 +1394,29 @@ function PhaseCallTree({
   rpcRef.current = rpc;
   const [expandedSeqs, setExpandedSeqs] = useState<ReadonlySet<number>>(() => new Set());
   const { copyState, copy } = useCopyState();
-  const journal = useRunJournal(run.id, rpcRef, expandedSeqs.size > 0, run.updatedAt);
+  const threadBoundSeqs = useMemo(() => {
+    const seqs = new Set<number>();
+    for (const c of run.calls) {
+      if (c.threadId) seqs.add(c.seq);
+    }
+    return seqs;
+  }, [run.calls]);
+  const callSignature = useMemo(() => callListSignature(run), [run]);
+  const hasInlineExpanded = useMemo(() => {
+    for (const seq of expandedSeqs) {
+      if (!threadBoundSeqs.has(seq)) return true;
+    }
+    return false;
+  }, [expandedSeqs, threadBoundSeqs]);
+  const journal = useRunJournal(run.id, rpcRef, hasInlineExpanded, callSignature);
 
   useEffect(() => {
     setExpandedSeqs(new Set());
   }, [run.id]);
+
+  useEffect(() => {
+    setExpandedSeqs(prev => pruneSeqs(prev, threadBoundSeqs));
+  }, [threadBoundSeqs]);
 
   const onToggleCall = useCallback((seq: number) => {
     setExpandedSeqs(prev => toggleSeqInSet(prev, seq));
@@ -1406,6 +1472,25 @@ function PhaseCallTree({
 /* ----------------------------- result & logs ------------------------------ */
 
 const PREVIEW_LINE_LIMIT = 10;
+
+function BoundedLogsBlock({ logs }: { logs: ReadonlyArray<string> }) {
+  const truncatedCount = Math.max(0, logs.length - MAX_DISPLAYED_LOG_LINES);
+  const text = useMemo(
+    () => (truncatedCount > 0 ? logs.slice(-MAX_DISPLAYED_LOG_LINES).join('\n') : logs.join('\n')),
+    [logs, truncatedCount],
+  );
+  return (
+    <>
+      {truncatedCount > 0 && (
+        <p className="cm-detail-note">
+          Showing last {MAX_DISPLAYED_LOG_LINES} of {logs.length} lines ({truncatedCount} earlier
+          lines omitted).
+        </p>
+      )}
+      <pre className="cm-code-block">{text}</pre>
+    </>
+  );
+}
 
 function ResultPreviewBlock({
   run,
@@ -1507,7 +1592,7 @@ function ResultPreviewBlock({
 
 function LoadedRunCard({ runId }: { runId: string }) {
   const { run, error, rpcRef, reload } = useRun(runId);
-  const { stoppingIds, stopError, stop } = useStopRun(rpcRef, reload, runId);
+  const { stoppingIds, stopError, stopNotice, stop } = useStopRun(rpcRef, reload, runId);
   const navigate = useBbNavigate();
   const panel = useAppPanel();
   const providerMap = useProviderMap();
@@ -1577,6 +1662,7 @@ function LoadedRunCard({ runId }: { runId: string }) {
   const succeededCalls = run.calls.filter(c => c.status === 'succeeded').length;
   const elapsedMs = (run.finishedAt ?? (isRunning ? now : run.updatedAt)) - run.startedAt;
   const bannerError = run.error ?? (isRunning ? stopError : null);
+  const visibleStopNotice = isRunning && stopNotice?.runId === run.id ? stopNotice.message : null;
   const hasResult = Boolean(run.resultJson || run.spilledPath);
   const stopping = stoppingIds.has(run.id);
 
@@ -1670,6 +1756,12 @@ function LoadedRunCard({ runId }: { runId: string }) {
         </div>
       )}
 
+      {visibleStopNotice && (
+        <div className="cm-status-banner" role="status">
+          <span>{visibleStopNotice}</span>
+        </div>
+      )}
+
       {activeDrawer === 'result' && hasResult && (
         <div id={resultDrawerId} className="cm-card-drawer">
           <ResultPreviewBlock run={run} copyState={copyState} onCopy={copy} />
@@ -1682,7 +1774,7 @@ function LoadedRunCard({ runId }: { runId: string }) {
             <div className="cm-drawer-head">
               <span className="cm-drawer-title">Logs · {run.logs.length}</span>
             </div>
-            <pre className="cm-code-block">{run.logs.join('\n')}</pre>
+            <BoundedLogsBlock logs={run.logs} />
           </div>
         </div>
       )}
@@ -1851,7 +1943,7 @@ function ActiveRunsBanner() {
   const composer = useComposer();
   const threadId = composer.scope.kind === 'thread' ? composer.scope.threadId : null;
   const { runs, rpcRef, reload } = useActiveThreadRuns(threadId);
-  const { stoppingIds, stopError, stop } = useStopRun(rpcRef, reload, threadId);
+  const { stoppingIds, stopError, stopNotice, stop } = useStopRun(rpcRef, reload, threadId);
   const navigate = useBbNavigate();
   const panel = useAppPanel();
   const providerMap = useProviderMap();
@@ -1884,30 +1976,10 @@ function ActiveRunsBanner() {
 
   if (runs.length === 0) return null;
 
-  if (runs.length === 1) {
-    const onlyRun = runs[0]!;
-    return (
-      <section className="cm-banner-stack" aria-label="Active Code Mode runs">
-        {stopError && (
-          <div className="cm-error-banner cm-panel-error" role="alert">
-            <Icon name="AlertTriangle" aria-hidden />
-            <span>{stopError}</span>
-          </div>
-        )}
-        <ActiveRunBannerRow
-          key={onlyRun.id}
-          run={onlyRun}
-          now={now}
-          providerMap={providerMap}
-          stopping={stoppingIds.has(onlyRun.id)}
-          onStop={stop}
-          onOpenPanel={handleOpenPanel}
-          onOpenThread={handleOpenThread}
-        />
-      </section>
-    );
-  }
-
+  const isGrouped = runs.length > 1;
+  const listOpen = !isGrouped || groupExpanded;
+  const visibleStopNotice =
+    stopNotice !== null && runs.some(r => r.id === stopNotice.runId) ? stopNotice.message : null;
   const totalCalls = runs.reduce((acc, r) => acc + r.calls.length, 0);
   const succeededCalls = runs.reduce(
     (acc, r) => acc + r.calls.filter(c => c.status === 'succeeded').length,
@@ -1922,38 +1994,45 @@ function ActiveRunsBanner() {
           <span>{stopError}</span>
         </div>
       )}
-      <div className="cm-banner-group">
-        <button
-          type="button"
-          className="cm-banner-summary"
-          aria-expanded={groupExpanded}
-          aria-controls={groupBodyId}
-          onClick={() => setGroupExpanded(v => !v)}
-        >
-          <StatusGlyph state="running" />
-          <span className="cm-banner-title">{runs.length} Code Mode runs active</span>
-          <span className="cm-banner-stats">
-            {totalCalls > 0 && (
-              <span>
-                {succeededCalls}/{totalCalls} calls
-              </span>
-            )}
-          </span>
-          <Icon
-            name="ChevronDown"
-            className={groupExpanded ? 'cm-chevron cm-chevron-open' : 'cm-chevron'}
-            aria-hidden
-          />
-        </button>
+      {visibleStopNotice && (
+        <div className="cm-status-banner cm-panel-status" role="status">
+          <span>{visibleStopNotice}</span>
+        </div>
+      )}
+      <div className={isGrouped ? 'cm-banner-group' : 'cm-banner-single'}>
+        {isGrouped && (
+          <button
+            type="button"
+            className="cm-banner-summary"
+            aria-expanded={groupExpanded}
+            aria-controls={groupBodyId}
+            onClick={() => setGroupExpanded(v => !v)}
+          >
+            <StatusGlyph state="running" />
+            <span className="cm-banner-title">{runs.length} Code Mode runs active</span>
+            <span className="cm-banner-stats">
+              {totalCalls > 0 && (
+                <span>
+                  {succeededCalls}/{totalCalls} calls
+                </span>
+              )}
+            </span>
+            <Icon
+              name="ChevronDown"
+              className={groupExpanded ? 'cm-chevron cm-chevron-open' : 'cm-chevron'}
+              aria-hidden
+            />
+          </button>
+        )}
         <div
           id={groupBodyId}
-          className="cm-collapse cm-banner-group-body"
-          data-open={groupExpanded ? 'true' : 'false'}
-          aria-hidden={!groupExpanded}
-          inert={!groupExpanded}
+          className={isGrouped ? 'cm-collapse cm-banner-group-body' : 'cm-banner-single-body'}
+          data-open={listOpen ? 'true' : 'false'}
+          aria-hidden={!listOpen}
+          inert={!listOpen}
         >
-          <div className="cm-collapse-inner">
-            <div className="cm-banner-group-list">
+          <div className={isGrouped ? 'cm-collapse-inner' : undefined}>
+            <div className={isGrouped ? 'cm-banner-group-list' : 'cm-banner-single-list'}>
               {runs.map(run => (
                 <ActiveRunBannerRow
                   key={run.id}
@@ -1977,8 +2056,8 @@ function ActiveRunsBanner() {
 /* ------------------------- right-side detail panel ------------------------ */
 
 function extractRunIdParam(params: unknown): string | null {
-  if (params === null || typeof params !== 'object') return null;
-  const raw = (params as Record<string, unknown>)['runId'];
+  if (!isRecord(params)) return null;
+  const raw = params['runId'];
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   return RUN_ID_PATTERN.test(trimmed) ? trimmed : null;
@@ -2002,7 +2081,7 @@ function RunDetailPanel({ params }: { threadId?: string; params?: unknown }) {
 
 function LoadedRunDetailPanel({ runId }: { runId: string }) {
   const { run, error, rpcRef, reload } = useRun(runId);
-  const { stoppingIds, stopError, stop } = useStopRun(rpcRef, reload, runId);
+  const { stoppingIds, stopError, stopNotice, stop } = useStopRun(rpcRef, reload, runId);
   const navigate = useBbNavigate();
   const providerMap = useProviderMap();
   const { copyState, copy } = useCopyState();
@@ -2062,6 +2141,7 @@ function LoadedRunDetailPanel({ runId }: { runId: string }) {
   const succeededCalls = run.calls.filter(c => c.status === 'succeeded').length;
   const cachedCalls = run.calls.filter(c => c.cached === true).length;
   const bannerError = run.error ?? (isRunning ? stopError : null);
+  const visibleStopNotice = isRunning && stopNotice?.runId === run.id ? stopNotice.message : null;
   const hasResult = Boolean(run.resultJson || run.spilledPath);
   const stopping = stoppingIds.has(run.id);
 
@@ -2118,6 +2198,12 @@ function LoadedRunDetailPanel({ runId }: { runId: string }) {
           </div>
         )}
 
+        {visibleStopNotice && (
+          <div className="cm-status-banner cm-panel-status" role="status">
+            <span>{visibleStopNotice}</span>
+          </div>
+        )}
+
         <hr className="cm-seam" />
 
         <section className="cm-panel-section" aria-label="Phases">
@@ -2150,7 +2236,7 @@ function LoadedRunDetailPanel({ runId }: { runId: string }) {
             <hr className="cm-seam" />
             <section className="cm-panel-section" aria-label="Logs">
               <h3 className="cm-panel-heading">Logs · {run.logs.length}</h3>
-              <pre className="cm-code-block">{run.logs.join('\n')}</pre>
+              <BoundedLogsBlock logs={run.logs} />
             </section>
           </>
         )}
@@ -2239,19 +2325,41 @@ function initFieldValues(fields: ReadonlyArray<InputFieldSpec>): Record<string, 
   return init;
 }
 
+function parseInputFieldSpec(raw: unknown): InputFieldSpec | null {
+  if (!isRecord(raw) || typeof raw['name'] !== 'string' || raw['name'].length === 0) return null;
+  return {
+    name: raw['name'],
+    label: typeof raw['label'] === 'string' ? raw['label'] : undefined,
+    type: typeof raw['type'] === 'string' ? raw['type'] : undefined,
+    required: typeof raw['required'] === 'boolean' ? raw['required'] : undefined,
+    default: raw['default'],
+    placeholder: typeof raw['placeholder'] === 'string' ? raw['placeholder'] : undefined,
+    minimum: typeof raw['minimum'] === 'number' ? raw['minimum'] : undefined,
+    maximum: typeof raw['maximum'] === 'number' ? raw['maximum'] : undefined,
+  };
+}
+
+function parseInputFields(raw: unknown): InputFieldSpec[] {
+  if (!Array.isArray(raw)) return [];
+  const out: InputFieldSpec[] = [];
+  for (const item of raw) {
+    const spec = parseInputFieldSpec(item);
+    if (spec !== null) out.push(spec);
+  }
+  return out;
+}
+
 function ScriptApprovalInteraction(props: PluginPendingInteractionProps) {
   const { interaction } = props;
   const propsRef = useRef(props);
   propsRef.current = props;
-  const payload = (
-    interaction.payload && typeof interaction.payload === 'object' ? interaction.payload : {}
-  ) as Record<string, unknown>;
+  const payload = useMemo(
+    () => (isRecord(interaction.payload) ? interaction.payload : {}),
+    [interaction.payload],
+  );
   const kind = payload['kind'] === 'input' ? 'input' : 'approval';
   const toolName = typeof payload['tool'] === 'string' ? payload['tool'] : null;
-  const fields = useMemo(
-    () => (Array.isArray(payload['fields']) ? (payload['fields'] as InputFieldSpec[]) : []),
-    [payload],
-  );
+  const fields = useMemo(() => parseInputFields(payload['fields']), [payload]);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
