@@ -117,7 +117,7 @@ A numbered procedure in roughly the order he approaches a problem.
 -- verbatim | Test Desiderata, testdesiderata.com | https://testdesiderata.com/
 
 > "That's where TDD is really powerful. But it's not a moral decision. It's a practical decision."
--- verbatim | video: How Kent Beck shapes the software engineering industry, The Pragmatic Engineer, 2026-07-01, 1:23:29 (caption-derived, punctuation editorial) | https://www.youtube.com/watch?v=ddHQQtjIOpw
+-- verbatim | video: How Kent Beck shapes the software engineering industry, interviewed by Gergely Orosz on The Pragmatic Engineer, 2026-07-01, 1:23:29 (caption-derived, punctuation editorial) | https://www.youtube.com/watch?v=ddHQQtjIOpw
 
 ### 3X, YAGNI, XP and software economics
 

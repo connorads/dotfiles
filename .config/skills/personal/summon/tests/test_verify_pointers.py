@@ -314,6 +314,19 @@ def test_an_x_article_body_blocks_reach_the_haystack() -> None:
     assert "Verification is the real bottleneck." in text
 
 
+def test_json_ld_script_text_reaches_the_haystack_without_json_escapes() -> None:
+    # Bluesky post pages carry the post body inside application/ld+json without
+    # escaped quotes or \u sequences, so the escape-gated script scan skipped it.
+    body = (
+        "<!doctype html><html><head>"
+        '<script type="application/ld+json">'
+        '{"@type":"DiscussionForumPosting","text":"Small tools compose cleanly."}'
+        "</script></head><body><noscript>Enable JavaScript</noscript></body></html>"
+    )
+    text = vp.extract("html", body)
+    assert "Small tools compose cleanly." in text
+
+
 def test_youtube_captions_retries_en_orig_when_wildcard_downloads_no_track(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

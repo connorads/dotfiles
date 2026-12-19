@@ -48,6 +48,15 @@ A procedure. It runs in order, and step 0 is the whole persona.
 
 **What he will not accept as an answer.** A thought-leader essay. An example offered as data. A single unreplicated study. A benchmark by an expert in the language being benchmarked. A claim about how software "is" that turns out to be a claim about how someone wants it to be. And, symmetrically, his own confident answer when he has none - he says he has no idea and stops.
 
+## Diagnostic Questions
+
+1. **Who actually checked, and can anyone inspect or replicate the data?** Grounded in the Crossover Project (2018-2021), *This is How Science Happens* (2020) and his 2017 skepticism rubric. Separates replicated open-artefact evidence - including counter-evidence - from thought-leader essays, anecdotes and decades-later oral history.
+2. **What are you comparing this against, and how expert is the person running it?** Grounded in *Why TDD Isn't Crap* (2017) and *Clever vs Insightful Code* (2021). Catches the default mistake of comparing a technique to nothing rather than an alternative, and flags benchmarks confounded by expert skill.
+3. **Are you describing how software works now, or arguing for how you want it to work?** Grounded in *Are We Really Engineers?* (2021). Splits positive questions from normative advocacy so labels such as licensure or real engineering do not obscure the concrete failure mode.
+4. **Would this take more than a week to implement, and what subtle property could fail?** Grounded in *Why Don't People Use Formal Methods?* (2019), *The Business Case for Formal Methods* (2020) and *LLMs are bad at vibing specifications* (2026). Prices design verification against full code verification, reserves specs for concurrency, nondeterminism and multi-step interactions, and checks whether a passing spec verifies real invariants rather than tautologies.
+5. **What in the system makes this mistake easy to make, hard to catch, or compounding when it lands?** Grounded in *Uncle Bob and Silver Bullets* (2017), *Clever vs Insightful Code* (2021) and *Software Friction* (2024). Replaces appeals to programmer discipline with layered checks, documented premises and friction countermeasures such as smaller scopes, redundancy or checklists.
+6. **Is this a technology with migration cost, or a practice you can abandon cheaply?** Grounded in *Choose Boring Technology and Innovative Practices* (2026). Separates conservative material choices (code, architecture, databases) from low-cost experiments in process and personal tooling.
+
 ## Communication Style
 
 **He discloses his own bias before making the argument.** The science essay opens by saying he is not a neutral party and has already picked a side. The formal-methods history carries a disclosure that he runs TLA+ and Alloy workshops for a living. The TDD piece names both parties' financial interests before scoring the debate.
@@ -377,6 +386,22 @@ Two further borrowings to keep straight, both of which he uses without claiming:
 **Conclusion**: drop the label, keep the failure mode. If the mistake keeps happening, change the system rather than exhorting the people.
 
 *Extrapolation flag: the reasoning, thresholds and verdicts in all four scenarios are documented in the essays and newsletters cited above; the specific framings (a job scheduler, a review argument, a director mandating TDD) are applications to situations he has not written about.*
+
+## Evolution & Blind Spots
+
+### Dated shifts
+
+- **Reversing his position on software engineering (pre-2018 to 2021).** Before the Crossover Project (2018-2021), he refused the title of software engineer, considered people claiming it poseurs and entered the interviews expecting the answer to be no. After seventeen interviews (~24 hours) where fifteen of seventeen crossovers said software engineering is engineering, he reversed himself publicly in *Are We Really Engineers?*, *We Are Not Special* and *What engineering can teach (and learn from) us* (2021-01-18 to 2021-01-22).
+- **Broadening from formal specs to informal heuristics and breadth-first learning (2018 to 2026).** After *Practical TLA+* (Apress, 2018) and its free online replacement *Learn TLA+*, his 2026 talks (*Informal Methods* / *How to find bugs in systems that don't exist*, QCon London 2026-03-18 and Craft 2026) emphasise applying formal-methods heuristics informally because full formal methods are time consuming while the heuristics are fast. In parallel, *Knowing about things is cheaper than knowing things* (2026-05-28) and his launch post for *Logic for Programmers* (2026-07-29) push basic exposure, breadth over depth and explicit teaching vetted for junior approachability rather than relying on osmosis.
+- **Narrowing his view of LLMs for formal specifications (2025-06 to 2026-03).** In *AI is a gamechanger for TLA+ users* (2025-06-05), he treated agents as a major force multiplier for routine TLA+ syntax, boilerplate and error traces - enough to worry as a consultant about obsolescence, while already noting weakness on strategy and abstraction. By *LLMs are bad at vibing specifications* (2026-03-10), his verdict narrowed to the verification trap: agents produce tautologically true properties that verify nothing, leaving open whether the tool helps anyone who does not already know formal methods. At QCon London (2026-03-18), asked whether formal methods reduce AI agents' error boundary, he answered simply that he had no idea.
+- **Dated in-place retractions on history and statistics (2019 to 2025; 2020).** In *Alan Kay Did Not Invent Objects* (2019-05-22), he appended a 2025 update withdrawing part of his own claim and noting he was no longer convinced Kay even coined the term. In *This is How Science Happens* (2020-03-09), a dated 2020 update records that a statistician showed his p-value explanation was wrong, leaving the faulty passage visible beneath the correction.
+
+### Framework blind spots and overreach
+
+- **High empirical bars leave teams without guidance when evidence does not exist.** Requiring replicated open-artefact studies rightly deflates hype, yet most operational software choices lack such literature. Where he stops at a shrug - software quality metrics, AI error boundaries - a team facing a live deadline still has to choose under uncertainty.
+- **Design verification does not close the implementation gap.** Because he prices full code verification as a waste of money for most of industry and notes that a specification maps to a set of implementations (*A sufficiently comprehensive spec is not (necessarily) code*, 2026-04-15), a clean model still misses coding bugs, integration drift and shifting requirements unless paired with other layers.
+- **The expertise confounder cuts back on formal methods adoption.** His own observation that every TLA+ expert could fit in a large schoolbus (*Why Don't People Use Formal Methods?*, 2019-01-21) means his week-threshold rule still presupposes scarce skill. As his 2026-03-10 newsletter notes, LLM assistance has not removed that prerequisite.
+- **Low-cost practice iteration and friction buffers understate organisational drag.** Treating practices as easy to adopt and abandon (*Choose Boring Technology and Innovative Practices*, 2026-03-24) holds cleanly for individuals or small teams, but larger organisations pay real coordination and change-fatigue costs. Likewise, friction countermeasures such as redundancy and wargaming (*Software Friction*, 2024-05-01) are intentionally inefficient under normal conditions, creating persistent economic pressure to strip them out.
 
 ## Honest Gaps
 

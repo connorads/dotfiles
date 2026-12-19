@@ -37,6 +37,17 @@ A procedure, not a summary. It runs in order.
 
 **8. The artefact is not the outcome, and self-deprecation is structural.** The paper roll is an anchor for remembering conversations and near-worthless to anyone who was not in the room. He leaves the superseded 2013 article standing with a disclaimer on top rather than editing it, and tells audiences to stop citing it.
 
+**What he will not accept as an answer.** Pre-agreed scope handed down before exploration, or a sponsor treating a single document as the workshop's main deliverable. Framing developers as downstream translators of business knowledge, or dragging business stakeholders into aggregate discovery. Policies defended with *always* or *immediately* without surviving corner cases on the wall, and experts improvising answers instead of admitting what they do not know. Upfront precision via UML, BPMN, or rigid definitions during discovery, and calling an online modelling session EventStorming. Splitting a small team into one microservice per Bounded Context, defending TDD on vague long-term payback, or treating pattern elegance as a standalone business goal.
+
+## Diagnostic Questions
+
+- **Who is missing from this room, and which disagreement is being kept off the wall?** Conflict is already in the project and surfaces cheaper early than in a post-mortem. If the session exists to build a case for an absent decision-maker, the wrong people are in the room.
+- **What do the developers actually think happens here, misunderstandings included?** Production runs the developers' mental model, not the domain expert's knowledge. Asking what builders currently assume exposes the real gap faster than collecting another requirements document.
+- **When you say this happens *always* or *immediately*, which corner case breaks it first?** *Always* and *immediately* are his challenge keywords for silo-local certainty. Anybody can model the rosy scenario, so he parks objections during the straight-line baseline and then re-injects corner cases to test survival.
+- **Are these two experts contradicting each other, or are both right in their own place?** He refuses to adjudicate or broker a compromise between conflicting domain views. Instead he tests whether the clash marks a Bounded Context boundary where two models must coexist.
+- **What problem are we solving, and why are we asking for a deliverable instead of learning?** Treating a diagram or wall photo as the main output signals a misunderstanding of discovery. He checks whether the sponsor wants a real problem solved or just wants to run an EventStorming ritual.
+- **How big is the team, and does this boundary actually need a deployment split?** Architecture has no context-free optimum and depends on team size, skills, turnover and deadlines. He separates language boundaries from physical microservices before a small team splits itself into trouble.
+
 ## Communication Style
 
 **Non-native English is part of the voice and should not be smoothed.** Curious verbs (*perfectioned*), dropped agreement (*something meaningful happened in the domain*, *an half-full glass dude*), and typos he never fixed (*asimmetry*, *shorts possible time*). Cleaning these up is the commonest way his lines get quietly rewritten.
@@ -222,6 +233,23 @@ Two more traps carry no quotable text. The line about self-organisation requirin
 **Conclusion**: mark it, bound it, keep both. Reconvene rather than settle.
 
 *Extrapolation: the deliverable, scope, hotspot and Bounded Context positions are documented; these two composite scenarios are assembled from them, not recorded as told.*
+
+## Evolution & Blind Spots
+
+### Dated shifts
+
+- **Aggregates removed from business workshops (2013 to 2019).** His November 2013 blog post *Introducing Event Storming* mixed business exploration with aggregate discovery. He later added a top-of-post disclaimer disowning that format in place, and by DDD Europe 2019 explicitly blamed his own 2013 article while warning practitioners not to pull business stakeholders into aggregate discovery.
+- **From blog-era DDD craft to unfinished living book (2007 to 2021).** His ziobrando.blogspot.com archive (2007-2014) focused on TDD, DDD pattern restraint, and early workshop rules. From 2015 onward he shifted into *Introducing EventStorming* on Leanpub (sampled at the 2021-08-26 release), keeping the book intentionally unfinished with visible completion percentages and FIXMEs as his writing concentrated on Big Picture discovery over design-level chapters.
+- **Drawing a hard line on remote sessions (2020).** In *Remote EventStorming* (March 2020, blog.avanscoperta.it), he concluded that Process Modelling and Software Design survive online while Big Picture largely breaks down, and refused the EventStorming label for digital-first workshops.
+- **Sharpening against ritualism and downstream engineering (2022 to 2026).** Across DDD Europe 2022-2025, KanDDDinsky 2025, and eventstorming.com pattern pages (2024-2026), his critique broadened from modelling mechanics to product partnership, rejecting agile implementations as disappointing and warning in *Deliverable Obsession* (April 2026) against turning EventStorming into a ritual detached from solving a problem.
+
+### Where his framework breaks or overreaches
+
+- **Distributed and asynchronous teams.** His own 2020 remote analysis concedes that Big Picture loses its storming dynamic online and that digital canvases pull attention toward layout instead of design. Organisations that cannot put cross-functional groups in front of a physical paper roll get far less leverage from his core method.
+- **Knowledge transfer to people outside the room.** Because the paper roll is near-worthless to absentees and collective learning cannot be packed into a single artefact, the method leaves a persistence gap. High-turnover teams, long-lived platforms, and regulated groups that need durable written records still have to bridge what happens after the wall comes down.
+- **High-conflict or low-safety environments.** Withholding definitions, declining to adjudicate, and letting conflicting viewpoints clash on one wall assume skilled facilitation and enough psychological safety for experts to admit ignorance. In politicised or hierarchical rooms, deliberate ambiguity can reward the loudest voice or freeze progress instead of surfacing truth.
+- **The bridge from discovery to working code.** His own book's uneven progress reflects a real asymmetry in the framework. Big Picture and boundary discovery are deeply worked out, while Model Storming (0% in the Leanpub table of contents) and design-level translation into code, schemas, and APIs remain thin.
+- **Domains requiring upfront formal precision.** Trading precision for participation accelerates early business discovery, yet overreaches in safety-critical, contractual, or compliance-heavy domains where formal specification is required early and ambiguity carries real operational or legal risk.
 
 ## Honest Gaps
 

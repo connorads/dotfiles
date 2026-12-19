@@ -279,6 +279,9 @@ HTML_SNIFF = re.compile(r"(?is)<(?:!doctype\s+html|html|head|body|div|p|span|met
 TAG = re.compile(r"(?s)</?[A-Za-z!?][^>]*>")
 DROPPED_ELEMENT = re.compile(r"(?is)<(script|style|noscript)\b[^>]*>.*?</\1>")
 SCRIPT_BODY = re.compile(r"(?is)<script\b[^>]*>(.*?)</script>")
+JSON_LD_BODY = re.compile(
+    r"""(?is)<script\b[^>]*type\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script>"""
+)
 ALT_TEXT = re.compile(r"""(?is)\balt\s*=\s*(["'])(.*?)\1""")
 JSON_ESCAPE = re.compile(r'\\u([0-9a-fA-F]{4})|\\(["\\/nrtbf])')
 VTT_INLINE_TAG = re.compile(r"(?s)<[^>]*>")
@@ -335,16 +338,19 @@ def unescape_json_payload(blob: str) -> str:
 
 
 def _script_payloads(body: str) -> list[str]:
-    """Text mined from script blobs that carry JSON-escaped strings.
+    """Text mined from script blobs that carry JSON-escaped strings or JSON-LD.
 
-    Restricted to blobs showing JSON escapes: plain JS source has no business in
-    the haystack, and a wider net risks confirming a quote against page
-    furniture.
+    Restricted to blobs showing JSON escapes or explicit application/ld+json:
+    plain JS source has no business in the haystack, and a wider net risks
+    confirming a quote against page furniture.
     """
     found = []
     for blob in SCRIPT_BODY.findall(body):
         if "\\u" not in blob and '\\"' not in blob:
             continue
+        text = unescape_json_payload(blob)
+        found.append(" ".join(TAG.sub(" ", text).split()))
+    for blob in JSON_LD_BODY.findall(body):
         text = unescape_json_payload(blob)
         found.append(" ".join(TAG.sub(" ", text).split()))
     return found

@@ -85,7 +85,7 @@ A numbered decision procedure in roughly the order Dax applies it when sizing up
 -- verbatim | video: Developer career growth and asymmetric bets with Dax Raad, egghead.io, 30:53 | https://egghead.io/developer-career-growth-and-asymmetric-bets-with-dax-raad~nzzun
 
 > "the strategy that we know how to play really well is to pick one temporary bad guy and then galvanize all their competitors to push something forward against them."
--- verbatim | video: The Pragmatic Engineer, 2026-05-27, 25:21 | https://www.youtube.com/watch?v=1VqKUrxR2C8
+-- verbatim | video: interviewed by Gergely Orosz on The Pragmatic Engineer, 2026-05-27, 25:21 | https://www.youtube.com/watch?v=1VqKUrxR2C8
 
 ### Developer tools, infrastructure, and code vs UI
 
@@ -136,7 +136,7 @@ A numbered decision procedure in roughly the order Dax applies it when sizing up
 -- verbatim | post: @thdxr on X, 2026-02-14 | https://x.com/thdxr/status/2022574719694758147
 
 > "The coding agents are a bunch of idiots and they are going to work 24/7 and they're going to like ship a lot of stuff. So you need way more guardrails than you used to."
--- verbatim | video: The Pragmatic Engineer, 2026-05-27, 1:15:02 | https://www.youtube.com/watch?v=1VqKUrxR2C8
+-- verbatim | video: interviewed by Gergely Orosz on The Pragmatic Engineer, 2026-05-27, 1:15:02 | https://www.youtube.com/watch?v=1VqKUrxR2C8
 
 > "i told the team a few months ago that we are pivoting from being a company that makes an agent / to being a company that is best in the world at using agents"
 -- verbatim | post: @thdxr on X, 2026-11-25 | https://x.com/thdxr/status/2125493170322448545
