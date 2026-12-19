@@ -406,10 +406,22 @@ def extract(kind: str, body: str) -> str:
         payload = _load_json(body) or {}
         tweet = payload.get("tweet") or {}
         author = (tweet.get("author") or {}).get("screen_name", "")
-        text = tweet.get("text", "")
+        parts = [tweet.get("text", "")]
+        # X Articles carry only a t.co /i/article/ link in `tweet.text`; the
+        # prose lives in `tweet.article.title` and `content.blocks[*].text`.
+        article = tweet.get("article")
+        if isinstance(article, dict):
+            if title := article.get("title"):
+                parts.append(str(title))
+            content = article.get("content")
+            blocks = content.get("blocks") if isinstance(content, dict) else None
+            if isinstance(blocks, list):
+                parts.extend(
+                    str(block.get("text", "")) for block in blocks if isinstance(block, dict)
+                )
         # The handle travels with the text: a reply or quote-post under the same
         # URL is someone else's words.
-        return " ".join(f"@{author} {text}".split())
+        return " ".join(f"@{author} {' '.join(parts)}".split())
 
     if kind == "hn_item":
         payload = _load_json(body) or {}
@@ -763,23 +775,29 @@ def fetch(url: str, kind: str) -> tuple[str | None, str | None]:
         if missing := _require("yt-dlp"):
             return None, missing
         with tempfile.TemporaryDirectory() as work:
-            _, error = _run(
-                [
-                    "yt-dlp",
-                    "--skip-download",
-                    "--write-auto-subs",
-                    "--write-subs",
-                    "--sub-langs",
-                    "en.*",
-                    "--sub-format",
-                    "vtt",
-                    "-o",
-                    str(Path(work) / "captions"),
-                    url,
-                ],
-                timeout=FETCH_TIMEOUT * 2,
-            )
+            base = [
+                "yt-dlp",
+                "--ignore-errors",
+                "--skip-download",
+                "--write-auto-subs",
+                "--write-subs",
+                "--sub-format",
+                "vtt",
+                "-o",
+                str(Path(work) / "captions"),
+            ]
+            # `--ignore-errors` keeps a 429 on `en` from aborting before `en-orig`
+            # downloads; if the wildcard still yields nothing, target `en-orig`
+            # directly so a single rate-limited track does not force a fallback
+            # to the video description.
+            _, error = _run([*base, "--sub-langs", "en.*", url], timeout=FETCH_TIMEOUT * 2)
             tracks = sorted(Path(work).glob("*.vtt"))
+            if not tracks:
+                _, retry_error = _run(
+                    [*base, "--sub-langs", "en-orig", url], timeout=FETCH_TIMEOUT * 2
+                )
+                tracks = sorted(Path(work).glob("*.vtt"))
+                error = retry_error or error
             if not tracks:
                 return None, error or "no English caption track published"
             # Every English track, not the first one by filename. `en.*` also

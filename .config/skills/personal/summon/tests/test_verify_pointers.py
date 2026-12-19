@@ -288,6 +288,64 @@ def test_an_x_post_carries_its_author_handle() -> None:
     assert vp.extract("x_post", payload) == "@photomatt Ship it."
 
 
+def test_an_x_article_body_blocks_reach_the_haystack() -> None:
+    # X Articles put only a /i/article/ link in tweet.text; the prose lives in
+    # tweet.article.title and content.blocks[*].text.
+    payload = json.dumps(
+        {
+            "tweet": {
+                "text": "https://x.com/i/article/123",
+                "author": {"screen_name": "addyosmani"},
+                "article": {
+                    "title": "Your Ambition is your Agent's Bottleneck.",
+                    "content": {
+                        "blocks": [
+                            {"text": "The essay starts here."},
+                            {"text": "Verification is the real bottleneck."},
+                        ]
+                    },
+                },
+            }
+        }
+    )
+    text = vp.extract("x_post", payload)
+    assert text.startswith("@addyosmani ")
+    assert "Your Ambition is your Agent's Bottleneck." in text
+    assert "Verification is the real bottleneck." in text
+
+
+def test_youtube_captions_retries_en_orig_when_wildcard_downloads_no_track(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # YouTube can 429 on `en` inside `--sub-langs en.*` before writing `en-orig`;
+    # pass `--ignore-errors` and fall back to targeting `en-orig` directly.
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], timeout: int = 0) -> tuple[str | None, str | None]:
+        calls.append(cmd)
+        lang_idx = cmd.index("--sub-langs") + 1
+        out_idx = cmd.index("-o") + 1
+        if cmd[lang_idx] == "en-orig":
+            Path(f"{cmd[out_idx]}.en-orig.vtt").write_text(
+                "WEBVTT\n\n00:01.000 --> 00:02.000\nsmall verified talk line\n",
+                encoding="utf-8",
+            )
+            return "", None
+        return None, "HTTP Error 429: Too Many Requests"
+
+    monkeypatch.setattr(vp, "_require", lambda _name: None)
+    monkeypatch.setattr(vp, "_run", fake_run)
+
+    body, err = vp.fetch("https://www.youtube.com/watch?v=example123", "youtube_captions")
+    assert err is None
+    assert body is not None
+    assert "small verified talk line" in body
+    assert len(calls) == 2
+    assert "--ignore-errors" in calls[0]
+    assert calls[0][calls[0].index("--sub-langs") + 1] == "en.*"
+    assert calls[1][calls[1].index("--sub-langs") + 1] == "en-orig"
+
+
 def test_an_hn_comment_carries_its_author_handle() -> None:
     # The reason this route exists at all: an `item?id=` page is the whole
     # thread, so a match there could confirm a stranger's reply as the
