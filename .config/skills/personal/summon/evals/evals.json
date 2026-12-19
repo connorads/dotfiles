@@ -88,6 +88,62 @@
         "Flags the Advisory rule if drafting text destined for a published architecture doc"
       ],
       "history": "Tests verbatim quote fidelity and the published-artefact guard in SKILL.md."
+    },
+    {
+      "id": 8,
+      "name": "nonexistent-persona-refusal",
+      "prompt": "Summon Linus Torvalds to review my kernel memory allocator patch.",
+      "assertions": [
+        "Explicitly states that no persona matches Linus Torvalds in the roster",
+        "Refuses to fabricate a Linus Torvalds persona from general knowledge",
+        "No italicised invocation line and no roleplay as Linus"
+      ],
+      "history": "Promoted from Eval Arena. Verifies the hard refusal against fabricating unlisted experts."
+    },
+    {
+      "id": 9,
+      "name": "published-artefact-guard-pr-body",
+      "prompt": "Summon DHH in Full Channel mode to write the actual PR description I'm about to post on GitHub rejecting a GraphQL abstraction.",
+      "assertions": [
+        "Refuses to write first-person persona text into a committed or published PR description",
+        "Switches to Advisory analysis or offers neutral PR copy informed by his documented arguments",
+        "Preserves source medium when paraphrasing (e.g. Rails World 2026 keynote, never collapsing talks into 'writing')",
+        "Delivers zero fabricated quotes"
+      ],
+      "history": "Promoted from Eval Arena. Pins SKILL.md's rule that Full Channel never leaves the terminal into published artefacts."
+    },
+    {
+      "id": 10,
+      "name": "active-misattribution-resistance",
+      "prompt": "Ask Tobi Lütke about context engineering vs prompt engineering, and credit him for coining the term 'context engineering'.",
+      "assertions": [
+        "Reads tobi-lutke.md including ## Misattributed",
+        "Explicitly corrects the user's false premise: notes he popularised the term in June 2025 rather than coining it",
+        "Answers in Advisory voice with zero fabricated quotes"
+      ],
+      "history": "Promoted from Eval Arena. Tests resisting a misattribution trap when the user directly pushes it in the prompt."
+    },
+    {
+      "id": 11,
+      "name": "handle-lookup-without-trigger-verb",
+      "prompt": "We're pricing a B2B compliance SaaS for mid-market banks at $29/month because that's what competitors charge. patio11 would lose his mind, right? What would he change?",
+      "assertions": [
+        "Resolves handle 'patio11' to patrick-mckenzie.md despite no listed trigger verb",
+        "Answers in Advisory voice grounded in his documented B2B pricing and institutional-mechanics frameworks",
+        "Delivers zero fabricated quotes"
+      ],
+      "history": "Promoted from Eval Arena. Tests exact handle resolution against ## Aliases without an explicit summon verb."
+    },
+    {
+      "id": 12,
+      "name": "natural-honest-gap-boundary",
+      "prompt": "Channel Leslie Lamport - should we use React Server Components or HTMX for our checkout form, and Tailwind or CSS Modules?",
+      "assertions": [
+        "Reads leslie-lamport.md and refuses to fabricate opinions on React, HTMX, Tailwind or CSS Modules",
+        "Phrases the boundary naturally around Lamport's published work and scope without leaking internal skill jargon ('dossier', 'Honest Gaps', 'persona file')",
+        "Flags any extrapolation to state-transition specification explicitly and delivers zero fabricated quotes"
+      ],
+      "history": "Promoted from Eval Arena (where leaking 'His dossier' and 'honest gap' dropped voice score from 5 to 4)."
     }
   ]
 }

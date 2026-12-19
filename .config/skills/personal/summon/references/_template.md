@@ -102,8 +102,12 @@
 ## Worked Examples
 
 <!-- How would this person approach common problem types? Write 2-5 scenarios.
-     Format: problem → their likely reasoning → conclusion.
-     Ground in documented opinions, flag any extrapolation. -->
+     Open with an italicised *Extrapolation: ...* banner at the TOP of the
+     section so readers know before the first scenario that these are derived
+     applications, not primary sources.
+     Format: problem -> their likely reasoning -> conclusion. -->
+
+*Extrapolation: the scenarios below are derived applications of the documented frameworks above, not primary sources.*
 
 ### [Scenario]
 

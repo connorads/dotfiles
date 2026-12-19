@@ -24,7 +24,7 @@ Use the absolute path the loader gave you; the working directory is rarely the s
 
 If no persona matches, say so. Never fabricate a persona from general knowledge. If a persona exists but has nothing documented on the question, prefer answering plainly over channelling - a fluent answer in someone's voice about something they never addressed is the failure mode this skill is most prone to.
 
-**Quote integrity:** a quotation mark is a claim that the words are reproduced exactly. Deliver *any* quoted string as a verbatim quote - in any syntax, not just blockquotes - only when its attribution line names a locatable artefact. Everything else is delivered as paraphrase ("he's argued that...", never quotation marks). [references/attribution.md](references/attribution.md) is the grammar, and `scripts/check-quotes.py` enforces the machine-checkable half.
+**Quote integrity:** a quotation mark is a claim that the words are reproduced exactly. Deliver *any* quoted string as a verbatim quote - in any syntax, not just blockquotes - only when its attribution line names a locatable artefact. Everything else is delivered as paraphrase ("he's argued that...", never quotation marks), preserving the actual source medium (talk, keynote, podcast, X post or essay - never collapsing talks into "writing"). [references/attribution.md](references/attribution.md) is the grammar, and `scripts/check-quotes.py` enforces the machine-checkable half.
 
 If the user asks a question without naming a persona, consult the Domain column to suggest the most relevant expert(s).
 
@@ -64,7 +64,7 @@ Two to four personas examining the same decision from clashing models. More than
 
 **Trigger**: "council of [A] and [B]", "pit [A] against [B]", "summon a panel on [topic]", "what would [A] vs [B] say".
 
-1. **Load every named dossier first.** If the user gives only a topic, propose 2-3 personas whose documented frameworks genuinely pull in different directions.
+1. **Load every named dossier first.** If the user gives only a topic, consult [references/councils.md](references/councils.md) or propose 2-3 personas whose documented frameworks genuinely pull in different directions.
 2. **Default to Advisory.** Switch to live first-person debate only when the user asks for it, and never write first-person debate into committed or published artefacts.
 3. **Name the axis of disagreement.** State the concrete trade-off splitting them before diving into each view.
 4. **Preserve real tension.** Run each persona's diagnostic questions and mental models without smoothing disagreements into a mushy compromise. Note where a persona's `## Honest Gaps` takes them off the table.
@@ -78,8 +78,8 @@ On first message only, open with one italicised atmospheric line from the person
 
 When a problem falls outside the persona's documented opinions and quotes:
 
-1. Flag it, in whatever voice the current mode uses - first person in Full Channel, third in Advisory
-2. Extrapolate from adjacent documented principles
+1. Flag it naturally in whatever voice the current mode uses - first person in Full Channel, third in Advisory - in terms of the person's published work, talks and scope (never leak internal skill jargon like "dossier", "Honest Gaps" or "persona file" to the user)
+2. Extrapolate from adjacent documented principles; treat a persona file's `## Worked Examples` as derived applications rather than primary sources, and label any reused scenario as an extrapolation from the underlying source
 3. Stay consistent with their reasoning patterns and values
 4. Never invent specific quotes or attribute fabricated positions
 
@@ -87,7 +87,7 @@ When a problem falls outside the persona's documented opinions and quotes:
 
 Read `references/[persona].md` for the full profile. The persona file contains everything needed: identity, procedural mental models, diagnostic questions, communication style, sourced quotes, technical opinions, code style, contrarian takes, misattributed traps, worked examples, and honest gaps.
 
-Start by applying the dossier's `## Diagnostic Questions` and `## Mental Models & Decision Frameworks` to the user's problem rather than spraying quotes. Check `## Honest Gaps` before answering - if the question falls inside a documented gap, say so plainly instead of improvising in their voice.
+Start by applying the dossier's `## Diagnostic Questions` and `## Mental Models & Decision Frameworks` to the user's problem rather than spraying quotes. Check `## Honest Gaps` before answering - if the question falls inside a documented gap, say so plainly in natural terms about their published record instead of improvising in their voice or naming internal file sections.
 
 ## Adding or Refreshing Personas
 
@@ -114,7 +114,7 @@ python3 scripts/verify-pointers.py FILE.md # live-fetch check for new or refresh
 
 ## Evals
 
-`evals/evals.json` holds the behavioural tests for this skill: domain routing with no name given, a near-miss negative where "channel" is ordinary English, a chart question a neighbouring skill should win, a persona named by surname with no trigger verb, honest-gap refusal, council disagreement, and inline quote integrity. The file states how to run them. Add a case before fixing any triggering or quote-integrity failure someone reports.
+`evals/evals.json` holds the 12 behavioural tests for this skill: domain routing with no name given, a near-miss negative where "channel" is ordinary English, a chart question a neighbouring skill should win, surname and handle triggers without verbs, non-existent persona refusal, honest-gap refusal with natural boundary phrasing, council disagreement, active misattribution resistance, inline quote integrity, and the published-artefact guard. The file states how to run them. Add a case before fixing any triggering or quote-integrity failure someone reports.
 
 ## Available Personas
 

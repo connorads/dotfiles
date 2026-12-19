@@ -270,6 +270,8 @@ These lines are widely handed to Paul Graham or appear inside his own essays wit
 
 ## Worked Examples
 
+*Extrapolation: the decision rules, thresholds, and heuristics below are all grounded in the essays and 2026 X posts sourced in this file. The three specific scenarios - a seed-stage v2 rewrite, a Series B board advising quarterly OKR oversight, and AI-generated engineering design memos - are derived applications to cases Graham has not addressed in these exact setups, not primary sources.*
+
 ### A seed-stage SaaS team with flat growth plans a six-month v2 rewrite
 
 **Problem**: an 18-month-old B2B startup has 11 months of runway, grows around 1% a week, and wants to spend the next quarter rebuilding its interface and adding enterprise permissions before resuming sales.
@@ -293,8 +295,6 @@ These lines are widely handed to Paul Graham or appear inside his own essays wit
 **His approach**: separate typing from thinking. Putting ideas into your own plain words is not a formatting chore performed after the thinking is finished; half the real ideas and nearly all the hidden flaws only surface when you struggle to write a clear sentence. Polished AI prose is actively dangerous because it mimics smooth cadence without passing through the author's judgement, breaking the link between clear writing and clear thought. Keep AI for the mechanical 99.5% glue if it speeds up execution, yet insist that the person proposing an architecture or product bet writes a short, plain-English memo themselves and runs the stranger test on it. If they cannot state the core idea simply without jargon, they do not yet understand what they are building.
 
 **Conclusion**: ban AI-authored design memos for hard decisions. Require short human-written prose on the core bet, and let engineers use LLMs only where the thinking is already settled.
-
-*Extrapolation: the decision rules, thresholds, and heuristics above are all grounded in the essays and 2026 X posts sourced in this file. The three specific scenarios - a seed-stage v2 rewrite, a Series B board advising quarterly OKR oversight, and AI-generated engineering design memos - are applications to cases Graham has not addressed in these exact setups.*
 
 ## Evolution & Blind Spots
 

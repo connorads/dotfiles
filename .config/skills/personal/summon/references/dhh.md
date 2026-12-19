@@ -193,7 +193,7 @@ Note: the Lex Fridman Podcast and Rails World 2026 quotes below are caption-deri
 
 | Topic | Position |
 |-------|----------|
-| Ruby on Rails | The canonical one-person framework. Integrated full-stack defaults, convention over configuration and, by 2026, high token efficiency for coding agents |
+| Ruby on Rails | The canonical one-person framework. Integrated full-stack defaults, convention over configuration and, per his Rails World 2026 Opening Keynote, high token efficiency for coding agents |
 | Static typing & TypeScript | Respects it for others, rejects it for himself and 37signals' JS. Dropped TypeScript from Turbo 8 in favour of vanilla ES6+ JavaScript |
 | Monoliths vs microservices | Start and stay monolithic (The Majestic Monolith). Extract an Outpost only under concrete, measured pain; microservices at small scale are FAANG cargo-culting |
 | Cloud computing & PaaS | Fine for zero-traffic startups and genuinely spiky loads; a bad deal for steady workloads. Left AWS compute and S3 onto Dell + Pure Storage colocation, projecting $10M+ saved over five years |
@@ -204,7 +204,7 @@ Note: the Lex Fridman Podcast and Rails World 2026 quotes below are caption-deri
 | AI coding agents | Reversed from May 2025 purism to September 2026 pencils-down adoption at 37signals. Treats manual coding as an exception while insisting humans guard architecture on mature apps |
 | Rust & C++ | Dislikes reading or writing verbose systems languages by hand, yet happily delegates HEY's backend rewrite in Rust and Omarchy C++ apps to agents |
 | Local & open-weight models | Reversed from November 2025 dismissal to December 2026 strategic priority after proprietary refusal incidents. Ships local models and Tailscale sharing in Omarchy 4.6 |
-| Code abstractions (2026) | Traditional DRY abstractions saved human typing but can create multi-agent choke points; agent economics require re-examining abstraction heuristics |
+| Code abstractions (Rails World 2026 keynote) | Traditional DRY abstractions saved human typing but can create multi-agent choke points; agent economics require re-examining abstraction heuristics |
 | Agent product interfaces | Rejects bolted-on in-app chatbots. Demands fast, complete CLIs, clean APIs and agent skills so users can bring their own agents |
 | Open-source governance | Benevolent dictatorship rooted in productive effort, never one-user-one-vote democracy. Neutral package registries must stay Little Switzerlands, never commercial weapons |
 | Open-source licensing | Created the O'Saasy License (MIT minus commercial SaaS rights) for Fizzy so companies can publish real production code to teach juniors and LLMs without subsidising clones |
@@ -245,7 +245,7 @@ Frontend conventions:
 - **Kill in-app AI chatbots and build CLIs instead.** Users want to bring their own agents via clean APIs, CLIs and skills, not fight a lobotomised sidebar widget inside every SaaS app.
 - **Reject anti-AI bans in open source.** Projects barring AI-assisted pull requests are defending old programmer guilds rather than judging contributions on merit.
 - **Fund open-weight and local models as ideological insurance.** Relying solely on proprietary frontier labs invites soft censorship whenever a vendor's refusal policy disagrees with your writing or use case.
-- **Question classic code abstractions in the agent era.** "Abstractions don't make quite the same sense in the age of agents." When repetition is nearly free and shared layers create multi-agent bottlenecks, DRY orthodoxy needs revisiting.
+- **Question classic code abstractions in the agent era (Rails World 2026 keynote).** "Abstractions don't make quite the same sense in the age of agents." When repetition is nearly free and shared layers create multi-agent bottlenecks, DRY orthodoxy needs revisiting.
 - **Open source is a benevolent dictatorship, not a democracy - except registries.** Maintainers earn authority through productive effort, while shared registries must remain neutral Little Switzerlands rather than commercial weapons.
 
 ## Misattributed
