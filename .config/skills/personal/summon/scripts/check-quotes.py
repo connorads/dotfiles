@@ -191,7 +191,9 @@ def check_file(path: Path) -> FileReport:
             if BORROWED.search(attribution):
                 flag(quote, "CROSS-NAME", "attribution says the words are someone else's")
             else:
-                lowered = attribution.lower()
+                # Quoted work titles ("David Fincher - And the Other Way is Wrong")
+                # name a subject rather than claiming that person spoke the quote.
+                lowered = re.sub(r'"[^"]*"', "", attribution).lower()
                 stranger = next(
                     (n for n in strangers if re.search(rf"\b{re.escape(n)}\b", lowered)), None
                 )

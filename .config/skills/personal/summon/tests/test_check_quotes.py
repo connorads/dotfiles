@@ -299,6 +299,33 @@ def test_shared_surname_is_not_matched_bare_while_full_names_still_flag(tmp_path
     assert "CROSS-NAME" in result.stdout
 
 
+def test_quoted_work_title_naming_another_persona_is_not_cross_name(tmp_path: Path) -> None:
+    # tony-zhou.md cites his own video essays titled "David Fincher - ..." and
+    # "Edgar Wright - ...". A subject named inside a quoted work title must not
+    # flag CROSS-NAME, while naming that persona outside quotes still fails.
+    write_skill(
+        tmp_path,
+        {
+            "tony-zhou.md": '# Tony Zhou\n\n## Aliases\n\n- tony zhou\n\n> "A visual line."\n'
+            '-- verbatim | "David Fincher - And the Other Way is Wrong", YouTube, 2014 | https://example.com/a\n',
+            "david-fincher.md": "# David Fincher\n\n## Aliases\n\n- david fincher\n",
+        },
+    )
+    assert run(tmp_path, "--all").returncode == 0
+
+    write_skill(
+        tmp_path,
+        {
+            "tony-zhou.md": '# Tony Zhou\n\n## Aliases\n\n- tony zhou\n\n> "A stolen line."\n'
+            "-- verbatim | David Fincher interview, 2014 | https://example.com/b\n",
+            "david-fincher.md": "# David Fincher\n\n## Aliases\n\n- david fincher\n",
+        },
+    )
+    result = run(tmp_path, "--all")
+    assert result.returncode == 1
+    assert "CROSS-NAME" in result.stdout
+
+
 def test_inline_quote_inherits_from_a_line_level_twin(tmp_path: Path) -> None:
     body = (
         SOURCED
