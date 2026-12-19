@@ -124,6 +124,12 @@ def test_escaped_markup_in_a_page_survives_tag_stripping() -> None:
             "https://api.fxtwitter.com/photomatt/status/1234567890",
         ),
         (
+            "https://bsky.app/profile/maddymakesgames.com/post/3l5abc123",
+            "bsky_post",
+            "https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread"
+            "?uri=at://maddymakesgames.com/app.bsky.feed.post/3l5abc123&depth=0&parentHeight=0",
+        ),
+        (
             "https://news.ycombinator.com/item?id=3516591",
             "hn_item",
             "https://hacker-news.firebaseio.com/v0/item/3516591.json",
@@ -312,6 +318,23 @@ def test_an_x_article_body_blocks_reach_the_haystack() -> None:
     assert text.startswith("@addyosmani ")
     assert "Your Ambition is your Agent's Bottleneck." in text
     assert "Verification is the real bottleneck." in text
+
+
+def test_a_bluesky_post_carries_its_author_handle() -> None:
+    payload = json.dumps(
+        {
+            "thread": {
+                "post": {
+                    "author": {"handle": "maddymakesgames.com"},
+                    "record": {"text": "Coyote time should feel invisible."},
+                }
+            }
+        }
+    )
+    assert (
+        vp.extract("bsky_post", payload)
+        == "@maddymakesgames.com Coyote time should feel invisible."
+    )
 
 
 def test_json_ld_script_text_reaches_the_haystack_without_json_escapes() -> None:

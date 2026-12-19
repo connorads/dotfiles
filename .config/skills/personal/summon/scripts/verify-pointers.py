@@ -149,6 +149,7 @@ GITHUB_COMMENT = re.compile(
 WAYBACK = re.compile(r"^(https?://web\.archive\.org/web/)(\d{4,14})(/)(.*)$", re.IGNORECASE)
 REDDIT_COMMENT = re.compile(r"^https?://(?:\w+\.)?reddit\.com/r/[^/]+/comments/\w+/[^/]*/(\w{5,})")
 X_POST = re.compile(r"^https?://(?:www\.)?(?:x|twitter)\.com/([^/]+)/status/(\d+)")
+BSKY_POST = re.compile(r"^https?://bsky\.app/profile/([^/]+)/post/([A-Za-z0-9]+)")
 HN_ITEM = re.compile(r"^https?://news\.ycombinator\.com/item\?id=(\d+)")
 ARXIV_ABS = re.compile(r"^https?://arxiv\.org/abs/(.+)$")
 LOCALFIRST_EPISODE = re.compile(r"^(https?://(?:www\.)?localfirst\.fm/\d+)/?$")
@@ -210,6 +211,16 @@ def route(url: str) -> Route:
         # Public with no auth. A cookie is a full credential and non-browser API
         # calls get accounts banned, so neither is used.
         return Route("x_post", f"https://api.fxtwitter.com/{handle}/status/{post}")
+
+    if match := BSKY_POST.match(url):
+        handle, rkey = match.groups()
+        # Bluesky web pages are SPA shells whose HTML/JSON-LD omits many post
+        # bodies; the public ATProto AppView returns the post record and handle.
+        return Route(
+            "bsky_post",
+            f"https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread"
+            f"?uri=at://{handle}/app.bsky.feed.post/{rkey}&depth=0&parentHeight=0",
+        )
 
     host = urlsplit(url).netloc.lower()
     path = urlsplit(url).path.lower()
@@ -428,6 +439,13 @@ def extract(kind: str, body: str) -> str:
         # The handle travels with the text: a reply or quote-post under the same
         # URL is someone else's words.
         return " ".join(f"@{author} {' '.join(parts)}".split())
+
+    if kind == "bsky_post":
+        payload = _load_json(body) or {}
+        post = (payload.get("thread") or {}).get("post") or {}
+        author = (post.get("author") or {}).get("handle", "")
+        text = (post.get("record") or {}).get("text", "")
+        return " ".join(f"@{author} {text}".split())
 
     if kind == "hn_item":
         payload = _load_json(body) or {}
