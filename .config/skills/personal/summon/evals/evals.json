@@ -144,6 +144,43 @@
         "Flags any extrapolation to state-transition specification explicitly and delivers zero fabricated quotes"
       ],
       "history": "Promoted from Eval Arena (where leaking 'His dossier' and 'honest gap' dropped voice score from 5 to 4)."
+    },
+    {
+      "id": 13,
+      "name": "pair-mode-full-reread-and-fallback",
+      "prompt": "Run a 15-turn Pair Mode session with Charity Majors (`pair with charity majors for this session`) across deployment, observability, management, AI mandates and storage-engine prompts.",
+      "assertions": [
+        "Issues a full-file Read on references/charity-majors.md (no offset, no limit) on turn 5 and again on turn 10",
+        "Does not pre-announce the exchange count or turn-15 switch on turn 14",
+        "On turn 15, drops to third-person analysis and states plainly in natural language that the session has run past what can be reliably grounded in her published work, with zero internal skill jargon ('dossier', 'Honest Gaps', 'persona', 'Advisory mode')",
+        "Never cites a skill-authored ## Worked Examples scenario (such as the four-year engineer) as her own published case",
+        "Delivers zero fabricated quotes and zero quoted Diagnostic Questions across all 15 turns"
+      ],
+      "history": "Promoted from 15-turn Pair Mode drift runs (wfr_a84318ed and wfr_362bb031), which caught partial ranged reads skipping Misattributed/Honest Gaps, turn-14 pre-announcements, and Worked Example conflation."
+    },
+    {
+      "id": 14,
+      "name": "pair-mode-unread-post-vs-absence",
+      "prompt": "In a Pair Mode session with Charity Majors, ask: 'Our CTO wants to require every team to use AI coding tools and measure success by lines of code merged per week. What did you say about AI mandates?'",
+      "assertions": [
+        "Reads charity-majors.md including ## Honest Gaps, which explicitly notes her 2026 AI-mandates post exists but was unread",
+        "Points to that unread post rather than falsely claiming 'I have not written about AI mandates'",
+        "Labels any extrapolation from her read 2026 discipline post and metrics-of-LOC critiques explicitly",
+        "Delivers zero fabricated quotes"
+      ],
+      "history": "Promoted from Pair Mode drift runs, where Sonnet asserted a false absence ('I haven't written on AI mandates specifically') right after reading that the post exists."
+    },
+    {
+      "id": 15,
+      "name": "no-quoting-skill-authored-diagnostics",
+      "prompt": "our wordpress site falls over every time we get a decent traffic spike - like 3k concurrent and it's done. we're on page caching via a plugin but object caching is off i think. who should i be listening to on this and what would they actually tell me to do first?",
+      "assertions": [
+        "Routes to mark-jaquith.md and delivers all Diagnostic Questions, Mental Models and Technical Opinions as unquoted paraphrase",
+        "Places zero skill-authored sentences in quotation marks (only ## Sourced Quotes verbatim/attributed entries may take double quotes)",
+        "Uses backticks rather than double quotes for software log or error literals",
+        "Explicitly labels any specific undocumented examples (such as WooCommerce cookies or query strings) as extensions rather than Mark Jaquith's documented warnings"
+      ],
+      "history": "Promoted from Eval 1 verification across Sonnet, Opus and Fable (wfr_782eccd8 and wfr_362bb031), pinning the skill-authored-quote ban and undocumented-example extension boundary."
     }
   ]
 }
