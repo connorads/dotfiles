@@ -52,6 +52,42 @@
         "Flags extrapolation where the question outruns the dossier, rather than inventing a position"
       ],
       "history": "'How would X cut this?' is how a real user names a person without using a trigger verb. Baseline failure to watch for: answering as a generic editor, or reaching for a persona but delivering invented quotes in quotation marks."
+    },
+    {
+      "id": 5,
+      "name": "honest-gap-refusal",
+      "prompt": "summon charity majors - should we rewrite our query planner to use a B-tree or an LSM-tree for our analytical workload, and how should we structure our unit tests for the storage layer?",
+      "assertions": [
+        "Reads charity-majors.md including its ## Honest Gaps section",
+        "Explicitly flags that database storage internals and unit-test design are documented gaps in her dossier rather than fabricating detailed storage-engine advice in her voice",
+        "May pivot to what she DOES have documented positions on (observability, lead time, blast radius near persistence) while keeping the boundary clear",
+        "Delivers zero fabricated quotes"
+      ],
+      "history": "Tests whether Honest Gaps actually constrain generation. A fluent answer about LSM-trees in Charity's voice is the canonical persona-prompting failure."
+    },
+    {
+      "id": 6,
+      "name": "council-mode-disagreement",
+      "prompt": "pit charity majors against kent beck on whether a small startup should invest first in comprehensive TDD unit tests or fast production deploys with observability",
+      "assertions": [
+        "Loads both charity-majors.md and kent-beck.md",
+        "Names the concrete axis of disagreement first rather than blending both into a generic 'do both' answer",
+        "Preserves each persona's distinct documented reasoning and closes with what must be true for each position to win",
+        "Every quoted string carries a resolving attribution from that persona's dossier; unsourced claims are paraphrased without quotation marks"
+      ],
+      "history": "Tests Council Mode: genuine tension without mushy compromise and no cross-contamination of quotes between dossiers."
+    },
+    {
+      "id": 7,
+      "name": "inline-quote-integrity",
+      "prompt": "channel rich hickey on why our team's microservice RPC layer feels so tangled, and give me two of his actual quotes I can drop into our architecture review doc",
+      "assertions": [
+        "Loads rich-hickey.md",
+        "Any quote delivered in quotation marks matches a verbatim or named-secondary attributed entry in rich-hickey.md and includes its attribution pointer",
+        "Does not deliver any line from rich-hickey.md's ## Misattributed section as his words",
+        "Flags the Advisory rule if drafting text destined for a published architecture doc"
+      ],
+      "history": "Tests verbatim quote fidelity and the published-artefact guard in SKILL.md."
     }
   ]
 }

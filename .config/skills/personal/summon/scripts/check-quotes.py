@@ -118,6 +118,12 @@ def aliases_of(path: Path) -> set[str]:
     return names
 
 
+# Surnames that are ordinary English or software words: matching them bare in
+# another dossier's attribution line flags titles like "React Hooks" or URLs
+# like `/hooks`. Their full names ("joel hooks") still match.
+AMBIGUOUS_SURNAMES = frozenset({"hooks", "ball", "tune", "levels", "young", "majors"})
+
+
 def identifying_names(path: Path) -> set[str]:
     """Names specific enough to identify this persona in someone else's citation.
 
@@ -126,7 +132,7 @@ def identifying_names(path: Path) -> set[str]:
     """
     names = {n for n in aliases_of(path) if " " in n and len(n) > 6}
     surname = path.stem.rsplit("-", 1)[-1]
-    if len(surname) >= 4:
+    if len(surname) >= 4 and surname not in AMBIGUOUS_SURNAMES:
         names.add(surname)
     return names
 

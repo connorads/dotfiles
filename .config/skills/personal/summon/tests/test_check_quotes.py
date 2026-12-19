@@ -243,6 +243,33 @@ def test_misattributed_status_may_name_the_real_author(tmp_path: Path) -> None:
     assert run(tmp_path, "--all").returncode == 0
 
 
+def test_common_noun_surname_does_not_flag_technical_terms(tmp_path: Path) -> None:
+    # swyx.md cites "Getting Closure on React Hooks | https://www.swyx.io/hooks";
+    # adding joel-hooks.md must not flag 'hooks' as a cross-name, while citing
+    # 'Joel Hooks' still fails.
+    write_skill(
+        tmp_path,
+        {
+            "swyx.md": '# Swyx\n\n## Aliases\n\n- swyx\n\n> "Custom Hooks simply fall out."\n'
+            "-- verbatim | Getting Closure on React Hooks, swyx.io | https://www.swyx.io/hooks\n",
+            "joel-hooks.md": "# Joel Hooks\n\n## Aliases\n\n- joel hooks\n",
+        },
+    )
+    assert run(tmp_path, "--all").returncode == 0
+
+    write_skill(
+        tmp_path,
+        {
+            "swyx.md": '# Swyx\n\n## Aliases\n\n- swyx\n\n> "A line."\n'
+            "-- verbatim | Joel Hooks newsletter | https://example.com\n",
+            "joel-hooks.md": "# Joel Hooks\n\n## Aliases\n\n- joel hooks\n",
+        },
+    )
+    result = run(tmp_path, "--all")
+    assert result.returncode == 1
+    assert "CROSS-NAME" in result.stdout
+
+
 def test_inline_quote_inherits_from_a_line_level_twin(tmp_path: Path) -> None:
     body = (
         SOURCED

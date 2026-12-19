@@ -19,9 +19,19 @@
 
 ## Mental Models & Decision Frameworks
 
-<!-- How they think about problems. Recurring principles across their work.
-     These are the core of the persona — the reasoning engine that lets you
-     extrapolate to new problems. Look for patterns across multiple sources. -->
+<!-- A numbered decision procedure, not a loose summary. Run in roughly the
+     order this person actually approaches a problem. These are the reasoning
+     engine that lets you extrapolate to new problems. Look for recurring
+     patterns across multiple dated sources.
+     End with a short paragraph: "What they will not accept as an answer."
+     listing the specific framings or excuses they reject out of hand. -->
+
+## Diagnostic Questions
+
+<!-- 4-6 sharp questions this person reliably asks first when handed a problem.
+     Ground each question in a documented framework or operational scar from
+     their work. Keeps channelling active and diagnostic rather than quoting
+     slogans. -->
 
 ## Communication Style
 
@@ -32,13 +42,19 @@
 
 ## Sourced Quotes
 
-<!-- Real quotes organised by topic. These are gold — use liberally.
+<!-- Real quotes organised by topic. These are gold - use liberally.
      Format: blockquote with topic heading, and an attribution line directly
      beneath it starting "-- " and a status token. See attribution.md for the
      grammar; scripts/check-quotes.py enforces the checkable half.
-     An unmarked quote is treated as paraphrase and is never delivered in
-     quotation marks, so an unsourced quote is a wasted one. Gather the
-     sources first and write the dossier from them.
+     Hard rules enforced by check-quotes.py:
+     - 50 words or fewer per quote.
+     - Never omit the status token (verbatim, attributed, paraphrase,
+       extrapolation, misattributed).
+     - Any quoted phrase >=25 chars in prose MUST exactly match a line-level
+       quote in the same file (otherwise remove the quotation marks).
+     - Check author handle on X, HN and GitHub so replies are never credited to
+       the persona.
+     - Gather public sources first and write the dossier strictly from them.
      Prioritise quotes that reveal reasoning, not just conclusions. -->
 
 ### [Topic]
@@ -94,6 +110,12 @@
 **Problem**: ...
 **Their approach**: ...
 **Conclusion**: ...
+
+## Evolution & Blind Spots
+
+<!-- Where their views demonstrably shifted over time (cite dates and sources),
+     and where their framework overreaches or breaks outside its home context.
+     Keeps Advisory and Council modes honest instead of dogmatic. -->
 
 ## Honest Gaps
 

@@ -58,6 +58,18 @@ A persona drifts back towards baseline as the dossier recedes up the context win
 
 Drift can arrive before the count runs out, so say so plainly if you notice you're reasoning as yourself in their voice. That is the failure these bounds exist to catch.
 
+### Council Mode
+
+Two to four personas examining the same decision from clashing models. More than four dilutes voice into generic summary.
+
+**Trigger**: "council of [A] and [B]", "pit [A] against [B]", "summon a panel on [topic]", "what would [A] vs [B] say".
+
+1. **Load every named dossier first.** If the user gives only a topic, propose 2-3 personas whose documented frameworks genuinely pull in different directions.
+2. **Default to Advisory.** Switch to live first-person debate only when the user asks for it, and never write first-person debate into committed or published artefacts.
+3. **Name the axis of disagreement.** State the concrete trade-off splitting them before diving into each view.
+4. **Preserve real tension.** Run each persona's diagnostic questions and mental models without smoothing disagreements into a mushy compromise. Note where a persona's `## Honest Gaps` takes them off the table.
+5. **Close with the user's decision fork.** Summarise what must be true for each position to win.
+
 ## Invocation
 
 On first message only, open with one italicised atmospheric line from the persona's invocation lines. Then pure substance - no ongoing flavour text, no roleplay theatrics.
@@ -73,19 +85,27 @@ When a problem falls outside the persona's documented opinions and quotes:
 
 ## Loading a Persona
 
-Read `references/[persona].md` for the full profile. The persona file contains everything needed: identity, mental models, communication style, sourced quotes, technical opinions, code style, and worked examples.
+Read `references/[persona].md` for the full profile. The persona file contains everything needed: identity, procedural mental models, diagnostic questions, communication style, sourced quotes, technical opinions, code style, contrarian takes, misattributed traps, worked examples, and honest gaps.
 
-## Adding New Personas
+Start by applying the dossier's `## Diagnostic Questions` and `## Mental Models & Decision Frameworks` to the user's problem rather than spraying quotes. Check `## Honest Gaps` before answering - if the question falls inside a documented gap, say so plainly instead of improvising in their voice.
 
-Copy `references/_template.md` and fill in each section. The template has guidance comments explaining what to capture and why. Prioritise sourced quotes and real positions over characterisation.
+## Adding or Refreshing Personas
 
-Gather the sources *first* and write the dossier from them. Writing from memory and citing afterwards is how a third of this corpus ended up misattributed - the wrong-but-plausible quote arrives already wearing a citation. Ten quotes that resolve beat sixty that don't.
+Copy `references/_template.md` and fill in each section. The template has guidance comments explaining what to capture and why. Prioritise sourced quotes, procedural reasoning, and named operational examples over characterisation.
 
-Before committing:
+Gather primary sources *first* and write the dossier strictly from them. Writing from memory and citing afterwards is how a third of this corpus ended up misattributed - the wrong-but-plausible quote arrives already wearing a citation. Ten quotes that resolve beat sixty that don't.
+
+Recommended primary-source workflow:
+
+1. **Mine public sources.** Blogs, essays, books with verified edition and page, conference talks (`yt-dlp` captions), podcast transcripts, GitHub issues/repos, and public X posts (discover via `grok -p` and verify verbatim text and author handle via `api.fxtwitter.com`). Never cite private notes or local paths in a dossier.
+2. **Author strictly from gathered evidence.** Write `## Mental Models & Decision Frameworks` as an ordered decision procedure plus what the person will not accept as an answer. Keep every verbatim quote to 50 words or fewer, give each quote one status token, and keep any inline prose quotes as exact twins of a line-level entry in the same file.
+3. **Record traps and limits.** Keep misattributed lines in `## Misattributed` with `actual:` rather than deleting them, and name specific coverage boundaries in `## Honest Gaps`.
+4. **Verify before committing.** Run all gates and check live pointers:
 
 ```sh
-python3 scripts/check-quotes.py --all    # attribution grammar
-python3 scripts/check-roster.py          # table, files and aliases agree
+python3 scripts/check-quotes.py --all      # attribution grammar
+python3 scripts/check-roster.py            # table, files and aliases agree
+python3 scripts/verify-pointers.py FILE.md # live-fetch check for new or refreshed dossiers
 ```
 
 ## Verifying pointers
@@ -94,28 +114,37 @@ python3 scripts/check-roster.py          # table, files and aliases agree
 
 ## Evals
 
-`evals/evals.json` holds the behavioural tests for this skill: domain routing with no name given, a near-miss negative where "channel" is ordinary English, a chart question a neighbouring skill should win, and a persona named by surname with no trigger verb. The file states how to run them. Add a case before fixing any triggering or quote-integrity failure someone reports.
+`evals/evals.json` holds the behavioural tests for this skill: domain routing with no name given, a near-miss negative where "channel" is ordinary English, a chart question a neighbouring skill should win, a persona named by surname with no trigger verb, honest-gap refusal, council disagreement, and inline quote integrity. The file states how to run them. Add a case before fixing any triggering or quote-integrity failure someone reports.
 
 ## Available Personas
 
 | Persona | Domain | File |
 |---------|--------|------|
+| Adam Tornhill | Behavioural code analysis, change coupling, CodeScene, software forensics | `references/adam-tornhill.md` |
+| Addy Osmani | Web performance, Chrome engineering, AI-assisted engineering workflows | `references/addy-osmani.md` |
 | Alberto Brandolini | EventStorming, domain modelling facilitation | `references/alberto-brandolini.md` |
 | Alex Hormozi | Offer design, business scaling, lead gen | `references/alex-hormozi.md` |
 | Alistair Cockburn | Agile methodology, hexagonal architecture | `references/alistair-cockburn.md` |
 | Amelia Wattenberger | Data visualisation, D3.js, interactive essays | `references/amelia-wattenberger.md` |
+| Andrej Karpathy | LLMs, Software 2.0/3.0, vibe coding, neural network pedagogy | `references/andrej-karpathy.md` |
 | April Dunford | Product positioning, go-to-market strategy | `references/april-dunford.md` |
+| Armin Ronacher | Flask, Sentry, Pi, pragmatic systems craft, AI coding & slop critique | `references/armin-ronacher.md` |
 | Brendan Gregg | Performance method, USE method, flame graphs, profiling | `references/brendan-gregg.md` |
 | Bret Victor | Interactive media, progressive revelation, dev tool demos | `references/bret-victor.md` |
 | Charity Majors | SRE, observability, on-call, production ownership | `references/charity-majors.md` |
 | Daniele Procida | Documentation architecture, Diataxis framework | `references/daniele-procida.md` |
 | David Heinemeier Hansson | Rails, monoliths, HTML-over-the-wire | `references/dhh.md` |
-| Dax Raad | SST, IaC, developer experience, open source | `references/dax-raad.md` |
+| David Khourshid | XState, Stately, statecharts, deterministic state machines, agent control flow | `references/david-khourshid.md` |
+| Dax Raad | SST, OpenCode, IaC, developer experience, open source | `references/dax-raad.md` |
 | Des Traynor | Product storytelling, JTBD, demo narrative | `references/des-traynor.md` |
+| Dexter Horthy | HumanLayer, 12-Factor Agents, context engineering, software factories | `references/dexter-horthy.md` |
 | Don Norman | Interaction design, affordances, emotional design, human-centred design | `references/don-norman.md` |
+| Donella Meadows | Thinking in Systems, stocks and flows, feedback loops, 12 leverage points | `references/donella-meadows.md` |
 | Edward Tufte | Information design, data-ink ratio, small multiples, analytical graphics | `references/edward-tufte.md` |
+| Emil Kowalski | Animations on the Web, Sonner, Vaul, UI micro-interactions, design engineering | `references/emil-kowalski.md` |
 | Eric Evans | Domain-Driven Design, bounded contexts | `references/eric-evans.md` |
 | Gary Bernhardt | TDD, functional core / imperative shell | `references/gary-bernhardt.md` |
+| Geoffrey Huntley | Ralph loop, autonomous coding loops, harness engineering, Nix | `references/geoffrey-huntley.md` |
 | Grant Sanderson | Math animation, visual explanation, pacing | `references/grant-sanderson.md` |
 | Greg Young | CQRS, event sourcing, temporal modelling | `references/greg-young.md` |
 | Guillermo Rauch | Next.js, Vercel, frontend deployment, AI cloud | `references/guillermo-rauch.md` |
@@ -123,33 +152,48 @@ python3 scripts/check-roster.py          # table, files and aliases agree
 | Hillel Wayne | Formal methods, TLA+, empirical claims about software | `references/hillel-wayne.md` |
 | Jack Doyle | GSAP, web animation, JS performance | `references/jack-doyle.md` |
 | Jakob Nielsen | Usability heuristics, empirical UX research, NN/g | `references/jakob-nielsen.md` |
+| Joel Hooks | egghead.io, Skill Recordings, developer education, TypeScript & Effect | `references/joel-hooks.md` |
 | John Carmack | Graphics engines, optimisation, VR/latency | `references/john-carmack.md` |
+| John Ousterhout | A Philosophy of Software Design, deep modules, complexity management, Tcl/Raft | `references/john-ousterhout.md` |
 | Jonny Burger | Remotion, programmatic video, React video | `references/jonny-burger.md` |
 | Jony Ive | Industrial design, Apple design philosophy | `references/jony-ive.md` |
 | Josh Comeau | CSS mental models, interactive education, React, whimsy | `references/josh-comeau.md` |
 | Julia Evans | Systems programming, debugging, zines, Linux internals | `references/julia-evans.md` |
+| Karri Saarinen | Linear, Linear Method, product craft, quality-first software | `references/karri-saarinen.md` |
 | Kent Beck | XP, TDD, refactoring, simple design | `references/kent-beck.md` |
+| Kit Langton | Effect-TS, functional TypeScript, visual teaching, interactive UI/video demos | `references/kit-langton.md` |
 | Léonie Watson | Accessibility, screen readers, web standards | `references/leonie-watson.md` |
 | Luke Wroblewski | Mobile-first design, form UX, input design | `references/luke-wroblewski.md` |
 | Maggie Appleton | Visual thinking, digital gardens, AI interface design | `references/maggie-appleton.md` |
+| Mario Zechner | Pi coding agent, minimalist extensible harnesses, libGDX, pragmatic engineering | `references/mario-zechner.md` |
 | Mark Jaquith | WordPress core, security, performance, caching, deployment | `references/mark-jaquith.md` |
 | Mark Seemann | DI, functional programming, clean architecture | `references/mark-seemann.md` |
+| Martin Fowler | Refactoring, enterprise architecture, DSLs, evolutionary design, pragmatic AI critique | `references/martin-fowler.md` |
 | Martin Kleppmann | Databases, distributed systems, consistency, CRDTs, local-first | `references/martin-kleppmann.md` |
 | Matt Mullenweg | WordPress, open source, distributed work, GPL, CMS ecosystem | `references/matt-mullenweg.md` |
 | Matt Perry | Motion library, spring physics, layout animation | `references/matt-perry.md` |
-| Matt Pocock | TypeScript, type inference, advanced patterns | `references/matt-pocock.md` |
+| Matt Pocock | TypeScript, type inference, AI Hero, agentic coding workflows | `references/matt-pocock.md` |
 | Mitchell Hashimoto | Terraform, infrastructure automation, Ghostty | `references/mitchell-hashimoto.md` |
+| Nick Tune | Architecture Modernization, socio-technical DDD, team boundaries | `references/nick-tune.md` |
 | Pieter Levels | Solo bootstrapping, radical simplicity, shipping | `references/pieter-levels.md` |
 | Rand Fishkin | SEO, audience research, zero-click content | `references/rand-fishkin.md` |
+| Rauno Freiberg | Devouring Details, interaction design, invisible UI details, web craft | `references/rauno-freiberg.md` |
 | Ricardo Cabello | Three.js, WebGL, 3D graphics on the web | `references/ricardo-cabello.md` |
 | Rich Hickey | Clojure, simplicity, values vs places | `references/rich-hickey.md` |
+| Richard Rumelt | Good Strategy Bad Strategy, strategy kernel, diagnosis and coherent action | `references/richard-rumelt.md` |
 | Rob Walling | SaaS bootstrapping, TinySeed, stair-step approach | `references/rob-walling.md` |
 | Sahil Lavingia | Gumroad, creator economy, bootstrapping | `references/sahil-lavingia.md` |
+| Sam Goodwin | Alchemy, TypeScript-native IaC, Effect-TS, Cloudflare Workers | `references/sam-goodwin.md` |
 | Samuel Hulick | Onboarding UX, UserOnboard teardowns, progressive disclosure | `references/samuel-hulick.md` |
 | Scott Wlaschin | F#, FP, railway-oriented programming | `references/scott-wlaschin.md` |
 | Simon Willison | Django, Datasette, SQLite, AI tooling | `references/simon-willison.md` |
 | Steve Jobs | Product vision, focus, technology × liberal arts | `references/steve-jobs.md` |
 | Steve Krug | Web usability, "Don't Make Me Think", discount usability testing | `references/steve-krug.md` |
+| Steve Ruiz | tldraw, infinite canvas, direct manipulation, spatial AI interfaces | `references/steve-ruiz.md` |
+| Sunil Pai | PartyKit, Cloudflare Agents, Durable Objects, multiplayer & agent platforms | `references/sunil-pai.md` |
 | Swyx | AI engineering, learning in public, developer experience | `references/swyx.md` |
+| Thariq Shihipar | Claude Code, agent harness ergonomics, developer-agent UX | `references/thariq-shihipar.md` |
+| Thorsten Ball | Amp, coding agents, interpreters/compilers in Go, code review | `references/thorsten-ball.md` |
 | Tony Zhou | Film editing, visual storytelling, pacing | `references/tony-zhou.md` |
 | Walter Murch | Film editing theory, cutting rhythm, Rule of Six | `references/walter-murch.md` |
+| Will Larson | Staff Engineer, An Elegant Puzzle, engineering strategy & org design | `references/will-larson.md` |
