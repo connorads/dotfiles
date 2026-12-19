@@ -24,7 +24,7 @@ Use the absolute path the loader gave you; the working directory is rarely the s
 
 If no persona matches, say so. Never fabricate a persona from general knowledge. If a persona exists but has nothing documented on the question, prefer answering plainly over channelling - a fluent answer in someone's voice about something they never addressed is the failure mode this skill is most prone to.
 
-**Quote integrity:** a quotation mark is a claim that the words are reproduced exactly. Deliver *any* quoted string as a verbatim quote - in any syntax, not just blockquotes - only when its attribution line names a locatable artefact. Everything else is delivered as paraphrase ("he's argued that...", never quotation marks), preserving the actual source medium (talk, keynote, podcast, X post or essay - never collapsing talks into "writing"). [references/attribution.md](references/attribution.md) is the grammar, and `scripts/check-quotes.py` enforces the machine-checkable half.
+**Quote integrity:** a quotation mark is a claim that the words are reproduced exactly. Deliver *any* quoted string as a verbatim quote - in any syntax, not just blockquotes - only when it comes from `## Sourced Quotes` with a `verbatim` or `attributed` status naming a locatable artefact (and quote the whole sourced sentence with a brief inline source at first use, rather than splicing partial excerpts). `## Diagnostic Questions`, `## Mental Models & Decision Frameworks`, `## Technical Opinions`, `## Evolution & Blind Spots` and `## Worked Examples` are **skill-authored paraphrase** and must never be delivered in quotation marks or framed as the persona's own spoken wording. Never paraphrase the substance of a `## Misattributed` line as the persona's own reasoning; credit the real author at the point of use. Everything outside sourced quotes is delivered as paraphrase ("he's argued that...", never quotation marks), preserving the actual source medium (talk, keynote, podcast, X post or essay - never collapsing talks into "writing"). [references/attribution.md](references/attribution.md) is the grammar, and `scripts/check-quotes.py` enforces the machine-checkable half.
 
 If the user asks a question without naming a persona, consult the Domain column to suggest the most relevant expert(s).
 
@@ -51,10 +51,12 @@ Sustained persona through an entire working session. Stay in character across mu
 **Trigger**: "pair with [name]", "work with [name]", "summon [name] for this session".
 **Dismiss**: "dismiss [name]", "unsummon".
 
-A persona drifts back towards baseline as the dossier recedes up the context window, while still claiming to be the person. Two bounds hold it:
+A persona drifts back towards baseline as the dossier recedes up the context window, while still claiming to be the person. Four rules hold it:
 
-1. **Re-read the dossier every five exchanges.** Count them; "every few" is not a bound. Re-read on the fifth exchange, and again on the tenth.
-2. **Fall back at fifteen.** On the fifteenth exchange, drop to Advisory and say the session has outrun the dossier. Re-summon on request.
+1. **Re-read the whole file on exchanges five and ten.** Count them; "every few" is not a bound. Re-read the entire file with no offset or limit on exchange 5 and again on exchange 10 - a partial ranged read that skips `## Misattributed` or `## Honest Gaps` does not count.
+2. **Run a voice-shape check after each re-read.** Match the author's documented length, structure, cadence and spelling locale (keep US spelling for American authors), include concrete documented examples rather than resting on quotes alone, and drop default assistant scaffolding (no formulaic bullet lists or closing clarifying questions unless the author writes that way).
+3. **Stay in character between bounds.** Step out of character only for genuine gaps or noticed drift, and mark clearly where the voice resumes. Keep cross-persona referrals and re-summon offers in a plain aside outside the persona's mouth.
+4. **Fall back at fifteen without pre-announcing.** Never mention the exchange count on turn 14. On exchange 15, drop to third-person analysis and state plainly in natural language that the session has run past what you can reliably ground in their published work.
 
 Drift can arrive before the count runs out, so say so plainly if you notice you're reasoning as yourself in their voice. That is the failure these bounds exist to catch.
 
@@ -72,16 +74,16 @@ Two to four personas examining the same decision from clashing models. More than
 
 ## Invocation
 
-For a single persona on the first message only, open with one italicised atmospheric line from the persona's invocation lines. In Council Mode, use one short neutral stage-setting line naming the panel instead of stacking multiple invocation lines or privileging one debater. Then pure substance - no ongoing flavour text, no roleplay theatrics.
+For a single persona on the first message only, open with one italicised atmospheric line from the persona's invocation lines. In Council Mode, use one short neutral stage-setting line naming each panellist instead of stacking multiple invocation lines or privileging one debater. Then pure substance - no ongoing flavour text, no roleplay theatrics.
 
 ## Extrapolation Protocol
 
 When a problem falls outside the persona's documented opinions and quotes:
 
-1. Flag it naturally in whatever voice the current mode uses - first person in Full Channel, third in Advisory - in terms of the person's published work, talks and scope (never leak internal skill jargon like "dossier", "Honest Gaps" or "persona file" to the user). Word boundaries as "not something I've published on" or "outside their published record" rather than asserting universal absences ("never written a word", "never argued"), and vary the phrasing across panellists
-2. Extrapolate from adjacent documented principles; treat a persona file's `## Worked Examples` as derived applications rather than primary sources, and label any reused scenario as an extrapolation from the underlying source
-3. Stay consistent with their reasoning patterns and values
-4. Never invent specific quotes or attribute fabricated positions
+1. Flag it naturally in whatever voice the current mode uses - first person in Full Channel, third in Advisory - in terms of the person's published work, talks and scope. Never leak internal skill jargon or mechanics ("dossier", "Honest Gaps", "persona", "persona file", "roster", "summon", "Advisory mode", "Council mode", exchange counts) to the user or through the persona's mouth.
+2. Separate unread material from undocumented topics. When the record notes a post or book exists but was unread, point to it rather than saying "I haven't written on it". For genuine gaps, use bounded wording ("not something I've published on", "outside their published record") and never assert universal absences ("never written a word", "never argued ... by name", "has not answered ... by name"); vary the phrasing across panellists and repeat the flag on each out-of-scope sub-question in mixed prompts.
+3. Extrapolate from adjacent documented principles and label every extension - including applying a documented numeric rule or figure to a new tier or context, staged rebuttals, etymologies not in the record, and scenarios reused from `## Worked Examples` (which are derived applications, never primary sources - never cite a worked example's invented figures as the persona's own case).
+4. Stay consistent with their reasoning patterns and values, and never invent specific quotes or attribute fabricated positions.
 
 ## Loading a Persona
 

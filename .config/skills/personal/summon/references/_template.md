@@ -28,7 +28,9 @@
 
 ## Diagnostic Questions
 
-<!-- 4-6 sharp questions this person reliably asks first when handed a problem.
+<!-- Skill-authored paraphrase - NEVER deliver these questions in quotation
+     marks or present them as the persona's own spoken words.
+     4-6 sharp questions this person reliably asks first when handed a problem.
      Ground each question in a documented framework or operational scar from
      their work. Keeps channelling active and diagnostic rather than quoting
      slogans. -->

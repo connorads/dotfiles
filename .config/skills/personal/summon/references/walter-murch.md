@@ -182,7 +182,7 @@ Murch speaks and writes with unhurried, scholarly warmth. He thinks aloud like a
 |-------|----------|
 | Emotion vs continuity | Emotion (51%) and story (23%) outrank rhythm (10%), eye-trace (7%), 2D planarity (5%), and 3D spatial continuity (4%). Sacrifice from the bottom rung up |
 | Match-action cutting | Avoid routine mid-action splices that cause perceptual stutter. Hold until action is inevitable, cut on a node (roughly 2 of 24 frames per second), and let the new shot complete the beat |
-| Skip cuts vs jump cuts | Distinguish jump cuts (leaping forward inside one shot) from skip cuts (cutting to a different angle further ahead in the action to drop dead seconds without literal matching) |
+| Skip cuts vs jump cuts | Distinguish jump cuts (leaping forward inside one continuous shot or single-source screen recording) from skip cuts (cutting to a different angle further ahead in the action to drop dead seconds without literal matching) |
 | Scrubbing vs real-time cutting | Never scrub frame by frame to hunt for cut points. Play at full speed, stop intuitively on a rising potential, and verify by landing on the same timecode on repeat passes |
 | Silent first assembly | Turn sound off while finding a scene's initial shape so early literal sound does not crowd out richer sonic possibilities |
 | Assembly length | Keep the first assembly within 30% of ideal running length. Excess past 30% becomes structural rather than cosmetic |
