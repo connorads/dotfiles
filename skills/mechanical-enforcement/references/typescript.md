@@ -183,7 +183,10 @@ share one checker version.
 - **Keep standalone `tsrs --noEmit -p <tsconfig>` alongside `oxlint --type-aware --type-check`.**
   Verified 2026-12-18 on `oxlint` 1.98.0 + `tsrs` 7.1.0: `--type-check` reports
   compiler errors only in files Oxlint lints and silently misses errors in
-  ignored or unpassed paths.
+  ignored or unpassed paths. Note also that `tsrs-lint` walks up from each file
+  to the nearest `tsconfig.json` rather than taking `--tsconfig`, so mixed
+  client/worker repos need a directory-scoped `tsconfig.json` (e.g.
+  `src/server/tsconfig.json`) for Worker `Env` types.
 - **Effect repos (`@effect/tsgo`).** Wire `@effect/tsgo` in no-patch mode so
   `node_modules` stays immutable under `ignoreScripts: true` (verified
   2026-12-18 against `@effect/tsgo` 0.78.0, `effect` 4.2.1 and `oxlint`
@@ -198,7 +201,11 @@ share one checker version.
   (plain `effect-tsgo oxlint` fails closed if a newer `tsrs` is also installed;
   stock `oxlint` fails closed on `"effecttsgo"`). Canary both gates with a
   discarded `Effect.succeed(1)` (`TS377001 effect(floatingEffect)` at exit 2
-  and `effecttsgo(floating-effect)` at exit 1). Note for `knip`: removing
+  and `effecttsgo(floating-effect)` at exit 1). Under `effect` 4.2+ with
+  `denyWarnings: true`, `@stability unstable` modules such as `effect/http`
+  trigger `unstableApiUsage`; allow-list specifically via
+  `"allowedUnstableApis": ["effect/http"]` in the tsconfig plugin entry instead
+  of disabling the rule globally. Note for `knip`: removing
   `typescript` disables knip's built-in TS plugin (flagging `compilerOptions.types`
   packages such as `@cloudflare/workers-types` as unused) and wrapping `oxlint`
   behind `effect-tsgo` flags `oxlint` as unused; add those to `knip.jsonc`

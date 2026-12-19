@@ -15,6 +15,9 @@
 // oxlint 1.80.0, oxlint-tsgolint 7.0.2001, oxfmt 0.65.0, knip 6.33.0,
 // @ast-grep/cli 0.45.2, vitest 4.1.11, eslint 10.9.1 and pnpm 11.20.0. The 4-day
 // release-age quarantine holds oxlint 1.81.0, oxfmt 0.66.0 and knip 6.34.0 back.
+// The `amends`/`import` pin below must match the `hk` binary active in the repo;
+// when bumping it, also bump `hk` in `mise.toml` and refresh `mise.lock` (a stale
+// lockfile silently keeps the old `hk` binary shadowing the bumped pkl URL).
 amends "package://github.com/jdx/hk/releases/download/v1.56.1/hk@1.56.1#/Config.pkl"
 import "package://github.com/jdx/hk/releases/download/v1.56.1/hk@1.56.1#/Builtins.pkl"
 exclude = List("node_modules", "dist", ".next", ".open-next", "storybook-static")
