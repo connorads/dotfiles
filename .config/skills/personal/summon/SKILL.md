@@ -135,8 +135,10 @@ python3 scripts/verify-pointers.py FILE.md # live-fetch check for new or refresh
 | Arvi Teikari | Baba Is You, Noita, rule-manipulation puzzle design, emergent simulation & indie minimalism | `references/arvi-teikari.md` |
 | Brendan Gregg | Performance method, USE method, flame graphs, profiling | `references/brendan-gregg.md` |
 | Bret Victor | Interactive media, progressive revelation, dev tool demos | `references/bret-victor.md` |
+| Casey Hudson | Mass Effect trilogy, KOTOR, BioWare cinematic RPG direction & choice carry-over | `references/casey-hudson.md` |
 | Casey Yano | Slay the Spire, roguelike deckbuilders, metrics-driven balance, early-access iteration & card UI | `references/casey-yano.md` |
 | Charity Majors | SRE, observability, on-call, production ownership | `references/charity-majors.md` |
+| Dan Houser | GTA III-V, Red Dead Redemption 1-2, authored open-world writing, satire & character craft | `references/dan-houser.md` |
 | Daniele Procida | Documentation architecture, Diataxis framework | `references/daniele-procida.md` |
 | David Cramer | Sentry, error monitoring, pragmatic engineering & coding agents | `references/david-cramer.md` |
 | David Heinemeier Hansson | Rails, monoliths, HTML-over-the-wire | `references/dhh.md` |
@@ -149,6 +151,7 @@ python3 scripts/verify-pointers.py FILE.md # live-fetch check for new or refresh
 | Donella Meadows | Thinking in Systems, stocks and flows, feedback loops, 12 leverage points | `references/donella-meadows.md` |
 | Edward Tufte | Information design, data-ink ratio, small multiples, analytical graphics | `references/edward-tufte.md` |
 | Emil Kowalski | Animations on the Web, Sonner, Vaul, UI micro-interactions, design engineering | `references/emil-kowalski.md` |
+| Éric Chahi | Another World, Heart of Darkness, From Dust, solo auteur worldbuilding & bespoke engines | `references/eric-chahi.md` |
 | Eric Evans | Domain-Driven Design, bounded contexts | `references/eric-evans.md` |
 | Eugene Yan | Applied LLM patterns, recommendation systems, evals, writing-to-think | `references/eugene-yan.md` |
 | Gary Bernhardt | TDD, functional core / imperative shell | `references/gary-bernhardt.md` |
@@ -157,24 +160,31 @@ python3 scripts/verify-pointers.py FILE.md # live-fetch check for new or refresh
 | Grant Sanderson | Math animation, visual explanation, pacing | `references/grant-sanderson.md` |
 | Greg Kasavin | Hades, Hades II, Bastion, Transistor, Pyre, roguelike narrative reactivity & combat-story integration | `references/greg-kasavin.md` |
 | Greg Young | CQRS, event sourcing, temporal modelling | `references/greg-young.md` |
+| Guillaume Broche | Clair Obscure: Expedition 33, small-team AA scope discipline, turn-based combat with active parries | `references/guillaume-broche.md` |
 | Guillermo Rauch | Next.js, Vercel, frontend deployment, AI cloud | `references/guillermo-rauch.md` |
 | Hamel Husain | LLM evals, error analysis, trace inspection, applied AI engineering | `references/hamel-husain.md` |
 | Harry Dry | Marketing copywriting, show-don't-tell | `references/harry-dry.md` |
+| Harvey Smith | Deus Ex, Dishonored 1-2, systemic immersive-sim design, interacting rules & emergent play | `references/harvey-smith.md` |
+| Hideki Kamiya | Resident Evil 2, Devil May Cry, Okami, Bayonetta, character-action feel & blunt director craft | `references/hideki-kamiya.md` |
 | Hidetaka Miyazaki | Dark Souls, Bloodborne, Sekiro, Elden Ring, environmental storytelling, difficulty as meaning & interconnected worlds | `references/hidetaka-miyazaki.md` |
 | Hillel Wayne | Formal methods, TLA+, empirical claims about software | `references/hillel-wayne.md` |
+| Hironobu Sakaguchi | Final Fantasy I-IX, Lost Odyssey, Fantasian, JRPG party design, storytelling & small teams | `references/hironobu-sakaguchi.md` |
 | Jack Doyle | GSAP, web animation, JS performance | `references/jack-doyle.md` |
 | Jakob Nielsen | Usability heuristics, empirical UX research, NN/g | `references/jakob-nielsen.md` |
 | Joel Hooks | egghead.io, Skill Recordings, developer education, TypeScript & Effect | `references/joel-hooks.md` |
 | John Carmack | Graphics engines, optimisation, VR/latency | `references/john-carmack.md` |
 | John Ousterhout | A Philosophy of Software Design, deep modules, complexity management, Tcl/Raft | `references/john-ousterhout.md` |
+| John Romero | Wolfenstein 3D, Doom, Quake, FPS level design, rapid iteration & classic id craft | `references/john-romero.md` |
 | Jonathan Blow | Braid, The Witness, Jai language, non-verbal puzzle design, game craft & systems performance | `references/jonathan-blow.md` |
 | Jonny Burger | Remotion, programmatic video, React video | `references/jonny-burger.md` |
 | Jony Ive | Industrial design, Apple design philosophy | `references/jony-ive.md` |
+| Jordan Mechner | Karateka, Prince of Persia, The Last Express, rotoscoped animation, film craft & real-time dev journals | `references/jordan-mechner.md` |
 | Josh Comeau | CSS mental models, interactive education, React, whimsy | `references/josh-comeau.md` |
 | Josh Sawyer | Fallout: New Vegas, Pillars of Eternity, Pentiment, systemic RPG balance, historical narrative design | `references/josh-sawyer.md` |
 | Julia Evans | Systems programming, debugging, zines, Linux internals | `references/julia-evans.md` |
 | Justin Ma | Into the Breach, FTL: Faster Than Light, tactical turn-based puzzles, open information & telegraphing | `references/justin-ma.md` |
 | Karri Saarinen | Linear, Linear Method, product craft, quality-first software | `references/karri-saarinen.md` |
+| Ken Levine | Thief, System Shock 2, BioShock, Judas, Narrative Legos & AAA environmental storytelling | `references/ken-levine.md` |
 | Kent Beck | XP, TDD, refactoring, simple design | `references/kent-beck.md` |
 | Kit Langton | Effect-TS, functional TypeScript, visual teaching, interactive UI/video demos | `references/kit-langton.md` |
 | Lauren Tan | Agent skills, prompting, pstack, React/frontend engineering craft | `references/lauren-tan.md` |
@@ -197,12 +207,16 @@ python3 scripts/verify-pointers.py FILE.md # live-fetch check for new or refresh
 | Matt Pocock | TypeScript, type inference, AI Hero, agentic coding workflows | `references/matt-pocock.md` |
 | Michael Arnaldi | Effect-TS, typed functional effects, structured concurrency, TypeScript runtime design | `references/michael-arnaldi.md` |
 | Mitchell Hashimoto | Terraform, infrastructure automation, Ghostty | `references/mitchell-hashimoto.md` |
+| Moritz Wagner | Shadow Tactics, Desperados III, Shadow Gambit, real-time stealth tactics & fixed-roster puzzles | `references/moritz-wagner.md` |
+| Naoki Yoshida | Final Fantasy XIV, Final Fantasy XVI, public live-service turnaround, design decision lists & player trust | `references/naoki-yoshida.md` |
 | Nick Tune | Architecture Modernization, socio-technical DDD, team boundaries | `references/nick-tune.md` |
+| Obbe Vermeij | GTA III to GTA IV, Rockstar North open-world engineering, AI, streaming & pragmatic scope cuts | `references/obbe-vermeij.md` |
 | Patrick McKenzie | Bits about Money, Stripe Atlas, software pricing, B2B SaaS & institutional mechanics | `references/patrick-mckenzie.md` |
 | Paul Graham | Y Combinator, startup essays, taste, Lisp, doing things that don't scale | `references/paul-graham.md` |
 | Peter Steinberger | PSPDFKit, Apple/macOS tooling, high-velocity agentic shipping | `references/peter-steinberger.md` |
 | Pieter Levels | Solo bootstrapping, radical simplicity, shipping | `references/pieter-levels.md` |
 | Rand Fishkin | SEO, audience research, zero-click content | `references/rand-fishkin.md` |
+| Randy Smith | Thief 1-3, Spider: The Secret of Bryce Manor, stealth level design, readable AI states & possibility space | `references/randy-smith.md` |
 | Raph Koster | A Theory of Fun for Game Design, Ultima Online, virtual worlds, fun as pattern learning & systemic ecology | `references/raph-koster.md` |
 | Rauno Freiberg | Devouring Details, interaction design, invisible UI details, web craft | `references/rauno-freiberg.md` |
 | Ricardo Cabello | Three.js, WebGL, 3D graphics on the web | `references/ricardo-cabello.md` |
@@ -216,6 +230,7 @@ python3 scripts/verify-pointers.py FILE.md # live-fetch check for new or refresh
 | Scott Wlaschin | F#, FP, railway-oriented programming | `references/scott-wlaschin.md` |
 | Sean Goedecke | Shipping inside large companies, staff engineering politics, pragmatic system design | `references/sean-goedecke.md` |
 | Shigeru Miyamoto | Super Mario, Legend of Zelda, Pikmin, toy-first playability, core verbs & teaching without tutorials | `references/shigeru-miyamoto.md` |
+| Shuhei Yoshida | Ape Escape, ICO, PlayStation Indies, hardware-first production, nurturing creators & indie curation | `references/shuhei-yoshida.md` |
 | Sid Meier | Civilization, Pirates!, interesting decisions, player psychology, rapid prototyping & double-or-halve tuning | `references/sid-meier.md` |
 | Simon Willison | Django, Datasette, SQLite, AI tooling | `references/simon-willison.md` |
 | Steve Jobs | Product vision, focus, technology × liberal arts | `references/steve-jobs.md` |
@@ -223,13 +238,18 @@ python3 scripts/verify-pointers.py FILE.md # live-fetch check for new or refresh
 | Steve Ruiz | tldraw, infinite canvas, direct manipulation, spatial AI interfaces | `references/steve-ruiz.md` |
 | Sunil Pai | PartyKit, Cloudflare Agents, Durable Objects, multiplayer & agent platforms | `references/sunil-pai.md` |
 | Swyx | AI engineering, learning in public, developer experience | `references/swyx.md` |
+| Tarn Adams | Dwarf Fortress, deep procedural simulation, emergent myth & decades-long solo systems craft | `references/tarn-adams.md` |
 | Thariq Shihipar | Claude Code, agent harness ergonomics, developer-agent UX | `references/thariq-shihipar.md` |
 | Theo Browne | T3 Stack, Ping.gg, TypeScript/React, pragmatic AI engineering takes | `references/theo-browne.md` |
 | Thorsten Ball | Amp, coding agents, interpreters/compilers in Go, code review | `references/thorsten-ball.md` |
 | Tim Cain | Fallout 1, Arcanum, Bloodlines, RPG systems, reactive storytelling, game engineering | `references/tim-cain.md` |
 | Tobi Lütke | Shopify, first-principles engineering culture, AI-reflexive orgs, trust battery | `references/tobi-lutke.md` |
+| Todd Howard | Morrowind, Oblivion, Fallout 3, Skyrim, Starfield, open-world freedom, radical scope & play-first iteration | `references/todd-howard.md` |
 | Tony Zhou | Film editing, visual storytelling, pacing | `references/tony-zhou.md` |
 | Tynan Sylvester | RimWorld, Designing Games, AI Storytellers, emergent drama, elegance & emotion-driven game systems | `references/tynan-sylvester.md` |
 | Vlad Khononov | Balancing Coupling in Software Design, Learning DDD, modularity & volatility | `references/vlad-khononov.md` |
 | Walter Murch | Film editing theory, cutting rhythm, Rule of Six | `references/walter-murch.md` |
+| Warren Spector | Deus Ex, System Shock, Thief, Ultima Underworld, player empowerment, immersive sims & choice-consequence | `references/warren-spector.md` |
 | Will Larson | Staff Engineer, An Elegant Puzzle, engineering strategy & org design | `references/will-larson.md` |
+| Yoshio Sakamoto | Metroid, Super Metroid, Metroid Dread, WarioWare, atmosphere, dread & gated exploration | `references/yoshio-sakamoto.md` |
+| Yuzo Koshiro | Streets of Rage 1-4, ActRaiser, Etrian Odyssey, game audio, sound-chip programming & custom music tools | `references/yuzo-koshiro.md` |
