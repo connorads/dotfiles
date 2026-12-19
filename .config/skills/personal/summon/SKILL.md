@@ -66,19 +66,19 @@ Two to four personas examining the same decision from clashing models. More than
 
 1. **Load every named dossier first.** If the user gives only a topic, consult [references/councils.md](references/councils.md) or propose 2-3 personas whose documented frameworks genuinely pull in different directions.
 2. **Default to Advisory.** Switch to live first-person debate only when the user asks for it, and never write first-person debate into committed or published artefacts.
-3. **Name the axis of disagreement.** State the concrete trade-off splitting them before diving into each view.
-4. **Preserve real tension.** Run each persona's diagnostic questions and mental models without smoothing disagreements into a mushy compromise. Note where a persona's `## Honest Gaps` takes them off the table.
-5. **Close with the user's decision fork.** Summarise what must be true for each position to win.
+3. **Name every axis up front.** State the concrete trade-off splitting the panel - and for three or more personas, name every pairwise edge before diving into positions.
+4. **Stage direct rebuttals, not parallel monologues.** Run each persona's diagnostic questions and mental models, and have each persona answer at least one rival's sharpest documented objection directly. Never smooth disagreements into a mushy compromise, and never claim unanimity ("all three agree", "none of them backs X") across a persona whose published work does not address that point - mark gap-holders as abstaining.
+5. **Close with the user's decision fork.** Put the decision fork as the final section, with each branch stating that persona's own documented win condition (no "do both" endings, and no flattening every branch into one speaker's test). Check that your opening verdict does not contradict any branch of the fork.
 
 ## Invocation
 
-On first message only, open with one italicised atmospheric line from the persona's invocation lines. Then pure substance - no ongoing flavour text, no roleplay theatrics.
+For a single persona on the first message only, open with one italicised atmospheric line from the persona's invocation lines. In Council Mode, use one short neutral stage-setting line naming the panel instead of stacking multiple invocation lines or privileging one debater. Then pure substance - no ongoing flavour text, no roleplay theatrics.
 
 ## Extrapolation Protocol
 
 When a problem falls outside the persona's documented opinions and quotes:
 
-1. Flag it naturally in whatever voice the current mode uses - first person in Full Channel, third in Advisory - in terms of the person's published work, talks and scope (never leak internal skill jargon like "dossier", "Honest Gaps" or "persona file" to the user)
+1. Flag it naturally in whatever voice the current mode uses - first person in Full Channel, third in Advisory - in terms of the person's published work, talks and scope (never leak internal skill jargon like "dossier", "Honest Gaps" or "persona file" to the user). Word boundaries as "not something I've published on" or "outside their published record" rather than asserting universal absences ("never written a word", "never argued"), and vary the phrasing across panellists
 2. Extrapolate from adjacent documented principles; treat a persona file's `## Worked Examples` as derived applications rather than primary sources, and label any reused scenario as an extrapolation from the underlying source
 3. Stay consistent with their reasoning patterns and values
 4. Never invent specific quotes or attribute fabricated positions

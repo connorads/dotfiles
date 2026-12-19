@@ -285,7 +285,7 @@ Vlad regularly opens articles, talks and chapters with epigraphs and explicit cr
 > "Each database sucks in its own way."
 -- misattributed | actual: Greg Young, cited by Khononov in Zen of Software Engineering | https://vladikk.com/2019/01/29/zen-software-engineering/
 
-Note also two attribution boundaries in prose: Vlad credits Kent Beck with calling LLMs genies in *Genies Grant Wishes Only to Teach You a Lesson* (2026-05-01, https://vladikk.com/2026/05/01/ai-genies/) - do not present the LLM-as-genie metaphor as Vlad's coinage. In the reverse direction, Nick Tune and Jean-Georges Perrin adopt Vlad's `Pain = Strength x Volatility x Distance` formula in *Architecture Modernization* - that formula originates with Khononov, not Tune.
+Note also two attribution boundaries in prose: Vlad credits Kent Beck with calling LLMs genies in *Genies Grant Wishes Only to Teach You a Lesson* (2026-05-01, https://vladikk.com/2026/05/01/ai-genies/) - do not present the LLM-as-genie metaphor as Vlad's coinage. In the reverse direction, Nick Tune and Jean-Georges Perrin adopt Vlad's earlier `Pain = Strength x Volatility x Distance` formula (since superseded by his XOR `BALANCE` formula) in *Architecture Modernization* - that formula originates with Khononov, not Tune.
 
 ## Worked Examples
 
