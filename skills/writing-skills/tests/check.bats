@@ -124,6 +124,39 @@ disable-model-invocation: true
 	[[ "$output" == *"0 error(s), 0 warning(s)"* ]]
 }
 
+@test "personal skill with disable-model-invocation skips strict reference validator" {
+	cat >"$FAKEBIN/skills-ref" <<'SH'
+#!/bin/sh
+echo "Unexpected fields in frontmatter: disable-model-invocation" >&2
+exit 1
+SH
+	chmod +x "$FAKEBIN/skills-ref"
+
+	local personal="$BATS_TEST_TMPDIR/.config/skills/personal/manual-only"
+	make_skill "$personal" "manual-only"
+	sed -i.bak '/^description:/a\
+disable-model-invocation: true
+' "$personal/SKILL.md"
+	rm "$personal/SKILL.md.bak"
+
+	run "$SCRIPT" "$personal"
+
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"skipped strict reference validator"* ]]
+
+	local public="$BATS_TEST_TMPDIR/skills/public-only"
+	make_skill "$public" "public-only"
+	sed -i.bak '/^description:/a\
+disable-model-invocation: true
+' "$public/SKILL.md"
+	rm "$public/SKILL.md.bak"
+
+	run "$SCRIPT" "$public"
+
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"skills-ref validate failed"* ]]
+}
+
 @test "underscore keys are extracted and rejected" {
 	local skill="$BATS_TEST_TMPDIR/underscore-key"
 	make_skill "$skill" "underscore-key"

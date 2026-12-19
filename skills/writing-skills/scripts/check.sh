@@ -154,7 +154,7 @@ done
 # Executable bit: scripts with a shebang should be directly runnable.
 for rel in ${files[@]+"${files[@]}"}; do
 	[[ $rel == scripts/* ]] || continue
-	if [[ ! -x $dir/$rel ]] && head -n 1 "$dir/$rel" | grep -q '^#!'; then
+	if [[ ! -x $dir/$rel ]] && grep -q '^#!' < <(head -n 1 "$dir/$rel"); then
 		warn "script has shebang but is not executable (chmod +x): $rel"
 	fi
 done
@@ -164,7 +164,7 @@ done
 for rel in ${files[@]+"${files[@]}"}; do
 	[[ $rel == *.md && $(basename "$rel") != SKILL.md ]] || continue
 	lines=$(wc -l <"$dir/$rel" | tr -d ' ')
-	if ((lines > 300)) && ! head -40 "$dir/$rel" | grep -qiE '^#+ +(contents|table of contents)'; then
+	if ((lines > 300)) && ! grep -qiE '^#+ +(contents|table of contents)' < <(head -40 "$dir/$rel"); then
 		warn "$rel is $lines lines with no Contents section in its first 40 lines"
 	fi
 done
@@ -221,7 +221,12 @@ for rel in ${files[@]+"${files[@]}"}; do
 done
 
 # --- Authoritative validator, when available ---------------------------------
-if command -v skills-ref >/dev/null 2>&1; then
+# Personal-tier skills under .config/skills/personal/ may carry
+# disable-model-invocation (an accepted client extension that skills-ref and
+# agentskills reject). Public skills/ still run the strict reference validator.
+if [[ $dir == */.config/skills/personal/* ]] && grep -q '^disable-model-invocation:' <<<"$fm"; then
+	echo "note: personal skill uses disable-model-invocation; skipped strict reference validator"
+elif command -v skills-ref >/dev/null 2>&1; then
 	skills-ref validate "$dir" || err "skills-ref validate failed (see output above)"
 elif command -v agentskills >/dev/null 2>&1; then
 	agentskills validate "$dir" || err "agentskills validate failed (see output above)"
