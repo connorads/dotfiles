@@ -124,15 +124,16 @@ def aliases_of(path: Path) -> set[str]:
 AMBIGUOUS_SURNAMES = frozenset({"hooks", "ball", "tune", "levels", "young", "majors"})
 
 
-def identifying_names(path: Path) -> set[str]:
+def identifying_names(path: Path, *, include_surname: bool = True) -> set[str]:
     """Names specific enough to identify this persona in someone else's citation.
 
-    Full names, and the surname from the filename. Deliberately NOT bare first
-    names: 'Kent C. Dodds' is not Kent Beck, and 'April 2015' is a date.
+    Full names, and the surname from the filename when unique across the roster.
+    Deliberately NOT bare first names: 'Kent C. Dodds' is not Kent Beck, and
+    'April 2015' is a date.
     """
     names = {n for n in aliases_of(path) if " " in n and len(n) > 6}
     surname = path.stem.rsplit("-", 1)[-1]
-    if len(surname) >= 4 and surname not in AMBIGUOUS_SURNAMES:
+    if include_surname and len(surname) >= 4 and surname not in AMBIGUOUS_SURNAMES:
         names.add(surname)
     return names
 
@@ -142,14 +143,23 @@ def other_persona_names(path: Path) -> set[str]:
 
     Naming one of these in an attribution, with no relay marker, is the shape of
     the corpus's most common defect: a colleague's line handed to the more
-    famous name in the same field.
+    famous name in the same field. Surnames shared by two or more dossiers
+    (for example Smith or Yoshida) are omitted bare so 'Harvey Smith' or 'Fred
+    Smith' does not false-flag on a bare surname; full names still match.
     """
     mine = aliases_of(path)
+    siblings = [p for p in path.parent.glob("*.md") if is_dossier(p)]
+    surname_counts: dict[str, int] = {}
+    for sibling in siblings:
+        surname = sibling.stem.rsplit("-", 1)[-1]
+        surname_counts[surname] = surname_counts.get(surname, 0) + 1
+
     others: set[str] = set()
-    for sibling in path.parent.glob("*.md"):
-        if sibling == path or not is_dossier(sibling):
+    for sibling in siblings:
+        if sibling == path:
             continue
-        others |= identifying_names(sibling)
+        surname = sibling.stem.rsplit("-", 1)[-1]
+        others |= identifying_names(sibling, include_surname=surname_counts[surname] == 1)
     return others - mine
 
 

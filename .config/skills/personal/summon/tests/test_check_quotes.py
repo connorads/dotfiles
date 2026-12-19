@@ -270,6 +270,35 @@ def test_common_noun_surname_does_not_flag_technical_terms(tmp_path: Path) -> No
     assert "CROSS-NAME" in result.stdout
 
 
+def test_shared_surname_is_not_matched_bare_while_full_names_still_flag(tmp_path: Path) -> None:
+    # Two Smiths (harvey-smith, randy-smith) must not flag each other's own name
+    # or an unrelated 'Fred Smith' on bare 'smith', while naming 'Randy Smith'
+    # inside Harvey's dossier still fails CROSS-NAME.
+    write_skill(
+        tmp_path,
+        {
+            "harvey-smith.md": '# Harvey Smith\n\n## Aliases\n\n- harvey smith\n\n> "A real line."\n'
+            "-- verbatim | essay by Harvey Smith, 2005 | https://example.com/a\n",
+            "randy-smith.md": "# Randy Smith\n\n## Aliases\n\n- randy smith\n",
+            "richard-rumelt.md": '# Richard Rumelt\n\n## Aliases\n\n- rumelt\n\n> "Strategy matters."\n'
+            '-- verbatim | "Fred Smith on AI", Substack, 2026 | https://example.com/b\n',
+        },
+    )
+    assert run(tmp_path, "--all").returncode == 0
+
+    write_skill(
+        tmp_path,
+        {
+            "harvey-smith.md": '# Harvey Smith\n\n## Aliases\n\n- harvey smith\n\n> "A stolen line."\n'
+            "-- verbatim | Randy Smith GDC talk, 2006 | https://example.com/c\n",
+            "randy-smith.md": "# Randy Smith\n\n## Aliases\n\n- randy smith\n",
+        },
+    )
+    result = run(tmp_path, "--all")
+    assert result.returncode == 1
+    assert "CROSS-NAME" in result.stdout
+
+
 def test_inline_quote_inherits_from_a_line_level_twin(tmp_path: Path) -> None:
     body = (
         SOURCED
