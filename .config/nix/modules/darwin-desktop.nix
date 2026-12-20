@@ -116,7 +116,6 @@
       "keka"
       "figma"
       "opencode-desktop"
-      "executor"
       "knockknock"
       "lulu"
       "slack"

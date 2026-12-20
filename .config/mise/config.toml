@@ -164,9 +164,6 @@ age = "1"
 "npm:modern-web-guidance" = "1"
 "npm:droid" = "latest"
 "npm:eas-cli" = "latest"
-# Hold on 1.x: npm `latest` is 1.5.x; 2.0.0 is a stray off-`latest` major, so
-# `mise upgrade --bump` would regress to it. Do not bump past "1".
-"npm:executor" = "1"
 "npm:firecrawl-cli" = "1"
 "npm:hunkdiff" = "0"
 "npm:hyperframes" = { version = "0.10", trust_policy_excludes = [
