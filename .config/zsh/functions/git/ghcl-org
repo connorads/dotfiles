@@ -48,7 +48,7 @@ _ghcl_org_list() {
   err=$(<"$err_file")
   rm -f "$err_file"
 
-  if (( rc != 0 )); then
+  if ((rc != 0)); then
     [[ -n $err ]] && print -u2 -r -- "$err"
     if _ghcl_org_is_sso_error "$err"; then
       _ghcl_org_sso_hint "$org"
@@ -114,7 +114,7 @@ _ghcl_org_select() {
     kept+=("$name"$'\t'"${owner_repo%%/*}"$'\t'"$default_branch"$'\t'"$exclusion_reason")
   done
 
-  (( ${#kept} )) || return 0
+  ((${#kept})) || return 0
   print -rl -- "${(@o)kept}"
   return 0
 }
@@ -123,7 +123,7 @@ _ghcl_org_select() {
 # are excluded by glob default, which is what keeps .git and friends out.
 _ghcl_org_scan_cwd() {
   local -a entries=(*(N-/))
-  (( ${#entries} )) || return 0
+  ((${#entries})) || return 0
   print -rl -- "${entries[@]}"
   return 0
 }
@@ -181,11 +181,11 @@ _ghcl_org_probe() {
   return 0
 }
 
-# _ghcl_org_plan <selected_blob> <observed_blob> <org>: PURE - two blobs in,
-# plan records out. It calls no external command, which is why --dry-run's
-# output is exactly what a real run decides from.
+# _ghcl_org_plan <selected_blob> <observed_blob> <org> [git_protocol]: PURE -
+# blobs in, plan records out. It calls no external command, which is why
+# --dry-run's output is exactly what a real run decides from.
 _ghcl_org_plan() {
-  local selected_blob=$1 observed_blob=$2 org=$3
+  local selected_blob=$1 observed_blob=$2 org=$3 git_protocol=${4:-ssh}
   local -a selected=() observed=()
   [[ -n $selected_blob ]] && selected=("${(@f)selected_blob}")
   [[ -n $observed_blob ]] && observed=("${(@f)observed_blob}")
@@ -216,7 +216,7 @@ _ghcl_org_plan() {
       action=exclude reason=$exclusion_reason
       local_branch=""
     elif [[ -z $default_branch ]]; then
-      action=skip reason=empty                      # tested first: never cloned
+      action=skip reason=empty # tested first: never cloned
     elif [[ $state == absent ]]; then
       action=clone
     elif [[ $state == not-a-repo ]]; then
@@ -231,7 +231,7 @@ _ghcl_org_plan() {
       action=pull
     fi
 
-    url=$(_ghcl_ssh_url "$owner/$name")
+    url=$(_ghcl_clone_url "$owner/$name" "$git_protocol")
     # Field 1 doubles as the clone target directory, so it has to be what
     # `git clone` would create. Asserting it here makes a disagreement a
     # plan-time failure rather than a clone-time surprise.
@@ -271,10 +271,10 @@ _ghcl_org_counts() {
   for rec in "${records[@]}"; do
     f=("${(@ps:\t:)rec}")
     action=$f[3] reason=$f[4]
-    (( n_action[$action]++ ))
-    [[ $action != orphaned ]] && (( listed++ ))
-    [[ $action == skip && -n $reason ]] && (( n_skip_reason[$reason]++ ))
-    [[ $action == exclude && -n $reason ]] && (( n_exclude_reason[$reason]++ ))
+    ((n_action[$action]++))
+    [[ $action != orphaned ]] && ((listed++))
+    [[ $action == skip && -n $reason ]] && ((n_skip_reason[$reason]++))
+    [[ $action == exclude && -n $reason ]] && ((n_exclude_reason[$reason]++))
   done
 
   printf '  %-9s %4d\n' listed "$listed"
@@ -282,7 +282,7 @@ _ghcl_org_counts() {
   local a reason_name
   local -a parts
   for a in clone pull skip exclude orphaned failed; do
-    (( ${n_action[$a]:-0} )) || continue
+    ((${n_action[$a]:-0})) || continue
     if [[ $a == skip && ${#n_skip_reason} -gt 0 ]]; then
       parts=()
       for reason_name in ${(ko)n_skip_reason}; do
@@ -307,7 +307,7 @@ _ghcl_org_counts() {
 _ghcl_org_table() {
   local -a records=()
   [[ -n $1 ]] && records=("${(@f)1}")
-  (( ${#records} )) || return 0
+  ((${#records})) || return 0
 
   local fmt='%-40s %-9s %s\n'
   printf "$fmt" REPO ACTION DETAIL
@@ -318,16 +318,16 @@ _ghcl_org_table() {
     f=("${(@ps:\t:)rec}")
     name=$f[1] action=$f[3] reason=$f[4] default_branch=$f[5] local_branch=$f[6]
     case $action in
-      clone|pull) detail=$default_branch ;;
-      orphaned)   detail="no longer listed${local_branch:+ (on $local_branch)}" ;;
-      skip)
-        if [[ $reason == not-default-branch ]]; then
-          detail="not-default-branch (on $local_branch, want $default_branch)"
-        else
-          detail=$reason
-        fi
-        ;;
-      *) detail=$reason ;;
+    clone | pull) detail=$default_branch ;;
+    orphaned) detail="no longer listed${local_branch:+ (on $local_branch)}" ;;
+    skip)
+      if [[ $reason == not-default-branch ]]; then
+        detail="not-default-branch (on $local_branch, want $default_branch)"
+      else
+        detail=$reason
+      fi
+      ;;
+    *) detail=$reason ;;
     esac
     printf "$fmt" "$name" "$action" "$detail"
   done
@@ -340,7 +340,7 @@ _ghcl_org_json() {
   local -a records=()
   [[ -n $1 ]] && records=("${(@f)1}")
 
-  if (( ${#records} == 0 )); then
+  if ((${#records} == 0)); then
     echo '[]'
     return 0
   fi
@@ -388,52 +388,52 @@ _ghcl_org_execute() {
     default_branch=$f[5] local_branch=$f[6] url=$f[7]
 
     case $action in
-      clone)
-        print -u2 "clone $name"
-        # The clone target is derived the way git derives it, so the flat
-        # layout and the probe's `absent` test agree by construction. `git
-        # clone` refusing a non-empty directory is the free TOCTOU re-check.
-        dir=$(_ghcl_repo_dir "$url")
-        if git clone --quiet "$url" "$dir"; then
-          (( ok++ ))
-          print -r -- "$rec"
-        else
-          (( failed++ ))
-          print -u2 "error: clone failed: $name"
-          printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-            "$name" "$owner" failed clone-failed "$default_branch" "$local_branch" "$url"
-        fi
-        ;;
-      pull)
-        # The plan is truth as of the plan. Re-read the branch and never pull
-        # one the plan did not name; a disagreement is a results-only skip, and
-        # not a failure.
-        now=$(git --no-optional-locks -C "$name" symbolic-ref --short -q HEAD 2>/dev/null)
-        if [[ $now != $local_branch ]]; then
-          print -u2 "skip $name: branch moved to ${now:-a detached HEAD}"
-          printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-            "$name" "$owner" skip branch-moved "$default_branch" "$now" "$url"
-          continue
-        fi
-        print -u2 "pull $name"
-        if git -C "$name" pull --ff-only --quiet; then
-          (( ok++ ))
-          print -r -- "$rec"
-        else
-          (( failed++ ))
-          print -u2 "error: pull failed: $name"
-          printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-            "$name" "$owner" failed pull-failed "$default_branch" "$local_branch" "$url"
-        fi
-        ;;
-      *)
+    clone)
+      print -u2 "clone $name"
+      # The clone target is derived the way git derives it, so the flat
+      # layout and the probe's `absent` test agree by construction. `git
+      # clone` refusing a non-empty directory is the free TOCTOU re-check.
+      dir=$(_ghcl_repo_dir "$url")
+      if git clone --quiet "$url" "$dir"; then
+        ((ok++))
         print -r -- "$rec"
-        ;;
+      else
+        ((failed++))
+        print -u2 "error: clone failed: $name"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+          "$name" "$owner" failed clone-failed "$default_branch" "$local_branch" "$url"
+      fi
+      ;;
+    pull)
+      # The plan is truth as of the plan. Re-read the branch and never pull
+      # one the plan did not name; a disagreement is a results-only skip, and
+      # not a failure.
+      now=$(git --no-optional-locks -C "$name" symbolic-ref --short -q HEAD 2>/dev/null)
+      if [[ $now != $local_branch ]]; then
+        print -u2 "skip $name: branch moved to ${now:-a detached HEAD}"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+          "$name" "$owner" skip branch-moved "$default_branch" "$now" "$url"
+        continue
+      fi
+      print -u2 "pull $name"
+      if git -C "$name" pull --ff-only --quiet; then
+        ((ok++))
+        print -r -- "$rec"
+      else
+        ((failed++))
+        print -u2 "error: pull failed: $name"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+          "$name" "$owner" failed pull-failed "$default_branch" "$local_branch" "$url"
+      fi
+      ;;
+    *)
+      print -r -- "$rec"
+      ;;
     esac
   done
 
   print -u2 "done: $ok ok, $failed failed"
-  (( failed == 0 ))
+  ((failed == 0))
 }
 
 # _ghcl_org_results <results_blob>: the outcome per repo. Deliberately the same
@@ -448,24 +448,36 @@ _ghcl_org_results() {
 local org="" dry_run=0 yes=0 json=0 limit=1000
 local usage="usage: ghcl-org <org> [--dry-run] [--yes|-y] [--json] [--limit N]"
 
-while (( $# )); do
+while (($#)); do
   case $1 in
-    -h|--help)
-      echo "$usage" >&2
-      echo "clones every non-archived, non-fork repo in <org> into cwd, and" >&2
-      echo "re-syncs the ones already there with git pull --ff-only" >&2
-      return 0 ;;
-    --dry-run)  dry_run=1; shift ;;
-    -y|--yes)   yes=1; shift ;;
-    --json)     json=1; shift ;;
-    --limit)    limit=$2; shift 2 ;;
-    -*)         echo "error: unknown flag $1" >&2; return 1 ;;
-    *)
-      if [[ -n $org ]]; then
-        echo "error: unexpected argument: $1" >&2
-        return 1
-      fi
-      org=$1; shift ;;
+  -h | --help)
+    echo "$usage" >&2
+    echo "clones every non-archived, non-fork repo in <org> into cwd, and" >&2
+    echo "re-syncs the ones already there with git pull --ff-only" >&2
+    return 0
+    ;;
+  --dry-run)
+    dry_run=1; shift
+    ;;
+  -y | --yes)
+    yes=1; shift
+    ;;
+  --json)
+    json=1; shift
+    ;;
+  --limit)
+    limit=$2; shift 2
+    ;;
+  -*)
+    echo "error: unknown flag $1" >&2; return 1
+    ;;
+  *)
+    if [[ -n $org ]]; then
+      echo "error: unexpected argument: $1" >&2
+      return 1
+    fi
+    org=$1; shift
+    ;;
   esac
 done
 
@@ -481,14 +493,14 @@ if [[ $limit != <-> || $limit -lt 1 ]]; then
 fi
 
 # --json is a preview format; it never clones or pulls.
-(( json )) && dry_run=1
+((json)) && dry_run=1
 
 if ! command -v gh >/dev/null 2>&1; then
   echo "error: gh not found" >&2
   return 1
 fi
 
-if (( json )) && ! command -v jq >/dev/null 2>&1; then
+if ((json)) && ! command -v jq >/dev/null 2>&1; then
   echo "error: jq not found (needed for --json)" >&2
   return 1
 fi
@@ -500,7 +512,7 @@ local -a raw_rows=()
 [[ -n $raw_blob ]] && raw_rows=("${(@f)raw_blob}")
 # A truncated listing would report every repo past the cut as `orphaned`, so
 # refuse rather than mislabel. Fails closed on an exact-limit org too.
-if (( ${#raw_rows} >= limit )); then
+if ((${#raw_rows} >= limit)); then
   echo "error: the listing hit --limit $limit; raise it (a truncated listing reports cloned repos as orphaned)" >&2
   return 1
 fi
@@ -531,11 +543,13 @@ done
 probe_names=("${(@u)probe_names}")
 
 observed_blob=""
-(( ${#probe_names} )) && observed_blob=$(_ghcl_org_probe "${probe_names[@]}")
+((${#probe_names})) && observed_blob=$(_ghcl_org_probe "${probe_names[@]}")
 
-plan_blob=$(_ghcl_org_plan "$selected_blob" "$observed_blob" "$org")
+local git_protocol
+git_protocol=$(_ghcl_git_protocol)
+plan_blob=$(_ghcl_org_plan "$selected_blob" "$observed_blob" "$org" "$git_protocol")
 
-if (( json )); then
+if ((json)); then
   _ghcl_org_json "$plan_blob"
   return 0
 fi
@@ -548,7 +562,7 @@ fi
 echo "$org -> $PWD"
 _ghcl_org_counts "$plan_blob"
 
-if (( dry_run )); then
+if ((dry_run)); then
   echo ""
   _ghcl_org_table "$plan_blob"
   return 0
@@ -564,7 +578,7 @@ for rec in "${(@f)plan_blob}"; do
   [[ $fields[3] == clone || $fields[3] == pull ]] && work+=("$rec")
 done
 
-if (( ${#work} == 0 )); then
+if ((${#work} == 0)); then
   echo ""
   _ghcl_org_table "$plan_blob"
   return 0
@@ -573,9 +587,11 @@ fi
 # The guard is a summary, not a listing: 91 repos one per line would be
 # scrolled past rather than read. Without a tty it fails closed, because the
 # command is meant to be callable by an agent.
-if (( ! yes )); then
+if ((! yes)); then
   if [[ -t 0 && -t 1 ]]; then
-    _ghcl_org_confirm "Sync ${#work} repo(s) into $PWD?" || { echo "Aborted."; return 1 }
+    _ghcl_org_confirm "Sync ${#work} repo(s) into $PWD?" || {
+      echo "Aborted."; return 1
+    }
   else
     print -u2 "error: non-interactive execution requires --yes"
     return 1
@@ -586,4 +602,4 @@ local results_blob
 local failed=0
 results_blob=$(_ghcl_org_execute "$plan_blob") || failed=1
 _ghcl_org_results "$results_blob"
-(( failed == 0 ))
+((failed == 0))

@@ -5,7 +5,7 @@ bats_require_minimum_version 1.5.0
 # shellcheck disable=SC1091
 source "$BATS_TEST_DIRNAME/test_helper.bash"
 
-# ghcl-org's SSH-url and clone-dir rules live in `_ghcl-common`, so this suite
+# ghcl-org's clone-url and clone-dir rules live in `_ghcl-common`, so this suite
 # covers that file as much as it covers ghcl-org. Naming it here is what makes
 # the `bats-scoped` hk gate (a `grep -rlw` on the staged file's stem) run this
 # suite for a commit touching only `_ghcl-common`.
@@ -25,7 +25,8 @@ setup() {
   : >"$GH_ROWS"
   : >"$GIT_LOG"
 
-  # gh stub: emits the TSV real gh would produce *after* --jq, i.e.
+  # gh stub: answers `config get` for git_protocol, and for listing emits the
+  # TSV real gh would produce *after* --jq, i.e.
   # name<TAB>nameWithOwner<TAB>defaultBranch<TAB>isArchived<TAB>isFork.
   write_stub gh <<'EOF'
 #!/usr/bin/env bash
@@ -36,6 +37,16 @@ setup() {
   done
   printf '\n'
 } >>"$GH_LOG"
+if [ "${1:-}" = config ] && [ "${2:-}" = get ]; then
+  if [ "${3:-}" = -h ] && [ "${4:-}" = github.com ] && [ "${5:-}" = git_protocol ]; then
+    [ -n "${GH_HOST_PROTO:-}" ] && printf '%s\n' "$GH_HOST_PROTO"
+    exit "${GH_HOST_RC:-0}"
+  fi
+  if [ "${3:-}" = git_protocol ]; then
+    [ -n "${GH_GLOBAL_PROTO:-}" ] && printf '%s\n' "$GH_GLOBAL_PROTO"
+    exit "${GH_GLOBAL_RC:-0}"
+  fi
+fi
 [ -n "${GH_STDERR:-}" ] && printf '%s\n' "$GH_STDERR" >&2
 rc="${GH_RC:-0}"
 [ "$rc" = 0 ] && [ -f "$GH_ROWS" ] && cat "$GH_ROWS"
@@ -145,6 +156,34 @@ plan_of() {
   [ "$status" -eq 0 ]
   [ "$(plan_of api)" = "$(printf 'clone\t')" ]
   [ "$(printf '%s' "$output" | jq -r '.[] | select(.repo == "api") | .url')" = "git@github.com:acme/api.git" ]
+}
+
+@test "an absent repo plans and clones an HTTPS url when gh git_protocol is https" {
+  rows "$(row api acme/api main)"
+
+  GH_HOST_PROTO=https run_org acme --json
+
+  [ "$status" -eq 0 ]
+  [ "$(plan_of api)" = "$(printf 'clone\t')" ]
+  [ "$(printf '%s' "$output" | jq -r '.[] | select(.repo == "api") | .url')" = "https://github.com/acme/api.git" ]
+
+  GH_HOST_PROTO=https run_org acme --yes
+
+  [ "$status" -eq 0 ]
+  grep -Fq 'git <clone> <--quiet> <https://github.com/acme/api.git> <api>' "$GIT_LOG"
+  [ -d "$WORK/api/.git" ]
+}
+
+@test "git_protocol is resolved once per org plan, not once per repo" {
+  rows \
+    "$(row api acme/api main)" \
+    "$(row web acme/web main)" \
+    "$(row worker acme/worker main)"
+
+  GH_HOST_PROTO=https run_org acme --json
+
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '<config> <get>' "$GH_LOG")" -eq 1 ]
 }
 
 @test "archived repos and forks are reported as exclusions" {

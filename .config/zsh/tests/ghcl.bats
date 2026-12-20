@@ -5,6 +5,8 @@ bats_require_minimum_version 1.5.0
 # shellcheck disable=SC1091
 source "$BATS_TEST_DIRNAME/test_helper.bash"
 
+# ghcl's URL and clone-dir rules live in `_ghcl-common`, so naming it here lets
+# the `bats-scoped` hk gate run this suite for commits touching `_ghcl-common`.
 GHCL="$FUNCTIONS_DIR/git/ghcl"
 
 setup() {
@@ -35,7 +37,8 @@ fi
 exit 0
 EOF
 
-  # gh stub: must never be reached on the direct-clone path
+  # gh stub: answers `config get` for git_protocol; any other subcommand must
+  # never be reached on the direct-clone path.
   write_stub gh <<'EOF'
 #!/usr/bin/env bash
 {
@@ -45,17 +48,35 @@ EOF
   done
   printf '\n'
 } >>"$GH_LOG"
-echo "ghcl: gh should not be called: $*" >&2
+if [ "${1:-}" = config ] && [ "${2:-}" = get ]; then
+  if [ "${3:-}" = -h ] && [ "${4:-}" = github.com ] && [ "${5:-}" = git_protocol ]; then
+    [ -n "${GH_HOST_PROTO:-}" ] && printf '%s\n' "$GH_HOST_PROTO"
+    exit "${GH_HOST_RC:-0}"
+  fi
+  if [ "${3:-}" = git_protocol ]; then
+    [ -n "${GH_GLOBAL_PROTO:-}" ] && printf '%s\n' "$GH_GLOBAL_PROTO"
+    exit "${GH_GLOBAL_RC:-0}"
+  fi
+fi
+echo "ghcl: unexpected gh invocation: $*" >&2
 exit 99
 EOF
 }
 
-@test "shorthand clones via git+SSH without invoking gh" {
+@test "shorthand clones via git+SSH by default" {
   run_zsh_function "$GHCL" -n owner/name
 
   [ "$status" -eq 0 ]
   grep -Fq 'git <clone> <git@github.com:owner/name.git>' "$GIT_LOG"
-  [ ! -s "$GH_LOG" ]
+  run ! grep -Eq '^gh <(repo|api)>' "$GH_LOG"
+}
+
+@test "shorthand clones via HTTPS when gh git_protocol is https" {
+  GH_HOST_PROTO=https run_zsh_function "$GHCL" -n owner/name
+
+  [ "$status" -eq 0 ]
+  grep -Fq 'git <clone> <https://github.com/owner/name.git>' "$GIT_LOG"
+  run ! grep -Eq '^gh <(repo|api)>' "$GH_LOG"
 }
 
 @test ".git suffix is normalised in the SSH url" {
@@ -63,19 +84,40 @@ EOF
 
   [ "$status" -eq 0 ]
   grep -Fq 'git <clone> <git@github.com:owner/name.git>' "$GIT_LOG"
-  [ ! -s "$GH_LOG" ]
 }
 
-@test "full HTTPS url is cloned verbatim" {
-  run_zsh_function "$GHCL" -n https://github.com/owner/name.git
+@test ".git suffix is normalised in the HTTPS url" {
+  GH_HOST_PROTO=https run_zsh_function "$GHCL" -n owner/name.git
+
+  [ "$status" -eq 0 ]
+  grep -Fq 'git <clone> <https://github.com/owner/name.git>' "$GIT_LOG"
+}
+
+@test "per-host ssh overrides global https" {
+  GH_HOST_PROTO=ssh GH_GLOBAL_PROTO=https run_zsh_function "$GHCL" -n owner/name
+
+  [ "$status" -eq 0 ]
+  grep -Fq 'git <clone> <git@github.com:owner/name.git>' "$GIT_LOG"
+}
+
+@test "shorthand defaults to SSH when gh is absent" {
+  rm -f "$TEST_BIN/gh"
+  PATH="$(path_without gh)" run_zsh_function "$GHCL" -n owner/name
+
+  [ "$status" -eq 0 ]
+  grep -Fq 'git <clone> <git@github.com:owner/name.git>' "$GIT_LOG"
+}
+
+@test "full HTTPS url is cloned verbatim without invoking gh" {
+  GH_HOST_PROTO=ssh run_zsh_function "$GHCL" -n https://github.com/owner/name.git
 
   [ "$status" -eq 0 ]
   grep -Fq 'git <clone> <https://github.com/owner/name.git>' "$GIT_LOG"
   [ ! -s "$GH_LOG" ]
 }
 
-@test "full SSH/scp url is cloned verbatim" {
-  run_zsh_function "$GHCL" -n git@github.com:owner/name.git
+@test "full SSH/scp url is cloned verbatim without invoking gh" {
+  GH_HOST_PROTO=https run_zsh_function "$GHCL" -n git@github.com:owner/name.git
 
   [ "$status" -eq 0 ]
   grep -Fq 'git <clone> <git@github.com:owner/name.git>' "$GIT_LOG"
@@ -89,6 +131,17 @@ EOF
   run zsh -fc "fpath=('$FUNCTIONS_DIR/git' \$fpath); autoload -Uz ghcl; cd '$start'; ghcl owner/name; pwd"
 
   [ "$status" -eq 0 ]
+  [[ "$output" == *"/name" ]]
+}
+
+@test "cd lands in the repo dir for an HTTPS shorthand clone" {
+  local start="$BATS_TEST_TMPDIR/start"
+  mkdir -p "$start"
+
+  GH_HOST_PROTO=https run zsh -fc "fpath=('$FUNCTIONS_DIR/git' \$fpath); autoload -Uz ghcl; cd '$start'; ghcl owner/name; pwd"
+
+  [ "$status" -eq 0 ]
+  grep -Fq 'git <clone> <https://github.com/owner/name.git>' "$GIT_LOG"
   [[ "$output" == *"/name" ]]
 }
 

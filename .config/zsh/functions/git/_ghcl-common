@@ -1,17 +1,44 @@
 # _ghcl-common: shared helpers for the ghcl clone commands
 # zsh-only: sourced lib, not executed
 
-# _ghcl_ssh_url <owner/repo | owner/repo.git | url>: the URL to clone from.
+# _ghcl_git_protocol: effective git protocol (`https` or `ssh`) for github.com.
 #
-# A full URL passes through untouched; a bare owner/repo shorthand is rewritten
-# to SSH. SSH rather than `gh repo clone` so repo access follows the SSH key,
-# not gh's API token - a remote host's fine-grained PAT may not cover it. Order is
+# Queries gh's per-host setting first (which overrides the global setting), then
+# the global setting if empty. Falls back to `ssh` when gh is absent, fails, or
+# has no protocol configured.
+_ghcl_git_protocol() {
+  if ! command -v gh >/dev/null 2>&1; then
+    printf '%s\n' ssh
+    return 0
+  fi
+  local proto=""
+  if ! proto=$(gh config get -h github.com git_protocol 2>/dev/null) || [[ -z $proto ]]; then
+    proto=$(gh config get git_protocol 2>/dev/null) || proto=""
+  fi
+  if [[ $proto == https ]]; then
+    printf '%s\n' https
+  else
+    printf '%s\n' ssh
+  fi
+}
+
+# _ghcl_clone_url <owner/repo | owner/repo.git | url> [protocol]: the URL to clone from.
+#
+# A full URL passes through untouched without invoking gh. A bare owner/repo
+# shorthand resolves via gh's git_protocol for github.com (or an explicit second
+# argument, so pure callers like ghcl-org's planner resolve once). Order is
 # load-bearing: the URL test must come first, or `git@github.com:owner/repo.git`
 # would be treated as shorthand.
-_ghcl_ssh_url() {
+_ghcl_clone_url() {
   local arg=$1
   if [[ $arg == *://* || $arg == *@*:* ]]; then
     printf '%s\n' "$arg"
+    return 0
+  fi
+  local proto=${2:-}
+  [[ -n $proto ]] || proto=$(_ghcl_git_protocol)
+  if [[ $proto == https ]]; then
+    printf '%s\n' "https://github.com/${arg%.git}.git"
   else
     printf '%s\n' "git@github.com:${arg%.git}.git"
   fi
