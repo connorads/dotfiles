@@ -23,7 +23,7 @@ For prose under my name, including PR descriptions, use `~/git/voice/plugins/voi
 - Scaffold Actions with `mise generate github-action` and use `jdx/mise-action@v4`.
 - Keep package install-script protections on. Ask before allowing any package. See `supply-chain-hardening`.
 - Check the injected host or run `hostname` before applying machine rules. Bind previews and development servers to `127.0.0.1`.
-- On `Connors-Mac-mini` or `alien` only, share interactive previews via `tsp up <port>`. Give the printed HTTPS URL. Run `tsp down <port> --yes` when stopping.
+- On a Tailscale host, share interactive previews via `tsp up <port>`. Give the printed HTTPS URL. Run `tsp down <port> --yes` when stopping.
 - Close disposable Playwright sessions with `playwright-cli -s=<name> close`. Use `close-all` only if every session is disposable.
 - Use `cua-driver` only for desktop automation explicitly requested in this conversation. Never use it to bypass a denied path, missing API or disabled connector.
 - For authorised desktop work, run `cua-driver list-tools` and `cua-driver call --text get_guide '{"topic":"overview"}'`. Prefix live calls with `CUA_OK=1`. Finish with `end_session`. Never stop the shared daemon.
@@ -71,7 +71,7 @@ Send external source URLs to `~/git/kb/inbox/`. Never write raw agent notes stra
 - Check `git status --short`. Preserve unrelated work, including staged changes. Never stage with `git add -A`, `--all` or `.`.
 - Stage explicit paths. For mixed files use `git hunks list` and `git hunks add <id>`. Inspect the staged diff.
 - A pathspec commits the whole working file. A bare commit takes the entire index. Isolate your changes before committing.
-- Push only when asked.
+- Push only when asked. On single-owner personal repos, push directly to `main` when asked to ship instead of opening a PR.
 - Commit each coherent change on the current branch, including main. Separate moves from content changes.
 - Amend only unpushed commits. Check `git log @{u}.. --oneline` first.
 - Use `gh` for issues and PRs. Include `Closes #NO` in the commit when fixing a mentioned issue.
