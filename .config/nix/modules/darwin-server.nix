@@ -216,10 +216,11 @@ in
 
   # -- Home Manager (server additions) --
   # Full toolkit (matches connor@dev). No duti/pngpaste, no defaultAppAssociations,
-  # no osxkeychain credential helper (SSH remotes + gh's PAT instead).
+  # no osxkeychain credential helper (HTTPS remotes + gh's PAT instead).
   home-manager.users.connorads = {
     home.packages = packages.sharedPackages;
     launchd.agents.bb-server.enable = lib.mkForce false;
+    programs.gh.settings.git_protocol = lib.mkForce "https";
   };
 
   # NB: no security.pam.services.sudo_local here (password sudo).
