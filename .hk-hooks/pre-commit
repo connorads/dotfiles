@@ -28,19 +28,29 @@ if [ -z "$HK_BIN" ]; then
 	exit 1
 fi
 
-# Run hk from the real work-tree ($HOME). A previous tmpdir approach (a gitdir
-# pointer + hk.pkl symlink, then cd into the tmpdir) made hk resolve staged
-# files relative to that tmpdir, so only the symlinked hk.pkl was ever checked
-# and every dot-path file — i.e. almost the entire repo — was silently skipped.
-# core.worktree is already $HOME and hk.pkl lives at $HOME/hk.pkl, so running
-# from $HOME is correct and simpler.
+# Run hk from the active work-tree: linked worktrees use their own checkout and
+# gitdir, while the main bare-repo checkout uses $HOME and $HOME/git/dotfiles.
+# A previous tmpdir approach (a gitdir pointer + hk.pkl symlink) made hk resolve
+# staged files relative to that tmpdir and silently skipped dot-path files.
 #
-# HK_STASH_UNTRACKED=false: the work-tree is $HOME, so skip hk's untracked-file
-# scan, which would otherwise walk all of $HOME (tens of seconds) — see hk docs
-# on YADM-style repos where GIT_WORK_TREE is $HOME.
-cd "$HOME" || exit 1
-export GIT_DIR="$HOME/git/dotfiles"
-export GIT_WORK_TREE="$HOME"
-export HK_STASH_UNTRACKED=false
+# HK_STASH_UNTRACKED=false on $HOME: skip hk's untracked-file scan so it does
+# not walk all of $HOME (tens of seconds) — see hk docs on YADM-style repos.
+WORK_TREE=""
+RESOLVED_GIT_DIR=""
+if [ -n "${GIT_DIR:-}" ]; then
+	WORK_TREE="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+	RESOLVED_GIT_DIR="$(git rev-parse --absolute-git-dir 2>/dev/null || true)"
+fi
+if [ -z "$WORK_TREE" ] || [ -z "$RESOLVED_GIT_DIR" ]; then
+	WORK_TREE="$HOME"
+	RESOLVED_GIT_DIR="$HOME/git/dotfiles"
+fi
+
+cd "$WORK_TREE" || exit 1
+export GIT_DIR="$RESOLVED_GIT_DIR"
+export GIT_WORK_TREE="$WORK_TREE"
+if [ "$WORK_TREE" = "$HOME" ]; then
+	export HK_STASH_UNTRACKED=false
+fi
 # -q (hk >= 1.51.0): quiet on success — step chatter only surfaces on failure.
 exec "$HK_BIN" run pre-commit -q "$@"
