@@ -344,3 +344,142 @@ def test_run_skips_single_package_network_error_without_failing_others(tmp_path:
     saved = json.loads(pins_path.read_text())
     assert saved["packages"]["hex"]["version"] == "3.8.1"
     assert saved["packages"]["keycastr"]["version"] == "0.11.1"
+
+
+def _sample_pi_roam_entry() -> dict[str, Any]:
+    return {
+        "version": "1.10.0.202612010900",
+        "url": "https://dl.earendil.com/pi-roam-mac/stable/files/Pi-Roam-202612010900.dmg",
+        "hash": HEX_SRI,
+        "publishedAt": "2026-12-01T09:10:00Z",
+        "source": {
+            "kind": "sparkle-appcast",
+            "feedUrl": "https://dl.earendil.com/pi-roam-mac/stable/appcast.xml",
+            "arch": "arm64",
+        },
+    }
+
+
+def test_sparkle_appcast_picks_older_eligible_and_ignores_deltas_and_other_arch() -> None:
+    entry = _sample_pi_roam_entry()
+    seen_urls: list[str] = []
+    appcast = """<?xml version="1.0" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>Pi Roam</title>
+    <item>
+      <title>1.10.0</title>
+      <pubDate>Sun, 13 Dec 2026 12:00:00 +0000</pubDate>
+      <sparkle:version>202612131100</sparkle:version>
+      <sparkle:shortVersionString>1.10.0</sparkle:shortVersionString>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <enclosure url="https://dl.earendil.com/pi-roam-mac/stable/files/Pi-Roam-202612131100.dmg" length="100" type="application/octet-stream"/>
+    </item>
+    <item>
+      <title>1.10.0</title>
+      <pubDate>Tue, 08 Dec 2026 12:00:00 +0000</pubDate>
+      <sparkle:version>202612081100</sparkle:version>
+      <sparkle:shortVersionString>1.10.0</sparkle:shortVersionString>
+      <sparkle:hardwareRequirements>x86_64</sparkle:hardwareRequirements>
+      <enclosure url="https://dl.earendil.com/pi-roam-mac/stable/files/Pi-Roam-202612081100-x64.dmg" length="100" type="application/octet-stream"/>
+    </item>
+    <item>
+      <title>1.10.0</title>
+      <pubDate>Mon, 07 Dec 2026 17:19:46 +0000</pubDate>
+      <sparkle:version>202612071633</sparkle:version>
+      <sparkle:shortVersionString>1.10.0</sparkle:shortVersionString>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <enclosure url="https://dl.earendil.com/pi-roam-mac/stable/files/Pi-Roam-202612071633.dmg" length="100" type="application/octet-stream"/>
+      <sparkle:deltas>
+        <enclosure url="https://dl.earendil.com/pi-roam-mac/stable/files/Pi-Roam-delta.delta" length="10" type="application/octet-stream"/>
+      </sparkle:deltas>
+    </item>
+  </channel>
+</rss>
+"""
+
+    def fake_hash(url: str) -> str:
+        seen_urls.append(url)
+        return NEW_SHA
+
+    outcome = nix_pins.evaluate_sparkle_appcast(
+        "pi-roam", entry, appcast, 4, NOW, hash_asset=fake_hash
+    )
+    assert outcome.status == "updated"
+    assert outcome.updated is not None
+    assert outcome.updated["version"] == "1.10.0.202612071633"
+    assert (
+        outcome.updated["url"]
+        == "https://dl.earendil.com/pi-roam-mac/stable/files/Pi-Roam-202612071633.dmg"
+    )
+    assert outcome.updated["hash"] == NEW_SRI
+    assert outcome.updated["publishedAt"] == "2026-12-07T17:19:46Z"
+    assert seen_urls == [
+        "https://dl.earendil.com/pi-roam-mac/stable/files/Pi-Roam-202612071633.dmg"
+    ]
+    assert "1.10.0.202612131100 held" in outcome.detail
+
+
+def test_sparkle_appcast_holds_when_only_newer_release_is_in_soak() -> None:
+    entry = _sample_pi_roam_entry()
+    appcast = """<?xml version="1.0" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <item>
+      <pubDate>Sat, 12 Dec 2026 16:00:00 +0000</pubDate>
+      <sparkle:version>202612121500</sparkle:version>
+      <sparkle:shortVersionString>1.10.0</sparkle:shortVersionString>
+      <enclosure url="https://dl.earendil.com/pi-roam-mac/stable/files/Pi-Roam-202612121500.dmg"/>
+    </item>
+  </channel>
+</rss>
+"""
+
+    outcome = nix_pins.evaluate_sparkle_appcast(
+        "pi-roam",
+        entry,
+        appcast,
+        4,
+        NOW,
+        hash_asset=lambda _url: pytest.fail("should not download held release"),
+    )
+    assert outcome.status == "held"
+    assert outcome.updated is None
+    assert "1.10.0.202612121500" in outcome.detail
+    assert "4d soak" in outcome.detail
+
+
+def test_sparkle_appcast_supports_enclosure_attributes_and_bump_pins_dispatch(
+    tmp_path: Path,
+) -> None:
+    pins_path = tmp_path / "pins.json"
+    pins_doc = {"minReleaseAgeDays": 4, "packages": {"pi-roam": _sample_pi_roam_entry()}}
+    pins_path.write_text(json.dumps(pins_doc, indent=2) + "\n")
+    appcast = """<?xml version="1.0" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <item>
+      <pubDate>Tue, 08 Dec 2026 10:00:00 +0000</pubDate>
+      <enclosure url="/pi-roam-mac/stable/files/Pi-Roam-202612080900.dmg" sparkle:version="202612080900" sparkle:shortVersionString="1.11.0"/>
+    </item>
+  </channel>
+</rss>
+"""
+
+    outcomes = nix_pins.bump_pins(
+        pins_path,
+        now=NOW,
+        dry_run=False,
+        fetch_text=lambda _url: appcast,
+        hash_asset=lambda _url: NEW_SHA,
+    )
+    assert len(outcomes) == 1
+    assert outcomes[0].status == "updated"
+    saved = json.loads(pins_path.read_text())
+    assert saved["packages"]["pi-roam"]["version"] == "1.11.0.202612080900"
+    assert (
+        saved["packages"]["pi-roam"]["url"]
+        == "https://dl.earendil.com/pi-roam-mac/stable/files/Pi-Roam-202612080900.dmg"
+    )
+    assert saved["packages"]["pi-roam"]["hash"] == NEW_SRI
+    assert saved["packages"]["pi-roam"]["publishedAt"] == "2026-12-08T10:00:00Z"

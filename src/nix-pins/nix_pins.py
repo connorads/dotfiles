@@ -1,14 +1,15 @@
 """Bump upstream binary pins in ~/.config/nix/packages/pins.json with a soak gate.
 
-Reads declared release sources (GitHub Releases and Hex JSON manifests), enforces
-the configured release-age quarantine (`minReleaseAgeDays`), converts SHA-256
-digests to Nix SRI hashes, and writes pins.json atomically.
+Reads declared release sources (GitHub Releases, Hex JSON manifests and Sparkle
+appcasts), enforces the configured release-age quarantine (`minReleaseAgeDays`),
+converts SHA-256 digests to Nix SRI hashes, and writes pins.json atomically.
 """
 
 from __future__ import annotations
 
 import argparse
 import base64
+import email.utils
 import hashlib
 import json
 import os
@@ -18,6 +19,7 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -28,10 +30,12 @@ DEFAULT_PINS_PATH = Path.home() / ".config/nix/packages/pins.json"
 HTTP_TIMEOUT_SECONDS = 20
 _HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _VERSION_RE = re.compile(r"^v?(\d+(?:\.\d+)*)$")
+_SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 
 Status = Literal["updated", "held", "unchanged", "skipped"]
 JsonObject = dict[str, object]
 FetchJsonFn = Callable[[str], object]
+FetchTextFn = Callable[[str], str]
 HashAssetFn = Callable[[str], str]
 
 
@@ -76,6 +80,14 @@ def strip_v(raw: str) -> str:
 def parse_iso_utc(raw: str) -> datetime:
     """Parse an RFC 3339 timestamp with an explicit UTC or numeric offset."""
     dt = datetime.fromisoformat(raw.strip())
+    if dt.tzinfo is None:
+        raise ValueError(f"timestamp lacks timezone: {raw!r}")
+    return dt.astimezone(UTC)
+
+
+def parse_rfc2822_utc(raw: str) -> datetime:
+    """Parse an RFC 2822 pubDate timestamp with an explicit timezone."""
+    dt = email.utils.parsedate_to_datetime(raw.strip())
     if dt.tzinfo is None:
         raise ValueError(f"timestamp lacks timezone: {raw!r}")
     return dt.astimezone(UTC)
@@ -289,6 +301,135 @@ def evaluate_github_releases(
     return Outcome(name, "updated", detail, updated=updated)
 
 
+def _child_text(parent: ET.Element, tag: str) -> str | None:
+    child = parent.find(tag)
+    if child is None or child.text is None:
+        return None
+    text = child.text.strip()
+    return text or None
+
+
+def _sparkle_field(item: ET.Element, enclosure: ET.Element, field: str) -> str | None:
+    qualified = f"{{{_SPARKLE_NS}}}{field}"
+    from_child = _child_text(item, qualified)
+    if from_child is not None:
+        return from_child
+    from_attr = enclosure.attrib.get(qualified)
+    if from_attr is None:
+        return None
+    text = from_attr.strip()
+    return text or None
+
+
+def _compose_sparkle_version(short_ver: str | None, build_ver: str | None) -> str | None:
+    short = strip_v(short_ver) if short_ver else None
+    build = strip_v(build_ver) if build_ver else None
+    if short and build:
+        if short == build or short.endswith(f".{build}"):
+            return short
+        return f"{short}.{build}"
+    return short or build
+
+
+def evaluate_sparkle_appcast(
+    name: str,
+    entry: JsonObject,
+    appcast_xml: str,
+    min_age_days: int,
+    now: datetime,
+    *,
+    hash_asset: HashAssetFn,
+) -> Outcome:
+    """Select the newest strictly newer Sparkle appcast item past the soak window."""
+    current_ver_str = _require_str(entry, "version", name)
+    current_ver = parse_version(current_ver_str)
+    if current_ver is None:
+        raise ValueError(f"{name}: unparseable current version {current_ver_str!r}")
+
+    source = _require_obj(entry.get("source"), f"{name}.source")
+    feed_url = _require_str(source, "feedUrl", f"{name}.source")
+    arch_raw = source.get("arch")
+    required_arch = arch_raw.strip() if isinstance(arch_raw, str) and arch_raw.strip() else None
+
+    try:
+        root = ET.fromstring(appcast_xml)
+    except ET.ParseError as exc:
+        raise ValueError(f"{name}: invalid appcast XML: {exc}") from exc
+
+    channel = root.find("channel")
+    if channel is None:
+        raise ValueError(f"{name}: appcast missing <channel>")
+
+    min_age = timedelta(days=min_age_days)
+    best_eligible: tuple[tuple[int, ...], str, str, timedelta, str] | None = None
+    newest_held: tuple[tuple[int, ...], str, timedelta] | None = None
+
+    for item in channel.findall("item"):
+        enclosure = item.find("enclosure")
+        if enclosure is None:
+            continue
+        raw_url = enclosure.attrib.get("url", "").strip()
+        if not raw_url:
+            continue
+
+        if required_arch is not None:
+            hw = _sparkle_field(item, enclosure, "hardwareRequirements")
+            if hw is not None:
+                tokens = [tok.strip() for tok in re.split(r"[\s,]+", hw) if tok.strip()]
+                if required_arch not in tokens:
+                    continue
+
+        ver_str = _compose_sparkle_version(
+            _sparkle_field(item, enclosure, "shortVersionString"),
+            _sparkle_field(item, enclosure, "version"),
+        )
+        if ver_str is None:
+            continue
+        ver = parse_version(ver_str)
+        if ver is None or ver <= current_ver:
+            continue
+
+        pub_raw = _child_text(item, "pubDate")
+        if pub_raw is None:
+            continue
+        published_at = parse_rfc2822_utc(pub_raw)
+        age = now - published_at
+        if age < min_age:
+            if newest_held is None or ver > newest_held[0]:
+                newest_held = (ver, ver_str, age)
+            continue
+
+        pub_iso = published_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+        if best_eligible is None or ver > best_eligible[0]:
+            best_eligible = (ver, ver_str, pub_iso, age, raw_url)
+
+    if best_eligible is None:
+        if newest_held is not None:
+            _, held_ver, held_age = newest_held
+            return Outcome(
+                name,
+                "held",
+                f"{held_ver} held by {min_age_days}d soak ({_format_age_days(held_age)} old)",
+            )
+        return Outcome(name, "unchanged", f"{current_ver_str} (up to date)")
+
+    _, next_ver_str, next_pub_iso, next_age, raw_url = best_eligible
+    download_url = _resolve_https_url(feed_url, raw_url)
+    sri_hash = hex_to_sri(hash_asset(download_url))
+
+    updated = _clone_updated(
+        entry,
+        version=next_ver_str,
+        url=download_url,
+        sri_hash=sri_hash,
+        published_at=next_pub_iso,
+    )
+    detail = f"{current_ver_str} -> {next_ver_str} ({_format_age_days(next_age)} old)"
+    if newest_held is not None and newest_held[0] > best_eligible[0]:
+        detail += f"; {newest_held[1]} held by {min_age_days}d soak ({_format_age_days(newest_held[2])} old)"
+    return Outcome(name, "updated", detail, updated=updated)
+
+
 def _github_headers() -> dict[str, str]:
     headers = {
         "Accept": "application/vnd.github+json",
@@ -300,8 +441,8 @@ def _github_headers() -> dict[str, str]:
     return headers
 
 
-def fetch_json_http(url: str) -> object:
-    """Fetch JSON over HTTPS, using GitHub token headers for api.github.com."""
+def fetch_text_http(url: str) -> str:
+    """Fetch UTF-8 text over HTTPS, using GitHub token headers for api.github.com."""
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "https":
         raise ValueError(f"refusing non-HTTPS URL: {url!r}")
@@ -311,12 +452,17 @@ def fetch_json_http(url: str) -> object:
     req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            return resp.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         if parsed.netloc == "api.github.com" and exc.code in (401, 403):
             status = "401 Unauthorized" if exc.code == 401 else "403 Forbidden"
             raise RuntimeError(f"HTTP status client error ({status}) for url ({url})") from exc
         raise RuntimeError(f"HTTP {exc.code} for {url}") from exc
+
+
+def fetch_json_http(url: str) -> object:
+    """Fetch JSON over HTTPS, using GitHub token headers for api.github.com."""
+    return json.loads(fetch_text_http(url))
 
 
 def hash_asset_http(url: str) -> str:
@@ -355,10 +501,11 @@ def bump_pins(
     dry_run: bool = False,
     only: list[str] | None = None,
     fetch_json: FetchJsonFn = fetch_json_http,
+    fetch_text: FetchTextFn = fetch_text_http,
     hash_asset: HashAssetFn = hash_asset_http,
 ) -> list[Outcome]:
     """Check every configured pin in pins_path and update eligible ones."""
-    current_time = now if now is not None else datetime.now(UTC)
+    current_time = now or datetime.now(UTC)
     root = _require_obj(json.loads(pins_path.read_text(encoding="utf-8")), str(pins_path))
     min_age_raw = root.get("minReleaseAgeDays")
     if not isinstance(min_age_raw, int) or isinstance(min_age_raw, bool) or min_age_raw < 0:
@@ -392,6 +539,16 @@ def bump_pins(
                     name,
                     entry,
                     fetch_json(api_url),
+                    min_age_raw,
+                    current_time,
+                    hash_asset=hash_asset,
+                )
+            elif kind == "sparkle-appcast":
+                feed_url = _require_str(source, "feedUrl", f"packages.{name}.source")
+                outcome = evaluate_sparkle_appcast(
+                    name,
+                    entry,
+                    fetch_text(feed_url),
                     min_age_raw,
                     current_time,
                     hash_asset=hash_asset,
