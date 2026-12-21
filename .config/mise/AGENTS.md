@@ -43,7 +43,7 @@ the four-day quarantine. It provides manual release verification and publishing.
 `mise install --locked packslip` installs that entry.
 
 Mise embeds the Packslip verifier independently of the CLI. Registry entries for
-aube, fnox, hk and usage select the `packslip:` backend, which verifies signed
+aube, fnox, hk, jdix and usage select the `packslip:` backend, which verifies signed
 release manifests and their artefact digests. Nix owns mise itself.
 
 `packslip.exec` and `skills.auto_sync` remain disabled. Skill installation follows
