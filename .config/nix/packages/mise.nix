@@ -6,22 +6,22 @@
 }:
 
 let
-  version = "2026.10.5";
+  version = "2026.12.15";
 
   # Upstream's release tarballs, checked against the release's SHASUMS256.txt.
   # Linux takes the static musl build so no glibc from the host is involved.
   sources = {
     aarch64-darwin = {
       suffix = "macos-arm64";
-      hash = "sha256-xjhSPzv9OcfstsJMZ8bdg9cpMsX823eNPorUsHDuX9o=";
+      hash = "sha256-+qv5WYCnOUuXbgWcCfldM8wl6i9/iWlQ49gBA7yFIOQ=";
     };
     x86_64-linux = {
       suffix = "linux-x64-musl";
-      hash = "sha256-xqJ9yHiGU2PlgHy3vpCLKUkbAuFtLeB9KcUH07WqyOU=";
+      hash = "sha256-h511u2zpP0hFyo/x4JI/iTDzjIC2IsVzjUckx66UaFQ=";
     };
     aarch64-linux = {
       suffix = "linux-arm64-musl";
-      hash = "sha256-U+4skwIl/JoQ6r/G3DZ11V+Lb2+41oF4klE+1FGSMB0=";
+      hash = "sha256-T9aafFFJXsl9JPMBCHwQHejlm2KJ9z2Ejc7Y/Ww8d7I=";
     };
   };
 
