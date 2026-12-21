@@ -55,6 +55,7 @@
       })
     )
     (pkgs.callPackage ../packages/hex.nix { })
+    (pkgs.callPackage ../packages/pi-roam.nix { })
     (
       let
         screendropPin = (builtins.fromJSON (builtins.readFile ../packages/pins.json)).packages.screendrop;
@@ -201,6 +202,12 @@
       };
 
       "com.colliderli.iina" = {
+        SUEnableAutomaticChecks = false;
+        SUAutomaticallyUpdate = false;
+        SUSendProfileInfo = false;
+      };
+
+      "com.earendil.pi-roam" = {
         SUEnableAutomaticChecks = false;
         SUAutomaticallyUpdate = false;
         SUSendProfileInfo = false;

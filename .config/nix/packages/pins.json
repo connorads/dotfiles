@@ -78,6 +78,17 @@
         "asset": "KeyCastr.app.zip"
       }
     },
+    "pi-roam": {
+      "version": "1.10.0.202612211633",
+      "url": "https://dl.earendil.com/pi-roam-mac/stable/files/Pi-Roam-202612211633.dmg",
+      "hash": "sha256-CjGYgeAxNHQANMXBHCnsHPdT3+MhGTal+jBEogMcK9w=",
+      "publishedAt": "2026-12-21T17:19:46Z",
+      "source": {
+        "kind": "sparkle-appcast",
+        "feedUrl": "https://dl.earendil.com/pi-roam-mac/stable/appcast.xml",
+        "arch": "arm64"
+      }
+    },
     "screendrop": {
       "version": "0.44.0",
       "url": "https://github.com/fayazara/Screendrop/releases/download/v0.44.0/Screendrop.dmg",
