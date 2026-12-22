@@ -25,7 +25,15 @@ let
     exec ${pkgs.bun}/bin/bun "$HOME/src/agent-guard/src/cli.ts" "$@"
   '';
 
-  linuxCorePackages = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.trash-cli ];
+  linuxCorePackages = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux (
+    with pkgs;
+    [
+      bubblewrap
+      lsof
+      socat
+      trash-cli
+    ]
+  );
 
   # ---------------------------------------------------------------------------
   # Tier 1: Minimal — ephemeral environments (codespaces, containers)
