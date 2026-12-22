@@ -64,7 +64,7 @@ let
 
     # Networking
     curl
-    openssh
+    openssh_gssapi
     openssl
     wget
     tailscale
