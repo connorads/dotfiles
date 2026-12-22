@@ -697,63 +697,64 @@ EOF
 	sudo env DEBIAN_FRONTEND=noninteractive apt-get autoremove -y
 fi
 
-# Install tools via mise (skip on NixOS - use Nix packages instead)
-if [ "$IN_NIXOS" = "true" ]; then
-	echo "Skipping mise install on NixOS - tools managed by NixOS config"
-else
-	# Ensure common build deps exist so mise/python-build can compile CPython with
-	# core stdlib modules enabled (notably zlib, which is required for ensurepip).
-	if command -v apt-get &>/dev/null && command -v dpkg &>/dev/null; then
-		pkgs=(
-			build-essential
-			pkg-config
-			zlib1g-dev
-			libssl-dev
-			libbz2-dev
-			libreadline-dev
-			libsqlite3-dev
-			libffi-dev
-			liblzma-dev
-			libncursesw5-dev
-			libgdbm-dev
-			libgdbm-compat-dev
-			uuid-dev
-			tk-dev
-			xz-utils
-		)
+# Install tools via mise
+# Ensure common build deps exist so mise/python-build can compile CPython with
+# core stdlib modules enabled (notably zlib, which is required for ensurepip).
+if command -v apt-get &>/dev/null && command -v dpkg &>/dev/null; then
+	pkgs=(
+		build-essential
+		pkg-config
+		zlib1g-dev
+		libssl-dev
+		libbz2-dev
+		libreadline-dev
+		libsqlite3-dev
+		libffi-dev
+		liblzma-dev
+		libncursesw5-dev
+		libgdbm-dev
+		libgdbm-compat-dev
+		uuid-dev
+		tk-dev
+		xz-utils
+	)
 
-		missing=()
-		for pkg in "${pkgs[@]}"; do
-			if ! dpkg -s "$pkg" >/dev/null 2>&1; then
-				missing+=("$pkg")
-			fi
-		done
-
-		if [ "${#missing[@]}" -gt 0 ]; then
-			echo "Installing system packages required for building Python (apt-get)..."
-			sudo apt-get update -y
-			sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
+	missing=()
+	for pkg in "${pkgs[@]}"; do
+		if ! dpkg -s "$pkg" >/dev/null 2>&1; then
+			missing+=("$pkg")
 		fi
-	fi
+	done
 
-	if [ "$IN_CODESPACES" = "true" ]; then
-		export MISE_ENV=codespaces
-		echo "mise: env=codespaces"
+	if [ "${#missing[@]}" -gt 0 ]; then
+		echo "Installing system packages required for building Python (apt-get)..."
+		sudo apt-get update -y
+		sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
 	fi
-
-	export PATH="/nix/var/nix/profiles/default/bin:/nix/var/nix/profiles/per-user/$USER/profile/bin:$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:$PATH"
-	install_tools
 fi
 
-# Install browser binaries for Playwright and agent-browser (if available via mise)
-if command -v playwright &>/dev/null; then
-	echo "Installing Playwright browsers and system deps..."
-	playwright install --with-deps
+if [ "$IN_CODESPACES" = "true" ]; then
+	export MISE_ENV=codespaces
+	echo "mise: env=codespaces"
 fi
 
-if command -v agent-browser &>/dev/null; then
-	echo "Installing agent-browser browsers..."
-	agent-browser install --with-deps
+export PATH="/nix/var/nix/profiles/default/bin:/nix/var/nix/profiles/per-user/$USER/profile/bin:$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:$PATH"
+install_tools
+
+# Install browser binaries for Playwright and agent-browser (if available via mise).
+# --with-deps shells out to apt-get, which NixOS lacks; set -e would abort here.
+if [ "$IN_NIXOS" = "true" ]; then
+	echo "Skipping browser install on NixOS - no apt-get for browser system deps"
+else
+	if command -v playwright &>/dev/null; then
+		echo "Installing Playwright browsers and system deps..."
+		playwright install --with-deps
+	fi
+
+	if command -v agent-browser &>/dev/null; then
+		echo "Installing agent-browser browsers..."
+		agent-browser install --with-deps
+	fi
 fi
 
 # Set zsh as default shell
