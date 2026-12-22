@@ -1,5 +1,5 @@
 // Shared reactive store for the thread-header chips, the overlay picker and the Alt+W command.
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { PluginRpcClient } from '@get-bb/plugin-sdk/app';
 import type { StateView, ThreadView, rpcContract } from './contracts.ts';
 
@@ -10,6 +10,7 @@ export type Anchor = { top: number; right: number; bottom: number; left: number 
  * id: one per opening, so an in-flight save closes only the picker it came from.
  * instant: opened by keyboard, so it appears without an entrance animation.
  * fromChip: opened from the header chip, so focus returns to that chip on close.
+ * autoSignIn: start sign-in for the thread's active profile once state loads.
  */
 export interface Open {
   id: number;
@@ -17,6 +18,34 @@ export interface Open {
   anchor: Anchor;
   instant: boolean;
   fromChip: boolean;
+  autoSignIn?: boolean;
+}
+
+/** Formats remaining lifetime until an expiry timestamp, e.g. `<1m`, `14m`, `6h 42m`, `1d 2h`. */
+export function formatRemaining(expiresAt: number, now: number): string {
+  const ms = expiresAt - now;
+  if (ms <= 0) return 'expired';
+  if (ms < 60_000) return '<1m';
+  const totalMins = Math.floor(ms / 60_000);
+  if (totalMins < 60) return `${totalMins}m`;
+  const totalHours = Math.floor(totalMins / 60);
+  const remMins = totalMins % 60;
+  if (totalHours < 24) return remMins > 0 ? `${totalHours}h ${remMins}m` : `${totalHours}h`;
+  const days = Math.floor(totalHours / 24);
+  const remHours = totalHours % 24;
+  return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+}
+
+/** Ticks every 30s while an expiry countdown is visible so remaining times stay live. */
+export function useExpiryClock(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [active]);
+  return active ? now : Date.now();
 }
 
 interface Store {
@@ -165,14 +194,21 @@ function rectOf(element: HTMLElement | null | undefined): Anchor {
     : null;
 }
 
-function openFor(threadId: string, via: 'pointer' | 'keyboard', from?: HTMLElement) {
+function openFor(threadId: string, via: 'pointer' | 'keyboard', from?: HTMLElement, options?: { autoSignIn?: boolean }) {
   const anchor = rectOf(from ?? visibleChip(threadId));
   opened += 1;
   // Clear a previous picker's load error before starting fresh loads.
   const threadErrors = new Map(store.threadErrors);
   threadErrors.delete(threadId);
   set({
-    open: { id: opened, threadId, anchor, instant: via === 'keyboard', fromChip: from !== undefined },
+    open: {
+      id: opened,
+      threadId,
+      anchor,
+      instant: via === 'keyboard',
+      fromChip: from !== undefined,
+      autoSignIn: options?.autoSignIn,
+    },
     stateError: null,
     threadErrors,
   });
@@ -184,6 +220,12 @@ export function toggleFromCommand(threadId: string | null) {
   if (store.open) { close(); return; }
   if (!threadId) return;
   openFor(threadId, 'keyboard');
+}
+
+/** Command palette Sign-in action: opens the picker and starts sign-in for the active profile. */
+export function openAndSignIn(threadId: string | null) {
+  if (!threadId) return;
+  openFor(threadId, 'keyboard', undefined, { autoSignIn: true });
 }
 
 /** Header chip click: closes if open for this thread, else opens anchored to this chip. */

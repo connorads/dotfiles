@@ -28,11 +28,20 @@ export const stateView = z.object({
     error: z.string().nullable().optional(),
     /** Active sign-in verification details while `status === 'signing-in'`. */
     signIn: signInPrompt.nullable().optional(),
+    /** Epoch ms when the profile's AWS SSO session expires, when known and active. */
+    ssoExpiresAt: z.number().nullable().optional(),
+    /** Epoch ms when cached temporary STS credentials expire, when currently held. */
+    credsExpiresAt: z.number().nullable().optional(),
+    /** True when the profile supports interactive sign-in / renewal with Granted. */
+    canSignIn: z.boolean().optional(),
   })),
   /** Why the profile list could not be read, if it could not. */
   error: z.string().nullable(),
 });
 export type StateView = z.infer<typeof stateView>;
+
+/** Warn in the UI when an SSO session has this much time or less remaining. */
+export const SSO_EXPIRING_SOON_MS = 30 * 60_000;
 
 export const threadView = z.object({
   choice,

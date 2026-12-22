@@ -5,7 +5,7 @@ import { CHANGED, type rpcContract } from './contracts.ts';
 import { AwsChip } from './chip.tsx';
 import { AwsPicker } from './picker.tsx';
 import {
-  close, refreshActive, refreshPicker, setClient, toggleFromCommand, useAws,
+  close, openAndSignIn, refreshActive, refreshPicker, setClient, toggleFromCommand, useAws,
 } from './store.ts';
 import './app.css';
 
@@ -49,6 +49,7 @@ function Overlay() {
       anchor={open.anchor}
       instant={open.instant}
       fromChip={open.fromChip}
+      autoSignIn={open.autoSignIn}
       refresh={refresh}
       onClose={close}
     />
@@ -62,5 +63,9 @@ export default definePluginApp(app => {
     id: 'choose', title: 'Choose AWS profile', defaultShortcut: { key: 'w', alt: true },
     // A thread's agent reads its credentials live, so the choice needs a thread, not a draft.
     run: ({ threadId }) => toggleFromCommand(threadId ?? null),
+  });
+  app.commands.register({
+    id: 'sign-in', title: 'Sign in to AWS profile',
+    run: ({ threadId }) => openAndSignIn(threadId ?? null),
   });
 });

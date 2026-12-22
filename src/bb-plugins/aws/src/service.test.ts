@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { Broker, MAX_REPORTED_LIFETIME_MS, parseSignInPrompt, type RunGranted } from './broker.ts';
+import { Broker, MAX_REPORTED_LIFETIME_MS, parseSignInPrompt, parseSsoExpiries, type RunGranted } from './broker.ts';
 import { AwsService, type Kv } from './service.ts';
 
 const NOW = Date.parse('2026-11-13T12:00:00Z');
@@ -295,4 +295,174 @@ test('signIn streams verification code and URL while waiting, coalesces duplicat
   assert.equal(calls, 2, 'one failed check for sibling plus one coalesced sign-in');
   // Sibling profile should no longer be stuck in the 30s sign-in failure cache.
   assert.equal((await service.check('prod/ReadOnly')).ok, true);
+});
+
+test('parses granted sso-tokens expiry --json output including empty keyring null', () => {
+  assert.deepEqual(parseSsoExpiries('null', NOW), []);
+  assert.deepEqual(parseSsoExpiries('', NOW), []);
+  assert.equal(parseSsoExpiries('{bad', NOW), null);
+  const future = new Date(NOW + 4 * 60 * 60_000).toISOString();
+  const past = new Date(NOW - 60_000).toISOString();
+  assert.deepEqual(parseSsoExpiries(JSON.stringify([
+    { start_urls: 'https://acme.awsapps.com/start', expires_at: future, is_expired: false },
+    { start_urls: 'https://old.awsapps.com/start', expires_at: 'EXPIRED', is_expired: true },
+    { start_urls: 'https://stale.awsapps.com/start', expires_at: past, is_expired: false },
+  ]), NOW), [
+    { startUrl: 'https://acme.awsapps.com/start', expiresAt: Date.parse(future), expired: false },
+    { startUrl: 'https://old.awsapps.com/start', expiresAt: null, expired: true },
+    { startUrl: 'https://stale.awsapps.com/start', expiresAt: Date.parse(past), expired: true },
+  ]);
+});
+
+test('detects SSO expiry across sibling profiles and renews via granted sso login', async () => {
+  let clock = NOW;
+  let changes = 0;
+  const startUrl = 'https://acme.awsapps.com/start';
+  const calls: string[][] = [];
+  let ssoExpiresAt: number | null = null;
+  let finishLogin!: () => void;
+
+  const profiles = [
+    { name: 'acme-prod/Operations', region: 'eu-west-1', ssoStartUrl: startUrl, ssoRegion: 'eu-west-1', ssoScopes: ['sso:account:access'] },
+    { name: 'acme-prod/ReadOnly', region: 'eu-west-1', ssoStartUrl: startUrl, ssoRegion: 'eu-west-1', ssoScopes: ['sso:account:access'] },
+    { name: 'local-role', region: 'eu-west-2', ssoStartUrl: null, ssoRegion: null, ssoScopes: [] },
+  ];
+
+  const run: RunGranted = async (args, _timeoutMs, options) => {
+    calls.push(args);
+    if (args[0] === 'sso-tokens' && args[1] === 'expiry') {
+      if (ssoExpiresAt === null) return { code: 0, stdout: 'null\n', stderr: '' };
+      const expired = ssoExpiresAt <= clock;
+      return {
+        code: 0,
+        stderr: '',
+        stdout: JSON.stringify([{
+          start_urls: startUrl,
+          expires_at: expired ? 'EXPIRED' : new Date(ssoExpiresAt).toISOString(),
+          is_expired: expired,
+        }]),
+      };
+    }
+    if (args[0] === 'sso' && args[1] === 'login') {
+      options?.onStderr?.('[i] If the browser does not open automatically, please open this link: https://device.sso.eu-west-1.amazonaws.com/?user_code=ABCD-EFGH\n');
+      await new Promise<void>(resolve => { finishLogin = resolve; });
+      ssoExpiresAt = clock + 8 * 60 * 60_000;
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    const profile = args[args.indexOf('--profile') + 1]!;
+    if (ssoExpiresAt === null || ssoExpiresAt <= clock) {
+      return { code: 1, stdout: '', stderr: 'please login using granted sso login' };
+    }
+    return {
+      code: 0, stderr: '',
+      stdout: JSON.stringify({
+        Version: 1, AccessKeyId: `ASIA${profile.toUpperCase()}`, SecretAccessKey: 'secret', SessionToken: 'session',
+        Expiration: new Date(clock + 60 * 60_000).toISOString(),
+      }),
+    };
+  };
+
+  const service = new AwsService({
+    kv: memoryKv(),
+    broker: new Broker(run, () => clock),
+    profiles: async () => profiles,
+    writeRegion: async () => {},
+    now: () => clock,
+    onChange: () => { changes++; },
+  });
+
+  // Missing keyring entry immediately marks every SSO sibling as needing sign-in, leaving non-SSO untouched.
+  assert.equal(await service.refreshSsoExpiry(), true);
+  assert.equal(service.profileSnapshot(profiles[0]!).status, 'sign-in');
+  assert.equal(service.profileSnapshot(profiles[1]!).status, 'sign-in');
+  assert.equal(service.profileSnapshot(profiles[2]!).status, 'ok');
+  assert.equal(service.profileSnapshot(profiles[2]!).canSignIn, false);
+
+  // Picking an expired SSO profile immediately reports sign-in so the picker stays open.
+  const outcome = await service.setChoice('t1', { profile: 'acme-prod/Operations', region: null });
+  assert.equal(outcome.status, 'sign-in');
+
+  // Signing in runs `granted sso login` with configured scopes and shares live code with sibling profiles.
+  const loginA = service.signIn('acme-prod/Operations');
+  const loginB = service.signIn('acme-prod/ReadOnly');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(service.profileSnapshot(profiles[0]!).status, 'signing-in');
+  assert.equal(service.profileSnapshot(profiles[1]!).status, 'signing-in');
+  assert.equal(service.profileSnapshot(profiles[1]!).signIn?.code, 'ABCD-EFGH');
+
+  finishLogin();
+  assert.deepEqual(await Promise.all([loginA, loginB]), [{ ok: true }, { ok: true }]);
+
+  const ssoLoginCalls = calls.filter(args => args[0] === 'sso' && args[1] === 'login');
+  assert.equal(ssoLoginCalls.length, 1);
+  assert.deepEqual(ssoLoginCalls[0], [
+    'sso', 'login',
+    '--sso-start-url', startUrl,
+    '--sso-region', 'eu-west-1',
+    '--sso-scope', 'sso:account:access',
+  ]);
+  const mintCalls = calls.filter(args => args[0] === 'credential-process');
+  assert.ok(mintCalls.some(args => args.includes('--no-cache') && !args.includes('--auto-login')));
+
+  const ops = service.profileSnapshot(profiles[0]!);
+  const ro = service.profileSnapshot(profiles[1]!);
+  assert.equal(ops.status, 'ok');
+  assert.equal(ops.verified, true);
+  assert.equal(ops.ssoExpiresAt, clock + 8 * 60 * 60_000);
+  assert.equal(ops.canSignIn, true);
+  assert.equal(ro.status, 'ok');
+  assert.equal(ro.ssoExpiresAt, clock + 8 * 60 * 60_000);
+  assert.ok(changes > 0);
+});
+
+test('external terminal login clears reactive sign-in flags on the next SSO poll', async () => {
+  let clock = NOW;
+  const startUrl = 'https://acme.awsapps.com/start';
+  let ssoExpiresAt: number | null = null;
+  const profiles = [
+    { name: 'acme-prod/Operations', region: 'eu-west-1', ssoStartUrl: startUrl, ssoRegion: 'eu-west-1', ssoScopes: [] },
+  ];
+  const run: RunGranted = async args => {
+    if (args[0] === 'sso-tokens') {
+      if (!ssoExpiresAt) return { code: 0, stdout: '[]', stderr: '' };
+      return { code: 0, stderr: '', stdout: JSON.stringify([{ start_urls: startUrl, expires_at: new Date(ssoExpiresAt).toISOString(), is_expired: false }]) };
+    }
+    if (!ssoExpiresAt) return { code: 1, stdout: '', stderr: 'please login using granted sso login' };
+    return {
+      code: 0, stderr: '',
+      stdout: JSON.stringify({ Version: 1, AccessKeyId: 'ASIAOPS', SecretAccessKey: 's', SessionToken: 't', Expiration: new Date(clock + 60 * 60_000).toISOString() }),
+    };
+  };
+  const service = new AwsService({
+    kv: memoryKv(),
+    broker: new Broker(run, () => clock),
+    profiles: async () => profiles,
+    writeRegion: async () => {},
+    now: () => clock,
+  });
+
+  await service.check('acme-prod/Operations');
+  assert.equal(service.signInNeeded.has('acme-prod/Operations'), true);
+
+  // Person signs in via their own terminal outside BB.
+  ssoExpiresAt = clock + 4 * 60 * 60_000;
+  clock += 20_000;
+  assert.equal(await service.refreshSsoExpiry(), true);
+  assert.equal(service.signInNeeded.has('acme-prod/Operations'), false);
+  assert.equal(service.profileSnapshot(profiles[0]!).status, 'ok');
+  assert.equal((await service.check('acme-prod/Operations')).ok, true);
+});
+
+test('keepWarm notifies when an idle profile loses valid STS credentials', async () => {
+  let clock = NOW;
+  let changes = 0;
+  const { service } = setup(undefined, () => clock, () => { changes++; });
+  assert.equal((await service.setChoice('t1', { profile: 'dev', region: null })).status, 'ok');
+  assert.equal(service.isVerified('dev'), true);
+  // Advance past WARM_FOR_MS (2h) so the profile drops out of #inUse and its 1h STS creds expire.
+  clock += 3 * 60 * 60_000;
+  const before = changes;
+  service.keepWarm();
+  assert.equal(service.isVerified('dev'), false);
+  assert.equal(changes, before + 1);
 });

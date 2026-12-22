@@ -1,9 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type Ref } from 'react';
 import { ChipPopover } from '@bb-plugins/chip';
 import type { PluginRpcClient } from '@get-bb/plugin-sdk/app';
-import type { rpcContract, StateView, ThreadView } from './contracts.ts';
+import { SSO_EXPIRING_SOON_MS, type rpcContract, type StateView, type ThreadView } from './contracts.ts';
 import { MiddleEllipsis } from './middle-ellipsis.tsx';
-import { applyChoice, visibleChip, type Anchor } from './store.ts';
+import { applyChoice, formatRemaining, useExpiryClock, visibleChip, type Anchor } from './store.ts';
 
 type Rpc = PluginRpcClient<typeof rpcContract>;
 type Row = { profile: string | null; label: string; aside: string; warn: boolean };
@@ -16,24 +16,39 @@ function ago(at: number, now: number): string {
   return mins < 1 ? 'just now' : mins < 60 ? `${mins}m ago` : `${Math.round(mins / 60)}h ago`;
 }
 
-export function rowsFor(state: StateView, filter: string): Row[] {
+export function rowsFor(state: StateView, filter: string, now: number = Date.now()): Row[] {
   const query = filter.trim().toLowerCase();
   const profiles = state.profiles
     .filter(p => p.name.toLowerCase().includes(query))
-    .map((p): Row => ({
-      profile: p.name, label: p.name,
-      aside: p.status === 'signing-in' ? 'signing in…' : p.status === 'sign-in' ? 'sign in' : p.status === 'error' ? 'error' : p.region ?? '',
-      warn: p.status !== 'ok',
-    }));
+    .map((p): Row => {
+      const ssoExpiresAt = p.ssoExpiresAt ?? null;
+      const ssoExpired = p.status === 'ok' && ssoExpiresAt !== null && ssoExpiresAt <= now;
+      const ssoExpiringSoon = p.status === 'ok' && ssoExpiresAt !== null && ssoExpiresAt > now && ssoExpiresAt - now <= SSO_EXPIRING_SOON_MS;
+      const aside = p.status === 'signing-in'
+        ? 'signing in…'
+        : p.status === 'sign-in' || ssoExpired
+          ? 'sign in'
+          : p.status === 'error'
+            ? 'error'
+            : ssoExpiringSoon
+              ? (p.region ? `${p.region} · ${formatRemaining(ssoExpiresAt, now)}` : formatRemaining(ssoExpiresAt, now))
+              : p.region ?? '';
+      return {
+        profile: p.name,
+        label: p.name,
+        aside,
+        warn: p.status !== 'ok' || ssoExpired || ssoExpiringSoon,
+      };
+    });
   const off: Row = { profile: null, label: 'Off', aside: 'no AWS credentials', warn: false };
   return query && !'off'.includes(query) ? profiles : [off, ...profiles];
 }
 
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 
-export function AwsPicker({ rpc, threadId, state, thread, loadError, anchor, instant, fromChip, refresh, onClose }: {
+export function AwsPicker({ rpc, threadId, state, thread, loadError, anchor, instant, fromChip, autoSignIn, refresh, onClose }: {
   rpc: Rpc; threadId: string; state: StateView | null; thread: ThreadView | null; loadError: string | null;
-  anchor: Anchor; instant: boolean; fromChip: boolean;
+  anchor: Anchor; instant: boolean; fromChip: boolean; autoSignIn?: boolean;
   refresh: () => Promise<void>; onClose: () => void;
 }) {
   const [filter, setFilter] = useState('');
@@ -64,7 +79,10 @@ export function AwsPicker({ rpc, threadId, state, thread, loadError, anchor, ins
   const errorRef = useRef<HTMLParagraphElement>(null);
   const refreshErrorRef = useRef<HTMLDivElement>(null);
   const signInRef = useRef<HTMLDivElement>(null);
-  const rows = useMemo(() => state ? rowsFor(state, filter) : [], [state, filter]);
+  const autoSignInStarted = useRef(false);
+  const hasAnyExpiry = Boolean(state?.profiles.some(p => p.ssoExpiresAt != null));
+  const now = useExpiryClock(hasAnyExpiry);
+  const rows = useMemo(() => state ? rowsFor(state, filter, now) : [], [state, filter, now]);
   const current = thread?.choice.profile ?? null;
   const reveal = (i: number) => list.current?.querySelectorAll('.aws-row')[i]?.scrollIntoView?.({ block: 'nearest' });
 
@@ -172,12 +190,26 @@ export function AwsPicker({ rpc, threadId, state, thread, loadError, anchor, ins
   }
 
   const selected = current ? state?.profiles.find(p => p.name === current) : undefined;
-  const needsSignIn = !!selected && (selected.status === 'sign-in' || selected.status === 'signing-in');
+  const selectedSsoExpiresAt = selected?.ssoExpiresAt ?? null;
+  const ssoExpired = selected?.status === 'ok' && selectedSsoExpiresAt !== null && selectedSsoExpiresAt <= now;
+  const ssoExpiringSoon = selected?.status === 'ok' && selectedSsoExpiresAt !== null && selectedSsoExpiresAt > now && selectedSsoExpiresAt - now <= SSO_EXPIRING_SOON_MS;
   const waiting = signingIn || selected?.status === 'signing-in';
+  const needsSignIn = !!selected && (selected.status === 'sign-in' || selected.status === 'signing-in' || ssoExpired || signingIn);
+  const canProactivelySignIn = !!selected && !needsSignIn && selected.status === 'ok' && Boolean(selected.canSignIn);
   const signInCode = selected?.signIn?.code ?? null;
   const signInUrl = selected?.signIn?.url ?? null;
   const profileError = selected?.status === 'error' ? (selected.error ?? 'Could not get credentials for this profile.') : null;
   const shownError = error ?? profileError;
+
+  useEffect(() => {
+    if (!autoSignIn || autoSignInStarted.current || !selected) return;
+    if (selected.status === 'error') return;
+    if (selected.status === 'sign-in' || ssoExpired || selected.canSignIn) {
+      autoSignInStarted.current = true;
+      void signIn(selected.name);
+    }
+  }, [autoSignIn, selected?.name, selected?.status, selected?.canSignIn, ssoExpired]);
+
   // Picking a profile that needs a sign-in keeps the picker open; on a short window the box with the next step
   // renders below the fold. The box grows while it waits and when the device verification code arrives.
   useEffect(() => {
@@ -280,6 +312,16 @@ export function AwsPicker({ rpc, threadId, state, thread, loadError, anchor, ins
             {waiting ? 'Waiting for browser…' : 'Sign in with Granted'}
           </button>
         </div>
+      </div>}
+      {selected && canProactivelySignIn && <div className="aws-session" data-warn={ssoExpiringSoon ? '' : undefined}>
+        <span className="aws-session-text">
+          {selectedSsoExpiresAt !== null
+            ? `SSO expires in ${formatRemaining(selectedSsoExpiresAt, now)}`
+            : 'AWS SSO session'}
+        </span>
+        <button type="button" className="aws-session-btn" onMouseDown={keepFocus} onClick={() => void signIn(selected.name)}>
+          {ssoExpiringSoon ? 'Renew sign-in' : 'Re-authenticate'}
+        </button>
       </div>}
       {!needsSignIn && signedIn && signedIn === current && <p className="aws-signed-in">Signed in to {current}.</p>}
     </div>

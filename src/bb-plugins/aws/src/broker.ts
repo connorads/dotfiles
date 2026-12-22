@@ -35,6 +35,23 @@ export interface SignInPrompt {
   url: string | null;
 }
 
+export interface SsoTokenStatus {
+  startUrl: string;
+  /** Epoch ms when the SSO access token expires, or null when expired. */
+  expiresAt: number | null;
+  expired: boolean;
+}
+
+export type SsoExpiryResult =
+  | { ok: true; tokens: SsoTokenStatus[] }
+  | { ok: false; message: string };
+
+export interface SsoLoginTarget {
+  startUrl: string;
+  region: string;
+  scopes?: readonly string[];
+}
+
 export interface RunGrantedOptions {
   /** Called with stderr chunks while Granted is running (for example to surface a sign-in code). */
   onStderr?: (chunk: string) => void;
@@ -57,7 +74,10 @@ const GRANTED_WINDOW = '30m';
  * long-running process keeps an account after the person switches.
  */
 export const MAX_REPORTED_LIFETIME_MS = 30 * 60_000;
+/** Warn in the UI when an SSO session has this much time or less remaining. */
+export const SSO_EXPIRING_SOON_MS = 30 * 60_000;
 const MINT_TIMEOUT_MS = 20_000;
+const SSO_EXPIRY_TIMEOUT_MS = 15_000;
 /**
  * Repeat a failure without running Granted again for this long. A failed mint
  * takes seconds, and every agent call would otherwise wait for another.
@@ -67,7 +87,8 @@ const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
 
 /**
  * Mints credentials for a profile through Granted. A mint never opens a
- * browser: only `signIn`, which the person starts from BB, passes `--auto-login`.
+ * browser: only `signIn` and `ssoLogin`, which the person starts from BB,
+ * run interactive browser authentication.
  */
 export class Broker {
   readonly #run: RunGranted;
@@ -83,8 +104,27 @@ export class Broker {
 
   /** True when cached credentials exist and remain outside the refresh margin. */
   hasValidCredentials(profile: string): boolean {
+    return this.credentialsExpiresAt(profile) !== null;
+  }
+
+  /** Epoch ms when cached STS credentials expire, or null if absent or inside the refresh margin. */
+  credentialsExpiresAt(profile: string): number | null {
     const cached = this.#cache.get(profile);
-    return !!cached && cached.expiresAt - REFRESH_MARGIN_MS > this.#now();
+    return cached && cached.expiresAt - REFRESH_MARGIN_MS > this.#now() ? cached.expiresAt : null;
+  }
+
+  /** Clears cached sign-in failures after an SSO renewal (in BB or in the user's terminal). */
+  clearSignInFailures(profiles?: Iterable<string>) {
+    if (!profiles) {
+      for (const [name, failed] of this.#failures) {
+        if (!failed.result.ok && failed.result.reason === 'sign-in') this.#failures.delete(name);
+      }
+      return;
+    }
+    for (const name of profiles) {
+      const failed = this.#failures.get(name);
+      if (failed && !failed.result.ok && failed.result.reason === 'sign-in') this.#failures.delete(name);
+    }
   }
 
   async get(profile: string): Promise<MintResult> {
@@ -94,20 +134,79 @@ export class Broker {
     if (failed && this.#now() - failed.at < FAILURE_TTL_MS) return failed.result;
     const pending = this.#pending.get(profile);
     if (pending) return pending;
-    const mint = this.#mint(profile, false).finally(() => this.#pending.delete(profile));
+    const mint = this.#mint(profile, { autoLogin: false, noCache: false }).finally(() => this.#pending.delete(profile));
     this.#pending.set(profile, mint);
     return mint;
+  }
+
+  /** Mints fresh STS credentials bypassing both in-memory and Granted's session cache, without opening a browser. */
+  mintFresh(profile: string): Promise<MintResult> {
+    this.#cache.delete(profile);
+    this.#failures.delete(profile);
+    return this.#mint(profile, { autoLogin: false, noCache: true });
   }
 
   signIn(profile: string, onPrompt?: (prompt: SignInPrompt) => void): Promise<MintResult> {
     this.#cache.delete(profile);
     this.#failures.delete(profile);
-    return this.#mint(profile, true, onPrompt);
+    return this.#mint(profile, { autoLogin: true, noCache: true }, onPrompt);
   }
 
-  async #mint(profile: string, autoLogin: boolean, onPrompt?: (prompt: SignInPrompt) => void): Promise<MintResult> {
-    const args = ['credential-process', '--profile', profile, '--window', GRANTED_WINDOW, ...(autoLogin ? ['--auto-login'] : [])];
-    const result = await this.#attempt(args, autoLogin, onPrompt);
+  /** Runs `granted sso login` directly so proactive renewal works even while STS cache is warm. */
+  async ssoLogin(
+    target: SsoLoginTarget,
+    onPrompt?: (prompt: SignInPrompt) => void,
+  ): Promise<{ ok: true } | { ok: false; message: string }> {
+    const args = ['sso', 'login', '--sso-start-url', target.startUrl, '--sso-region', target.region];
+    for (const scope of target.scopes ?? []) {
+      args.push('--sso-scope', scope);
+    }
+    const options: RunGrantedOptions | undefined = onPrompt ? promptWatcher(onPrompt) : undefined;
+    let result: RunResult;
+    try {
+      result = await this.#run(args, SIGN_IN_TIMEOUT_MS, options);
+    } catch (error) {
+      return { ok: false, message: `Could not run Granted: ${describe(error)}` };
+    }
+    if (result.code !== 0) {
+      return { ok: false, message: failure(result.stderr || result.stdout, result.code).message };
+    }
+    this.clearSignInFailures();
+    return { ok: true };
+  }
+
+  /** Reads SSO token expiry timestamps from Granted's keyring without exposing secrets. */
+  async ssoTokenExpiries(awsConfigPath?: string): Promise<SsoExpiryResult> {
+    const args = [
+      ...(awsConfigPath ? ['--aws-config-file', awsConfigPath] : []),
+      'sso-tokens', 'expiry', '--json',
+    ];
+    let result: RunResult;
+    try {
+      result = await this.#run(args, SSO_EXPIRY_TIMEOUT_MS);
+    } catch (error) {
+      return { ok: false, message: `Could not check AWS SSO expiry: ${describe(error)}` };
+    }
+    if (result.code !== 0) {
+      return { ok: false, message: failure(result.stderr || result.stdout, result.code).message };
+    }
+    const parsed = parseSsoExpiries(result.stdout, this.#now());
+    return parsed
+      ? { ok: true, tokens: parsed }
+      : { ok: false, message: 'Granted returned SSO expiry data in an unknown format.' };
+  }
+
+  async #mint(
+    profile: string,
+    opts: { autoLogin: boolean; noCache: boolean },
+    onPrompt?: (prompt: SignInPrompt) => void,
+  ): Promise<MintResult> {
+    const args = [
+      'credential-process', '--profile', profile, '--window', GRANTED_WINDOW,
+      ...(opts.noCache ? ['--no-cache'] : []),
+      ...(opts.autoLogin ? ['--auto-login'] : []),
+    ];
+    const result = await this.#attempt(args, opts.autoLogin, onPrompt);
     if (!result.ok) {
       this.#failures.set(profile, { result, at: this.#now() });
       return result;
@@ -127,11 +226,9 @@ export class Broker {
       expiresAt: parsed.Expiration ? Date.parse(parsed.Expiration) : this.#now() + MAX_REPORTED_LIFETIME_MS,
     };
     this.#failures.delete(profile);
-    if (autoLogin) {
+    if (opts.autoLogin) {
       // A fresh SSO sign-in can unblock sibling profiles that share the same session.
-      for (const [name, failed] of this.#failures) {
-        if (!failed.result.ok && failed.result.reason === 'sign-in') this.#failures.delete(name);
-      }
+      this.clearSignInFailures();
     }
     this.#cache.set(profile, credentials);
     return { ok: true, credentials };
@@ -174,6 +271,46 @@ function parseProcessCredentials(stdout: string): ProcessCredentials | null {
   } catch {
     return null;
   }
+}
+
+interface RawSsoExpiry {
+  start_urls?: unknown;
+  expires_at?: unknown;
+  is_expired?: unknown;
+}
+
+/** Parses `granted sso-tokens expiry --json` output (including Go's `null` for an empty keyring). */
+export function parseSsoExpiries(stdout: string, now: number = Date.now()): SsoTokenStatus[] | null {
+  const trimmed = stdout.trim();
+  if (!trimmed || trimmed === 'null') return [];
+  let raw: unknown;
+  try {
+    raw = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(raw)) return null;
+  const tokens: SsoTokenStatus[] = [];
+  for (const item of raw as RawSsoExpiry[]) {
+    if (!item || typeof item !== 'object' || typeof item.start_urls !== 'string' || !item.start_urls.trim()) return null;
+    const expiredFlag = item.is_expired === true || item.expires_at === 'EXPIRED';
+    if (expiredFlag) {
+      tokens.push({ startUrl: item.start_urls, expiresAt: null, expired: true });
+      continue;
+    }
+    if (typeof item.expires_at !== 'string') return null;
+    const expiresAt = Date.parse(item.expires_at);
+    if (Number.isNaN(expiresAt)) {
+      tokens.push({ startUrl: item.start_urls, expiresAt: null, expired: true });
+      continue;
+    }
+    tokens.push({
+      startUrl: item.start_urls,
+      expiresAt,
+      expired: expiresAt <= now,
+    });
+  }
+  return tokens;
 }
 
 const DEVICE_CODE = /^[A-Z0-9]{3,}-[A-Z0-9]{3,}(?:-[A-Z0-9]{3,})*$/;

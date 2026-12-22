@@ -27,7 +27,8 @@ export default async function load(bb: BbPluginApi) {
     },
   });
 
-  const configPath = async () => (await settings.get()).awsConfig || join(homedir(), '.aws', 'config');
+  const customConfigPath = async () => (await settings.get()).awsConfig;
+  const configPath = async () => (await customConfigPath()) || join(homedir(), '.aws', 'config');
   const profiles = async () => parseProfiles(await readFile(await configPath(), 'utf8'));
   // Per-thread AWS config files live in the plugin's own data directory.
   const regionDir = () => join(bb.server.experimental_dataDir, 'plugins', bb.pluginId, 'regions');
@@ -43,6 +44,7 @@ export default async function load(bb: BbPluginApi) {
     kv: bb.storage.kv,
     broker: new Broker(run),
     profiles,
+    awsConfigPath: customConfigPath,
     writeRegion,
     log: message => bb.log.info(message),
     onChange: changed,
@@ -52,25 +54,9 @@ export default async function load(bb: BbPluginApi) {
     state: async () => {
       try {
         const list = await profiles();
+        void service.refreshSsoExpiry();
         return {
-          profiles: list.map(p => {
-            const signIn = service.signingIn.get(p.name) ?? null;
-            const error = service.lastError.get(p.name) ?? null;
-            const status = signIn
-              ? 'signing-in' as const
-              : service.signInNeeded.has(p.name)
-                ? 'sign-in' as const
-                : error
-                  ? 'error' as const
-                  : 'ok' as const;
-            return {
-              name: p.name, region: p.region,
-              status,
-              verified: status === 'ok' && service.isVerified(p.name),
-              error,
-              signIn,
-            };
-          }),
+          profiles: list.map(p => service.profileSnapshot(p)),
           error: null,
         };
       } catch (error) {
@@ -79,7 +65,8 @@ export default async function load(bb: BbPluginApi) {
     },
     thread: async ({ threadId }) => {
       const choice = await service.choice(threadId);
-      // Probe the thread's active profile without opening a browser so an expired SSO session surfaces in the picker.
+      // Probe SSO expiry and the thread's active profile without opening a browser so expiry surfaces immediately.
+      void service.refreshSsoExpiry();
       if (choice.profile && !service.signingIn.has(choice.profile)) void service.check(choice.profile);
       const last = service.lastFetch.get(threadId);
       return { choice, region: await service.region(choice).catch(() => null), lastFetch: last ? { profile: last.profile, at: last.at } : null };
@@ -99,6 +86,7 @@ export default async function load(bb: BbPluginApi) {
     return c.json(served.body, served.status);
   }, { auth: 'none' });
 
+  void service.refreshSsoExpiry();
   const warmer = setInterval(() => service.keepWarm(), 60_000);
   const providerEnv = registerProviderEnv(bb, async ({ threadId }) => {
     if (!threadId) return [];

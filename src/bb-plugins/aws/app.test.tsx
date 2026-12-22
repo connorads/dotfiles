@@ -6,12 +6,13 @@ import type { PluginCommandRegistration } from '@get-bb/plugin-sdk/app';
 import type { ThreadHeaderChip } from '@bb-plugins/chip/header';
 import { CHANGED, type ChoiceOutcome, type StateView, type ThreadView } from './contracts.ts';
 import { splitMiddle } from './middle-ellipsis.tsx';
-import { resetStore } from './store.ts';
+import { formatRemaining, resetStore } from './store.ts';
 
 const app = await loadPluginApp(() => import('./app.tsx'));
 // SAFETY: the collector includes commands and threadHeaderActions at runtime.
-const command = (app as unknown as { commandPaletteActions: PluginCommandRegistration[] }).commandPaletteActions
-  .find(row => row.id === 'choose')!;
+const commands = (app as unknown as { commandPaletteActions: PluginCommandRegistration[] }).commandPaletteActions;
+const command = commands.find(row => row.id === 'choose')!;
+const signInCommand = commands.find(row => row.id === 'sign-in')!;
 const headerChip = (app as unknown as { threadHeaderActions: ThreadHeaderChip[] }).threadHeaderActions
   .find(row => row.id === 'chip')!;
 
@@ -790,4 +791,98 @@ it('renders the AWS SVG mark and truncates long profile names from the middle', 
   const option = await overlay.findByRole('option', { name: /sandbox-integration-dev\/ReadOnlyAccess/ });
   expect(option.querySelector('.aws-mid-head')?.textContent).toBe('sandbox-integration-dev');
   expect(option.querySelector('.aws-mid-tail')?.textContent).toBe('/ReadOnlyAccess');
+});
+
+it('formats remaining SSO lifetime concisely', () => {
+  const base = Date.parse('2026-12-22T12:00:00Z');
+  expect(formatRemaining(base - 1_000, base)).toBe('expired');
+  expect(formatRemaining(base + 45_000, base)).toBe('<1m');
+  expect(formatRemaining(base + 14 * 60_000, base)).toBe('14m');
+  expect(formatRemaining(base + 60 * 60_000, base)).toBe('1h');
+  expect(formatRemaining(base + (6 * 60 + 42) * 60_000, base)).toBe('6h 42m');
+  expect(formatRemaining(base + 26 * 60 * 60_000, base)).toBe('1d 2h');
+});
+
+it('shows SSO expiry and allows proactive re-authentication on an active SSO profile', async () => {
+  const ssoExpiresAt = Date.now() + (3 * 60 + 20) * 60_000;
+  const h = handlers({
+    profiles: [
+      { name: 'acme-prod/Operations', region: 'eu-west-1', status: 'ok', verified: true, ssoExpiresAt, canSignIn: true },
+    ],
+    error: null,
+  });
+  h.rpc.setChoice({ choice: { profile: 'acme-prod/Operations', region: null } });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, { rpc: h.rpc });
+  const chip = renderSlot(headerChip, { threadId: 't41', projectId: 'p1', isCompactViewport: false }, { rpc: h.rpc });
+
+  const button = await chip.findByRole('button', { name: /AWS: acme-prod\/Operations \(eu-west-1\) · credentials ready · SSO 3h/ });
+  expect(button.getAttribute('data-tone')).toBeNull();
+  expect(button.querySelector('.aws-chip-expiry')).toBeNull();
+
+  fireEvent.click(button);
+  await overlay.findByText(/SSO expires in 3h/);
+  const reauth = overlay.getByRole('button', { name: 'Re-authenticate' });
+  expect(fireEvent.mouseDown(reauth)).toBe(false);
+  fireEvent.click(reauth);
+  await waitFor(() => expect(overlay.rpcCalls.find(c => c.method === 'signIn')?.input)
+    .toEqual({ profile: 'acme-prod/Operations' }));
+  act(() => { void command.run({ threadId: 't41' } as never); });
+});
+
+it('warns in chip and picker when SSO is expiring soon and offers Renew sign-in', async () => {
+  const ssoExpiresAt = Date.now() + 14 * 60_000;
+  const h = handlers({
+    profiles: [
+      { name: 'acme-prod/Operations', region: 'eu-west-1', status: 'ok', verified: true, ssoExpiresAt, canSignIn: true },
+    ],
+    error: null,
+  });
+  h.rpc.setChoice({ choice: { profile: 'acme-prod/Operations', region: null } });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, { rpc: h.rpc });
+  const chip = renderSlot(headerChip, { threadId: 't42', projectId: 'p1', isCompactViewport: false }, { rpc: h.rpc });
+
+  const button = await chip.findByRole('button', { name: /AWS: acme-prod\/Operations \(eu-west-1\) · SSO expires in 1[34]m/ });
+  expect(button.getAttribute('data-tone')).toBe('warn');
+  expect(button.querySelector('.bbp-chip-dot[data-tone="warn"]')).toBeTruthy();
+  expect(button.querySelector('.aws-chip-expiry')?.textContent).toMatch(/^1[34]m$/);
+
+  fireEvent.click(button);
+  const option = await overlay.findByRole('option', { name: /acme-prod\/Operations/ });
+  expect(option.textContent).toMatch(/eu-west-1 · 1[34]m/);
+  expect(overlay.getByRole('button', { name: 'Renew sign-in' })).toBeTruthy();
+  act(() => { void command.run({ threadId: 't42' } as never); });
+});
+
+it('treats a past SSO expiry timestamp as sign-in needed immediately in chip and picker', async () => {
+  const h = handlers({
+    profiles: [
+      { name: 'acme-prod/Operations', region: 'eu-west-1', status: 'ok', verified: true, ssoExpiresAt: Date.now() - 5_000, canSignIn: true },
+    ],
+    error: null,
+  });
+  h.rpc.setChoice({ choice: { profile: 'acme-prod/Operations', region: null } });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, { rpc: h.rpc });
+  const chip = renderSlot(headerChip, { threadId: 't43', projectId: 'p1', isCompactViewport: false }, { rpc: h.rpc });
+
+  const button = await chip.findByRole('button', { name: /AWS: acme-prod\/Operations \(eu-west-1\) · sign-in needed/ });
+  expect(button.getAttribute('data-tone')).toBe('warn');
+  fireEvent.click(button);
+  expect(await overlay.findByRole('button', { name: 'Sign in with Granted' })).toBeTruthy();
+  act(() => { void command.run({ threadId: 't43' } as never); });
+});
+
+it('opens the picker and starts sign-in immediately via the Sign in to AWS profile command', async () => {
+  const h = handlers({
+    profiles: [
+      { name: 'acme-prod/Operations', region: 'eu-west-1', status: 'ok', verified: true, ssoExpiresAt: Date.now() + 2 * 60 * 60_000, canSignIn: true },
+    ],
+    error: null,
+  });
+  h.rpc.setChoice({ choice: { profile: 'acme-prod/Operations', region: null } });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, { rpc: h.rpc });
+  act(() => { void signInCommand.run({ threadId: 't44' } as never); });
+  await overlay.findByRole('dialog', { name: 'AWS profile' });
+  await waitFor(() => expect(overlay.rpcCalls.find(c => c.method === 'signIn')?.input)
+    .toEqual({ profile: 'acme-prod/Operations' }));
+  act(() => { void command.run({ threadId: 't44' } as never); });
 });
