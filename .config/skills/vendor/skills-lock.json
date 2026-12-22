@@ -13,6 +13,13 @@
       "skillPath": "skills/agent-device/SKILL.md",
       "computedHash": "a80cad5173938888e75ce12faab739bba37b428d76850498e1cd8a21cbd7fa50"
     },
+    "blood": {
+      "source": "anomalyco/blood",
+      "ref": "v0.0.19",
+      "sourceType": "github",
+      "skillPath": "skills/blood/SKILL.md",
+      "computedHash": "2ed4a8f37775fb8cd41d46389866e93ab109fe7710bcfeb4ab19f8212b458d4e"
+    },
     "caveman": {
       "source": "JuliusBrussee/caveman",
       "ref": "v5.1.0",

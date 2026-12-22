@@ -1,0 +1,6 @@
+{
+  "reason": "Blood uses the mise-owned CLI; standalone installers, manual archive downloads, toolchain installs and self-updates are disabled.",
+  "files": [
+    ".agents/skills/blood/SKILL.md"
+  ]
+}
