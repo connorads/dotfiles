@@ -201,9 +201,10 @@ age = "1"
 # numba/llvmlite chain can't go that high, forcing the resolver onto ancient
 # numba 0.53.1 -> llvmlite 0.36.0 which won't build on Python >=3.10.
 # --with numpy<2.3 stops uv greedily picking numpy 2.3 and keeps the modern
-# numba 0.65.1 / llvmlite 0.47.0 stack (builds on 3.13/3.14). See upstream
-# danielgatis/rembg: numpy floor bump broke the numba dep chain.
-"pipx:rembg" = { version = "2.0.69", extras = "cli,cpu", uvx_args = "--with numpy<2.3" }
+# numba 0.65.1 / llvmlite 0.47.0 stack. See upstream danielgatis/rembg:
+# numpy floor bump broke the numba dep chain. --python 3.13: numpy 2.2 has no
+# 3.14 wheels, and its source build fails on GCC that has dropped evex512.
+"pipx:rembg" = { version = "2.0.69", extras = "cli,cpu", uvx_args = "--python 3.13 --with numpy<2.3" }
 # ty is for editor/LSP use; pyrefly owns the hk typecheck gate.
 "pipx:ty" = "1"
 "pipx:pyrefly" = "1"

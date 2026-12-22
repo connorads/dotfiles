@@ -938,7 +938,7 @@ backend = "pipx:rembg"
 
 [tools."pipx:rembg".options]
 extras = "cli,cpu"
-uvx_args = "--with numpy<2.3"
+uvx_args = "--python 3.13 --with numpy<2.3"
 
 [[tools."pipx:skills-ref"]]
 version = "0.1.1"
