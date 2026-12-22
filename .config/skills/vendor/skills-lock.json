@@ -90,12 +90,6 @@
       "skillPath": "skills/fframes-video/SKILL.md",
       "computedHash": "6216ef1708afa2b3088d51a6ce5d45361d8c5b6e3721d727541ee963afee01c7"
     },
-    "find-skills": {
-      "source": "vercel-labs/skills",
-      "sourceType": "github",
-      "skillPath": "skills/find-skills/SKILL.md",
-      "computedHash": "eef1286b68248a1e06278bc21833a44f61d0bc9bea17a3191cc2a254b15313c7"
-    },
     "firecrawl": {
       "source": "firecrawl/cli",
       "sourceType": "github",
