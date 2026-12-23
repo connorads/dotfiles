@@ -108,7 +108,8 @@ age = "1"
 # Nothing upstream is attested, so the quarantine is the only control here.
 "github:redhat-et/ripwire" = "0"
 "github:anomalyco/baku" = { version = "latest", strip_components = 1, bin_path = "bin", os = [
-  "macos",
+  "macos/arm64",
+  "linux/x64",
 ] }
 
 # srt, wrapping CLI agents via agent-sandbox. Exact pin: the config schema is

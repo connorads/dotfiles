@@ -408,14 +408,20 @@ url = "https://github.com/ahkohd/oyo/releases/download/v0.1.72/oy-aarch64-apple-
 url_api = "https://api.github.com/repos/ahkohd/oyo/releases/assets/719125757"
 
 [[tools."github:anomalyco/baku"]]
-version = "0.5.1"
+version = "0.7.5"
 backend = "github:anomalyco/baku"
 
-[tools."github:anomalyco/baku"."platforms.macos-arm64"]
-checksum = "sha256:a809d994222cfa26861dd0f6f3ea7e230b22d4582f5104a385bf01cc2a00b14c"
+[tools."github:anomalyco/baku"."platforms.linux-x64"]
+checksum = "sha256:6fb277ebde27c2454645a63e68ce93a7a7e7de82766e4c98cf35bc5a19a32ac5"
 checksum_source = "mise-versions"
-url = "https://github.com/anomalyco/baku/releases/download/v0.5.1/baku-0.5.1-darwin-arm64.tar.xz"
-url_api = "https://api.github.com/repos/anomalyco/baku/releases/assets/868807355"
+url = "https://github.com/anomalyco/baku/releases/download/v0.7.5/baku-0.7.5-linux-x64.tar.zst"
+url_api = "https://api.github.com/repos/anomalyco/baku/releases/assets/898586750"
+
+[tools."github:anomalyco/baku"."platforms.macos-arm64"]
+checksum = "sha256:6d278515793cb5ca39c594d6fa61fb11cb85b132c10b142ef58158d70b4552af"
+checksum_source = "mise-versions"
+url = "https://github.com/anomalyco/baku/releases/download/v0.7.5/baku-0.7.5-darwin-arm64.tar.xz"
+url_api = "https://api.github.com/repos/anomalyco/baku/releases/assets/898585524"
 
 [[tools."github:can1357/oh-my-pi"]]
 version = "19.6.0"
