@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+"""Redeem a saved Claude usage reset shortly before it expires, for one local Claude login."""
+
+import argparse
+from datetime import datetime
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import select
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from uuid import uuid4
+
+MINUTE = 60
+HOUR = 60 * MINUTE
+REDEEM_LEAD = 30 * MINUTE
+WATCH_LEAD = HOUR
+NOTIFY_LEAD = 12 * HOUR
+IDLE_INTERVAL = HOUR
+RETRY_INTERVAL = 15 * MINUTE
+MAX_BYTES = 1024 * 1024
+
+# Inherited settings could replace the profile's own login or send it to another address.
+INHERITED = ('ANTHROPIC', 'CLAUDE')
+# Claude reports these alongside a verdict when it could not confirm that the reset landed.
+UNCONFIRMED = ('stamp_indeterminate', 'reset_unconfirmed')
+LIMITS = {'five_hour': '5-hour', 'seven_day': 'weekly', 'seven_day_overage_included': 'Fable weekly',
+          'seven_day_opus': 'Opus weekly', 'seven_day_sonnet': 'Sonnet weekly'}
+
+
+class Problem(Exception):
+    """A failure whose message is safe to show."""
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    # Following a redirect would send the login token to another address.
+    def redirect_request(self, *_):
+        return None
+
+
+def api_base():
+    override = os.environ.get('CLAUDE_RESET_TEST_API')
+    if override is None:
+        return 'https://api.anthropic.com'
+    if not re.fullmatch(r'http://127\.0\.0\.1:[0-9]{1,5}', override):
+        raise Problem('The test API must be a loopback address.')
+    return override
+
+
+def call(path, token, body=None):
+    """Return parsed JSON, or raise Problem. A raised Problem after a POST says nothing about its effect."""
+    version = subprocess.run(['claude', '--version'], capture_output=True, text=True, timeout=10, check=False).stdout.split()
+    # The API reports resets only to this client format.
+    agent = f'claude-cli/{version[0] if version else "unknown"} (external, cli)'
+    request = urllib.request.Request(api_base() + path, method='GET' if body is None else 'POST',
+                                     data=None if body is None else json.dumps(body).encode(),
+                                     headers={'Authorization': f'Bearer {token}', 'User-Agent': agent, 'Accept': 'application/json',
+                                              'anthropic-beta': 'oauth-2025-04-20', 'anthropic-version': '2023-06-01',
+                                              **({} if body is None else {'Content-Type': 'application/json'})})
+    try:
+        with urllib.request.build_opener(NoRedirect).open(request, timeout=10 if body is None else 25) as response:
+            raw = response.read(MAX_BYTES + 1)
+        if len(raw) > MAX_BYTES:
+            raise Problem('Claude returned an oversized response.')
+        value = json.loads(raw)
+    except urllib.error.HTTPError as error:
+        raise Problem(f'Claude answered HTTP {error.code}.') from None
+    except (OSError, ValueError):
+        raise Problem('Claude did not return a usable response.') from None
+    if not isinstance(value, dict):
+        raise Problem('Claude did not return a usable response.')
+    return value
+
+
+def config_dir(profile):
+    return None if profile == 'default' else Path.home() / '.claude-profiles/code' / profile
+
+
+def read_credentials(profile):
+    """Return (access token, expiry in epoch seconds). The later of the file and the macOS Keychain wins."""
+    directory = config_dir(profile)
+    service = 'Claude Code-credentials'
+    if directory:
+        service += '-' + hashlib.sha256(str(directory).encode()).hexdigest()[:8]
+    sources = []
+    try:
+        sources.append(((directory or Path.home() / '.claude') / '.credentials.json').read_text())
+    except OSError:
+        pass
+    if sys.platform == 'darwin':
+        found = subprocess.run(['security', 'find-generic-password', '-s', service, '-w'],
+                               capture_output=True, text=True, timeout=10, check=False)
+        if found.returncode == 0:
+            sources.append(found.stdout)
+    best = None
+    for source in sources:
+        try:
+            login = json.loads(source)['claudeAiOauth']
+            token, expiry = login['accessToken'], login['expiresAt'] / 1000
+        except (ValueError, KeyError, TypeError):
+            continue
+        if isinstance(token, str) and token and (best is None or expiry > best[1]):
+            best = (token, expiry)
+    return best
+
+
+def renew_login(profile):
+    """Ask the native CLI for quota. It renews its own login first and sends no prompt to a model."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith(INHERITED)}
+    directory = config_dir(profile)
+    if directory:
+        env['CLAUDE_CONFIG_DIR'] = str(directory)
+    process = subprocess.Popen(['claude', '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+                                '--setting-sources', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'],
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
+                               cwd=tempfile.gettempdir(), env=env)
+    try:
+        buffer = b''
+        deadline = time.monotonic() + 25
+        for request in ({'subtype': 'initialize'}, {'subtype': 'get_usage', 'skip_behaviors': True}):
+            name = request['subtype']
+            process.stdin.write(json.dumps({'type': 'control_request', 'request_id': name, 'request': request}).encode() + b'\n')
+            answered = False
+            while not answered:
+                line, newline, rest = buffer.partition(b'\n')
+                if newline:
+                    buffer = rest
+                    try:
+                        answered = json.loads(line)['response']['request_id'] == name
+                    except (ValueError, KeyError, TypeError):
+                        pass
+                    continue
+                if not select.select([process.stdout], [], [], max(0, deadline - time.monotonic()))[0]:
+                    return
+                chunk = os.read(process.stdout.fileno(), 65536)
+                if not chunk or len(buffer) + len(chunk) > MAX_BYTES:
+                    return
+                buffer += chunk
+    except OSError:
+        return
+    finally:
+        process.kill()
+        process.communicate()
+
+
+def login_token(profile):
+    login = read_credentials(profile)
+    if login and login[1] - time.time() < 5 * MINUTE:
+        renew_login(profile)
+        login = read_credentials(profile)
+    if not login or login[1] <= time.time():
+        raise Problem('This Claude login has expired or is signed out. Sign in again.')
+    return login[0]
+
+
+def identity(profile, token):
+    """Ask Claude who owns the token, and refuse if the profile's own record names someone else."""
+    directory = config_dir(profile)
+    answer = call('/api/oauth/profile', token)
+    try:
+        owner = {'account': answer['account']['uuid'], 'organization': answer['organization']['uuid']}
+        record = json.loads(((directory or Path.home()) / '.claude.json').read_text())['oauthAccount']
+        recorded = {'account': record['accountUuid'], 'organization': record['organizationUuid']}
+    except (OSError, ValueError, KeyError, TypeError):
+        raise Problem('Could not confirm which Claude account this login belongs to.') from None
+    if not all(isinstance(value, str) and re.fullmatch(r'[0-9a-fA-F-]{36}', value) for value in owner.values()):
+        raise Problem('Could not confirm which Claude account this login belongs to.')
+    if owner != recorded:
+        raise Problem('This login and its profile name different Claude accounts. Nothing was redeemed.')
+    return owner
+
+
+def read_grants(token):
+    """Return unspent, unexpired grants, soonest expiry first."""
+    block = call('/api/oauth/usage?cedar_ember=1&skip_spend=1', token).get('cedar_ember')
+    if not isinstance(block, dict) or not isinstance(block.get('grants'), list):
+        raise Problem('Claude did not report saved resets.')
+    if block.get('eligible') is not True:
+        if block.get('ineligible_reason') == 'no_grant':
+            return []
+        raise Problem('Claude did not report saved resets.')
+    grants = []
+    for grant in block['grants']:
+        try:
+            ends = datetime.fromisoformat(grant['ends_at'].replace('Z', '+00:00')).timestamp()
+            if not re.fullmatch(r'[a-z0-9_-]{1,40}', grant['id']) or type(grant['resets_left']) is not int:
+                continue
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+        if grant['resets_left'] < 1 or ends <= time.time():
+            continue
+        used = grant.get('percent_used') if isinstance(grant.get('percent_used'), dict) else {}
+        clears = [name for name in grant.get('clears') or [] if name in LIMITS]
+        used = {name: used[name] for name in clears if type(used.get(name)) in (int, float)}
+        label = ''.join(c for c in str(grant.get('label') or 'Claude reset') if c.isprintable())[:80]
+        grants.append({'id': grant['id'], 'label': label, 'ends': ends, 'used': used,
+                       # An unreadable percentage must not waste an expiring reset, so only known zeros count as empty.
+                       'empty': bool(used) and not any(used.values()),
+                       'usable': grant.get('usable_now') is True and grant.get('paused') is not True})
+    return sorted(grants, key=lambda grant: grant['ends'])
+
+
+def clock(epoch):
+    return time.strftime('%H:%M on %d %b', time.localtime(epoch))
+
+
+def usage_text(grant):
+    if grant['empty']:
+        return 'nothing, because usage is at 0%'
+    return ', '.join(f'{LIMITS[name]} {round(value)}%' for name, value in grant['used'].items() if value) or 'usage Claude did not report'
+
+
+def save(path, state):
+    with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as file:
+        temporary = Path(file.name)
+        json.dump(state, file)
+        file.flush()
+        os.fsync(file.fileno())
+    temporary.replace(path)
+
+
+def claim(path, state, profile, token, grant):
+    """Spend one grant. The request ID is on disk before the call and is reused until Claude gives a clear answer."""
+    owner = identity(profile, token)
+    if state.get('owner') and state['owner'] != owner:
+        state.update(enabled=False)
+        raise Problem('The Claude account changed. Turn auto-reset on again for this account.')
+    if not state.get('pending'):
+        state['pending'] = {'grant': grant['id'], 'label': grant['label'], 'ends': grant['ends'], 'request': str(uuid4()), 'owner': owner}
+        save(path, state)
+    elif state['pending']['owner'] != owner:
+        raise Problem('An unconfirmed reset belongs to another Claude account. Nothing was redeemed.')
+    pending = state['pending']
+    answer = call(f'/api/organizations/{owner["organization"]}/reset_rate_limits', token,
+                  {'program': 'cedar_ember', 'grant_id': pending['grant'], 'request_id': pending['request']})
+    result, unconfirmed = answer.get('result'), answer.get('reason') in UNCONFIRMED
+    if result in ('reset', 'already_used') and not unconfirmed:
+        state.pop('pending')
+        cleared = [LIMITS[name] for name in answer.get('cleared') or [] if name in LIMITS]
+        state['lastReset'] = (f'Used "{pending["label"]}" at {clock(time.time())}.' if result == 'reset'
+                              else f'"{pending["label"]}" was already used.')
+        state['message'] = state['lastReset'] + (f' Cleared {", ".join(cleared)}.' if cleared else '')
+        return True
+    if result in ('not_limited', 'cooldown', 'ineligible') and not unconfirmed:
+        state.pop('pending')
+        raise Problem({'not_limited': 'Claude only allows this reset at a usage limit.',
+                       'cooldown': 'Claude is not accepting another reset yet.',
+                       'ineligible': 'Claude says this account cannot use the reset.'}[result])
+    raise Problem('Claude did not confirm the reset.')
+
+
+def settle(path, state, profile, token, grants):
+    """Resolve an earlier claim whose answer was lost, without ever starting a second one."""
+    pending = state['pending']
+    if identity(profile, token) != pending['owner']:
+        raise Problem('An unconfirmed reset belongs to another Claude account. Nothing was redeemed.')
+    if not any(grant['id'] == pending['grant'] for grant in grants):
+        # A grant is listed until it is spent or expires.
+        state.pop('pending')
+        if time.time() < pending['ends']:
+            state['lastReset'] = state['message'] = f'Used "{pending["label"]}".'
+        else:
+            state['message'] = f'"{pending["label"]}" expired before Claude confirmed it.'
+        return
+    claim(path, state, profile, token, None)
+
+
+def notify(state, notices, key, title, body):
+    if key not in state.setdefault('notified', []):
+        state['notified'] = [*state['notified'], key][-50:]
+        notices.append({'title': title, 'body': body})
+
+
+def check(path, state, profile, dry_run=False):
+    notices = []
+    now = time.time()
+    if not dry_run and (not state['enabled'] or now < state.get('nextCheck', 0)):
+        return notices
+    title = f'Claude reset · {profile}'
+    target = None
+    try:
+        token = login_token(profile)
+        grants = read_grants(token)
+        state['soonest'] = grants[0]['ends'] if grants else None
+        if state.get('pending') and not dry_run:
+            settle(path, state, profile, token, grants)
+            notify(state, notices, f'settled:{time.time()}', title, state['message'])
+            state['nextCheck'] = 0
+            return notices
+        due = [grant for grant in grants if grant['ends'] - now <= REDEEM_LEAD]
+        target = next((grant for grant in due if grant['usable'] and not grant['empty']), None)
+        if dry_run:
+            state['message'] = (f'Would use "{target["label"]}" now.' if target else 'Nothing is due.')
+            return notices
+        for grant in grants:
+            if not grant['empty'] and now < grant['ends'] - REDEEM_LEAD and grant['ends'] - now <= NOTIFY_LEAD:
+                notify(state, notices, f'soon:{grant["id"]}:{grant["ends"]}', title,
+                       f'{grant["label"]} expires at {clock(grant["ends"])}. Auto-reset plans to use it from '
+                       f'{clock(grant["ends"] - REDEEM_LEAD)}. It would clear {usage_text(grant)}.')
+        if target:
+            claim(path, state, profile, token, target)
+            notify(state, notices, f'used:{target["id"]}:{target["ends"]}', title, state['message'])
+        elif due and all(grant['empty'] for grant in due):
+            state['message'] = f'Nothing to clear before "{due[0]["label"]}" expires.'
+        elif due:
+            state['message'] = f'Claude will not accept "{due[0]["label"]}" right now.'
+            notify(state, notices, f'blocked:{due[0]["id"]}:{due[0]["ends"]}', title, state['message'])
+        elif grants:
+            state['message'] = f'Waiting. The next reset expires at {clock(grants[0]["ends"])}.'
+        else:
+            state['message'] = 'No saved resets.'
+        soonest = grants[0]['ends'] if grants else None
+        state['nextCheck'] = min(now + IDLE_INTERVAL, max(now, soonest - WATCH_LEAD)) if soonest else now + IDLE_INTERVAL
+        state['failing'] = False
+    except (Problem, OSError, ValueError, subprocess.SubprocessError) as error:
+        state['message'] = str(error) if isinstance(error, Problem) else 'The reset check failed.'
+        if dry_run:
+            return notices
+        soonest = state.get('soonest')
+        urgent = bool(state.get('pending')) or (soonest is not None and soonest > now and soonest - now <= NOTIFY_LEAD)
+        # One unreadable response is routine; a deadline at risk is not.
+        if urgent and (state.get('failing') or target):
+            key = f'failed:{soonest}:{"claim" if target or state.get("pending") else "read"}'
+            advice = 'Use the reset yourself in Claude Usage settings.' if not state.get('pending') else 'Check Claude Usage settings.'
+            notify(state, notices, key, title, f'{state["message"]} {advice}')
+        state['failing'] = True
+        state['nextCheck'] = 0 if state.get('pending') or (soonest and soonest - now <= WATCH_LEAD) else now + RETRY_INTERVAL
+    return notices
+
+
+def redeem(path, state, profile, grant_id, confirm):
+    token = login_token(profile)
+    grants = read_grants(token)
+    if state.get('pending'):
+        if state['pending']['grant'] != grant_id:
+            raise Problem('An earlier reset is still unconfirmed. Resolve it first.')
+        if not confirm:
+            state['message'] = 'Would resend the unconfirmed request.'
+            return
+        settle(path, state, profile, token, grants)
+        return
+    grant = next((value for value in grants if value['id'] == grant_id), None)
+    if not grant or not grant['usable']:
+        raise Problem('This login holds no usable reset with that ID.')
+    identity(profile, token)
+    if not confirm:
+        state['message'] = f'Would use "{grant["label"]}". It would clear {usage_text(grant)}. Add --confirm to use it.'
+        return
+    claim(path, state, profile, token, grant)
+
+
+def view(profile, state):
+    return {'profile': profile, 'enabled': state['enabled'], 'message': state['message'], 'lastReset': state.get('lastReset'),
+            'unconfirmed': bool(state.get('pending'))}
+
+
+def profile_arg(value):
+    if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', value):
+        return value
+    raise argparse.ArgumentTypeError('unsupported profile name')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='command', required=True)
+    for name, text in (('status', 'show auto-reset for a profile'), ('on', 'use each reset 30 minutes before it expires'),
+                       ('off', 'stop using resets automatically'), ('check', 'run the scheduled check')):
+        command = commands.add_parser(name, help=text)
+        command.add_argument('--profile', type=profile_arg, default=None if name == 'check' else 'default')
+        if name == 'check':
+            command.add_argument('--dry-run', action='store_true', help='report what is due without using it')
+    manual = commands.add_parser('redeem', help='use one named reset now')
+    manual.add_argument('--profile', type=profile_arg, required=True)
+    manual.add_argument('--grant', required=True)
+    manual.add_argument('--confirm', action='store_true', help='use the reset; without this, only report')
+    args = parser.parse_args()
+
+    directory = Path.home() / '.local/state/claude-reset'
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if args.command == 'check' and args.profile is None:
+        profiles = sorted(path.stem for path in directory.glob('*.json'))
+    else:
+        profiles = [args.profile]
+    results = []
+    for profile in profiles:
+        path = directory / f'{profile}.json'
+        with (directory / f'{profile}.lock').open('a') as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if args.command == 'check':
+                    continue
+                raise Problem('A reset check is in progress. Try again shortly.') from None
+            try:
+                state = json.loads(path.read_text())
+            except FileNotFoundError:
+                state = {'enabled': False, 'message': 'Off.'}
+            notices = []
+            if args.command == 'on':
+                owner = identity(profile, login_token(profile))
+                if not state['enabled'] or state.get('owner') != owner:
+                    state.update(enabled=True, owner=owner, nextCheck=0, message='On. Waiting for the next check.')
+                    save(path, state)
+            elif args.command == 'off':
+                # An unconfirmed claim stays on record, so turning auto-reset on again cannot start a second one.
+                state.update(enabled=False, message='Off.')
+                save(path, state)
+            elif args.command == 'check':
+                armed = state['enabled']
+                notices = check(path, state, profile, args.dry_run)
+                if armed and not args.dry_run:
+                    save(path, state)
+            elif args.command == 'redeem':
+                try:
+                    redeem(path, state, profile, args.grant, args.confirm)
+                finally:
+                    if args.confirm:
+                        save(path, state)
+            results.append({**view(profile, state), 'notices': notices} if args.command == 'check' else view(profile, state))
+    print(json.dumps(results if args.command == 'check' else results[0]))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Problem as error:
+        sys.exit(str(error))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        sys.exit('Could not read reset state or reach this Claude login.')
