@@ -248,6 +248,52 @@ def test_github_release_falls_back_to_hashing_asset_when_digest_absent() -> None
     assert outcome.updated["hash"] == NEW_SRI
 
 
+def test_github_release_expands_version_placeholder_in_asset_name() -> None:
+    entry: dict[str, Any] = {
+        "version": "0.3.0",
+        "url": "https://github.com/PycKamil/skyfall/releases/download/v0.3.0/Skyfall-0.3.0.dmg",
+        "hash": HEX_SRI,
+        "publishedAt": "2026-12-01T00:00:00Z",
+        "source": {
+            "kind": "github-release",
+            "repo": "PycKamil/skyfall",
+            "asset": "Skyfall-{version}.dmg",
+        },
+    }
+    releases = [
+        {
+            "tag_name": "v0.3.1",
+            "draft": False,
+            "prerelease": False,
+            "published_at": "2026-12-08T00:00:00Z",
+            "assets": [
+                {
+                    "name": "Skyfall-0.3.1.dmg",
+                    "browser_download_url": "https://github.com/PycKamil/skyfall/releases/download/v0.3.1/Skyfall-0.3.1.dmg",
+                    "digest": f"sha256:{NEW_SHA}",
+                }
+            ],
+        }
+    ]
+
+    outcome = nix_pins.evaluate_github_releases(
+        "skyfall",
+        entry,
+        releases,
+        4,
+        NOW,
+        hash_asset=lambda _url: pytest.fail("should use digest"),
+    )
+    assert outcome.status == "updated"
+    assert outcome.updated is not None
+    assert outcome.updated["version"] == "0.3.1"
+    assert (
+        outcome.updated["url"]
+        == "https://github.com/PycKamil/skyfall/releases/download/v0.3.1/Skyfall-0.3.1.dmg"
+    )
+    assert outcome.updated["hash"] == NEW_SRI
+
+
 def test_run_writes_updates_atomically_and_respects_dry_run(tmp_path: Path) -> None:
     pins_path = tmp_path / "pins.json"
     original_text = json.dumps(_sample_pins(), indent=2) + "\n"

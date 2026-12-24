@@ -255,7 +255,7 @@ def evaluate_github_releases(
         ver = parse_version(ver_str)
         if ver is None or ver <= current_ver:
             continue
-        asset = _find_matching_asset(rel, asset_name)
+        asset = _find_matching_asset(rel, asset_name.replace("{version}", ver_str))
         if asset is None:
             continue
 

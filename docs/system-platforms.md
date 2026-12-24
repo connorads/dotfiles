@@ -94,7 +94,7 @@ configuration builds. Failed planning, rejection or unavailable terminal input
 blocks rebuilding and leaves the flake lock uncommitted.
 The review uses the updated inputs, including during frozen recovery.
 It does not prevent compilation after a later cache miss.
-Atuin, Fresh, Hex, KeyCastr, Pi Roam and Screendrop use upstream Apple Silicon release archives through Nix, and `gh-pr-artifact` uses upstream binaries across macOS and Linux.
+Atuin, Fresh, Hex, KeyCastr, Pi Roam, Screendrop and Skyfall use upstream Apple Silicon release archives through Nix, and `gh-pr-artifact` uses upstream binaries across macOS and Linux.
 Their versions, URLs and checksums live in [pins.json](../.config/nix/packages/pins.json); `nix-pin-bump` refreshes eligible releases after a 4-day soak during `up`, and commits the file only after rebuild succeeds.
 Home Manager still owns Atuin's shell integration and settings; Linux uses the nixpkgs packages for Atuin and Fresh.
 

@@ -99,6 +99,17 @@
         "repo": "fayazara/Screendrop",
         "asset": "Screendrop.dmg"
       }
+    },
+    "skyfall": {
+      "version": "0.3.1",
+      "url": "https://github.com/PycKamil/skyfall/releases/download/v0.3.1/Skyfall-0.3.1.dmg",
+      "hash": "sha256-XHC+uwSXZ5GNB6kyfdGbaH9uKyi0lzGtUDsEkOvQnLs=",
+      "publishedAt": "2026-12-24T00:18:55Z",
+      "source": {
+        "kind": "github-release",
+        "repo": "PycKamil/skyfall",
+        "asset": "Skyfall-{version}.dmg"
+      }
     }
   }
 }

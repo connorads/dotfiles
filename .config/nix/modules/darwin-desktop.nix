@@ -68,6 +68,7 @@
         dontFixup = true;
       })
     )
+    (pkgs.callPackage ../packages/skyfall.nix { })
   ];
 
   # -- Homebrew (desktop casks / MAS apps) --
@@ -217,6 +218,10 @@
         SUEnableAutomaticChecks = false;
         SUAutomaticallyUpdate = false;
         SUSendProfileInfo = false;
+      };
+
+      "io.github.pyckamil.skyfall" = {
+        "skyfall.checksForUpdates" = false;
       };
     };
   };
