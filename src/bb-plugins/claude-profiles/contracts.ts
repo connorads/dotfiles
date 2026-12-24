@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { usageSchema } from './src/accounts/quota.ts';
 import { measurementSchema, resourceSchema } from './src/accounts/usage-source.ts';
 import { codexResetContract, codexResetHostContract } from './src/accounts/usage/codex-reset.ts';
+import { claudeResetContract, claudeResetHostContract } from './src/accounts/usage/claude-reset.ts';
 import { usageContract, usageHostContract } from './src/accounts/usage/contract.ts';
 import { ampReadingSchema } from './src/accounts/usage/amp-reading.ts';
 import { modelsContract } from './src/models/contract.ts';
@@ -50,6 +51,7 @@ export const hostContract = defineRpcContract({
   antigravityUsage: { input: z.object({ accountId: z.string().default('default') }), output: measurementSchema },
   ...usageHostContract,
   ...codexResetHostContract,
+  ...claudeResetHostContract,
 });
 // A null thread is the new-thread composer: its choice is remembered and claimed by the next Claude thread's first send.
 // A handoff draft composes in its non-Claude source thread. Its send creates a new Claude thread, so it targets that same choice.
@@ -70,7 +72,7 @@ export const accountsContract = defineRpcContract({
   // Threads on Default are omitted: the sidebar badges only named accounts.
   threadAccounts: { input: z.object({}), output: z.array(threadAccountSchema) },
 });
-export const rpcContract = defineRpcContract({ ...accountsContract, ...modelsContract, ...usageContract, ...codexResetContract, ...connectorsContract });
+export const rpcContract = defineRpcContract({ ...accountsContract, ...modelsContract, ...usageContract, ...codexResetContract, ...claudeResetContract, ...connectorsContract });
 export const usageSourceContract = defineRpcContract({
   'provider-usage.v1.listResources': {
     input: z.object({}), output: z.object({ resources: z.array(resourceSchema) }),

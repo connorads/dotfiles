@@ -13,6 +13,7 @@ import { collectAmpUsage } from './src/accounts/usage/amp.ts';
 import { collectGrokUsage } from './src/accounts/usage/grok.ts';
 import { collectAntigravityUsage } from './src/accounts/usage/antigravity.ts';
 import { runCodexReset } from './src/accounts/usage/codex-reset-host.ts';
+import { checkClaudeResets, setClaudeReset } from './src/accounts/usage/claude-reset-host.ts';
 import { collect, readResetCredits } from './src/accounts/usage/reset-credits-host.ts';
 import { collectClaudeResets, readClaudeResets } from './src/accounts/usage/claude-resets-host.ts';
 
@@ -69,6 +70,13 @@ export default experimental_defineHostEntry({
     antigravityUsage: (input, { signal }) => collectAntigravityUsage({ signal,
       command: input.accountId === 'default' ? ['agy'] : [join(homedir(), 'src/bb-plugins/claude-profiles/bin/agy-profile'), input.accountId] }),
     codexReset: (input, { signal }) => runCodexReset(input, signal),
+    claudeAutoReset: async (input, { signal }) => {
+      await resolveProfile(input.root, input.profileId);
+      if (input.profileId !== 'default' && rootPath(input.root) !== join(homedir(), '.claude-profiles/code'))
+        throw new Error('Auto-reset requires the standard Claude profile root.');
+      return setClaudeReset(input.command, input.profileId, signal);
+    },
+    claudeAutoResetCheck: (_input, { signal }) => checkClaudeResets(signal),
     resetCredits: (input, { signal }) => readResetCredits(homedir(), input.refresh, () => collect(homedir(), signal)),
     claudeResets: async (input, { signal }) => {
       await resolveProfile(input.root, input.profileId);

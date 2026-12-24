@@ -388,6 +388,34 @@ with the checkout path if needed.
 ~/src/bb-plugins/claude-profiles/bin/codex-reset off
 ```
 
+Open **Auto-reset** beneath a Claude account's saved resets and choose **Turn on**.
+It is off by default and applies to that account on that machine. BB then uses
+each saved reset from 30 minutes before it expires. It skips a reset with nothing to
+clear. Hitting a limit does not trigger it; Claude Code offers a saved reset there.
+
+```mermaid
+flowchart LR
+  Read[Read resets hourly] --> Notify[12 h before: notify]
+  Notify --> Due{30 min before: use to clear?}
+  Due -->|No| Skip[Skip]
+  Due -->|Yes| Use[Use the reset]
+  Use -->|No clear answer| Retry[Notify, resend the same request]
+```
+
+BB must be running and the machine awake during those 30 minutes. A notification
+reports the plan, the result, and any repeated failure within 12 hours of an expiry.
+Turn it on for a given Claude account on one machine only.
+
+The same controller works from the host terminal. `redeem` only reports unless
+`--confirm` is present.
+
+```sh
+~/src/bb-plugins/claude-profiles/bin/claude-reset status --profile default
+~/src/bb-plugins/claude-profiles/bin/claude-reset on --profile default
+~/src/bb-plugins/claude-profiles/bin/claude-reset check --profile default --dry-run
+~/src/bb-plugins/claude-profiles/bin/claude-reset redeem --profile default --grant GRANT_ID
+```
+
 Claude adds limits without notice, often under internal codenames. A Claude account
 lists **Unread usage fields** when Claude reports a field with a value that
 [quota.ts](src/accounts/quota.ts) neither reads nor ignores on purpose. A limit may be
@@ -623,7 +651,15 @@ The collector requests `cedar_ember=1` with the installed CLI's
 `claude-cli/<version> (external, cli)` User-Agent. The API requires that format
 to report reset grants; a client refusal stays unavailable rather than zero.
 Fable grants return weekly Fable usage and refill the session allowance. Weekly,
-full and five-hour resets keep their own labels. Redemption stays in Claude.
+full and five-hour resets keep their own labels.
+
+`bin/claude-reset` redeems through the private endpoint behind Claude Code's
+`/limit-reset`, which can change without notice. It reads the profile's login token
+and sends it only to `api.anthropic.com`. Before each redemption it asks Claude who
+owns the token and stops if the profile names another account. It saves the request
+ID first, so a lost answer is retried without using a second reset. When a token has
+expired, it asks the native CLI for quota, which renews the login without a prompt.
+State lives in `~/.local/state/claude-reset/`.
 
 ## CLI
 
@@ -723,9 +759,11 @@ accounts. Disabling it removes account selection from future provider launches.
 
 Anthropic's [Claude Code authentication policy](https://code.claude.com/docs/en/legal-and-compliance)
 distinguishes native Claude login from collecting or intermediating subscription
-tokens. This plugin delegates authentication to the unmodified CLI and does not
-read tokens, proxy OAuth or call authenticated usage endpoints directly. This
-design is not a guarantee against account suspension.
+tokens. Account switching and quota readings delegate authentication to the
+unmodified CLI. Saved resets are the exception: the `claude-usage` collector and
+`bin/claude-reset` read your own login token and call Anthropic with it directly.
+Neither is an Anthropic-supported interface. This design is not a guarantee against
+account suspension.
 
 ## Development
 

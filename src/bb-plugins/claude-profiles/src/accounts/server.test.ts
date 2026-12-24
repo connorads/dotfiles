@@ -522,6 +522,39 @@ test('the auto-reset schedule checks only the armed connected host', async () =>
   } finally { await harness.lifecycle.dispose(); }
 });
 
+test('the Claude auto-reset schedule sends each notice, and one failing machine does not stop another', async () => {
+  const checked: string[] = [];
+  const sent: unknown[] = [];
+  const { bb, harness } = createFakePluginHost({
+    sdk: {
+      hosts: { list: async () => [
+        { id: 'host-broken', status: 'connected' },
+        { id: 'host-ready', status: 'connected' },
+        { id: 'host-offline', status: 'disconnected' },
+      ] },
+      plugins: { callRpc: async ({ pluginId, method, input }: { pluginId: string; method: string; input: unknown }) => {
+        sent.push({ pluginId, method, input });
+        if (sent.length === 1) throw new Error('Push unavailable');
+        return {};
+      } },
+    } as never,
+    experimental_callHostRpc: async ({ method, hostId }) => {
+      assert.equal(method, 'claudeAutoResetCheck');
+      checked.push(hostId);
+      if (hostId === 'host-broken') throw new Error('Machine stopped answering');
+      return [{ profile: 'default', enabled: true, message: '', lastReset: null, unconfirmed: false,
+        notices: [{ title: 'First', body: 'One' }, { title: 'Second', body: 'Two' }] }];
+    },
+  });
+  try {
+    plugin(bb);
+    await harness.behavior.runSchedule('claude-auto-reset');
+    assert.deepEqual(checked, ['host-broken', 'host-ready']);
+    assert.deepEqual(sent, ['First', 'Second'].map((title, index) => ({ pluginId: 'push-notifications', method: 'notifications.send',
+      input: { title, body: ['One', 'Two'][index] } })));
+  } finally { await harness.lifecycle.dispose(); }
+});
+
 test('migrate moves idle threads between accounts, validates once per host, and respects archived and dry-run flags', async () => {
   const threads: Record<string, ReturnType<typeof makeThreadResponse>> = {
     t1: makeThreadResponse({ id: 't1', providerId: 'claude-code', status: 'idle', environmentId: 'e1', archivedAt: null }),

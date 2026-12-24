@@ -186,7 +186,7 @@ test('reset credits hide the CLI login when it is the account shown', async () =
 test('Claude reset types sit under their own account with expiry warnings and held availability', async () => {
   const app = await load();
   const value = structuredClone(inspect());
-  value.claudeResets = [{ accountId: 'Claude:Work', reading: { status: 'ok', observedAt: NOW.getTime(), groups: [
+  value.claudeResets = [{ accountId: 'Claude:Work', profileId: 'work', reading: { status: 'ok', observedAt: NOW.getTime(), groups: [
     { label: 'Weekly reset', count: 1, usable: 1, expiresAt: hoursFromNow(48), paused: false },
     { label: 'Fable reset', count: 3, usable: 0, expiresAt: hoursFromNow(400), paused: false },
   ] } }];
@@ -205,8 +205,8 @@ test('Claude distinguishes unavailable reset data from a known empty balance', a
   const app = await load();
   const value = structuredClone(inspect());
   value.claudeResets = [
-    { accountId: 'Claude:Work', reading: { status: 'ok', observedAt: NOW.getTime(), groups: [] } },
-    { accountId: 'Claude:Spare', reading: { status: 'unavailable', message: 'Machine is offline.' } },
+    { accountId: 'Claude:Work', profileId: 'work', reading: { status: 'ok', observedAt: NOW.getTime(), groups: [] } },
+    { accountId: 'Claude:Spare', profileId: 'spare', reading: { status: 'unavailable', message: 'Machine is offline.' } },
   ];
   const slot = renderSlot(overview(app), {}, { rpc: { 'usage.inspection': async () => value } });
   act(() => openUsage());
@@ -759,4 +759,39 @@ test('Codex auto-reset takes an explicit arm action and sends the chosen thresho
   fireEvent.click(slot.getByRole('button', { name: 'Arm once' }));
   await slot.findByRole('button', { name: 'Auto-reset · Armed once' });
   expect(armed).toHaveBeenCalledExactlyOnceWith({ hostId: 'host-one', action: { mode: 'once', trigger: 98 } });
+});
+
+test('Claude auto-reset is off until switched on, and the switch names its own account', async () => {
+  const app = await load();
+  const value = structuredClone(inspect());
+  value.claudeResets = [{ accountId: 'Claude:Work', profileId: 'work', reading: { status: 'ok', observedAt: NOW.getTime(), groups: [] } }];
+  const state = { profile: 'work', enabled: false, message: 'Off.', lastReset: null, unconfirmed: false };
+  const set = vi.fn(async () => ({ ...state, enabled: true, message: 'On. Waiting for the next check.' }));
+  const slot = renderSlot(overview(app), {}, { rpc: {
+    'usage.inspection': async () => value, 'claudeReset.status': async () => state, 'claudeReset.set': set,
+  } });
+  act(() => openUsage());
+  const toggle = await slot.findByRole('button', { name: 'Auto-reset for Work · Off' });
+  expect(toggle.closest('section')?.getAttribute('aria-label')).toBe('Claude · Work');
+  fireEvent.click(toggle);
+  expect(set).not.toHaveBeenCalled();
+  fireEvent.click(slot.getByRole('button', { name: 'Turn on' }));
+  await slot.findByRole('button', { name: 'Auto-reset for Work · On' });
+  expect(set).toHaveBeenCalledExactlyOnceWith({ hostId: 'host-one', profileId: 'work', enabled: true });
+});
+
+test('Claude auto-reset shows why it could not be switched on, and stays off', async () => {
+  const app = await load();
+  const value = structuredClone(inspect());
+  value.claudeResets = [{ accountId: 'Claude:Work', profileId: 'work', reading: { status: 'ok', observedAt: NOW.getTime(), groups: [] } }];
+  const slot = renderSlot(overview(app), {}, { rpc: {
+    'usage.inspection': async () => value,
+    'claudeReset.status': async () => ({ profile: 'work', enabled: false, message: 'Off.', lastReset: null, unconfirmed: false }),
+    'claudeReset.set': async () => { throw new Error('This Claude login has expired or is signed out. Sign in again.'); },
+  } });
+  act(() => openUsage());
+  fireEvent.click(await slot.findByRole('button', { name: 'Auto-reset for Work · Off' }));
+  fireEvent.click(slot.getByRole('button', { name: 'Turn on' }));
+  expect((await slot.findByRole('alert')).textContent).toContain('Sign in again');
+  expect(slot.getByRole('button', { name: 'Auto-reset for Work · Off' })).toBeTruthy();
 });

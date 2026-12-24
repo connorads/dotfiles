@@ -166,7 +166,7 @@ export function createUsageReader(ports: UsagePorts) {
           try { reading = await ports.claudeResets(machine.id, profileId, refresh); }
           catch { reading = { status: 'unavailable', message: 'Claude resets could not be read from this machine.' }; }
         }
-        return { accountId: account.id, reading };
+        return { accountId: account.id, profileId, reading };
       })));
     return { snapshot, readings, resetCredits: await resetCredits, claudeResets: await claudeResets };
   }

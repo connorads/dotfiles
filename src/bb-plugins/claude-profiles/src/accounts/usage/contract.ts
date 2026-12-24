@@ -42,7 +42,7 @@ const quotaReadingSchema = z.object({
 export const usageQuotasEventSchema = z.object({ requestId: z.string().uuid() });
 export const inspectionSchema = quotaReadingSchema.extend({
   resetCredits: z.array(z.object({ hostId: z.string(), reading: resetCreditsSchema })),
-  claudeResets: z.array(z.object({ accountId: z.string(), reading: claudeResetsSchema })),
+  claudeResets: z.array(z.object({ accountId: z.string(), profileId: z.string(), reading: claudeResetsSchema })),
 });
 export const usageHostContract = defineRpcContract({
   resetCredits: { input: z.object({ refresh: z.boolean() }), output: resetCreditsSchema },

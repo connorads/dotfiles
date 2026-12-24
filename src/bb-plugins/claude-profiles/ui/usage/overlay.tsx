@@ -1,6 +1,7 @@
 import { BrandIcon } from './brand-icon.tsx';
 import { RollingValue } from './rolling-value.tsx';
 import { CodexReset } from './codex-reset.tsx';
+import { ClaudeReset } from './claude-reset.tsx';
 import { AmpUsage } from './amp.tsx';
 import type { AmpOverview } from '../../src/accounts/usage/amp-reading.ts';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -53,7 +54,7 @@ function accountName(account: Account): string {
 }
 
 function AccountBlock({ account, now, observedAt, unread, resetCredits, autoReset, claudeResets, hostId, connected }: { account: Account; now: Date; observedAt: number | null;
-  unread: string[]; resetCredits: ResetCredits | null; autoReset: boolean; claudeResets: ClaudeResets | null; hostId: string; connected: boolean }) {
+  unread: string[]; resetCredits: ResetCredits | null; autoReset: boolean; claudeResets: Inspection['claudeResets'][number] | null; hostId: string; connected: boolean }) {
   const navigate = useBbNavigate();
   const usage = account.usage;
   const name = accountName(account);
@@ -97,7 +98,10 @@ function AccountBlock({ account, now, observedAt, unread, resetCredits, autoRese
     {resetCredits && <CreditResets reading={resetCredits} now={now} accountEmail={usage?.status === 'ok' ? usage.accountEmail : null}
       signedOut={usage?.status === 'expired' || usage?.status === 'unauthenticated'} />}
     {autoReset && <CodexReset hostId={hostId} connected={connected} />}
-    {claudeResets && usage?.status === 'ok' && <ClaudeResetRows reading={claudeResets} now={now} />}
+    {claudeResets && usage?.status === 'ok' && <>
+      <ClaudeResetRows reading={claudeResets.reading} now={now} />
+      <ClaudeReset hostId={hostId} profileId={claudeResets.profileId} name={name} connected={connected} />
+    </>}
     {usage?.status === 'ok' && unread.length > 0 && <p className="au-reading"
       title="The provider reported these fields with values this plugin does not read, so a limit may be missing above.">
       Unread usage fields: {unread.join(', ')}</p>}
@@ -219,7 +223,7 @@ function ProviderGroup({ accounts, now, readings, resetCredits, claudeResets, ho
     <div className="au-provider-card">{accounts.map(account => <AccountBlock key={account.id} account={account} now={now} hostId={hostId} connected={connected}
       observedAt={readings.find(reading => reading.accountId === account.id)?.observedAt ?? null}
       unread={readings.find(reading => reading.accountId === account.id)?.unread ?? []}
-      claudeResets={claudeResets.find(reading => reading.accountId === account.id)?.reading ?? null}
+      claudeResets={claudeResets.find(value => value.accountId === account.id) ?? null}
       autoReset={account === first && first.providerId === 'codex'}
       resetCredits={account === first && first.providerId === 'codex' ? resetCredits : null} />)}
     </div>

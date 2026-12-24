@@ -8,6 +8,7 @@ import type { Usage } from './src/accounts/quota.ts';
 import { createQuotaCache } from './src/accounts/quota-cache.ts';
 import { newThreadAccount, startingThread } from './src/accounts/routing.ts';
 import { codexResetContract } from './src/accounts/usage/codex-reset.ts';
+import { claudeResetContract } from './src/accounts/usage/claude-reset.ts';
 import { registerUsage } from './src/accounts/usage/server.ts';
 import { createLogin } from './src/accounts/usage/login.ts';
 import { decodeResourceId, measurement } from './src/accounts/usage-source.ts';
@@ -511,6 +512,26 @@ export default function plugin(bb: BbPluginApi) {
       // Check only hosts with an armed local controller. Recheck mode under the CLI's lock.
       const status = await host.call('codexReset', { command: 'status' }, options).catch(() => null);
       if (status && status.mode !== 'off') await host.call('codexReset', { command: 'check' }, options);
+    }));
+  });
+  const claudeReset = async (hostId: string, profileId: string, command: 'status' | 'on' | 'off') =>
+    host.call('claudeAutoReset', { root: (await settings.get()).profileRoot, profileId, command }, { hostId, timeoutMs: 90_000 });
+  bb.rpc.register(claudeResetContract, {
+    'claudeReset.status': ({ hostId, profileId }) => claudeReset(hostId, profileId, 'status'),
+    'claudeReset.set': ({ hostId, profileId, enabled }) => claudeReset(hostId, profileId, enabled ? 'on' : 'off'),
+  });
+  bb.background.schedule('claude-auto-reset', '*/5 * * * *', async () => {
+    const machines = (await bb.sdk.hosts.list()).filter(machine => machine.status === 'connected');
+    await Promise.all(machines.map(async machine => {
+      // One machine's failure must not stop another machine's reset or its notification.
+      try {
+        const checked = await host.call('claudeAutoResetCheck', {}, { hostId: machine.id, timeoutMs: 120_000 });
+        for (const { title, body } of checked.flatMap(result => result.notices)) {
+          await bb.sdk.plugins.callRpc({ pluginId: 'push-notifications', method: 'notifications.send',
+            input: { title, body }, outputSchema: z.unknown() })
+            .catch(error => bb.log.warn(`Could not send "${body}": ${error instanceof Error ? error.message : String(error)}`));
+        }
+      } catch (error) { bb.log.warn(`Claude auto-reset check failed: ${error instanceof Error ? error.message : String(error)}`); }
     }));
   });
   const usageReader = registerUsage(bb, {
