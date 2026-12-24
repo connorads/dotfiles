@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import base64
+import importlib.util
 import json
 import os
+import ssl
 import stat
 import struct
 import subprocess
@@ -781,3 +783,41 @@ def test_unexpected_download_host_is_rejected(
     assert res.returncode == 1
     assert "Unexpected audio download host" in res.stderr
     assert "sig=leak" not in res.stderr
+
+
+def load_module() -> Any:
+    spec = importlib.util.spec_from_file_location("codex_audiogen", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_fallback_cafile_uses_nix_bundle_when_default_cafile_missing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    mod = load_module()
+    bundle = tmp_path / "ca-certificates.crt"
+    bundle.write_text("dummy")
+
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.setenv("NIX_SSL_CERT_FILE", str(bundle))
+    monkeypatch.setattr(
+        ssl,
+        "get_default_verify_paths",
+        lambda: ssl.DefaultVerifyPaths(
+            None,
+            "/etc/ssl/certs",
+            "SSL_CERT_FILE",
+            "/etc/ssl/cert.pem",
+            "SSL_CERT_DIR",
+            "/etc/ssl/certs",
+        ),
+    )
+
+    assert mod.fallback_cafile() == str(bundle)
+
+    monkeypatch.setenv("SSL_CERT_FILE", str(bundle))
+    assert mod.fallback_cafile() is None

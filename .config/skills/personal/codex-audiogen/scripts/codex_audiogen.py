@@ -16,6 +16,7 @@ import math
 import os
 import re
 import signal
+import ssl
 import struct
 import subprocess
 import sys
@@ -56,6 +57,28 @@ TASK_ID_RE = re.compile(r"^(?:ag|audiogen)_[a-f0-9]{32}$")
 SEDIMENT_HOST_RE = re.compile(r"^sdmnt[a-z0-9]+\.oaiusercontent\.com$")
 PCM_SUBTYPE = bytes.fromhex("0100000000001000800000aa00389b71")
 FLOAT_SUBTYPE = bytes.fromhex("0300000000001000800000aa00389b71")
+FALLBACK_CA_BUNDLES = (
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/ssl/certs/ca-bundle.crt",
+)
+
+
+def fallback_cafile() -> str | None:
+    if (
+        os.environ.get("SSL_CERT_FILE")
+        or os.environ.get("SSL_CERT_DIR")
+        or ssl.get_default_verify_paths().cafile is not None
+    ):
+        return None
+    for candidate in (os.environ.get("NIX_SSL_CERT_FILE"), *FALLBACK_CA_BUNDLES):
+        if candidate and Path(candidate).is_file():
+            return candidate
+    return None
+
+
+def ssl_context() -> ssl.SSLContext:
+    cafile = fallback_cafile()
+    return ssl.create_default_context(cafile=cafile) if cafile else ssl.create_default_context()
 
 
 class Fail(Exception):
@@ -135,7 +158,7 @@ def refresh_auth(path: Path) -> dict[str, Any]:
         TOKEN_URL, data=body.encode(), headers={"Content-Type": "application/json"}, method="POST"
     )
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with urllib.request.urlopen(req, timeout=60, context=ssl_context()) as resp:
             fresh = json.loads(resp.read())
     except urllib.error.HTTPError as e:
         detail = redact_urls(e.read().decode(errors="replace")[:300])
@@ -234,7 +257,7 @@ class SoundClient:
             url, data=json.dumps(body).encode(), headers=headers, method="POST"
         )
         try:
-            with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S) as resp:
+            with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S, context=ssl_context()) as resp:
                 return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
         except urllib.error.HTTPError as e:
             if e.code == 401 and retry_401:
@@ -358,7 +381,9 @@ class SoundClient:
             put_headers[k] = v
         put_req = urllib.request.Request(upload_url, data=data, headers=put_headers, method="PUT")
         try:
-            with urllib.request.urlopen(put_req, timeout=HTTP_TIMEOUT_S) as resp:
+            with urllib.request.urlopen(
+                put_req, timeout=HTTP_TIMEOUT_S, context=ssl_context()
+            ) as resp:
                 if resp.status not in (200, 201):
                     raise Fail(f"Blob upload failed (HTTP {resp.status})")
         except urllib.error.HTTPError as e:
@@ -452,7 +477,9 @@ def resource_links(result: dict[str, Any]) -> list[dict[str, Any]]:
 
 def download_bytes(url: str, max_bytes: int, expected_size: int | None = None) -> bytes:
     validate_download_url(url)
-    opener = urllib.request.build_opener(NoRedirects())
+    opener = urllib.request.build_opener(
+        NoRedirects(), urllib.request.HTTPSHandler(context=ssl_context())
+    )
     try:
         with opener.open(url, timeout=HTTP_TIMEOUT_S) as resp:
             if resp.status != 200:
