@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Generate or edit an image with gpt-image-2 on the ChatGPT plan Codex is logged in with.
+"""Generate or edit an image with Codex's built-in image tool on its ChatGPT plan.
 
-Mirrors Codex's built-in image_gen tool: a JSON POST to the Codex backend's
-images endpoint, authenticated with the tokens in $CODEX_HOME/auth.json.
-Stdlib only. Prints one JSON line per run on stdout; errors go to stderr.
+Runs one minimal `codex app-server` turn whose only job is a single image_gen call, so Codex
+uses its own login. Stdlib only (Python 3.9+). Prints one JSON line on stdout; errors go to stderr.
 """
 
 from __future__ import annotations
@@ -11,162 +10,119 @@ from __future__ import annotations
 import argparse
 import base64
 import json
-import mimetypes
-import os
-import subprocess
+import struct
 import sys
-import tempfile
 import time
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-BASE_URL = os.environ.get("CODEX_IMAGEGEN_BASE_URL", "https://chatgpt.com/backend-api/codex")
-TOKEN_URL = os.environ.get(
-    "CODEX_REFRESH_TOKEN_URL_OVERRIDE", "https://auth.openai.com/oauth/token"
-)
-# Codex's public OAuth client id (codex-rs/login); the refresh grant is rejected without it.
-CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
-IMAGE_MODEL = "gpt-image-2"
+from codex_app_server import CodexAppServer, Fail, redact_urls
+
 MAX_REFS = 5
 # GifOptions ranges in codex-rs/codex-api/src/images.rs; the server defaults to 9 x 200 ms.
 GIF_FRAMES = range(2, 17)
 GIF_FRAME_MS = range(20, 2001)
-REFRESH_MARGIN_S = 300
+GIF_FEATURE = "image_generation_animation"
 TIMEOUT_S = 300
+INSTRUCTIONS = (
+    "The user message is a JSON object holding the arguments for one image_gen.imagegen call. "
+    "Call that tool exactly once with exactly those arguments, copying every string character "
+    "for character. Do not call any other tool. If the call fails, reply with its error text "
+    "word for word and do not retry. Otherwise write no reply."
+)
+# Leaves out everything the turn does not need, which cuts most of its input tokens.
+LEAN_CONFIG = {
+    "features.apps": False,
+    "features.plugins": False,
+    "include_apps_instructions": False,
+    "include_environment_context": False,
+    "include_permissions_instructions": False,
+    "project_doc_max_bytes": 0,
+    "web_search": "disabled",
+}
 
 
-class Fail(Exception):
-    """Actionable error; message goes to stderr, code is the exit status."""
+def pick_model(codex: CodexAppServer) -> str:
+    """The newest luna copies arguments as well as larger models and is the cheapest."""
+    models = codex.request("model/list", {}).get("data") or []
+    for model in models:
+        if model["id"].endswith("-luna"):
+            return model["id"]
+    for model in models:
+        if model.get("isDefault"):
+            return model["id"]
+    raise Fail("Codex offers no models for this sign-in.")
 
-    def __init__(self, message: str, code: int = 1) -> None:
-        super().__init__(message)
-        self.code = code
+
+def image_size(data: bytes) -> str | None:
+    if data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) >= 24:
+        width, height = struct.unpack_from(">II", data, 16)
+    elif data.startswith(b"GIF8") and len(data) >= 10:
+        width, height = struct.unpack_from("<HH", data, 6)
+    else:
+        return None
+    return f"{width}x{height}"
 
 
-def codex_home() -> Path:
-    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-
-
-def load_auth(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        raise Fail(f"{path} not found. Run `codex login` (ChatGPT sign-in) first.")
-    auth = json.loads(path.read_text())
-    tokens = auth.get("tokens") or {}
-    if not tokens.get("access_token"):
-        raise Fail(
-            f"{path} has no ChatGPT tokens (auth_mode={auth.get('auth_mode')}). Run `codex login`."
+def failure_message(item: dict[str, Any] | None, detail: str) -> str:
+    failure = (item or {}).get("failure") or {}
+    if failure.get("type") == "usageLimitExceeded":
+        resets_at = failure.get("resetsAt")
+        # timezone.utc, not UTC: macOS /usr/bin/python3 is 3.9.
+        when = (
+            f" It resets at {datetime.fromtimestamp(resets_at, timezone.utc).isoformat()}."  # noqa: UP017
+            if resets_at
+            else ""
         )
-    return auth
+        return f"The plan's image quota is used up.{when}"
+    hint = ""
+    if "invalid_image_file" in detail:
+        hint = " A reference image was rejected; re-save it as an 8-bit PNG."
+    return f"Codex made no image: {redact_urls(detail)[:500] or 'no reason given'}{hint}"
 
 
-def jwt_exp(token: str) -> int | None:
-    try:
-        payload = token.split(".")[1]
-        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-        return int(claims["exp"])
-    except (IndexError, KeyError, ValueError):
-        return None
-
-
-def account_id(tokens: dict[str, Any]) -> str | None:
-    if tokens.get("account_id"):
-        return str(tokens["account_id"])
-    try:
-        payload = tokens["access_token"].split(".")[1]
-        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-        return claims["https://api.openai.com/auth"]["chatgpt_account_id"]
-    except (IndexError, KeyError, ValueError):
-        return None
-
-
-def refresh(path: Path) -> dict[str, Any]:
-    """Rotate tokens and write them back, as Codex does.
-
-    Refresh tokens are single-use: the new pair must reach auth.json or Codex's
-    login breaks. Re-reads the file first in case another process already rotated.
-    """
-    auth = load_auth(path)
-    refresh_token = auth["tokens"].get("refresh_token")
-    if not refresh_token:
-        raise Fail("auth.json has no refresh_token. Run `codex login`.")
-    body = json.dumps(
-        {"grant_type": "refresh_token", "client_id": CLIENT_ID, "refresh_token": refresh_token}
+def request_image(
+    codex: CodexAppServer, thread_id: str, call: dict[str, Any]
+) -> tuple[dict[str, Any], bytes]:
+    text = json.dumps(call, ensure_ascii=False)
+    deadline = time.monotonic() + TIMEOUT_S
+    codex.request(
+        "turn/start",
+        {"threadId": thread_id, "effort": "low", "input": [{"type": "text", "text": text}]},
     )
-    req = urllib.request.Request(
-        TOKEN_URL, data=body.encode(), headers={"Content-Type": "application/json"}, method="POST"
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            fresh = json.loads(resp.read())
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode(errors="replace")[:300]
-        raise Fail(
-            f"Token refresh failed ({e.code}): {detail}\nRun `codex login` to sign in again."
-        ) from e
-    for key in ("id_token", "access_token", "refresh_token"):
-        if fresh.get(key):
-            auth["tokens"][key] = fresh[key]
-    # timezone.utc, not UTC: macOS /usr/bin/python3 is 3.9.
-    now = datetime.now(timezone.utc)  # noqa: UP017
-    auth["last_refresh"] = now.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".auth.", suffix=".json")
-    with os.fdopen(fd, "w") as f:
-        json.dump(auth, f, indent=2)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
-    return auth
+    failed: dict[str, Any] | None = None
+    detail = ""
+    while True:
+        msg = codex.next_notification(deadline)
+        params = msg.get("params") or {}
+        if msg["method"] == "item/completed":
+            item = params["item"]
+            if item["type"] == "agentMessage":
+                detail = item.get("text") or detail
+            elif item["type"] == "imageGeneration":
+                if item.get("result"):
+                    return item, base64.b64decode(item["result"])
+                if item.get("status") == "completed" and item.get("savedPath"):
+                    return item, Path(item["savedPath"]).read_bytes()
+                failed = item
+        elif msg["method"] == "turn/completed":
+            error = params["turn"].get("error") or {}
+            raise Fail(failure_message(failed, error.get("message") or detail))
 
 
-def codex_version() -> str:
-    try:
-        out = subprocess.run(
-            ["codex", "--version"], capture_output=True, text=True, timeout=10
-        ).stdout
-        return out.split()[-1]
-    except (OSError, subprocess.SubprocessError, IndexError):
-        return "0.0.0"
-
-
-def data_url(path: Path) -> str:
-    if not path.is_file():
-        raise Fail(f"reference image not found: {path}", 2)
-    mime = mimetypes.guess_type(path.name)[0] or "image/png"
-    return f"data:{mime};base64,{base64.b64encode(path.read_bytes()).decode()}"
-
-
-def post(url: str, body: dict[str, Any], tokens: dict[str, Any], version: str) -> tuple[int, bytes]:
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {tokens['access_token']}",
-        "originator": "codex_cli_rs",
-        "version": version,
-        "User-Agent": f"codex_cli_rs/{version}",
-    }
-    if acct := account_id(tokens):
-        headers["ChatGPT-Account-ID"] = acct
-    req = urllib.request.Request(
-        url, data=json.dumps(body).encode(), headers=headers, method="POST"
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
-            return resp.status, resp.read()
-    except urllib.error.HTTPError as e:
-        return e.code, e.read()
-
-
-def run(args: argparse.Namespace) -> dict[str, Any]:
-    out = Path(args.out).expanduser()
+def build_call(args: argparse.Namespace, out: Path) -> dict[str, Any]:
     if out.exists() and not args.force:
         raise Fail(f"{out} exists; pick a new path or pass --force.", 2)
     prompt = sys.stdin.read() if args.prompt == "-" else args.prompt
     if not prompt.strip():
         raise Fail("empty prompt", 2)
-    refs = [Path(r).expanduser() for r in args.ref]
+    refs = [Path(r).expanduser().resolve() for r in args.ref]
     if len(refs) > MAX_REFS:
         raise Fail(f"at most {MAX_REFS} --ref images", 2)
+    for ref in refs:
+        if not ref.is_file():
+            raise Fail(f"reference image not found: {ref}", 2)
     if args.gif != (out.suffix.lower() == ".gif"):
         raise Fail("--gif and a .gif --out go together", 2)
     if not args.gif and (args.frames or args.frame_ms):
@@ -176,62 +132,50 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     if args.frame_ms is not None and args.frame_ms not in GIF_FRAME_MS:
         raise Fail("--frame-ms must be 20-2000", 2)
 
-    body: dict[str, Any] = {
+    call: dict[str, Any] = {
         "prompt": prompt,
-        "model": IMAGE_MODEL,
-        "background": args.background,
-        "quality": args.quality,
-        # The server picks dimensions from the prompt for ChatGPT sign-ins; size is ignored.
-        "size": "auto",
+        "transparent_background": args.background == "transparent",
     }
-    if args.gif:
-        body["output_format"] = "gif"
-        if args.frames is not None:
-            body["frame_count"] = args.frames
-        if args.frame_ms is not None:
-            body["frame_duration_ms"] = args.frame_ms
     if refs:
-        body["images"] = [{"image_url": data_url(r)} for r in refs]
-    url = f"{BASE_URL}/images/{'edits' if refs else 'generations'}"
+        call["referenced_image_paths"] = [str(r) for r in refs]
+    if args.gif:
+        frames = {"frame_count": args.frames, "frame_duration_ms": args.frame_ms}
+        call["gif"] = {k: v for k, v in frames.items() if v is not None}
+    return call
 
-    auth_path = codex_home() / "auth.json"
-    auth = load_auth(auth_path)
-    exp = jwt_exp(auth["tokens"]["access_token"])
-    if exp is not None and exp - time.time() < REFRESH_MARGIN_S:
-        auth = refresh(auth_path)
-    version = codex_version()
 
+def run(args: argparse.Namespace) -> dict[str, Any]:
+    out = Path(args.out).expanduser()
+    call = build_call(args, out)
     started = time.monotonic()
-    status, raw = post(url, body, auth["tokens"], version)
-    if status == 401:
-        auth = refresh(auth_path)
-        status, raw = post(url, body, auth["tokens"], version)
-    if status != 200:
-        detail = raw.decode(errors="replace")[:500]
-        if "GIF output is not enabled" in detail:
-            hint = (
-                " GIF output is not enabled for this account yet; generate frames as PNGs instead."
-            )
-        elif "invalid_image_file" in detail:
-            hint = " A reference image was rejected; re-save it as an 8-bit PNG."
-        elif "image_gen" in detail or status == 429:
-            hint = " Image quota likely exhausted; see resets_at."
-        else:
-            hint = ""
-        raise Fail(f"HTTP {status} from {url}: {detail}{hint}")
+    feature_args = ("--enable", GIF_FEATURE) if args.gif else ()
+    with CodexAppServer("codex-imagegen", *feature_args) as codex:
+        model = pick_model(codex)
+        thread: dict[str, Any] = {
+            "model": model,
+            "baseInstructions": INSTRUCTIONS,
+            "config": LEAN_CONFIG,
+        }
+        if not args.ref:
+            # Codex reads reference files through an environment; without refs none is needed.
+            thread["environments"] = []
+        item, data = request_image(codex, codex.start_thread(thread), call)
 
-    resp = json.loads(raw)
-    b64 = (resp.get("data") or [{}])[0].get("b64_json")
-    if not b64:
-        raise Fail(f"no image in response: {raw[:300]!r}")
+    if args.gif and not data.startswith(b"GIF8"):
+        raise Fail("Codex returned a still image instead of a GIF.")
+    verbatim = item.get("revisedPrompt") == call["prompt"]
+    if not verbatim:
+        print(f"codex_imagegen: prompt sent as: {item.get('revisedPrompt')}", file=sys.stderr)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(base64.b64decode(b64))
+    out.write_bytes(data)
+    transparent = item.get("transparentBackground")
     return {
         "path": str(out.resolve()),
-        "mode": "edit" if refs else "generate",
-        "size": resp.get("size"),
-        "quality": resp.get("quality"),
-        "background": resp.get("background"),
+        "mode": "edit" if args.ref else "generate",
+        "size": image_size(data),
+        "background": {True: "transparent", False: "opaque"}.get(transparent),
+        "prompt_verbatim": verbatim,
+        "model": model,
         "seconds": round(time.monotonic() - started, 1),
     }
 
@@ -243,8 +187,7 @@ def main() -> int:
     p.add_argument(
         "-r", "--ref", action="append", default=[], help="reference/edit image (repeatable, max 5)"
     )
-    p.add_argument("--quality", default="auto", choices=["auto", "low", "medium", "high"])
-    p.add_argument("--background", default="auto", choices=["auto", "transparent", "opaque"])
+    p.add_argument("--background", default="opaque", choices=["opaque", "transparent"])
     p.add_argument("--gif", action="store_true", help="animated looping GIF (2-16 frames)")
     p.add_argument("--frames", type=int, help="GIF frame count, 2-16 (server default 9)")
     p.add_argument("--frame-ms", type=int, help="GIF frame duration in ms, 20-2000 (default 200)")

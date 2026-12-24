@@ -13,25 +13,30 @@ description: >-
 # codex-imagegen
 
 `scripts/codex_imagegen.py` (EXECUTE; stdlib Python 3.9+; the path is
-relative to this skill's directory, so cd there or use the absolute path) calls
-the same backend endpoint as Codex's built-in `image_gen` tool. It authenticates
-with the ChatGPT tokens in `${CODEX_HOME:-~/.codex}/auth.json`. Never ask the
-user for an OpenAI API key for this.
+relative to this skill's directory, so cd there or use the absolute path) runs
+one minimal Codex turn through `codex app-server`. The turn's only job is a
+single call to Codex's built-in `image_gen` tool. Codex uses its own login, so
+each machine needs only `codex` on `PATH` and one `codex login`. Never ask the
+user for an OpenAI API key, and never read or copy Codex's credentials.
 
 ```bash
-scripts/codex_imagegen.py "<prompt>" -o <out.png> [--quality low|medium|high|auto] \
-  [--background auto|transparent|opaque] [-r <image> ...] [--force] \
+scripts/codex_imagegen.py "<prompt>" -o <out.png> [--background opaque|transparent] \
+  [-r <image> ...] [--force] \
   [--gif [--frames 2-16] [--frame-ms 20-2000]]
 ```
 
-- It prints one JSON line (`path`, `mode`, `size`, `quality`, `background`,
-  `seconds`). Look at the file after each run before calling the result done.
+- It prints one JSON line (`path`, `mode`, `size`, `background`,
+  `prompt_verbatim`, `model`, `seconds`). Look at the file after each run
+  before calling the result done.
+- `prompt_verbatim: false` means the model reworded the prompt. The wording it
+  used is on stderr. Check the image against the original request.
 - Passing `-r` switches to an edit: up to 5 images go in as edit targets or
   references. Name each image's role in the prompt, for example "Image 1:
   edit target; Image 2: style reference". List what must stay unchanged.
 - `-` as the prompt reads it from stdin. Use this for long, structured prompts.
-- A call takes about 15-40 s. Run independent images in parallel (`&` then
-  `wait`), one call per distinct asset.
+- A call takes about 15-40 s and up to about 17k Codex tokens, plus image
+  quota. Run independent images in parallel (`&` then `wait`), one call per
+  distinct asset.
 
 ## Controls that behave differently from the API docs
 
@@ -41,10 +46,12 @@ scripts/codex_imagegen.py "<prompt>" -o <out.png> [--quality low|medium|high|aut
   back at about 2.33:1 (1916x821). The ratio is followed roughly and the output
   is not a standard size, so resize or crop afterwards to hit exact pixels (for
   example `sips -z`).
-- **`high` is not honoured on ChatGPT sign-ins.** `low` is honoured, but
-  `high` came back as `medium` (2026-09-23) and as `low` (2026-11-05). The response
-  JSON reports the tier you actually got. Use `low` for drafts and iteration,
-  and `auto` for finals.
+- **There is no quality argument.** Codex's `image_gen` tool always asks for
+  `auto`.
+- **Editing a transparent cutout.** The default background is opaque, and an
+  opaque edit bakes the cutout's hidden edge noise into the picture. Pass
+  `--background transparent` again, or flatten it first
+  (`magick in.png -background white -flatten ref.png`).
 - `--background transparent` returns real alpha, but that alpha is soft: the
   subject sits at about 251-253 rather than 255, faint noise runs out to the
   canvas edges, and some edges have a colour fringe. For an asset that needs
@@ -57,29 +64,23 @@ scripts/codex_imagegen.py "<prompt>" -o <out.png> [--quality low|medium|high|aut
 - **Edits reject some phone photos.** A Pixel "UHDR" JPEG (16-bit) came back
   `400 invalid_image_file`. Re-save every `-r` input as an 8-bit PNG first
   (`magick in.jpg -depth 8 -strip ref.png`).
-- `quality: auto` on an edit sometimes returns `low`; check the JSON and rerun
-  a final asset that came back `low`.
 
 ## Animated GIFs
 
-`--gif` asks the server to assemble a looping GIF. `-o` must end in `.gif`.
-It sends the same fields as Codex's `image_gen` tool: `output_format: "gif"`,
-plus `frame_count` and `frame_duration_ms` when given (server defaults: 9
-frames at 200 ms).
+`--gif` returns a looping GIF, and `-o` must end in `.gif`. It switches on
+Codex's `image_generation_animation` feature for that one run. Server defaults
+are 9 frames at 200 ms. If GIF output is refused, make the frames as PNG edits
+of one base image and join them with `magick -delay 20 -loop 0 f*.png out.gif`.
 
-- **Not enabled for this sign-in yet (checked 2026-11-05).** The server
-  answers `400 GIF output is not enabled for this request`. Codex 0.166 has
-  no GIF flag either: `image_generation_animation` exists only on Codex
-  `main`. Until it works, make the frames as PNG edits of one base image (see
-  below) and join them with `magick -delay 20 -loop 0 f*.png out.gif`.
 - To change a GIF, do not pass the GIF as `-r`. Split its frames into a
   spritesheet with equal cells in a regular grid, pass that, and set `--gif`.
   This is the procedure Codex's tool description gives the model.
 
 ## The image model
 
-The script sends `model: "gpt-image-2"`, as Codex's source does. The server
-picks the model, so Images 2.6 needs no client change.
+Codex and the server pick the image model, so a new one needs no change here.
+The turn itself runs on the newest `luna` model Codex offers, or on Codex's
+default when there is none. That model only copies the arguments across.
 
 ## A consistent set of characters or assets
 
@@ -100,22 +101,28 @@ Separate generations drift in style. What held a five-person cast together
 
 ## Failures
 
-- **Missing auth, or the refresh fails.** Tell the user to run `codex login`
-  (ChatGPT sign-in). An expired access token refreshes by itself: the script
-  rotates the tokens and writes them back into `auth.json`, the same way
-  Codex does.
-- **HTTP 429, or an error naming `image_gen`.** The plan's image quota is
-  used up. Report the reset time from the error. Do not retry in a loop.
-- **Any other non-200 status.** The endpoint is undocumented Codex internals.
-  Fall back to Codex itself and report which route produced the image:
+- **`Codex has no ChatGPT sign-in here`.** Tell the user to run `codex login`
+  on this machine. Do not copy a login from another machine: refresh tokens
+  are single-use, so shared copies sign each other out.
+- **`image quota is used up`.** Report the reset time from the error. Do not
+  retry in a loop.
+- **`Codex made no image`.** The error carries Codex's reason. Do not rephrase
+  a prompt to get round a content block.
+- **Any app-server protocol error.** The interface is experimental. Update
+  Codex first (0.177.4 and 0.180.0 work), then fall back to a full agent run:
   `codex exec --skip-git-repo-check -s workspace-write "Use the imagegen
   skill to generate <prompt>, then copy the result to ./<out.png> and print
-  its path"`. This is slower (about 50 s) and spends Codex agent tokens as
-  well as image quota.
+  its path"`. This is slower and uses several times the tokens.
+- **Sandboxed sessions.** `agent-sandbox` blocks Codex's login and
+  `chatgpt.com`. Hand the exact command to the user to run outside it.
+
+Codex also keeps its own copy of each image in
+`${CODEX_HOME:-~/.codex}/generated_images/`.
 
 For prompt structure (use-case slug, subject, style, composition, verbatim
 text, constraints), Codex's bundled skill is a good reference:
 `${CODEX_HOME:-~/.codex}/skills/.system/imagegen/references/prompting.md`.
 
-`tests/` holds the CLI contract against a fake backend:
-`uv run --with pytest python -m pytest tests`.
+`tests/` holds the CLI contract against a stand-in `codex` executable:
+`uv run --with pytest python -m pytest tests`. `scripts/codex_app_server.py` is
+shared with `codex-audiogen`; change both copies together.
