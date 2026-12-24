@@ -1,13 +1,11 @@
-"""CLI contract for scripts/codex_audiogen.py against a fake Codex MCP + Sediment backend."""
+"""CLI contract for scripts/codex_audiogen.py against a fake `codex app-server`."""
 
 from __future__ import annotations
 
 import base64
 import importlib.util
 import json
-import os
 import ssl
-import stat
 import struct
 import subprocess
 import sys
@@ -21,7 +19,19 @@ from typing import Any
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "codex_audiogen.py"
+SKILL = Path(__file__).resolve().parents[1]
+SCRIPT = SKILL / "scripts" / "codex_audiogen.py"
+CLIENT = SKILL / "scripts" / "codex_app_server.py"
+
+# Stands in for the codex binary: relays each stdio JSON-RPC line to the test's HTTP server.
+FAKE_CODEX = f"""#!{sys.executable}
+import json, os, sys, urllib.request
+for line in sys.stdin:
+    body = json.dumps({{"argv": sys.argv[1:], "msg": json.loads(line)}}).encode()
+    with urllib.request.urlopen(os.environ["FAKE_CODEX_URL"], data=body) as resp:
+        for msg in json.loads(resp.read()):
+            print(json.dumps(msg), flush=True)
+"""
 
 
 def make_wav(
@@ -70,14 +80,12 @@ class FakeBackend:
     def __init__(self, base_url: str) -> None:
         self.base_url = base_url
         self.requests: list[dict[str, Any]] = []
-        self.valid_token = "access-1"
-        self.session_id = "sess-123"
-        self.use_sse = False
         self.pending_polls = 0
-        self.fail_mcp_status: tuple[int, dict[str, Any]] | None = None
+        self.account: dict[str, Any] | None = {"type": "chatgpt"}
+        self.rpc_error: dict[str, Any] | None = None
+        self.server_request: dict[str, Any] | None = None
+        self.held: list[dict[str, Any]] = []
         self.tool_error: dict[str, Any] | None = None
-        self.uploaded_blobs: dict[str, bytes] = {}
-        self.finalize_retries = 0
         self.blobs: dict[str, bytes] = {
             "/download/a.wav": WAV_A,
             "/download/a.dat": DAT_A,
@@ -239,128 +247,37 @@ class FakeBackend:
 
         return {"content": [{"type": "text", "text": f"Unknown tool: {name}"}], "isError": True}
 
-    def handle_post(self, h: BaseHTTPRequestHandler) -> tuple[int, dict[str, str], bytes]:
-        raw_body = h.rfile.read(int(h.headers.get("Content-Length", "0")))
-        body = json.loads(raw_body) if raw_body else {}
-        headers = {k.lower(): v for k, v in h.headers.items()}
-        self.requests.append({"method": "POST", "path": h.path, "headers": headers, "body": body})
+    def handle_rpc(self, msg: dict[str, Any]) -> list[dict[str, Any]]:
+        self.requests.append({"method": "RPC", "path": "rpc", "msg": msg})
+        if "method" not in msg:
+            return self.held  # The client answered server_request, so the call can finish.
+        if "id" not in msg:
+            return []
+        method = msg["method"]
+        result: dict[str, Any] = {}
+        if method == "account/read":
+            result = {"account": self.account, "requiresOpenaiAuth": True}
+        elif method == "thread/start":
+            result = {"thread": {"id": "thread-1"}}
+        elif method == "mcpServer/tool/call":
+            if self.rpc_error is not None:
+                return [{"id": msg["id"], "error": self.rpc_error}]
+            result = {
+                "structuredContent": None,
+                **self._handle_tool_call({**msg["params"], "name": msg["params"]["tool"]}),
+            }
+        reply = {"id": msg["id"], "result": result}
+        if method == "mcpServer/tool/call" and self.server_request is not None:
+            self.held = [reply]
+            return [self.server_request]
+        return [{"method": "some/notification", "params": {}}, reply]
 
-        if h.path == "/oauth/token":
-            self.valid_token = "access-2"
-            return (
-                200,
-                {"Content-Type": "application/json"},
-                json.dumps(
-                    {
-                        "access_token": "access-2",
-                        "refresh_token": "refresh-2",
-                        "id_token": "id-2",
-                    }
-                ).encode(),
-            )
-
-        if headers.get("authorization") != f"Bearer {self.valid_token}":
-            return (
-                401,
-                {"Content-Type": "application/json"},
-                json.dumps({"error": "expired"}).encode(),
-            )
-
-        if h.path == "/backend-api/files":
-            return (
-                200,
-                {"Content-Type": "application/json"},
-                json.dumps(
-                    {
-                        "file_id": "file_uploaded_1",
-                        "upload_url": f"{self.base_url}/upload/file_uploaded_1",
-                        "upload_headers": {"x-custom-upload": "yes"},
-                    }
-                ).encode(),
-            )
-
-        if h.path == "/backend-api/files/file_uploaded_1/uploaded":
-            if self.finalize_retries > 0:
-                self.finalize_retries -= 1
-                return (
-                    200,
-                    {"Content-Type": "application/json"},
-                    json.dumps({"status": "retry"}).encode(),
-                )
-            return (
-                200,
-                {"Content-Type": "application/json"},
-                json.dumps(
-                    {
-                        "status": "success",
-                        "download_url": f"{self.base_url}/download/a.dat",
-                        "file_name": "clip.dat",
-                        "mime_type": "application/octet-stream",
-                        "file_size_bytes": len(
-                            self.uploaded_blobs.get("/upload/file_uploaded_1", b"")
-                        ),
-                    }
-                ).encode(),
-            )
-
-        if h.path == "/backend-api/ps/mcp":
-            if self.fail_mcp_status is not None:
-                code, payload = self.fail_mcp_status
-                return code, {"Content-Type": "application/json"}, json.dumps(payload).encode()
-
-            method = body.get("method")
-            req_id = body.get("id")
-            if method == "notifications/initialized":
-                return 202, {}, b""
-            if method == "initialize":
-                rpc = {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "result": {
-                        "protocolVersion": "2025-06-18",
-                        "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "plugin-runtime", "version": "0.1.0"},
-                    },
-                }
-                resp_headers = {"Mcp-Session-Id": self.session_id}
-            elif method == "tools/call":
-                rpc = {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "result": self._handle_tool_call(body["params"]),
-                }
-                resp_headers = {}
-            else:
-                rpc = {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "error": {"code": -32601, "message": f"Method not found: {method}"},
-                }
-                resp_headers = {}
-
-            if self.use_sse:
-                sse = f"event: message\ndata: {json.dumps(rpc)}\n\n".encode()
-                return 200, {**resp_headers, "Content-Type": "text/event-stream"}, sse
-            return (
-                200,
-                {**resp_headers, "Content-Type": "application/json"},
-                json.dumps(rpc).encode(),
-            )
-
-        return (
-            404,
-            {"Content-Type": "application/json"},
-            json.dumps({"error": "not found"}).encode(),
-        )
-
-    def handle_put(self, h: BaseHTTPRequestHandler) -> tuple[int, dict[str, str], bytes]:
-        data = h.rfile.read(int(h.headers.get("Content-Length", "0")))
-        headers = {k.lower(): v for k, v in h.headers.items()}
-        self.requests.append(
-            {"method": "PUT", "path": h.path, "headers": headers, "size": len(data)}
-        )
-        self.uploaded_blobs[h.path] = data
-        return 201, {}, b""
+    def tool_calls(self) -> list[dict[str, Any]]:
+        return [
+            r["msg"]["params"]
+            for r in self.requests
+            if r["method"] == "RPC" and r["msg"].get("method") == "mcpServer/tool/call"
+        ]
 
     def handle_get(self, h: BaseHTTPRequestHandler) -> tuple[int, dict[str, str], bytes]:
         path = h.path.split("?", 1)[0]
@@ -384,10 +301,9 @@ def backend() -> Iterator[tuple[FakeBackend, str]]:
             self.wfile.write(body)
 
         def do_POST(self) -> None:
-            self._write(*state_holder[0].handle_post(self))
-
-        def do_PUT(self) -> None:
-            self._write(*state_holder[0].handle_put(self))
+            raw = self.rfile.read(int(self.headers["Content-Length"]))
+            replies = state_holder[0].handle_rpc(json.loads(raw)["msg"])
+            self._write(200, {}, json.dumps(replies).encode())
 
         def do_GET(self) -> None:
             self._write(*state_holder[0].handle_get(self))
@@ -405,32 +321,23 @@ def backend() -> Iterator[tuple[FakeBackend, str]]:
 
 
 @pytest.fixture
-def codex_home(tmp_path: Path) -> Path:
-    home = tmp_path / "codex"
-    home.mkdir()
-    auth = {
-        "OPENAI_API_KEY": None,
-        "auth_mode": "chatgpt",
-        "last_refresh": "2026-01-01T00:00:00Z",
-        "tokens": {
-            "access_token": "access-1",
-            "refresh_token": "refresh-1",
-            "id_token": "id-1",
-            "account_id": "acct-test",
-        },
-    }
-    (home / "auth.json").write_text(json.dumps(auth))
-    return home
+def codex_bin(tmp_path: Path) -> Path:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    codex = bin_dir / "codex"
+    codex.write_text(FAKE_CODEX)
+    codex.chmod(0o755)
+    return bin_dir
 
 
 def run_cli(
-    base_url: str, home: Path, *args: str, stdin: str | None = None
+    base_url: str, bin_dir: Path, *args: str, stdin: str | None = None
 ) -> subprocess.CompletedProcess[str]:
     env = {
-        "PATH": "/usr/bin:/bin",
-        "CODEX_HOME": str(home),
-        "CODEX_AUDIOGEN_BACKEND_URL": f"{base_url}/backend-api",
-        "CODEX_REFRESH_TOKEN_URL_OVERRIDE": f"{base_url}/oauth/token",
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "HOME": str(bin_dir.parent),
+        "FAKE_CODEX_URL": f"{base_url}/rpc",
+        "CODEX_AUDIOGEN_LOOPBACK_DOWNLOADS": "1",
         "CODEX_AUDIOGEN_POLL_INTERVAL_S": "0.01",
     }
     return subprocess.run(
@@ -444,14 +351,14 @@ def run_cli(
     )
 
 
-def test_generate_writes_wav_and_dat_with_codex_mcp_headers(
-    backend: tuple[FakeBackend, str], codex_home: Path, tmp_path: Path
+def test_generate_calls_sound_through_codex_and_writes_wav_and_dat(
+    backend: tuple[FakeBackend, str], codex_bin: Path, tmp_path: Path
 ) -> None:
     state, url = backend
     out = tmp_path / "clips" / "rain.wav"
     res = run_cli(
         url,
-        codex_home,
+        codex_bin,
         "generate",
         "Gentle rain on a roof",
         "-o",
@@ -478,52 +385,35 @@ def test_generate_writes_wav_and_dat_with_codex_mcp_headers(
     assert info["channels"] == 2
     assert info["near_silent"] is False
 
-    mcp_calls = [r for r in state.requests if r["path"] == "/backend-api/ps/mcp"]
-    assert [r["body"]["method"] for r in mcp_calls] == [
-        "initialize",
-        "notifications/initialized",
-        "tools/call",
-    ]
-    call = mcp_calls[2]
-    assert call["headers"]["chatgpt-account-id"] == "acct-test"
-    assert call["headers"]["x-openai-product-sku"] == "codex"
-    assert call["headers"]["originator"] == "codex_cli_rs"
-    assert call["headers"]["mcp-session-id"] == "sess-123"
-    assert call["body"]["params"]["name"] == "sound.generate_audio"
-    assert call["body"]["params"]["arguments"] == {
-        "seconds": 3.0,
-        "caption": {
-            "description": "Gentle rain on a roof",
-            "genres": ["ambient"],
-            "keywords": ["cozy"],
+    [call] = state.tool_calls()
+    assert call == {
+        "threadId": "thread-1",
+        "server": "codex_apps",
+        "tool": "sound.generate_audio",
+        "arguments": {
+            "seconds": 3.0,
+            "caption": {
+                "description": "Gentle rain on a roof",
+                "genres": ["ambient"],
+                "keywords": ["cozy"],
+            },
+            "seed": 42,
         },
-        "seed": 42,
     }
-    meta = call["body"]["params"]["_meta"]["_codex_apps"]
-    assert (
-        meta["resource_uri"]
-        == "/connector_openai_audiogen/implicit_link::connector_openai_audiogen/generate_audio"
-    )
-    assert meta["contains_mcp_source"] is True
 
 
-def test_generate_handles_sse_and_async_polling(
-    backend: tuple[FakeBackend, str], codex_home: Path, tmp_path: Path
+def test_generate_polls_until_the_clip_is_ready(
+    backend: tuple[FakeBackend, str], codex_bin: Path, tmp_path: Path
 ) -> None:
     state, url = backend
-    state.use_sse = True
     state.pending_polls = 2
     out = tmp_path / "polled.wav"
     res = run_cli(
-        url, codex_home, "generate", "-", "-o", str(out), "--seconds", "10", stdin="Ocean waves"
+        url, codex_bin, "generate", "-", "-o", str(out), "--seconds", "10", stdin="Ocean waves"
     )
     assert res.returncode == 0, res.stderr
     assert out.read_bytes() == WAV_A
-    tool_names = [
-        r["body"]["params"]["name"]
-        for r in state.requests
-        if r["path"] == "/backend-api/ps/mcp" and r["body"].get("method") == "tools/call"
-    ]
+    tool_names = [c["tool"] for c in state.tool_calls()]
     assert tool_names == [
         "sound.generate_audio",
         "sound.get_audio_result",
@@ -532,13 +422,13 @@ def test_generate_handles_sse_and_async_polling(
 
 
 def test_speak_calls_extend_audio_with_voice_id_and_timed_transcript(
-    backend: tuple[FakeBackend, str], codex_home: Path, tmp_path: Path
+    backend: tuple[FakeBackend, str], codex_bin: Path, tmp_path: Path
 ) -> None:
     state, url = backend
     out = tmp_path / "line.wav"
     res = run_cli(
         url,
-        codex_home,
+        codex_bin,
         "speak",
         "Welcome aboard.",
         "--voice",
@@ -553,23 +443,18 @@ def test_speak_calls_extend_audio_with_voice_id_and_timed_transcript(
     assert res.returncode == 0, res.stderr
     assert out.read_bytes() == WAV_A
     assert json.loads(res.stdout)["mode"] == "speak"
-    call = next(
-        r
-        for r in state.requests
-        if r["path"] == "/backend-api/ps/mcp" and r["body"].get("method") == "tools/call"
-    )
-    assert call["body"]["params"]["name"] == "sound.extend_audio"
-    args = call["body"]["params"]["arguments"]
+    [call] = state.tool_calls()
+    assert call["tool"] == "sound.extend_audio"
+    args = call["arguments"]
     assert args["voice_id"] == "voice_vc_1"
     assert args["caption"]["description"] == "Warm close-miked studio read."
     assert args["transcript"] == [{"start": 0.0, "end": 3.8, "text": "Welcome aboard."}]
 
 
-def test_extend_uploads_dat_via_sediment_and_optionally_joins_wav(
-    backend: tuple[FakeBackend, str], codex_home: Path, tmp_path: Path
+def test_extend_finds_the_dat_in_history_and_optionally_joins_wav(
+    backend: tuple[FakeBackend, str], codex_bin: Path, tmp_path: Path
 ) -> None:
     state, url = backend
-    state.finalize_retries = 1
     prev_wav = tmp_path / "prev.wav"
     prev_dat = tmp_path / "prev.dat"
     prev_wav.write_bytes(WAV_A)
@@ -578,7 +463,7 @@ def test_extend_uploads_dat_via_sediment_and_optionally_joins_wav(
 
     res = run_cli(
         url,
-        codex_home,
+        codex_bin,
         "extend",
         "Add distant thunder",
         "--from",
@@ -598,29 +483,55 @@ def test_extend_uploads_dat_via_sediment_and_optionally_joins_wav(
     assert info["duration_s"] == 0.5
     assert out.with_suffix(".dat").read_bytes() == DAT_B
 
-    assert state.uploaded_blobs["/upload/file_uploaded_1"] == DAT_A
-    put_req = next(r for r in state.requests if r["method"] == "PUT")
-    assert put_req["headers"]["x-ms-blob-type"] == "BlockBlob"
-    assert put_req["headers"]["x-custom-upload"] == "yes"
+    calls = state.tool_calls()
+    assert [c["tool"] for c in calls] == [
+        "sound.list_generations",
+        "sound.get_audio_result",
+        "sound.extend_audio",
+    ]
+    assert calls[2]["arguments"]["source_state"] == {
+        "file_id": "file_00000000000000000000000000000002",
+        "download_url": f"{url}/download/a.dat?sig=secret-token",
+        "file_name": "music-3s-aabbccddeeff.dat",
+        "mime_type": "application/octet-stream",
+    }
 
-    call = next(
-        r
-        for r in state.requests
-        if r["path"] == "/backend-api/ps/mcp" and r["body"].get("method") == "tools/call"
-    )
-    assert call["body"]["params"]["name"] == "sound.extend_audio"
-    assert call["body"]["params"]["arguments"]["source_state"]["file_id"] == "file_uploaded_1"
+
+def test_extend_accepts_a_task_id_without_searching_history(
+    backend: tuple[FakeBackend, str], codex_bin: Path, tmp_path: Path
+) -> None:
+    state, url = backend
+    task = "audiogen_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    args = ["extend", "More", "--from", task, "--seconds", "3", "-o", str(tmp_path / "n.wav")]
+    res = run_cli(url, codex_bin, *args)
+    assert res.returncode == 0, res.stderr
+    calls = state.tool_calls()
+    assert [c["tool"] for c in calls] == ["sound.get_audio_result", "sound.extend_audio"]
+    assert calls[0]["arguments"] == {"task_id": task}
+
+
+def test_extend_with_a_dat_missing_from_history_stops_before_generating(
+    backend: tuple[FakeBackend, str], codex_bin: Path, tmp_path: Path
+) -> None:
+    state, url = backend
+    dat = tmp_path / "other.dat"
+    dat.write_bytes(b"x" * len(DAT_A))
+    args = ["extend", "More", "--from", str(dat), "--seconds", "3", "-o", str(tmp_path / "n.wav")]
+    res = run_cli(url, codex_bin, *args)
+    assert res.returncode == 1
+    assert "task_id" in res.stderr
+    assert "sound.extend_audio" not in [c["tool"] for c in state.tool_calls()]
 
 
 def test_extend_rejects_wav_file_before_network_call(
-    backend: tuple[FakeBackend, str], codex_home: Path, tmp_path: Path
+    backend: tuple[FakeBackend, str], codex_bin: Path, tmp_path: Path
 ) -> None:
     state, url = backend
     wav_file = tmp_path / "clip.wav"
     wav_file.write_bytes(WAV_A)
     res = run_cli(
         url,
-        codex_home,
+        codex_bin,
         "extend",
         "Keep going",
         "--from",
@@ -635,29 +546,68 @@ def test_extend_rejects_wav_file_before_network_call(
     assert state.requests == []
 
 
-def test_401_refreshes_tokens_atomically_and_retries(
-    backend: tuple[FakeBackend, str], codex_home: Path, tmp_path: Path
+@pytest.mark.parametrize("account", [None, {"type": "apiKey"}])
+def test_missing_chatgpt_login_says_codex_login(
+    backend: tuple[FakeBackend, str],
+    codex_bin: Path,
+    account: dict[str, Any] | None,
 ) -> None:
     state, url = backend
-    state.valid_token = "access-2"
-    out = tmp_path / "ok.wav"
-    res = run_cli(url, codex_home, "generate", "Soft wind", "-o", str(out), "--seconds", "2")
-    assert res.returncode == 0, res.stderr
-    assert out.read_bytes() == WAV_A
+    state.account = account
+    res = run_cli(url, codex_bin, "history")
+    assert res.returncode == 1
+    assert "codex login" in res.stderr
+    assert state.tool_calls() == []
 
-    auth_path = codex_home / "auth.json"
-    auth = json.loads(auth_path.read_text())
-    assert auth["tokens"]["access_token"] == "access-2"
-    assert auth["tokens"]["refresh_token"] == "refresh-2"
-    assert auth["last_refresh"] != "2026-01-01T00:00:00Z"
-    assert stat.S_IMODE(os.stat(auth_path).st_mode) == 0o600
+
+def test_missing_codex_binary_is_reported(backend: tuple[FakeBackend, str], tmp_path: Path) -> None:
+    _, url = backend
+    res = run_cli(url, tmp_path / "nothing", "history")
+    assert res.returncode == 1
+    assert "codex is not on PATH" in res.stderr
+
+
+def test_rpc_errors_are_reported_without_signed_urls(
+    backend: tuple[FakeBackend, str], codex_bin: Path
+) -> None:
+    state, url = backend
+    state.rpc_error = {"code": -32000, "message": "boom https://x.test/f?sig=secret-token"}
+    res = run_cli(url, codex_bin, "history")
+    assert res.returncode == 1
+    assert "boom" in res.stderr
+    assert "secret-token" not in res.stderr
+
+
+def test_server_requests_are_refused_so_calls_cannot_hang(
+    backend: tuple[FakeBackend, str], codex_bin: Path
+) -> None:
+    state, url = backend
+    state.server_request = {"id": "srv-1", "method": "mcpServer/elicitation/request", "params": {}}
+    res = run_cli(url, codex_bin, "history")
+    assert res.returncode == 0, res.stderr
+    replies = [r["msg"] for r in state.requests if r["msg"].get("id") == "srv-1"]
+    assert [r["error"]["code"] for r in replies] == [-32601]
+
+
+def test_scripts_never_touch_codex_credentials() -> None:
+    for path in (SCRIPT, CLIENT):
+        source = path.read_text()
+        assert "auth.json" not in source
+        assert "access_token" not in source
+
+
+def test_client_matches_the_codex_imagegen_copy() -> None:
+    twin = SKILL.parent / "codex-imagegen" / "scripts" / CLIENT.name
+    if not twin.exists():
+        pytest.skip("codex-imagegen is not installed beside this skill")
+    assert CLIENT.read_bytes() == twin.read_bytes()
 
 
 def test_voices_query_and_voice_preview_download(
-    backend: tuple[FakeBackend, str], codex_home: Path, tmp_path: Path
+    backend: tuple[FakeBackend, str], codex_bin: Path, tmp_path: Path
 ) -> None:
     _, url = backend
-    res = run_cli(url, codex_home, "voices", "--query", "british")
+    res = run_cli(url, codex_bin, "voices", "--query", "british")
     assert res.returncode == 0, res.stderr
     data = json.loads(res.stdout)
     assert data["total"] == 2
@@ -665,7 +615,7 @@ def test_voices_query_and_voice_preview_download(
     assert data["voices"][0]["voice_id"] == "voice_vc_1"
 
     preview = tmp_path / "audition.wav"
-    res2 = run_cli(url, codex_home, "voice", "voice_vc_1", "--preview", str(preview))
+    res2 = run_cli(url, codex_bin, "voice", "voice_vc_1", "--preview", str(preview))
     assert res2.returncode == 0, res2.stderr
     assert preview.read_bytes() == WAV_FLOAT32
     preview_info = json.loads(res2.stdout)
@@ -676,10 +626,10 @@ def test_voices_query_and_voice_preview_download(
 
 
 def test_history_and_create_voice_and_get(
-    backend: tuple[FakeBackend, str], codex_home: Path, tmp_path: Path
+    backend: tuple[FakeBackend, str], codex_bin: Path, tmp_path: Path
 ) -> None:
     _, url = backend
-    hist = run_cli(url, codex_home, "history", "--limit", "5")
+    hist = run_cli(url, codex_bin, "history", "--limit", "5")
     assert hist.returncode == 0, hist.stderr
     assert (
         json.loads(hist.stdout)["generations"][0]["task_id"]
@@ -688,7 +638,7 @@ def test_history_and_create_voice_and_get(
 
     created = run_cli(
         url,
-        codex_home,
+        codex_bin,
         "create-voice",
         "--description",
         "Calm Scottish radio host",
@@ -700,19 +650,19 @@ def test_history_and_create_voice_and_get(
 
     fetched = tmp_path / "fetched.wav"
     got = run_cli(
-        url, codex_home, "get", "audiogen_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "-o", str(fetched)
+        url, codex_bin, "get", "audiogen_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "-o", str(fetched)
     )
     assert got.returncode == 0, got.stderr
     assert fetched.read_bytes() == WAV_A
 
 
 def test_existing_output_not_overwritten_without_force(
-    backend: tuple[FakeBackend, str], codex_home: Path, tmp_path: Path
+    backend: tuple[FakeBackend, str], codex_bin: Path, tmp_path: Path
 ) -> None:
     state, url = backend
     out = tmp_path / "exists.wav"
     out.write_bytes(b"keep")
-    res = run_cli(url, codex_home, "generate", "Rain", "-o", str(out), "--seconds", "2")
+    res = run_cli(url, codex_bin, "generate", "Rain", "-o", str(out), "--seconds", "2")
     assert res.returncode == 2
     assert "codex_audiogen:" in res.stderr
     assert out.read_bytes() == b"keep"
@@ -720,7 +670,7 @@ def test_existing_output_not_overwritten_without_force(
 
 
 def test_tool_errors_surface_actionable_hints_and_never_leak_tokens(
-    backend: tuple[FakeBackend, str], codex_home: Path, tmp_path: Path
+    backend: tuple[FakeBackend, str], codex_bin: Path, tmp_path: Path
 ) -> None:
     state, url = backend
     state.tool_error = {
@@ -730,11 +680,10 @@ def test_tool_errors_surface_actionable_hints_and_never_leak_tokens(
         "isError": True,
     }
     res = run_cli(
-        url, codex_home, "generate", "Hello world", "-o", str(tmp_path / "s.wav"), "--seconds", "3"
+        url, codex_bin, "generate", "Hello world", "-o", str(tmp_path / "s.wav"), "--seconds", "3"
     )
     assert res.returncode == 1
     assert "speak --voice" in res.stderr
-    assert "access-1" not in res.stderr
     assert "sig=secret-token" not in res.stderr
 
 
@@ -749,18 +698,18 @@ def test_tool_errors_surface_actionable_hints_and_never_leak_tokens(
     ],
 )
 def test_argument_validation_rejects_bad_inputs_before_any_request(
-    backend: tuple[FakeBackend, str], codex_home: Path, tmp_path: Path, args: list[str]
+    backend: tuple[FakeBackend, str], codex_bin: Path, tmp_path: Path, args: list[str]
 ) -> None:
     state, url = backend
     fixed = [str(tmp_path / a) if a.startswith("clip.") else a for a in args]
-    res = run_cli(url, codex_home, *fixed)
+    res = run_cli(url, codex_bin, *fixed)
     assert res.returncode == 2
     assert "codex_audiogen:" in res.stderr
     assert state.requests == []
 
 
 def test_unexpected_download_host_is_rejected(
-    backend: tuple[FakeBackend, str], codex_home: Path, tmp_path: Path
+    backend: tuple[FakeBackend, str], codex_bin: Path, tmp_path: Path
 ) -> None:
     state, url = backend
     state.tool_error = {
@@ -778,7 +727,7 @@ def test_unexpected_download_host_is_rejected(
         "structuredContent": None,
     }
     res = run_cli(
-        url, codex_home, "generate", "Rain", "-o", str(tmp_path / "x.wav"), "--seconds", "2"
+        url, codex_bin, "generate", "Rain", "-o", str(tmp_path / "x.wav"), "--seconds", "2"
     )
     assert res.returncode == 1
     assert "Unexpected audio download host" in res.stderr
@@ -786,6 +735,7 @@ def test_unexpected_download_host_is_rejected(
 
 
 def load_module() -> Any:
+    sys.path.insert(0, str(SCRIPT.parent))
     spec = importlib.util.spec_from_file_location("codex_audiogen", SCRIPT)
     assert spec is not None
     assert spec.loader is not None

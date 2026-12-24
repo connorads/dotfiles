@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Generate, speak and extend audio with OpenAI Codex Sound on a ChatGPT plan.
 
-Mirrors Codex's hosted `connector_openai_audiogen` plugin over Streamable HTTP MCP
-at https://chatgpt.com/backend-api/ps/mcp, authenticated with $CODEX_HOME/auth.json.
+Calls Codex's hosted Sound tools through `codex app-server`, so Codex uses its own login.
 Stdlib only (Python 3.9+). Prints one JSON line per run on stdout; errors go to stderr.
 """
 
@@ -18,33 +17,25 @@ import re
 import signal
 import ssl
 import struct
-import subprocess
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import uuid
 import wave
 from array import array
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-BACKEND_URL = os.environ.get(
-    "CODEX_AUDIOGEN_BACKEND_URL", "https://chatgpt.com/backend-api"
-).rstrip("/")
-TOKEN_URL = os.environ.get(
-    "CODEX_REFRESH_TOKEN_URL_OVERRIDE", "https://auth.openai.com/oauth/token"
-)
-# Codex's public OAuth client id (codex-rs/login); the refresh grant is rejected without it.
-CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
-PROTOCOL_VERSION = "2025-06-18"
-CONNECTOR_ID = "connector_openai_audiogen"
-LINK_ID = f"implicit_link::{CONNECTOR_ID}"
-REFRESH_MARGIN_S = 300
+from codex_app_server import CodexAppServer, Fail, redact_urls
+
+CONNECTOR_SERVER = "codex_apps"
+TOOL_TIMEOUT_S = 300
 HTTP_TIMEOUT_S = 180
+HISTORY_PAGE = 20
+HISTORY_SEARCH_LIMIT = 100
 DEFAULT_POLL_TIMEOUT_S = 960
 _POLL_OVERRIDE = os.environ.get("CODEX_AUDIOGEN_POLL_INTERVAL_S")
 DEFAULT_POLL_INTERVAL_S = float(_POLL_OVERRIDE) if _POLL_OVERRIDE else 3.0
@@ -52,6 +43,8 @@ MAX_SEED = 9007199254740991
 MAX_TAG_ITEMS = 5
 MAX_WAV_BYTES = 116_000_000
 MAX_DAT_BYTES = 10 * 1024 * 1024
+DAT_MIME = "application/octet-stream"
+WAV_MIME = "audio/wav"
 VOICE_ID_RE = re.compile(r"^voice_[A-Za-z0-9_-]+$")
 TASK_ID_RE = re.compile(r"^(?:ag|audiogen)_[a-f0-9]{32}$")
 SEDIMENT_HOST_RE = re.compile(r"^sdmnt[a-z0-9]+\.oaiusercontent\.com$")
@@ -81,14 +74,6 @@ def ssl_context() -> ssl.SSLContext:
     return ssl.create_default_context(cafile=cafile) if cafile else ssl.create_default_context()
 
 
-class Fail(Exception):
-    """Actionable error; message goes to stderr, code is the exit status."""
-
-    def __init__(self, message: str, code: int = 1) -> None:
-        super().__init__(message)
-        self.code = code
-
-
 class NoRedirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(
         self,
@@ -102,112 +87,14 @@ class NoRedirects(urllib.request.HTTPRedirectHandler):
         raise Fail("Unexpected redirect while downloading audio file")
 
 
-def codex_home() -> Path:
-    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-
-
-def codex_version() -> str:
-    try:
-        out = subprocess.run(
-            ["codex", "--version"], check=False, capture_output=True, text=True, timeout=10
-        ).stdout
-        return out.split()[-1]
-    except (OSError, subprocess.SubprocessError, IndexError):
-        return "0.180.0"
-
-
-def load_auth(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        raise Fail(f"{path} not found. Run `codex login` (ChatGPT sign-in) first.")
-    auth = json.loads(path.read_text())
-    tokens = auth.get("tokens") or {}
-    if not tokens.get("access_token"):
-        raise Fail(
-            f"{path} has no ChatGPT tokens (auth_mode={auth.get('auth_mode')}). Run `codex login`."
-        )
-    return auth
-
-
-def jwt_claims(token: str) -> dict[str, Any]:
-    try:
-        payload = token.split(".")[1]
-        return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-    except (IndexError, ValueError):
-        return {}
-
-
-def account_id(tokens: dict[str, Any]) -> str | None:
-    if tokens.get("account_id"):
-        return str(tokens["account_id"])
-    auth_claim = jwt_claims(tokens["access_token"]).get("https://api.openai.com/auth")
-    if isinstance(auth_claim, dict) and auth_claim.get("chatgpt_account_id"):
-        return str(auth_claim["chatgpt_account_id"])
-    return None
-
-
-def refresh_auth(path: Path) -> dict[str, Any]:
-    """Rotate tokens and write them back atomically, as Codex does."""
-    auth = load_auth(path)
-    refresh_token = auth["tokens"].get("refresh_token")
-    if not refresh_token:
-        raise Fail("auth.json has no refresh_token. Run `codex login`.")
-    body = json.dumps(
-        {"grant_type": "refresh_token", "client_id": CLIENT_ID, "refresh_token": refresh_token}
-    )
-    req = urllib.request.Request(
-        TOKEN_URL, data=body.encode(), headers={"Content-Type": "application/json"}, method="POST"
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=60, context=ssl_context()) as resp:
-            fresh = json.loads(resp.read())
-    except urllib.error.HTTPError as e:
-        detail = redact_urls(e.read().decode(errors="replace")[:300])
-        raise Fail(
-            f"Token refresh failed (HTTP {e.code}): {detail}\nRun `codex login` to sign in again."
-        ) from e
-    for key in ("id_token", "access_token", "refresh_token"):
-        if fresh.get(key):
-            auth["tokens"][key] = fresh[key]
-    # timezone.utc, not UTC: macOS /usr/bin/python3 is 3.9.
-    now = datetime.now(timezone.utc)  # noqa: UP017
-    auth["last_refresh"] = now.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".auth.", suffix=".json")
-    with os.fdopen(fd, "w") as f:
-        json.dump(auth, f, indent=2)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
-    return auth
-
-
-def redact_urls(text: str) -> str:
-    return re.sub(r"(https?://[^\s\"'<>?]+)\?[^\s\"'<>]+", r"\1?<redacted>", text)
-
-
-def parse_sse_messages(raw: bytes) -> list[dict[str, Any]]:
-    messages: list[dict[str, Any]] = []
-    data_lines: list[str] = []
-    for line in raw.decode("utf-8", errors="replace").splitlines():
-        if line.startswith("data:"):
-            data_lines.append(line[5:].lstrip())
-        elif line == "" and data_lines:
-            with contextlib.suppress(json.JSONDecodeError):
-                messages.append(json.loads("\n".join(data_lines)))
-            data_lines = []
-    if data_lines:
-        with contextlib.suppress(json.JSONDecodeError):
-            messages.append(json.loads("\n".join(data_lines)))
-    return messages
-
-
-def is_loopback_backend() -> bool:
-    parsed = urllib.parse.urlsplit(BACKEND_URL)
-    return parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost")
+def allows_loopback_downloads() -> bool:
+    return os.environ.get("CODEX_AUDIOGEN_LOOPBACK_DOWNLOADS") == "1"
 
 
 def validate_download_url(url: str) -> None:
     parsed = urllib.parse.urlsplit(url)
     if (
-        is_loopback_backend()
+        allows_loopback_downloads()
         and parsed.scheme == "http"
         and parsed.hostname in ("127.0.0.1", "localhost")
     ):
@@ -218,199 +105,34 @@ def validate_download_url(url: str) -> None:
 
 class SoundClient:
     def __init__(self) -> None:
-        self.auth_path = codex_home() / "auth.json"
-        self.auth = load_auth(self.auth_path)
-        exp = jwt_claims(self.auth["tokens"]["access_token"]).get("exp")
-        if isinstance(exp, (int, float)) and exp - time.time() < REFRESH_MARGIN_S:
-            self.auth = refresh_auth(self.auth_path)
-        self.version = codex_version()
-        self.mcp_url = f"{BACKEND_URL}/ps/mcp"
-        self.files_url = f"{BACKEND_URL}/files"
-        self.session_id: str | None = None
-        self.protocol_version = PROTOCOL_VERSION
-        self._req_id = 0
-        self._initialized = False
+        self._codex = CodexAppServer("codex-audiogen")
+        self._thread_id = ""
 
-    def _base_headers(self) -> dict[str, str]:
-        tokens = self.auth["tokens"]
-        headers = {
-            "Authorization": f"Bearer {tokens['access_token']}",
-            "originator": "codex_cli_rs",
-            "version": self.version,
-            "User-Agent": f"codex_cli_rs/{self.version}",
-            "X-OpenAI-Product-Sku": "codex",
-        }
-        if acct := account_id(tokens):
-            headers["ChatGPT-Account-ID"] = acct
-        return headers
+    def __enter__(self) -> SoundClient:
+        return self
 
-    def _post_json(
-        self,
-        url: str,
-        body: dict[str, Any],
-        extra_headers: dict[str, str],
-        *,
-        retry_401: bool = True,
-    ) -> tuple[int, dict[str, str], bytes]:
-        headers = {**self._base_headers(), "Content-Type": "application/json", **extra_headers}
-        req = urllib.request.Request(
-            url, data=json.dumps(body).encode(), headers=headers, method="POST"
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S, context=ssl_context()) as resp:
-                return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
-        except urllib.error.HTTPError as e:
-            if e.code == 401 and retry_401:
-                self.auth = refresh_auth(self.auth_path)
-                return self._post_json(url, body, extra_headers, retry_401=False)
-            resp_headers = {k.lower(): v for k, v in e.headers.items()} if e.headers else {}
-            return e.code, resp_headers, e.read()
-        except urllib.error.URLError as e:
-            raise Fail(f"Network error calling {url}: {e.reason}") from e
-
-    def _rpc(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        self._req_id += 1
-        req_id = self._req_id
-        payload: dict[str, Any] = {"jsonrpc": "2.0", "id": req_id, "method": method}
-        if params is not None:
-            payload["params"] = params
-        extra: dict[str, str] = {"Accept": "application/json, text/event-stream"}
-        if self.session_id:
-            extra["Mcp-Session-Id"] = self.session_id
-            extra["MCP-Protocol-Version"] = self.protocol_version
-        status, headers, raw = self._post_json(self.mcp_url, payload, extra)
-        if status == 429:
-            detail = redact_urls(raw.decode("utf-8", errors="replace")[:400])
-            raise Fail(f"HTTP 429 from {self.mcp_url}: Sound quota or rate limit reached. {detail}")
-        if status not in (200, 202):
-            detail = redact_urls(raw.decode("utf-8", errors="replace")[:500])
-            raise Fail(f"HTTP {status} from {self.mcp_url} during {method}: {detail}")
-        if sid := headers.get("mcp-session-id"):
-            self.session_id = sid
-        ctype = headers.get("content-type", "")
-        if "text/event-stream" in ctype:
-            msgs = parse_sse_messages(raw)
-            for m in reversed(msgs):
-                if m.get("id") == req_id or "result" in m or "error" in m:
-                    return m
-            raise Fail(f"MCP {method} SSE stream contained no JSON-RPC response")
-        if not raw.strip():
-            return {}
-        return json.loads(raw)
-
-    def ensure_initialized(self) -> None:
-        if self._initialized:
-            return
-        msg = self._rpc(
-            "initialize",
-            {
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {
-                    "name": "codex-mcp-client",
-                    "title": "Codex",
-                    "version": self.version,
-                },
-            },
-        )
-        if "error" in msg:
-            raise Fail(f"MCP initialize failed: {redact_urls(json.dumps(msg['error']))}")
-        result = msg.get("result") or {}
-        if pv := result.get("protocolVersion"):
-            self.protocol_version = str(pv)
-        extra: dict[str, str] = {"Accept": "application/json, text/event-stream"}
-        if self.session_id:
-            extra["Mcp-Session-Id"] = self.session_id
-            extra["MCP-Protocol-Version"] = self.protocol_version
-        status, _, raw = self._post_json(
-            self.mcp_url, {"jsonrpc": "2.0", "method": "notifications/initialized"}, extra
-        )
-        if status not in (200, 202, 204):
-            detail = redact_urls(raw.decode("utf-8", errors="replace")[:300])
-            raise Fail(f"MCP notifications/initialized failed (HTTP {status}): {detail}")
-        self._initialized = True
+    def __exit__(self, *_: object) -> None:
+        self._codex.close()
 
     def call_tool(self, action: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        self.ensure_initialized()
-        call_id = str(uuid.uuid4())
-        msg = self._rpc(
-            "tools/call",
+        if not self._thread_id:
+            self._thread_id = self._codex.start_thread()
+        result = self._codex.request(
+            "mcpServer/tool/call",
             {
-                "name": f"sound.{action}",
+                "threadId": self._thread_id,
+                "server": CONNECTOR_SERVER,
+                "tool": f"sound.{action}",
                 "arguments": arguments,
-                "_meta": {
-                    "callId": call_id,
-                    "_codex_apps": {
-                        "resource_uri": f"/{CONNECTOR_ID}/{LINK_ID}/{action}",
-                        "contains_mcp_source": True,
-                        "call_id": call_id,
-                    },
-                },
             },
+            TOOL_TIMEOUT_S,
         )
-        if "error" in msg:
-            raise Fail(f"sound.{action} RPC error: {redact_urls(json.dumps(msg['error']))}")
-        result = msg.get("result") or {}
         if result.get("isError"):
             raise Fail(format_tool_error(action, result))
         return result
 
-    def upload_file(self, path: Path, action_name: str) -> dict[str, Any]:
-        data = path.read_bytes()
-        create_body = {
-            "file_name": path.name,
-            "file_size": len(data),
-            "use_case": "codex",
-            "codex_connector_id": CONNECTOR_ID,
-            "codex_action_name": action_name,
-        }
-        status, _, raw = self._post_json(self.files_url, create_body, {})
-        if status not in (200, 201):
-            detail = redact_urls(raw.decode("utf-8", errors="replace")[:400])
-            raise Fail(f"File upload create failed (HTTP {status}): {detail}")
-        created = json.loads(raw)
-        file_id = created["file_id"]
-        upload_url = created["upload_url"]
 
-        put_headers = {
-            "x-ms-blob-type": "BlockBlob",
-            "x-ms-client-request-id": str(uuid.uuid4()),
-            "Content-Length": str(len(data)),
-        }
-        for k, v in (created.get("upload_headers") or {}).items():
-            put_headers[k] = v
-        put_req = urllib.request.Request(upload_url, data=data, headers=put_headers, method="PUT")
-        try:
-            with urllib.request.urlopen(
-                put_req, timeout=HTTP_TIMEOUT_S, context=ssl_context()
-            ) as resp:
-                if resp.status not in (200, 201):
-                    raise Fail(f"Blob upload failed (HTTP {resp.status})")
-        except urllib.error.HTTPError as e:
-            raise Fail(f"Blob upload failed (HTTP {e.code})") from e
-
-        fin_url = f"{self.files_url}/{file_id}/uploaded"
-        deadline = time.monotonic() + 30
-        while True:
-            fstatus, _, fraw = self._post_json(fin_url, {}, {})
-            if fstatus not in (200, 201):
-                detail = redact_urls(fraw.decode("utf-8", errors="replace")[:400])
-                raise Fail(f"File upload finalise failed (HTTP {fstatus}): {detail}")
-            fin = json.loads(fraw)
-            state = fin.get("status")
-            if state == "success":
-                payload: dict[str, Any] = {
-                    "file_id": file_id,
-                    "download_url": fin["download_url"],
-                    "file_name": fin.get("file_name") or path.name,
-                }
-                if fin.get("mime_type"):
-                    payload["mime_type"] = fin["mime_type"]
-                return payload
-            if state == "retry" and time.monotonic() < deadline:
-                time.sleep(min(0.25, DEFAULT_POLL_INTERVAL_S))
-                continue
-            raise Fail(f"File upload finalise returned {state!r}: {fin.get('error_message', '')}")
+Connect = Callable[[], SoundClient]
 
 
 def text_blocks(result: dict[str, Any]) -> list[str]:
@@ -500,6 +222,72 @@ def download_bytes(url: str, max_bytes: int, expected_size: int | None = None) -
     if expected_size is not None and len(data) != expected_size:
         raise Fail(f"Downloaded byte count mismatch: got {len(data)}, expected {expected_size}")
     return data
+
+
+def linked_file(result: dict[str, Any], mime_type: str) -> dict[str, Any] | None:
+    return next((b for b in resource_links(result) if b.get("mimeType") == mime_type), None)
+
+
+def download_link(link: dict[str, Any], max_bytes: int) -> bytes:
+    url = (link.get("_meta") or {}).get("openai/downloadUrl")
+    if not isinstance(url, str):
+        raise Fail(f"{link.get('mimeType')} link is missing openai/downloadUrl")
+    size = link.get("size")
+    return download_bytes(url, max_bytes, size if isinstance(size, int) else None)
+
+
+def clip_age_gap(clip: dict[str, Any], saved_at: float) -> float:
+    try:
+        # Python 3.9 does not parse a trailing Z.
+        created = datetime.fromisoformat(str(clip.get("created_at")).replace("Z", "+00:00"))
+    except ValueError:
+        return math.inf
+    return abs(created.timestamp() - saved_at)
+
+
+def find_in_history(client: SoundClient, dat_file: Path) -> dict[str, Any]:
+    """Return Sound's stored copy of a local .dat, trying clips made nearest its mtime first."""
+    wanted = dat_file.read_bytes()
+    clips: list[dict[str, Any]] = []
+    params: dict[str, Any] = {"limit": HISTORY_PAGE}
+    while len(clips) < HISTORY_SEARCH_LIMIT:
+        page = parse_result_payload(client.call_tool("list_generations", params))
+        clips += page.get("generations") or []
+        if not page.get("next_cursor"):
+            break
+        params["after"] = page["next_cursor"]
+    saved_at = dat_file.stat().st_mtime
+    for clip in sorted(clips, key=lambda c: clip_age_gap(c, saved_at)):
+        try:
+            result = client.call_tool("get_audio_result", {"task_id": clip["task_id"]})
+        except Fail:
+            continue  # A clip that failed to generate has no files to compare.
+        link = linked_file(result, DAT_MIME)
+        if (
+            link
+            and link.get("size") == len(wanted)
+            and download_link(link, MAX_DAT_BYTES) == wanted
+        ):
+            return link
+    raise Fail(
+        f"{dat_file} is not among the last {len(clips)} clips in Sound history. "
+        "Pass the clip's task_id to --from instead."
+    )
+
+
+def continuation_state(client: SoundClient, source: str) -> dict[str, Any]:
+    if TASK_ID_RE.fullmatch(source):
+        link = linked_file(client.call_tool("get_audio_result", {"task_id": source}), DAT_MIME)
+        if link is None:
+            raise Fail(f"{source} has no continuation file; check it with `get {source}`.")
+    else:
+        link = find_in_history(client, Path(source).expanduser())
+    return {
+        "file_id": str(link["uri"]).rsplit("/", 1)[-1],
+        "download_url": link["_meta"]["openai/downloadUrl"],
+        "file_name": link["name"],
+        "mime_type": DAT_MIME,
+    }
 
 
 def read_wav(data: bytes) -> tuple[int, int, int, int, bytes]:
@@ -709,19 +497,10 @@ def save_clip_outputs(
     *,
     join_with: Path | None = None,
 ) -> dict[str, Any]:
-    links = resource_links(result)
-    wav_link = next((b for b in links if b.get("mimeType") == "audio/wav"), None)
-    dat_link = next((b for b in links if b.get("mimeType") == "application/octet-stream"), None)
+    wav_link = linked_file(result, WAV_MIME)
     if not wav_link:
         raise Fail("Completed Sound result contained no audio/wav link")
-    wav_url = (wav_link.get("_meta") or {}).get("openai/downloadUrl")
-    if not isinstance(wav_url, str):
-        raise Fail("audio/wav link is missing openai/downloadUrl")
-    wav_bytes = download_bytes(
-        wav_url,
-        MAX_WAV_BYTES,
-        wav_link.get("size") if isinstance(wav_link.get("size"), int) else None,
-    )
+    wav_bytes = download_link(wav_link, MAX_WAV_BYTES)
 
     out_wav.parent.mkdir(parents=True, exist_ok=True)
     if join_with is not None:
@@ -731,17 +510,10 @@ def save_clip_outputs(
         final_wav_bytes = wav_bytes
 
     dat_path: str | None = None
-    if dat_link:
-        dat_url = (dat_link.get("_meta") or {}).get("openai/downloadUrl")
-        if isinstance(dat_url, str):
-            dat_bytes = download_bytes(
-                dat_url,
-                MAX_DAT_BYTES,
-                dat_link.get("size") if isinstance(dat_link.get("size"), int) else None,
-            )
-            dest_dat = out_wav.with_suffix(".dat")
-            dest_dat.write_bytes(dat_bytes)
-            dat_path = str(dest_dat.resolve())
+    if dat_link := linked_file(result, DAT_MIME):
+        dest_dat = out_wav.with_suffix(".dat")
+        dest_dat.write_bytes(download_link(dat_link, MAX_DAT_BYTES))
+        dat_path = str(dest_dat.resolve())
 
     metrics = measure_wav(final_wav_bytes)
     is_extension = any("only the extension" in t.lower() for t in text_blocks(result))
@@ -762,7 +534,7 @@ def read_text_arg(value: str, label: str) -> str:
     return text.strip()
 
 
-def cmd_generate(args: argparse.Namespace) -> dict[str, Any]:
+def cmd_generate(args: argparse.Namespace, connect: Connect) -> dict[str, Any]:
     out = Path(args.out).expanduser()
     validate_out_wav(out, args.force)
     prompt = read_text_arg(args.prompt, "prompt")
@@ -774,7 +546,7 @@ def cmd_generate(args: argparse.Namespace) -> dict[str, Any]:
     body = build_common_args(args, prompt, transcript)
 
     started = time.monotonic()
-    client = SoundClient()
+    client = connect()
     initial = client.call_tool("generate_audio", body)
     task_id, final = resolve_clip_result(
         client, initial, wait=not args.no_wait, timeout_s=args.timeout
@@ -795,7 +567,7 @@ def cmd_generate(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def cmd_speak(args: argparse.Namespace) -> dict[str, Any]:
+def cmd_speak(args: argparse.Namespace, connect: Connect) -> dict[str, Any]:
     out = Path(args.out).expanduser()
     validate_out_wav(out, args.force)
     if not VOICE_ID_RE.fullmatch(args.voice):
@@ -813,7 +585,7 @@ def cmd_speak(args: argparse.Namespace) -> dict[str, Any]:
     body["voice_id"] = args.voice
 
     started = time.monotonic()
-    client = SoundClient()
+    client = connect()
     initial = client.call_tool("extend_audio", body)
     task_id, final = resolve_clip_result(
         client, initial, wait=not args.no_wait, timeout_s=args.timeout
@@ -836,14 +608,15 @@ def cmd_speak(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def cmd_extend(args: argparse.Namespace) -> dict[str, Any]:
+def cmd_extend(args: argparse.Namespace, connect: Connect) -> dict[str, Any]:
     out = Path(args.out).expanduser()
     validate_out_wav(out, args.force)
-    dat_file = Path(args.source).expanduser()
-    if dat_file.suffix.lower() == ".wav":
-        raise Fail("Pass the matching signed .dat continuation file to --from, not a .wav.", 2)
-    if not dat_file.is_file():
-        raise Fail(f"continuation file not found: {dat_file}", 2)
+    if not TASK_ID_RE.fullmatch(args.source):
+        dat_file = Path(args.source).expanduser()
+        if dat_file.suffix.lower() == ".wav":
+            raise Fail("Pass the matching signed .dat continuation file to --from, not a .wav.", 2)
+        if not dat_file.is_file():
+            raise Fail(f"continuation file not found: {dat_file}", 2)
     join_with = Path(args.join).expanduser() if args.join else None
     if join_with is not None and not join_with.is_file():
         raise Fail(f"--join WAV not found: {join_with}", 2)
@@ -857,8 +630,8 @@ def cmd_extend(args: argparse.Namespace) -> dict[str, Any]:
     body = build_common_args(args, prompt, transcript)
 
     started = time.monotonic()
-    client = SoundClient()
-    body["source_state"] = client.upload_file(dat_file, action_name="extend_audio")
+    client = connect()
+    body["source_state"] = continuation_state(client, args.source)
     initial = client.call_tool("extend_audio", body)
     task_id, final = resolve_clip_result(
         client, initial, wait=not args.no_wait, timeout_s=args.timeout
@@ -879,7 +652,7 @@ def cmd_extend(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def cmd_voices(args: argparse.Namespace) -> dict[str, Any]:
+def cmd_voices(args: argparse.Namespace, connect: Connect) -> dict[str, Any]:
     source = "personal" if args.personal else "voicecaster"
     params: dict[str, Any] = {"source": source}
     if args.personal:
@@ -889,7 +662,7 @@ def cmd_voices(args: argparse.Namespace) -> dict[str, Any]:
             if not VOICE_ID_RE.fullmatch(args.after):
                 raise Fail("--after must match ^voice_[A-Za-z0-9_-]+$", 2)
             params["after"] = args.after
-    client = SoundClient()
+    client = connect()
     res = client.call_tool("list_voices", params)
     payload = parse_result_payload(res)
     voices = payload.get("voices") or []
@@ -908,7 +681,7 @@ def cmd_voices(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def cmd_voice(args: argparse.Namespace) -> dict[str, Any]:
+def cmd_voice(args: argparse.Namespace, connect: Connect) -> dict[str, Any]:
     if not VOICE_ID_RE.fullmatch(args.voice_id):
         raise Fail("voice_id must match ^voice_[A-Za-z0-9_-]+$", 2)
     preview_path = Path(args.preview).expanduser() if args.preview else None
@@ -918,7 +691,7 @@ def cmd_voice(args: argparse.Namespace) -> dict[str, Any]:
         if preview_path.exists() and not args.force:
             raise Fail(f"{preview_path} exists; pick a new path or pass --force.", 2)
 
-    client = SoundClient()
+    client = connect()
     res = client.call_tool(
         "get_voice", {"voice_id": args.voice_id, "include_preview": preview_path is not None}
     )
@@ -945,26 +718,26 @@ def cmd_voice(args: argparse.Namespace) -> dict[str, Any]:
     return payload
 
 
-def cmd_create_voice(args: argparse.Namespace) -> dict[str, Any]:
+def cmd_create_voice(args: argparse.Namespace, connect: Connect) -> dict[str, Any]:
     desc = read_text_arg(args.description, "description")
     hint = read_text_arg(args.script_hint, "script_hint")
-    client = SoundClient()
+    client = connect()
     res = client.call_tool("create_voice", {"description": desc, "script_hint": hint})
     return parse_result_payload(res) or {"text": "\n".join(text_blocks(res))}
 
 
-def cmd_history(args: argparse.Namespace) -> dict[str, Any]:
+def cmd_history(args: argparse.Namespace, connect: Connect) -> dict[str, Any]:
     if not (1 <= args.limit <= 20):
         raise Fail("--limit must be 1..20", 2)
     params: dict[str, Any] = {"limit": args.limit}
     if args.after:
         params["after"] = args.after
-    client = SoundClient()
+    client = connect()
     res = client.call_tool("list_generations", params)
     return parse_result_payload(res) or {"text": "\n".join(text_blocks(res))}
 
 
-def cmd_get(args: argparse.Namespace) -> dict[str, Any]:
+def cmd_get(args: argparse.Namespace, connect: Connect) -> dict[str, Any]:
     if not TASK_ID_RE.fullmatch(args.task_id):
         raise Fail("task_id must match ^(ag|audiogen)_[a-f0-9]{32}$", 2)
     out = Path(args.out).expanduser() if args.out else None
@@ -972,7 +745,7 @@ def cmd_get(args: argparse.Namespace) -> dict[str, Any]:
         validate_out_wav(out, args.force)
 
     started = time.monotonic()
-    client = SoundClient()
+    client = connect()
     initial = client.call_tool("get_audio_result", {"task_id": args.task_id})
     task_id, final = resolve_clip_result(client, initial, wait=args.wait, timeout_s=args.timeout)
     if out is not None and resource_links(final):
@@ -1045,7 +818,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     pe = sub.add_parser("extend", help="extend an earlier clip using its signed .dat file")
     pe.add_argument("prompt", help="describe prior and continuing audio, or - for stdin")
-    pe.add_argument("--from", dest="source", required=True, help="signed .dat continuation file")
+    pe.add_argument(
+        "--from", dest="source", required=True, help="previous .dat file or its task_id"
+    )
     pe.add_argument("--join", help="optional previous .wav to concatenate with the extension")
     add_audio_flags(pe, include_tags=True)
     pe.set_defaults(func=cmd_extend)
@@ -1094,7 +869,9 @@ def main() -> int:
         signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     args = build_parser().parse_args()
     try:
-        print(json.dumps(args.func(args)))
+        with contextlib.ExitStack() as stack:
+            result = args.func(args, lambda: stack.enter_context(SoundClient()))
+        print(json.dumps(result))
     except Fail as e:
         print(f"codex_audiogen: {e}", file=sys.stderr)
         return e.code

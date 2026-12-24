@@ -12,13 +12,12 @@ description: >-
 # codex-audiogen
 
 `scripts/codex_audiogen.py` (EXECUTE; stdlib Python 3.9+; run via its absolute
-path or from this skill's directory) talks to the same hosted Sound MCP
-connector (`connector_openai_audiogen` at
-`https://chatgpt.com/backend-api/ps/mcp`) as Codex's Sound plugin. It reads
-`${CODEX_HOME:-~/.codex}/auth.json`, rotates expired tokens atomically in mode
-`0600`, and uploads continuation `.dat` files to
-`https://chatgpt.com/backend-api/files`. Never ask the user for an OpenAI API
-key.
+path or from this skill's directory) calls Codex's hosted Sound tools
+(`connector_openai_audiogen`) through `codex app-server`. Codex makes the
+request with its own login, so each machine needs only `codex` on `PATH` and
+one `codex login`. No agent turn runs, so it spends Sound quota but no Codex
+tokens. Never ask the user for an OpenAI API key, and never read or copy
+Codex's credentials.
 
 ## Commands
 
@@ -35,8 +34,8 @@ scripts/codex_audiogen.py speak "<spoken words>" --voice <voice_id> -o <out.wav>
   --seconds <0.1-180> [--description "<delivery and mic perspective>"] \
   [--transcript-json <json|@file>] [--language <lang>] [--seed <int>] [--force]
 
-# Continue an earlier clip from its signed .dat file (optional --join)
-scripts/codex_audiogen.py extend "<prior + continuing sound>" --from <prev.dat> \
+# Continue an earlier clip from its .dat file or task_id (optional --join)
+scripts/codex_audiogen.py extend "<prior + continuing sound>" --from <prev.dat|task_id> \
   -o <out.wav> --seconds <0.1-180> [--join <prev.wav>] [--force]
 
 # Prompt-to-voice (asks user before saving a new private voice)
@@ -78,7 +77,9 @@ scripts/codex_audiogen.py get <task_id> [-o <out.wav>] [--wait]
   reference voice define speaker identity; describe pacing, emotion and mic
   perspective only. Render clean dry speech alone, generate music or ambience
   separately, and mix with `ffmpeg` when installed.
-- **Extensions require the signed `.dat` file, never `.wav`.** Total duration
+- **Extensions start from a `.dat` file or `task_id`, never a `.wav`.** Prefer
+  the `task_id`. A `.dat` is matched against the last 100 clips in Sound
+  history, which is slower and fails for older clips. Total duration
   (supplied clip or voice sample plus new `--seconds`) cannot exceed 180 s.
   Sound returns only the new segment for file extensions; pass `--join
   <prev.wav>` to write a single concatenated PCM16 WAV while saving the new
@@ -90,12 +91,13 @@ scripts/codex_audiogen.py get <task_id> [-o <out.wav>] [--wait]
 
 ## Failures
 
-- **Sandbox blocks `~/.codex/auth.json`.** In sandboxed sessions where reading
-  `auth.json` is denied, stop immediately and hand the exact command to the
-  user to run. Never copy tokens or attempt to bypass the read restriction.
-- **Missing auth or failed refresh.** Tell the user to run `codex login`. An
-  expired access token rotates automatically and writes back to `auth.json`
-  with `0600` permissions, matching Codex.
+- **`Codex has no ChatGPT sign-in here`.** Tell the user to run `codex login`
+  on this machine. Do not copy a login from another machine: refresh tokens
+  are single-use, so shared copies sign each other out.
+- **`Codex rejected mcpServer/tool/call` with an unknown method.** Codex is too
+  old. Ask the user to update it. 0.177.4 and 0.180.0 work.
+- **Sandboxed sessions.** `agent-sandbox` blocks Codex's login and
+  `chatgpt.com`. Hand the exact command to the user to run outside it.
 - **`moderation_blocked` or `content_policy_violation`.** Stop immediately. Do
   not retry or rephrase to bypass a block.
 - **HTTP 429 or `resource_exhausted`.** Sound quota or rate limit is reached.
@@ -106,5 +108,6 @@ scripts/codex_audiogen.py get <task_id> [-o <out.wav>] [--wait]
   installed:
   `codex exec --skip-git-repo-check -s workspace-write "Use the generate-audio skill to create <prompt> and save the WAV to ./<out.wav>"`.
 
-`tests/` holds the CLI contract against a fake MCP and Sediment backend:
-`uv run --with pytest python -m pytest tests`.
+`tests/` holds the CLI contract against a stand-in `codex` executable:
+`uv run --with pytest python -m pytest tests`. `scripts/codex_app_server.py` is
+shared with `codex-imagegen`; change both copies together.
