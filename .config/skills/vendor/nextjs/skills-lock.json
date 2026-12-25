@@ -5,7 +5,7 @@
       "source": "vercel/next.js",
       "sourceType": "github",
       "skillPath": "skills/next-bundle-optimizer/SKILL.md",
-      "computedHash": "8ef981aad74d41ef05808d2a4147a0e741126203b6144594e59fef541d68eba8"
+      "computedHash": "2533bd0b0834f4e7ea1c31999d82c19b6ed6fb5ae50eead35e0348b55555e7a8"
     },
     "next-cache-components-adoption": {
       "source": "vercel/next.js",
@@ -41,7 +41,7 @@
       "source": "vercel/next.js",
       "sourceType": "github",
       "skillPath": "skills/next-performance/SKILL.md",
-      "computedHash": "2fb210201ecac38fa78da58ddeab7df296212f9522426ab4f69a010521c33123"
+      "computedHash": "a55d186d52c23ec13b567690f537e70486d13a388d9aab8c63384dae226289eb"
     }
   }
 }
