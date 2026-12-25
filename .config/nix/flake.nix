@@ -169,10 +169,12 @@
         )
       ];
 
-      # fframes video projects: nix develop ~/.config/nix#fframes
-      devShells.aarch64-darwin.fframes =
-        (mkPkgs "aarch64-darwin").callPackage ./packages/fframes-shell.nix
-          { };
+      # Project devShells: nix develop ~/.config/nix#<name>
+      devShells = {
+        aarch64-darwin.fframes = (mkPkgs "aarch64-darwin").callPackage ./packages/fframes-shell.nix { };
+        x86_64-linux.bloodshot = (mkPkgs "x86_64-linux").callPackage ./packages/bloodshot-shell.nix { };
+        aarch64-linux.bloodshot = (mkPkgs "aarch64-linux").callPackage ./packages/bloodshot-shell.nix { };
+      };
 
       # Force-evaluate every configuration to catch typos and broken imports
       # without a full rebuild: nix flake check --flake ~/.config/nix
