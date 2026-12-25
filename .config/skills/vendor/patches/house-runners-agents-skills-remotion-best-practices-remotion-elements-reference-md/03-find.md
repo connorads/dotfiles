@@ -1,1 +1,1 @@
-npx remotion elements use <element-page-url> --composition <composition-id> --dry-run
+npx remotion elements use <element-page-url> --composition <composition-id> --yes

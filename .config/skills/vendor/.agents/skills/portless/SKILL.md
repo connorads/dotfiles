@@ -251,6 +251,7 @@ With `PORTLESS_STATE_DIR` set, commands see only the proxy that directory starte
 | `PORTLESS_APP_PORT`          | Use a fixed port for the app; several proxied apps need per-app `appPort`              |
 | `PORTLESS_APP_PORT_STRATEGY` | `random`, `stable`, or `sequential`; a fixed port always wins                          |
 | `PORTLESS_APP_PORT_RANGE`    | Port range as `min-max` (e.g. `4200-4999`, default 4000-4999)                          |
+| `PORTLESS_APP_HOST`          | Loopback address the app binds to (default `127.0.0.1`, e.g. `127.0.0.2` or `::1`)     |
 | `PORTLESS_PORT_VAR`          | Rename the app port variable (same as `--port-var`, default: `PORT`)                   |
 | `PORTLESS_HOST_VAR`          | Rename the app host variable (same as `--host-var`, default: `HOST`)                   |
 | `PORTLESS_PREFIX`            | Set the worktree prefix (`""` for none, same as `--prefix`)                            |
@@ -285,7 +286,7 @@ With `PORTLESS_STATE_DIR` set, commands see only the proxy that directory starte
 
 portless writes its own status lines to stderr, so stdout carries only your app's output. `--quiet` or `PORTLESS_QUIET=1` hides the banner, proxy running status, name, hostname, prefix, assigned port, and `Running:` line while leaving app URLs, warnings, errors, proxy startup output, and monorepo URL tables visible. A non-empty `NO_COLOR` disables color, while `FORCE_COLOR=0` disables it and `FORCE_COLOR=1` forces it.
 
-Portless also sets variables in the child process. `PORT` and `HOST` carry the assigned port and host, under the names chosen by `--port-var` and `--host-var`, `PORTLESS_PORT_VAR` and `PORTLESS_HOST_VAR`, or the config fields `portVar` and `hostVar`. A CLI flag wins over the matching environment variable, which wins over the config field. For Laravel, run `portless run --port-var SERVER_PORT --host-var SERVER_HOST php artisan serve`. `PORTLESS_URL` holds the URL you open in the browser, and a monorepo run adds `PORTLESS_URL_<APP>` for every proxied app, including itself. For `bun --bun` (or `-b`), portless omits `HOST` from the child environment, as it does for Expo in LAN mode, so Bun's WebSocket origin check does not break Next.js fast refresh; frameworks that need an explicit host flag still receive `--host 127.0.0.1`. `NODE_EXTRA_CA_CERTS` points at the portless CA, merged with any bundle already set: portless writes a combined bundle that includes the existing certificates and the portless CA, so an existing corporate CA bundle and local HTTPS routes are both trusted. `portless env` prints the same trust and URL values for sibling processes.
+Portless also sets variables in the child process. `PORT` and `HOST` carry the assigned port and host, under the names chosen by `--port-var` and `--host-var`, `PORTLESS_PORT_VAR` and `PORTLESS_HOST_VAR`, or the config fields `portVar` and `hostVar`. A CLI flag wins over the matching environment variable, which wins over the config field. For Laravel, run `portless run --port-var SERVER_PORT --host-var SERVER_HOST php artisan serve`. `PORTLESS_URL` holds the URL you open in the browser, and a monorepo run adds `PORTLESS_URL_<APP>` for every proxied app, including itself. For `bun --bun` (or `-b`), portless omits `HOST` from the child environment, as it does for Expo in LAN mode, so Bun's WebSocket origin check does not break Next.js fast refresh; frameworks that need an explicit host flag still receive `--host 127.0.0.1`. `HOST` defaults to `127.0.0.1`. Use `--app-host <addr>`, `PORTLESS_APP_HOST`, or the config field `appHost` to bind the app to another loopback address, such as `127.0.0.2` or `::1`; portless sets `HOST` to that value, injects it as the framework host flag, records it on the route, and the proxy dials that address instead of racing `127.0.0.1` and `::1`. Sharing flags (`--tailscale`, `--funnel`, `--tailscale-service`, `--ngrok`, `--cloudflare`, `--netbird`, `--localtunnel`) forward to the app on `127.0.0.1`, so portless refuses them together with a non-default app host. On macOS only `127.0.0.1` is configured by default; add another address with `sudo ifconfig lo0 alias 127.0.0.2 up`, and portless stops with that command when the address is unavailable. A proxy started by an older portless dials `127.0.0.1` only, so restart it after upgrading. `NODE_EXTRA_CA_CERTS` points at the portless CA, merged with any bundle already set: portless writes a combined bundle that includes the existing certificates and the portless CA, so an existing corporate CA bundle and local HTTPS routes are both trusted. `portless env` prints the same trust and URL values for sibling processes.
 
 ### HTTP/2 + HTTPS
 
@@ -430,7 +431,7 @@ The service uses portless defaults unless install options or `PORTLESS_*` enviro
 
 The chosen service configuration is written into launchd, systemd, or Task Scheduler and reused after reboot. `portless service status` reports the installed port, HTTPS mode, TLDs, LAN mode, wildcard mode, bind-all mode, HTTP redirect port, and state directory. macOS installs a root-owned service so port 443 can bind at boot. Windows installs a Task Scheduler startup task that runs as SYSTEM. Installation and removal may require administrator privileges. `portless clean` automatically removes the service.
 
-On Linux with Node under your home directory (nvm, fnm, volta, or mise), `portless service install` writes a systemd user service at `~/.config/systemd/user/portless.service` (or `$XDG_CONFIG_HOME/systemd/user/portless.service` when set), avoiding SELinux denials on home-directory executables. It runs as you, finds `node` at startup with `/usr/bin/env node` from your captured `PATH` (install-time Node directory as fallback), and starts at login; run `loginctl enable-linger <username>` to start at boot. Port 443 needs unprivileged port access (`net.ipv4.ip_unprivileged_port_start`) or `--port` 1024 or higher, and units retry at most 5 starts per 60 seconds.
+On Linux with Node or Bun under your home directory (nvm, fnm, volta, or mise), `portless service install` writes a systemd user service at `~/.config/systemd/user/portless.service` (or `$XDG_CONFIG_HOME/systemd/user/portless.service` when set), avoiding SELinux denials on home-directory executables. It runs as you, chooses `node` or `bun` from the runtime that ran the install, finds it at startup with `/usr/bin/env node` or `/usr/bin/env bun` from your captured `PATH` (install-time runtime directory as fallback), and starts at login; run `loginctl enable-linger <username>` to start at boot. Port 443 needs unprivileged port access (`net.ipv4.ip_unprivileged_port_start`) or `--port` 1024 or higher, and units retry at most 5 starts per 60 seconds.
 
 On macOS, `portless service install` replaces Homebrew `Cellar` paths for Node and portless with version-stable `opt` links such as `/opt/homebrew/opt/node/bin/node` when those links exist, so the LaunchDaemon keeps working after `brew upgrade` and `brew cleanup`. macOS LaunchDaemons without a matching `opt` link, Linux system services, and Windows tasks keep the install-time path; re-run `portless service install` if that path changes.
 
@@ -501,6 +502,7 @@ Exit codes: `0` success, `1` failure, `2` usage error (unknown flag or subcomman
 | `portless hosts sync`                             | Reconcile routes with /etc/hosts (fixes Safari)                                     |
 | `portless hosts clean`                            | Remove portless entries from /etc/hosts                                             |
 | `portless <name> --app-port <n> <cmd>`            | Use a fixed port for the app instead of auto-assignment                             |
+| `portless <name> --app-host <addr> <cmd>`         | Bind the app to a loopback address other than `127.0.0.1`                           |
 | `portless <name> --no-stdin <cmd>`                | Ignore stdin for the spawned app, useful for Elixir, Phoenix, or Erlang             |
 | `portless <name> --port-var <name> <cmd>`         | Rename the app port variable (default: `PORT`)                                      |
 | `portless <name> --host-var <name> <cmd>`         | Rename the app host variable (default: `HOST`)                                      |
@@ -578,6 +580,7 @@ Optional config file. Portless looks for it in the current directory; `worktree`
 | `appPort`         | number             | auto-assigned              | Fixed port for the child process                                           |
 | `appPortStrategy` | string             | `"random"`                 | Port strategy when `appPort` is unset: `random`, `stable`, or `sequential` |
 | `appPortRange`    | `[number, number]` | `[4000, 4999]`             | Inclusive port range for automatic assignment                              |
+| `appHost`         | string             | `127.0.0.1`                | Loopback address the app binds to, such as `127.0.0.2` or `::1`            |
 | `portVar`         | string             | `PORT`                     | Environment variable that carries the app port                             |
 | `hostVar`         | string             | `HOST`                     | Environment variable that carries the app host                             |
 | `proxy`           | boolean            | auto-detected              | Whether to route through the proxy (`false` for tasks)                     |
@@ -585,7 +588,7 @@ Optional config file. Portless looks for it in the current directory; `worktree`
 | `worktree`        | object             |                            | Worktree label style and hostname layout                                   |
 | `turbo`           | boolean            | `true`                     | Set `false` to use direct spawning instead of turborepo                    |
 
-Each `apps` entry has the same shape (`name`, `script`, `appPort`, `appPortStrategy`, `appPortRange`, `portVar`, `hostVar`, `proxy`, `worktree`). When `apps` is present, top-level fields apply only in single-app mode; the top-level `worktree` sets defaults for every app, app entries override it by key, top-level `appPortStrategy` applies to entries that set neither `appPort` nor `appPortStrategy`, and top-level `appPortRange` applies to entries that set no `appPortRange`.
+Each `apps` entry has the same shape (`name`, `script`, `appPort`, `appPortStrategy`, `appPortRange`, `appHost`, `portVar`, `hostVar`, `proxy`, `worktree`). When `apps` is present, top-level fields apply only in single-app mode; the top-level `worktree` sets defaults for every app, app entries override it by key, top-level `appPortStrategy` applies to entries that set neither `appPort` nor `appPortStrategy`, and top-level `appPortRange` applies to entries that set no `appPortRange`.
 
 ### package.json "portless" key
 
@@ -595,7 +598,7 @@ Instead of a separate `portless.json`, you can add a `"portless"` key to your `p
 { "portless": "myapp" }
 ```
 
-An object supports all per-app fields (`name`, `script`, `appPort`, `appPortStrategy`, `appPortRange`, `portVar`, `hostVar`, `proxy`, `worktree`):
+An object supports all per-app fields (`name`, `script`, `appPort`, `appPortStrategy`, `appPortRange`, `appHost`, `portVar`, `hostVar`, `proxy`, `worktree`):
 
 ```json
 { "portless": { "name": "myapp", "script": "dev:app" } }
@@ -687,7 +690,7 @@ The local CA may not be trusted yet. Run:
 portless trust
 ```
 
-This adds the portless local CA to your system trust store. On macOS, `portless trust` removes earlier `portless Local CA` certificates from the login and System keychains. Restart the browser after trusting the CA.
+This adds the portless local CA to your system trust store. On macOS, `portless trust` removes the CAs this state directory replaced from the login and System keychains, by fingerprint or `ca-key.pem` public key. A `portless Local CA` it cannot attribute stays in place, because that copy may belong to another state directory, and the command reports it instead. Restart the browser after trusting the CA.
 
 Newly generated local CAs carry critical X.509 Name Constraints that limit certificates to `localhost`, `local`, and configured TLDs in browsers and TLS clients that enforce trust-anchor constraints. Adding a TLD outside a constrained CA's scope replaces that CA but does not affect existing unconstrained CAs.
 
@@ -699,7 +702,7 @@ On macOS and Linux, `portless trust`, `portless proxy stop`, `portless prune`, `
 portless clean
 ```
 
-Stops the proxy if needed, removes the startup service and portless CA from the trust store (when portless added it), deletes known files under state directories, and removes the portless `/etc/hosts` block. The command previews these actions and asks for confirmation. Use `portless clean --yes` or `portless clean -y` in CI or without a terminal. Service, CA, state-file, and hosts cleanup failures produce a nonzero exit code. If the portless hosts block is malformed, clean leaves `/etc/hosts` untouched and exits nonzero so you can fix the block manually. On macOS, `portless clean` removes every matching `portless Local CA` certificate from the login and System keychains by fingerprint and clears its user or admin trust settings. On macOS and Linux, failed CA, state-file, and hosts steps (except for malformed blocks) are retried with sudo against the same allowlisted targets. If the proxy cannot be confirmed stopped, its PID, port, runtime marker files, and CA files are kept and the CA stays trusted. If trust-store removal still fails, portless retains its CA certificate and key so a later `portless clean` can safely retry. A state directory that another user owns or can write to is left alone: clean prints the reason and exits nonzero, and a `/tmp/portless` directory that fails the check is skipped without an error. The rule is the same one `portless trust` applies.
+Stops the proxy if needed, removes the startup service and portless CA from the trust store (when portless added it), deletes known files under state directories, and removes the portless `/etc/hosts` block. The command previews these actions and asks for confirmation. Use `portless clean --yes` or `portless clean -y` in CI or without a terminal. Service, CA, state-file, and hosts cleanup failures produce a nonzero exit code. If the portless hosts block is malformed, clean leaves `/etc/hosts` untouched and exits nonzero so you can fix the block manually. On macOS, `portless clean` removes the `portless Local CA` certificates this state directory installed or replaced from the login and System keychains by fingerprint or `ca-key.pem` public key, then clears their user or admin trust settings. A `portless Local CA` it cannot attribute, including a root replaced before the replaced-CA journal existed, stays in place and keeps the cleanup failing closed, because that copy may belong to another state directory. On macOS and Linux, failed CA, state-file, and hosts steps (except for malformed blocks) are retried with sudo against the same allowlisted targets. If the proxy cannot be confirmed stopped, its PID, port, runtime marker files, and CA files are kept and the CA stays trusted. If trust-store removal still fails, portless retains its CA certificate and key so a later `portless clean` can safely retry. A state directory that another user owns or can write to is left alone: clean prints the reason and exits nonzero, and a `/tmp/portless` directory that fails the check is skipped without an error. The rule is the same one `portless trust` applies.
 
 ### Proxy loop (508 Loop Detected)
 

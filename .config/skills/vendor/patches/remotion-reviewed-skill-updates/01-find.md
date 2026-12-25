@@ -1,1 +1,1 @@
-   This also updates project-local Remotion skills. Skip the manual upgrade below.
+Users manage those separately through their original installer.

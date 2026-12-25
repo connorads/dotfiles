@@ -1,1 +1,1 @@
-1. **Read** the current package's pristine shipped `references/style-guide.md`. During onboarding, use the pre-diff body retained before Step 5 writes custom tokens.
+1. **Read** a known pristine copy of `references/style-guide.md` from the current package. During onboarding, use the pristine pre-diff body retained before Step 5 writes custom tokens. Use the installed working copy only if it is still pristine.

@@ -1,1 +1,1 @@
-Before onboarding overwrites a pristine working copy, and again on the first `save` or `load`, check for `~/.diagram-design/profiles/default.md`. If it is absent:
+Before onboarding overwrites a pristine working copy, and on explicit `save` or `load` (including `switch` and `reset`), check whether `~/.diagram-design/profiles/default.md` needs to be created or refreshed:

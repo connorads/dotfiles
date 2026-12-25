@@ -1,1 +1,1 @@
-npx remotion elements use <element-page-url> --composition <composition-id> --yes
+- [`npx remotion elements use`](https://www.remotion.dev/docs/cli/elements/use.md): all flags

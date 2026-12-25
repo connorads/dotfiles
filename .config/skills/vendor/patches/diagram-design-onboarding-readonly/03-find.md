@@ -1,1 +1,1 @@
-- **(d) Manual:** accept the user's tokens, write them under a new `Custom tokens` section in `style-guide.md`, then offer to save a named profile.
+- **(d) Manual:** map pasted colors to semantic roles and any supplied fonts to typography roles. Run the Step 3 constraint checks and show the Step 4 diff. In Step 5, apply the approved values to the existing `### Semantic roles` and `## Typography` rows in `style-guide.md`. Then offer to save a named profile.

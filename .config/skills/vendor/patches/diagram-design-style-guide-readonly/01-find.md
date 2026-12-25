@@ -1,0 +1,1 @@
+3. **Brand handoff** — map your design-token JSON to the semantic roles and typography above. Follow the [manual onboarding flow](onboarding.md#the-flow-all-methods) to check the values, preview the diff, and apply the approved values to the existing rows.

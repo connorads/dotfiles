@@ -38,7 +38,7 @@ future diagrams use verified tokens
 
 Gate-only choices use the same finish:
 
-- **(d) Manual:** accept the user's tokens and save them under `Custom tokens` in the named external profile. Select that profile through the project marker; never write the installed `style-guide.md`.
+- **(d) Manual:** map pasted colors to semantic roles and any supplied fonts to typography roles. Run the Step 3 constraint checks and show the Step 4 diff. In Step 5, save the approved values in the `### Semantic roles` and `## Typography` rows of the named external profile. Select that profile through the project marker; never write the installed `style-guide.md`.
 - **(e) Default:** proceed with the shipped skin. To persist that choice for this project, offer to write a `.diagram-design` marker containing exactly `profile: default`; write it only with explicit consent.
 
 ---
@@ -104,7 +104,7 @@ Prefer CSS custom properties when the site exposes them (`:root { --accent: …;
 
 Read the rendered `font-family` stack of:
 
-- `<h1>` → `title` family
+- `<h1>` → `title` family. For an all-sans brand, retain Instrument Serif for `title` and `callout` unless the user requested a brand match; for a requested match, use the detected heading family for both roles (see [`style-guide.md` § Constraints](style-guide.md#constraints-dont-break-these))
 - `<body>` → `node-name` family  
 - `<code>`, `<pre>`, or any mono-styled element → `sublabel` family
 
@@ -152,7 +152,7 @@ If any check fails, propose an adjusted value and explain why.
 
 ## Step 4 — preview the diff
 
-Show the user what will change in `style-guide.md`. Only the tokens table — everything else stays the same.
+Show the proposed changes to the semantic-role and typography rows in `style-guide.md`. Keep the current values for roles the user has not approved changing.
 
 ```diff
 -| `paper`  | `#f5f4ed` | `#1c1a17` |
@@ -179,7 +179,7 @@ The receipt is required when the user says “match this site,” “use their b
 
 ## Step 5 — apply
 
-Before overwriting a still-pristine guide, create the recoverable `default` snapshot if it does not exist, following [`profiles.md`](profiles.md). Retain the pre-diff body for that snapshot; never snapshot newly customized tokens as `default`.
+Before overwriting a still-pristine guide, create or refresh the recoverable `default` snapshot following [`profiles.md`](profiles.md). Retain the pre-diff body for that snapshot; never snapshot newly customized tokens as `default`.
 
 <!-- LOCAL PATCH (connorads dotfiles): onboarding writes brand tokens to a ~/.diagram-design profile plus a project marker, not to the read-only installed style-guide.md -->
 

@@ -5,13 +5,13 @@
       "source": "vercel-labs/agent-browser",
       "sourceType": "github",
       "skillPath": "skills/agent-browser/SKILL.md",
-      "computedHash": "a0dfac7503f69bcf529b2660fc79964064c4f179eb65695904ddc45fc0d99d20"
+      "computedHash": "36cf8ad2cbff53497cd8d3033903cd1f4221f89d26c1c975a7fef01a2e630172"
     },
     "agent-device": {
       "source": "callstack/agent-device",
       "sourceType": "github",
       "skillPath": "skills/agent-device/SKILL.md",
-      "computedHash": "a80cad5173938888e75ce12faab739bba37b428d76850498e1cd8a21cbd7fa50"
+      "computedHash": "019b0afcf14197ea1eaf2f16d2dc214a088cb1a00302383912e18cd507d0f906"
     },
     "blood": {
       "source": "anomalyco/blood",
@@ -57,7 +57,7 @@
       "source": "cathrynlavery/diagram-design",
       "sourceType": "github",
       "skillPath": "skills/diagram-design/SKILL.md",
-      "computedHash": "de5be5b1c212c6f33c8d017b350c8f69f079068297c5ec709381301df4d79e89"
+      "computedHash": "e8038c3df481eb3088bc161179258626e20122eaa26b1600fa121705fe7a6cbe"
     },
     "emulate": {
       "source": "vercel-labs/emulate",
@@ -95,13 +95,13 @@
       "source": "dmtrKovalenko/fframes",
       "sourceType": "github",
       "skillPath": "skills/fframes-video/SKILL.md",
-      "computedHash": "6216ef1708afa2b3088d51a6ce5d45361d8c5b6e3721d727541ee963afee01c7"
+      "computedHash": "df512a593cf99581d60edc709a0cceaec602d94762e5cc5e6dd88f561bbc8a6d"
     },
     "firecrawl": {
       "source": "firecrawl/cli",
       "sourceType": "github",
       "skillPath": "skills/firecrawl/SKILL.md",
-      "computedHash": "968d601a4015b995d8b226b48b5fad9454073be83a15eb278ffb942904483a67"
+      "computedHash": "af62362a7c1f3b86672768cde93c5ced8ae72c66bac49f3b1c59262594523c13"
     },
     "gdp-ts": {
       "source": "rauchg/gdp-ts",
@@ -133,7 +133,7 @@
       "source": "blader/humanizer",
       "sourceType": "github",
       "skillPath": "SKILL.md",
-      "computedHash": "5b1f74c933f91161808a82179bbd2b93b2d352c7275ca04e74bd4d691651a6ab"
+      "computedHash": "5ecbacbfa039a4549479be8cf2e9c52ad051d6d8b615be862aa706e3d9c5c380"
     },
     "i-have-adhd": {
       "source": "ayghri/i-have-adhd",
@@ -232,7 +232,7 @@
       "source": "vercel-labs/portless",
       "sourceType": "github",
       "skillPath": "skills/portless/SKILL.md",
-      "computedHash": "3b567870e6a76796720228fd65a9d0f63c647a2ba5fe7d86c7d416e8f73e7a62"
+      "computedHash": "6004fa40f1f99e63686a95dfc38119ce9c0a84d4c8c831bc491b0f1913936428"
     },
     "pr-lens": {
       "source": "coldteadotai/pr-lens",
@@ -250,7 +250,7 @@
       "source": "remotion-dev/skills",
       "sourceType": "github",
       "skillPath": "skills/remotion-best-practices/SKILL.md",
-      "computedHash": "c19ef36c4ed94874ad98d846e01c9a16a996601e73f37ac473fd0e2e0f293b01"
+      "computedHash": "ec90bf764e7a4235eceb114157d9fec15c030527bf9dd238c83a74e9ae04c6d9"
     },
     "reverse-engineer-anything": {
       "source": "morluto/rea",
@@ -327,7 +327,7 @@
       "source": "vercel-labs/vgpu",
       "sourceType": "github",
       "skillPath": "skills/vgpu/SKILL.md",
-      "computedHash": "25243677724965329fefbe55a0e7abbaeb6564b449f65c011c985f3f2125ac3a"
+      "computedHash": "d9afe5984947096c55200a214345e826b8070559bf8a177514fdd02901562daf"
     },
     "visual-pr": {
       "source": "humanlayer/skills",

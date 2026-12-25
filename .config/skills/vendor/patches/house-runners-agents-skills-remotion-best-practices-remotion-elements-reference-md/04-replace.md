@@ -1,1 +1,1 @@
-pnpm exec remotion elements use <element-page-url> --composition <composition-id> --yes
+- [`pnpm exec remotion elements use`](https://www.remotion.dev/docs/cli/elements/use.md): all flags

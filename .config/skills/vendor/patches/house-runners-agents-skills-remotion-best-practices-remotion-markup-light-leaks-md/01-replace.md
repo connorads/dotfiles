@@ -1,1 +1,1 @@
-This only works from Remotion 4.0.500 and up. Use `pnpm exec remotion versions` to check your Remotion version and `pnpm exec remotion upgrade` to upgrade your Remotion version.
+This requires Remotion 4.0.500 or later. Check with `pnpm exec remotion versions`. If the version is older, ask whether the user wants to upgrade before loading [Remotion Upgrade](../remotion-upgrade/REFERENCE.md).

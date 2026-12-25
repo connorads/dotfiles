@@ -1,0 +1,6 @@
+{
+  "reason": "Skill issue reports require an explicit user request and approval of the exact draft; never submit automatically",
+  "files": [
+    ".agents/skills/diagram-design/SKILL.md"
+  ]
+}

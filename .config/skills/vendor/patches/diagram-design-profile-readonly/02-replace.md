@@ -1,1 +1,1 @@
-1. **Read** the current package's pristine shipped `references/style-guide.md`. Custom tokens belong in a named profile, never in this installed file.
+1. **Read** a known pristine copy of `references/style-guide.md` from the current package. Custom tokens belong in a named profile, never in this installed file. Use the installed working copy only if it is still pristine.

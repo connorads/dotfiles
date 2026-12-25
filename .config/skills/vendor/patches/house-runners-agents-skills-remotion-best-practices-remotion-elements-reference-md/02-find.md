@@ -1,1 +1,1 @@
-npx remotion elements add-library <library-url>
+npx remotion elements use <element-page-url> --composition <composition-id> --dry-run

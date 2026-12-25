@@ -1,1 +1,1 @@
-- **(d) Manual:** accept the user's tokens and save them under `Custom tokens` in the named external profile. Select that profile through the project marker; never write the installed `style-guide.md`.
+- **(d) Manual:** map pasted colors to semantic roles and any supplied fonts to typography roles. Run the Step 3 constraint checks and show the Step 4 diff. In Step 5, save the approved values in the `### Semantic roles` and `## Typography` rows of the named external profile. Select that profile through the project marker; never write the installed `style-guide.md`.
