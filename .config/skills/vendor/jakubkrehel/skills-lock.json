@@ -83,7 +83,7 @@
       "source": "jakubkrehel/skills",
       "sourceType": "github",
       "skillPath": "skills/state-machine/SKILL.md",
-      "computedHash": "7324fcb44963a15e2e0fea41c249433bd097b393c5f3a07cba84be9dd37a4110"
+      "computedHash": "31898ab11a1af0f3c291783bb14ab55a3e9b06bc38abfa0f220caecda63dfbd0"
     },
     "upskill": {
       "source": "jakubkrehel/skills",
@@ -95,7 +95,7 @@
       "source": "jakubkrehel/skills",
       "sourceType": "github",
       "skillPath": "skills/variant/SKILL.md",
-      "computedHash": "eda3526fcacf75d5bfcc588beec7ba5b99e09b5134c1d48c912bb74a502f8d88"
+      "computedHash": "07919d78c53cb0ce8851b49046982a1ded2beb205e49415ebec39511fd2a5c0b"
     }
   }
 }
