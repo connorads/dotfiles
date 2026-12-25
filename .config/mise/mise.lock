@@ -616,20 +616,20 @@ checksum = "sha256:c5bb22ba029d5909da9c6db82aa037278a66d1cf8a5572f433879f7dcd866
 url = "https://github.com/bendlang/bend/releases/download/v2.0.25/bend-2.0.25-darwin-arm64.tar.gz"
 
 [[tools."http:blood"]]
-version = "0.0.19"
+version = "0.0.23"
 backend = "http:blood"
 
 [tools."http:blood"."platforms.linux-arm64"]
-checksum = "sha256:248d179c4d42c238a05ab8508b5de2c9ee32782290532274e8056393e46d1e90"
-url = "https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-arm64.tar.gz"
+checksum = "sha256:d91624e00ac7560d213b17b6e0e44bd147710971a15a4fbd6985bf6efb506d7e"
+url = "https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-arm64.tar.gz"
 
 [tools."http:blood"."platforms.linux-x64"]
-checksum = "sha256:1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8"
-url = "https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz"
+checksum = "sha256:22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a"
+url = "https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz"
 
 [tools."http:blood"."platforms.macos-arm64"]
-checksum = "sha256:7cbb55dae59d7224e2d1fb1c6a204a4d360105c258f7a8a0e463637ced922128"
-url = "https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-macos-arm64.tar.gz"
+checksum = "sha256:f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355"
+url = "https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-macos-arm64.tar.gz"
 
 [[tools."http:opencode"]]
 version = "2.2.5"
