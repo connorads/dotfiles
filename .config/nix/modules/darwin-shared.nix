@@ -18,6 +18,8 @@
   ...
 }:
 {
+  imports = [ ./apple-intelligence.nix ];
+
   # `command` waits for the encrypted /nix volume; a bare store path fails at boot with EX_CONFIG.
   launchd.daemons.memory-trace.command = "${pkgs.python3}/bin/python3 ${config.home-manager.users.connorads.home.homeDirectory}/src/memory-trace/memory_trace.py";
   launchd.daemons.memory-trace.serviceConfig = {
