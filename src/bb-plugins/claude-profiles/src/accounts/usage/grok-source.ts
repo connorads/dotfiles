@@ -2,9 +2,23 @@ import { z } from 'zod';
 import type { Measurement } from '../usage-source.ts';
 
 const locator = z.tuple([z.literal('grok'), z.string().min(1)]);
+const nativeLocator = z.tuple([z.string().min(1), z.literal('acp-grok')]);
 function decode(id: string) {
   try { return locator.parse(JSON.parse(id)); }
   catch { throw new Error('Invalid Grok usage resource.'); }
+}
+
+/** Recognises Grok Build usage resources from this plugin and BB's ACP provider. */
+export function grokAccountHost(accountId: string): string | null {
+  const separator = accountId.indexOf(':');
+  if (separator <= 0) return null;
+  const source = accountId.slice(0, separator);
+  try {
+    const raw: unknown = JSON.parse(accountId.slice(separator + 1));
+    if (source === 'claude-profiles') return locator.parse(raw)[1];
+    if (source === 'provider-acp') return nativeLocator.parse(raw)[0];
+    return null;
+  } catch { return null; }
 }
 
 export function createGrokSource(collect: (hostId: string) => Promise<Measurement>, now = Date.now) {

@@ -5,6 +5,7 @@ import type { rpcContract } from '../../contracts.ts';
 import type { LoginMethod } from '../../src/accounts/usage/contract.ts';
 import { openUsage } from './overlay-store.ts';
 import { openCodeAccountHost } from '../../src/accounts/usage/opencode.ts';
+import { grokAccountHost } from '../../src/accounts/usage/grok-source.ts';
 
 const targetSchema = z.object({ hostId: z.string(), accountId: z.string() });
 const isCodex = (subPath: string | undefined) => decodeURIComponent(subPath ?? '').includes('"provider-codex:');
@@ -20,8 +21,13 @@ export function LoginPage({ subPath }: PluginNavPanelProps) {
     try { return openCodeAccountHost(targetSchema.parse(JSON.parse(decodeURIComponent(subPath ?? ''))).accountId) !== null; }
     catch { return false; }
   })();
+  const grok = (() => {
+    try { return grokAccountHost(targetSchema.parse(JSON.parse(decodeURIComponent(subPath ?? ''))).accountId) !== null; }
+    catch { return false; }
+  })();
   const antigravity = decodeURIComponent(subPath ?? '').includes('["antigravity",');
-  const name = codex ? 'Codex' : opencode ? 'OpenCode Go' : antigravity ? 'Antigravity' : 'Claude';
+  const name = codex ? 'Codex' : opencode ? 'OpenCode Go' : grok ? 'Grok Build' : antigravity ? 'Antigravity' : 'Claude';
+  const supportsMethod = codex || grok;
   const [method, setMethod] = useState<LoginMethod>('device');
   const [message, setMessage] = useState(`Opening ${name} sign-in…`);
   const [error, setError] = useState<string | null>(null);
@@ -71,7 +77,7 @@ export function LoginPage({ subPath }: PluginNavPanelProps) {
     async function start() {
       try {
         const target = targetSchema.parse(JSON.parse(decodeURIComponent(subPath)));
-        const { terminalId: id } = await rpc.call('usage.login', codex ? { ...target, method } : target);
+        const { terminalId: id } = await rpc.call('usage.login', supportsMethod ? { ...target, method } : target);
         if (!alive) return;
         setTerminalId(id);
         const shown = await navigation.current.experimental_openTerminal({ terminalId: id });
@@ -79,9 +85,9 @@ export function LoginPage({ subPath }: PluginNavPanelProps) {
         setHidden(!shown);
         setMessage(opencode ? 'Open the link in the terminal on any device and enter the code.'
           : antigravity ? 'Open the Google sign-in link shown in the terminal. Paste the code Google gives you back into the terminal.'
-          : !codex ? `Complete ${name} sign-in in the terminal and browser.`
+          : !supportsMethod ? `Complete ${name} sign-in in the terminal and browser.`
           : method === 'device' ? 'Open the link in the terminal on any device and enter the code.'
-            : 'Complete Codex sign-in in the terminal and the browser on the account machine.');
+            : `Complete ${name} sign-in in the terminal and the browser on the account machine.`);
         async function check() {
           try {
             const terminal = await sdk.terminals.get({ terminalId: id });
@@ -125,7 +131,7 @@ export function LoginPage({ subPath }: PluginNavPanelProps) {
     }
     void start();
     return () => { alive = false; generation.current++; clearTimeout(timer); };
-  }, [subPath, attempt, rpc, sdk, name, codex, opencode, method, refreshGoAccess]);
+  }, [subPath, attempt, rpc, sdk, name, supportsMethod, opencode, antigravity, method, refreshGoAccess]);
   return <div className="au-login-page">
     {opencode && <div className="au-login-hint">
       <h2>Connect OpenCode Go</h2>
@@ -150,7 +156,7 @@ export function LoginPage({ subPath }: PluginNavPanelProps) {
         void navigate.experimental_openTerminal({ terminalId }).then(shown => setHidden(!shown), () => setHidden(true));
       }}>Show terminal</button>}
       {error && <button type="button" className="au-login-button" onClick={() => setAttempt(value => value + 1)}>Try again</button>}
-      {codex && <button type="button" className="au-login-button"
+      {supportsMethod && <button type="button" className="au-login-button"
         onClick={() => setMethod(value => value === 'device' ? 'browser' : 'device')}>
         {method === 'device' ? 'Use browser instead' : 'Use a device code instead'}</button>}
       <button type="button" className="au-login-button" onClick={openUsage}>Agent usage</button>

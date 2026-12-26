@@ -6,14 +6,26 @@ import { createInterface } from 'node:readline';
 import { z } from 'zod';
 import type { Measurement } from '../usage-source.ts';
 
+const rpcErrorSchema = z.object({ code: z.number().optional(), message: z.string().optional(), data: z.unknown().optional() });
+const initSchema = z.object({ _meta: z.object({ defaultAuthMethodId: z.string().nullable().optional() }).optional() });
 const replySchema = z.object({ id: z.number().optional(), result: z.unknown().optional(), error: z.unknown().optional() });
 const billingSchema = z.object({
-  subscription_tier: z.string().optional(),
+  subscription_tier: z.string().min(1).optional(),
   config: z.object({
-    creditUsagePercent: z.number().nonnegative(),
+    creditUsagePercent: z.number().nonnegative().optional(),
+    isUnifiedBillingUser: z.boolean().optional(),
     currentPeriod: z.object({ type: z.string().optional(), end: z.string().datetime({ offset: true }).optional() }).optional(),
   }),
 });
+
+const authRequiredPattern = /\b(?:authentication required|not authenticated|unauthenticated)\b/iu;
+
+function isAuthError(value: unknown): boolean {
+  const parsed = rpcErrorSchema.safeParse(value);
+  if (!parsed.success) return false;
+  const text = [parsed.data.message, typeof parsed.data.data === 'string' ? parsed.data.data : undefined];
+  return text.some(part => part !== undefined && authRequiredPattern.test(part));
+}
 
 export async function collectGrokUsage(options: {
   command?: readonly string[]; timeoutMs?: number; signal?: AbortSignal;
@@ -34,6 +46,8 @@ export async function collectGrokUsage(options: {
   const closed = new Promise<void>(resolve => child.once('close', () => resolve()));
   let pending: { id: number; resolve: (value: unknown) => void; reject: (error: Error) => void } | undefined;
   let failure: Error | undefined;
+  let unauthenticated = false;
+  let initUnauthenticated = false;
   function fail(message: string) {
     failure = new Error(message);
     pending?.reject(failure);
@@ -56,7 +70,11 @@ export async function collectGrokUsage(options: {
     const parsed = replySchema.safeParse(raw);
     if (!parsed.success) { fail('Invalid Grok usage response.'); return; }
     if (!pending || parsed.data.id !== pending.id) return;
-    if (parsed.data.error !== undefined) { fail('Grok usage unavailable. Check Grok login.'); return; }
+    if (parsed.data.error !== undefined) {
+      if (isAuthError(parsed.data.error) || initUnauthenticated) unauthenticated = true;
+      fail('Grok usage unavailable. Check Grok login.');
+      return;
+    }
     pending.resolve(parsed.data.result);
     pending = undefined;
   });
@@ -72,19 +90,26 @@ export async function collectGrokUsage(options: {
     });
   }
   try {
-    await request(1, 'initialize', { protocolVersion: 1, clientCapabilities: {},
-      clientInfo: { name: 'bb-provider-usage', version: '1' } });
+    const initialized = initSchema.safeParse(await request(1, 'initialize', { protocolVersion: 1, clientCapabilities: {},
+      clientInfo: { name: 'bb-provider-usage', version: '1' } }));
+    initUnauthenticated = initialized.success && initialized.data._meta?.defaultAuthMethodId === null;
     const billing = billingSchema.safeParse(await request(2, '_x.ai/billing', {}));
     if (!billing.success) return unavailable('Grok subscription quota unavailable.');
-    const period = billing.data.config.currentPeriod;
+    const { creditUsagePercent, isUnifiedBillingUser, currentPeriod: period } = billing.data.config;
+    if (creditUsagePercent === undefined) {
+      if (!isUnifiedBillingUser) return unavailable('Grok subscription quota unavailable.');
+      return { accountKey: null, observedAt: Date.now(), usage: { status: 'ok', ...fields,
+        planLabel: billing.data.subscription_tier ?? null, windows: [] } };
+    }
     const weekly = period?.type === 'USAGE_PERIOD_TYPE_WEEKLY';
     return { accountKey: null, observedAt: Date.now(), usage: { status: 'ok', ...fields,
       planLabel: billing.data.subscription_tier ?? null,
       windows: [{ id: 'shared', label: weekly ? 'Weekly' : 'Shared allowance', kind: weekly ? 'weekly' : 'custom',
-        usedPercent: billing.data.config.creditUsagePercent, resetsAt: period?.end ?? null, model: null, cost: null }],
+        usedPercent: creditUsagePercent, resetsAt: period?.end ?? null, model: null, cost: null }],
     } };
   } catch (error) {
     if (missing) return { accountKey: null, observedAt: null, usage: { status: 'not_installed', ...fields } };
+    if (unauthenticated) return { accountKey: null, observedAt: null, usage: { status: 'unauthenticated', ...fields } };
     return unavailable(error instanceof Error ? error.message : 'Grok usage unavailable.');
   } finally {
     clearTimeout(timer);

@@ -17,11 +17,14 @@ async function withCli(mode: string, run: (command: string[], record: string) =>
     process.on('SIGTERM', () => { save(); if (${JSON.stringify(mode)} !== 'stubborn') process.exit(0); });
     createInterface({input:process.stdin}).on('line', line => {
       const request = JSON.parse(line); requests.push(request); save();
-      if (request.method === 'initialize') process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,result:{protocolVersion:1}})+'\\n');
+      if (request.method === 'initialize') process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,result:{protocolVersion:1,...(${JSON.stringify(mode)} === 'signed-out' ? {authMethods:[{id:'grok.com',name:'Grok'}],_meta:{defaultAuthMethodId:null}} : {})}})+'\\n');
       else if (${JSON.stringify(mode)} === 'oversize') process.stdout.write('x'.repeat(1_048_577));
       else if (['timeout', 'stubborn'].includes(${JSON.stringify(mode)})) { process.stdout.write(JSON.stringify({jsonrpc:'2.0',method:'notification',params:{}})+'\\n'); }
       else if (${JSON.stringify(mode)} === 'auth') process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,error:{code:-32000,message:'secret-token'}})+'\\n');
-      else process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,result:{config:{creditUsagePercent:${mode === 'missing' ? 'undefined' : mode === 'overage' ? '103' : '3'},currentPeriod:{type:'USAGE_PERIOD_TYPE_WEEKLY',end:'2026-10-18T01:19:06.310955+00:00'}},subscription_tier:'X Premium+'}})+'\\n');
+      else if (${JSON.stringify(mode)} === 'signed-out') process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,error:{code:-32000,message:'Authentication required',data:'Authentication required to fetch billing data'}})+'\\n');
+      else if (${JSON.stringify(mode)} === 'unified') process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,result:{config:{currentPeriod:{type:'USAGE_PERIOD_TYPE_WEEKLY',end:'2026-10-18T01:19:06.310955+00:00'},isUnifiedBillingUser:true},subscription_tier:'X Premium+'}})+'\\n');
+      else if (${JSON.stringify(mode)} === 'missing') process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,result:{config:{}}})+'\\n');
+      else process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,result:{config:{creditUsagePercent:${mode === 'overage' ? '103' : '3'},currentPeriod:{type:'USAGE_PERIOD_TYPE_WEEKLY',end:'2026-10-18T01:19:06.310955+00:00'}},subscription_tier:'X Premium+'}})+'\\n');
     });
   `);
   try { await run([process.execPath, script], record); }
@@ -66,6 +69,24 @@ for (const mode of ['auth', 'missing', 'timeout', 'stubborn', 'oversize']) {
 test('Grok reports a missing executable as not installed', async () => {
   const result = await collectGrokUsage({ command: ['/nonexistent/grok'] });
   assert.equal(result.usage.status, 'not_installed');
+});
+
+test('Grok maps authentication-required billing replies to unauthenticated', async () => {
+  await withCli('signed-out', async command => {
+    const result = await collectGrokUsage({ command });
+    assert.equal(result.usage.status, 'unauthenticated');
+    assert.equal(result.observedAt, null);
+  });
+});
+
+test('Grok accepts unified billing replies without fabricating a zero percentage', async () => {
+  await withCli('unified', async command => {
+    const result = await collectGrokUsage({ command });
+    assert.equal(result.usage.status, 'ok');
+    if (result.usage.status !== 'ok') assert.fail('Expected ok');
+    assert.equal(result.usage.planLabel, 'X Premium+');
+    assert.deepEqual(result.usage.windows, []);
+  });
 });
 
 test('Grok preserves reported quota overage', async () => {

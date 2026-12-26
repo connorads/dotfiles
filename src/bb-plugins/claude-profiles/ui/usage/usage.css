@@ -50,6 +50,7 @@
 /* The email gives way first. A smaller ratio shaves a sub-pixel off a short name, which is enough for an ellipsis. */
 .au-email { flex: 0 99999 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .au-status { flex: none; display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: var(--text-xs); font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.au-line > .au-status:first-child { flex: 1; justify-content: space-between; margin-left: 0; text-align: left; }
 
 .au-row { align-items: center; min-height: 26px; }
 .au-row-label { max-width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
@@ -137,7 +138,6 @@
   /* Amp names its account by email alone, so that shares the line with its link. */
   .au-email:first-child { order: 0; flex: 0 1 auto; }
   .au-status { flex: 0 1 auto; white-space: normal; text-align: right; }
-  .au-line > .au-status:first-child { flex: 1; justify-content: space-between; margin-left: 0; text-align: left; }
 
   .au-row { grid-template-areas: "label detail value" "meter meter meter"; row-gap: 4px; padding: 3px 0 6px; }
   .au-row-label { grid-area: label; }

@@ -258,6 +258,41 @@ test('Grok quota uses its readable provider name and weekly pace', async () => {
   assert.partialDeepStrictEqual(account?.usage, { windows: [{ label: 'Weekly', period: 'week', usedPercent: 6 }] });
 });
 
+test('Grok folds duplicate native and plugin readings into one entry and yields when native reports windows', async () => {
+  const nativeError = { ...claude('provider-acp:["host-one","acp-grok"]', null, { status: 'error', message: 'grok whoami failed' }),
+    providerId: 'acp-grok', displayName: 'Grok Build' };
+  const pluginSignedOut = { ...claude('claude-profiles:["grok","host-one"]', null, { status: 'unauthenticated' }),
+    providerId: 'acp-grok', displayName: 'Grok Build' };
+  const foldedOut = await createUsageReader({ ...ports,
+    callRpc: answer(() => ({ machines: [{ ...snapshot.machines[0], providers: [nativeError, pluginSignedOut] }] })),
+  }).overview(false);
+  assert.equal(foldedOut.machines[0]?.providers.length, 1);
+  assert.equal(foldedOut.machines[0]?.providers[0]?.id, pluginSignedOut.id);
+  assert.equal(foldedOut.machines[0]?.providers[0]?.usage?.status, 'unauthenticated');
+
+  const nativeOk = { ...nativeError, usage: { status: 'ok', accountEmail: 'me@example.com', planLabel: 'X Premium+',
+    windows: [window('Weekly', 12)] } };
+  const pluginEmpty = { ...pluginSignedOut, usage: { status: 'ok', accountEmail: null, planLabel: 'X Premium+', windows: [] } };
+  const yielded = await createUsageReader({ ...ports,
+    callRpc: answer(() => ({ machines: [{ ...snapshot.machines[0], providers: [nativeOk, pluginEmpty] }] })),
+  }).overview(false);
+  assert.equal(yielded.machines[0]?.providers.length, 1);
+  assert.equal(yielded.machines[0]?.providers[0]?.id, nativeOk.id);
+  assert.partialDeepStrictEqual(yielded.machines[0]?.providers[0]?.usage, { accountEmail: 'me@example.com', windows: [{ label: 'Weekly', usedPercent: 12 }] });
+
+  const pluginWithWindow = { ...pluginSignedOut, usage: { status: 'ok', accountEmail: null, planLabel: 'X Premium+',
+    windows: [window('Weekly', 24)] } };
+  const headerReader = createUsageReader({ ...ports,
+    getThread: async () => ({ providerId: 'acp-grok', environmentId: 'env-one' }),
+    getEnvironment: async () => ({ hostId: 'host-one' }),
+    listProviders: async () => [{ id: 'acp-grok', displayName: 'Grok Build' }],
+    callRpc: answer(() => ({ machines: [{ ...snapshot.machines[0], providers: [nativeError, pluginWithWindow] }] })),
+  });
+  assert.partialDeepStrictEqual(await headerReader.header('thread-one'), {
+    label: 'Grok Build', windows: [{ label: 'Weekly', period: 'week', usedPercent: 24 }], message: null,
+  });
+});
+
 test('overview and refreshed inspection use current Claude plan names without inferring windows', async () => {
   for (const [providerId, planLabel, expected] of [
     ['claude-code', 'Max (20x)', 'Ultra'], ['claude-code', 'Max (5x)', 'Max'],

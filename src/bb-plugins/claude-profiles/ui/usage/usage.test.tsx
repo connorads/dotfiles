@@ -511,6 +511,43 @@ test.each([
     options: { subPath: JSON.stringify({ hostId: 'host-one', accountId }) } });
 });
 
+test.each([
+  { id: 'claude-profiles:["grok","host-one"]', usage: { status: 'unauthenticated' }, action: 'Sign in to Grok Build' },
+  { id: 'provider-acp:["host-one","acp-grok"]', usage: { status: 'expired' }, action: 'Sign in again to Grok Build' },
+  { id: 'claude-profiles:["grok","host-one"]', usage: { status: 'error', message: 'Quota unavailable' }, action: null },
+] as const)('Grok Build sign-in follows the authentication result $usage for $id', async ({ id, usage, action }) => {
+  const app = await load();
+  const provider = { ...account('Grok Build', 'Grok Build', []), id, providerId: 'acp-grok',
+    accountLabel: null, usage: { ...usage } };
+  const slot = renderSlot(overview(app), {}, { rpc: { 'usage.inspection': async () => inspect({
+    machines: [{ ...snapshot.machines[0]!, providers: [provider] }],
+  }) } });
+  act(() => openUsage());
+  await slot.findByRole('region', { name: 'Grok Build · Grok Build' });
+  if (!action) {
+    expect(slot.queryByRole('button', { name: /^Sign in/ })).toBeNull();
+    return;
+  }
+  fireEvent.click(slot.getByRole('button', { name: action }));
+  expect(slot.inspection.navigateCalls).toContainEqual({ method: 'toPluginPanel', path: 'claude-login',
+    options: { subPath: JSON.stringify({ hostId: 'host-one', accountId: id }) } });
+});
+
+test('multiline provider error dumps compact to one line with the full text on hover', async () => {
+  const app = await load();
+  const raw = "grok whoami printed an unexpected answer: error: unexpected argument '--format' found\n\n  tip: a similar argument exists: '--effort'\n\nUsage: grok --reasoning-effort <EFFORT> <PROMPT>...";
+  const provider = { ...account('Grok Build', 'Grok Build', []), id: 'provider-acp:["host-one","acp-grok"]',
+    providerId: 'acp-grok', accountLabel: null, usage: { status: 'error' as const, message: raw } };
+  const slot = renderSlot(overview(app), {}, { rpc: { 'usage.inspection': async () => inspect({
+    machines: [{ ...snapshot.machines[0]!, providers: [provider] }],
+  }) } });
+  act(() => openUsage());
+  const region = await slot.findByRole('region', { name: 'Grok Build · Grok Build' });
+  const note = region.querySelector('.au-note');
+  expect(note?.textContent).toBe("grok whoami printed an unexpected answer: error: unexpected argument '--format' found");
+  expect(note?.getAttribute('title')).toBe(raw);
+});
+
 test.each(['expired', 'unauthenticated'] as const)('%s OpenCode account opens sign-in from Agent usage', async status => {
   const app = await load();
   const accountId = 'provider-acp:["host-one","acp-opencode"]';
@@ -739,6 +776,26 @@ test('a usage refresh failure after sign-in does not offer another login', async
   await waitFor(() => expect(slot.getByRole('status').textContent).toBe('Signed in. Open Agent usage to retry the usage refresh.'));
   expect(slot.queryByRole('button', { name: 'Try again' })).toBeNull();
   expect(slot.getByRole('button', { name: 'Agent usage' })).toBeTruthy();
+});
+
+test('Grok Build sign-in starts with a device code and can switch to the account machine browser', async () => {
+  const app = await load();
+  const page = app.navPanels.find(panel => panel.id === 'claude-login');
+  if (!page) throw new Error('Missing sign-in page');
+  const calls: unknown[] = [];
+  const grokTarget = encodeURIComponent(JSON.stringify({ hostId: 'host-one', accountId: 'claude-profiles:["grok","host-one"]' }));
+  const slot = renderSlot(page, { subPath: grokTarget }, {
+    rpc: { 'usage.login': async input => { calls.push(input); return { terminalId: 'login-terminal' }; } },
+    sdk: { terminals: { get: async () => ({ ...terminal(0), status: 'running' as const, exitCode: null, closeReason: null }) } },
+    openTerminal: () => true,
+  });
+  await waitFor(() => expect(slot.getByRole('status').textContent).toContain('enter the code'));
+  expect(calls).toEqual([{ hostId: 'host-one', accountId: 'claude-profiles:["grok","host-one"]', method: 'device' }]);
+  fireEvent.click(slot.getByRole('button', { name: 'Use browser instead' }));
+  await waitFor(() => expect(calls).toHaveLength(2));
+  expect(calls[1]).toMatchObject({ method: 'browser' });
+  await waitFor(() => expect(slot.getByRole('status').textContent).toContain('browser on the account machine'));
+  expect(slot.getByRole('button', { name: 'Use a device code instead' })).toBeTruthy();
 });
 
 test('Codex sign-in starts with a device code and can switch to the account machine browser', async () => {

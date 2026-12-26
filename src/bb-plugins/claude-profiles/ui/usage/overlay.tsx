@@ -18,6 +18,7 @@ import { useNow } from './use-now.ts';
 import '@bb-plugins/chip'; // Loads the shared .bbp-* styles.
 import './usage.css';
 import { openCodeAccountHost } from '../../src/accounts/usage/opencode.ts';
+import { grokAccountHost } from '../../src/accounts/usage/grok-source.ts';
 import { antigravityAccountId } from '../../src/accounts/antigravity-account.ts';
 
 const METER_TONE = { normal: undefined, warning: 'warn', critical: 'danger' } as const;
@@ -60,6 +61,16 @@ function accountName(account: Account): string {
   return account.accountLabel ?? (account.usage?.status === 'ok' ? account.usage.accountEmail : null) ?? account.displayName;
 }
 
+const MAX_NOTE_LENGTH = 140;
+
+/** Keeps multiline or verbose CLI errors to one readable line while retaining the full message on hover. */
+function compactNote(text: string): { text: string; title: string | undefined } {
+  const lines = text.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
+  const first = lines[0] ?? text.trim();
+  const truncated = first.length > MAX_NOTE_LENGTH ? `${first.slice(0, MAX_NOTE_LENGTH - 1).trimEnd()}…` : first;
+  return lines.length > 1 || truncated !== first ? { text: truncated, title: text } : { text, title: undefined };
+}
+
 /** What stops the account next, or null while nothing will. */
 function limitText(window: UsageWindow, view: WindowView, antigravity: boolean, now: Date): string | null {
   const { group, period } = windowName(window, antigravity);
@@ -74,10 +85,11 @@ function AccountBlock({ account, now, observedAt, unread, resetCredits, autoRese
   const usage = account.usage;
   const name = accountName(account);
   const go = openCodeAccountHost(account.id) !== null;
+  const grok = grokAccountHost(account.id) !== null;
   const antigravity = antigravityAccountId(account.providerId) !== null;
   const needsLogin = usage?.status === 'expired' || usage?.status === 'unauthenticated';
   const canLogin = needsLogin
-    && (antigravity || account.providerId === 'claude-code' && (account.id.startsWith('claude-profiles:') || account.id.startsWith('provider-claude-code:'))
+    && (antigravity || grok || account.providerId === 'claude-code' && (account.id.startsWith('claude-profiles:') || account.id.startsWith('provider-claude-code:'))
       || account.providerId === 'codex' && account.id.startsWith('provider-codex:')
       || go);
   const email = usage?.status === 'ok' && usage.accountEmail !== name ? usage.accountEmail : null;
@@ -88,8 +100,9 @@ function AccountBlock({ account, now, observedAt, unread, resetCredits, autoRese
     : usage.status === 'expired' ? account.expiredHint
     : usage.status === 'error' ? usage.message
     : usage.status === 'ok' && usage.windows.length === 0 ? 'No limits reported' : null;
+  const note = message && !(canLogin && connected) ? compactNote(message) : null;
   const plan = usage?.status === 'ok' ? usage.planLabel : null;
-  const signInLabel = go ? 'Connect Go' : antigravity && usage?.status !== 'expired' ? 'Sign in' : 'Sign in again';
+  const signInLabel = go ? 'Connect Go' : (antigravity || grok) && usage?.status !== 'expired' ? 'Sign in' : 'Sign in again';
   const signIn = canLogin && <button type="button" className="au-login-button" disabled={!connected}
     title={connected ? `Sign in to ${name} on this machine` : 'Connect this machine before signing in'}
     aria-label={go ? undefined : `${signInLabel} to ${name}`} onClick={() => {
@@ -115,7 +128,7 @@ function AccountBlock({ account, now, observedAt, unread, resetCredits, autoRese
       </div>}
       {status}
     </header>}
-    {message && !(canLogin && connected) && <p className="au-note">{message}</p>}
+    {note && <p className="au-note" title={note.title}>{note.text}</p>}
     {usage?.status === 'ok' && usage.windows.length > 0 && <div role="table" aria-label={`${name} limits`} className="au-rows">
       {usage.windows.map(window => <WindowRow key={window.label} window={window} now={now} reading={reading} antigravity={antigravity}
         named={Boolean(limit) && window === binding?.window} />)}

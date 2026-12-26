@@ -67,6 +67,28 @@ function foldDefaultProfile(providers: Account[]): Account[] {
   return named.flatMap(account => account === native ? [] : account === fallback ? [merged] : [account]);
 }
 
+type GrokFoldable = Pick<Account, 'id' | 'providerId'> & {
+  usage: { status: 'ok'; accountEmail: string | null; windows: readonly unknown[] } | { status: Exclude<NonNullable<Account['usage']>['status'], 'ok'> } | null;
+};
+
+/**
+ * Both BB's ACP provider and this plugin publish a Grok Build entry per host.
+ * Keep one: prefer this plugin's reading unless BB's native source reports quota windows,
+ * and carry over any account email the native source discovered.
+ */
+function foldGrok<T extends GrokFoldable>(providers: T[]): T[] {
+  const plugin = providers.find(account => account.providerId === 'acp-grok' && account.id.startsWith('claude-profiles:'));
+  const native = providers.find(account => account.providerId === 'acp-grok' && !account.id.startsWith('claude-profiles:'));
+  if (!plugin || !native) return providers;
+  const nativeHasQuota = native.usage?.status === 'ok' && native.usage.windows.length > 0;
+  const pluginHasQuota = plugin.usage?.status === 'ok' && plugin.usage.windows.length > 0;
+  if (nativeHasQuota && !pluginHasQuota) return providers.filter(account => account !== plugin);
+  const email = native.usage?.status === 'ok' ? native.usage.accountEmail : null;
+  const chosen: T = plugin.usage?.status === 'ok' && !plugin.usage.accountEmail && email
+    ? { ...plugin, usage: { ...plugin.usage, accountEmail: email } } : plugin;
+  return providers.flatMap(account => account === native ? [] : account === plugin ? [chosen] : [account]);
+}
+
 function resourceLocator(account: Pick<Account, 'id'>): unknown {
   try { return JSON.parse(account.id.slice(account.id.indexOf(':') + 1)); }
   catch { return null; }
@@ -98,7 +120,7 @@ export function createUsageReader(ports: UsagePorts) {
     return describeAccounts(providerIds.length ? await read(providerIds, null, refresh) : inventory, await ports.antigravityLabels());
   }
   function fold(snapshot: Snapshot): Snapshot {
-    return { machines: snapshot.machines.map(machine => ({ ...machine, providers: foldDefaultProfile(machine.providers) })) };
+    return { machines: snapshot.machines.map(machine => ({ ...machine, providers: foldGrok(foldDefaultProfile(machine.providers)) })) };
   }
   async function overview(refresh: boolean) { return fold(await collectOverview(refresh)); }
   async function inspection(refresh: boolean, showQuotas?: (quotas: QuotaReading) => void): Promise<Inspection> {
@@ -188,7 +210,8 @@ export function createUsageReader(ports: UsagePorts) {
     if (!thread.environmentId) return { ...base, message: 'Usage unavailable' };
     const environment = await ports.getEnvironment({ environmentId: thread.environmentId });
     const snapshot = await read([thread.providerId], [environment.hostId], false);
-    const accounts = snapshot.machines.find(machine => machine.id === environment.hostId)?.providers.filter(account => account.providerId === thread.providerId) ?? [];
+    const accounts = foldGrok(snapshot.machines.find(machine => machine.id === environment.hostId)?.providers
+      .filter(account => account.providerId === thread.providerId) ?? []);
     const account = accounts.find(account => {
       const locator = nativeLocatorSchema.safeParse(resourceLocator(account));
       return locator.success && locator.data[1] === thread.providerId;

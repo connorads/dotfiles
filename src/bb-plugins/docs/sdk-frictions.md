@@ -989,6 +989,17 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 
 ## Open: app and provider bugs
 
+### Built-in `provider-acp` Grok usage fails on stable `grok` 1.0.x CLIs
+
+- Found: 2026-12-26, Agent Switcher, BB 0.51.0 / 0.52.0, grok 1.0.106
+- Wanted: Agent Usage and `bb settings usage` show clean Grok Build sign-in status and quota on stable `grok` 1.0.x hosts without raw CLI error dumps.
+- Gap: On BB 0.51.0, `provider-acp` runs `grok whoami --format json`, which exits 2 (`error: unexpected argument '--format' found`) because stable `grok` 1.0.x has no `whoami` subcommand. BB 0.52.0 adds an exit-code-2 fallback to `~/.grok/auth.json` for sign-in status, then runs `grok usage --json`, which still exits 1 on `grok` 1.0.106's shell route (``Error: `grok usage` can't show your plan's usage here yet. Run /usage inside grok instead.``).
+- Workaround: [Agent Switcher](../claude-profiles/src/accounts/usage/overview.ts) folds `provider-acp`'s `acp-grok` row behind its own ACP `_x.ai/billing` collector unless `provider-acp` returns quota windows, maps `-32000` auth errors to `unauthenticated` in [grok.ts](../claude-profiles/src/accounts/usage/grok.ts), compacts multiline CLI errors in [overlay.tsx](../claude-profiles/ui/usage/overlay.tsx), and routes both `claude-profiles` and `provider-acp` Grok IDs to `grok login --device-auth` in [login.ts](../claude-profiles/src/accounts/usage/login.ts).
+- Ask: read Grok Build billing via ACP `_x.ai/billing` (or a CLI command supported on the shell route) instead of `grok usage --json`, and accept omitted `creditUsagePercent` on unified-billing accounts without reporting an error.
+- Status: open
+- Category: provider
+- Evidence: BB 0.51.0 `bb settings usage --json`, BB 0.52.0 `provider-acp/dist/server.js` (`readGrokAccount`, `readGrokUsage`), `grok 1.0.106`, @thread:thr_xn65dybbz8
+
 ### Built-in `bb-guide` omits current host name and ID from thread instructions
 
 - Found: 2026-12-10, machine-health, BB 0.51.0

@@ -483,8 +483,13 @@ The overlay reads BB's built-in **Provider usage** plugin. Enable it for
 providers other than Claude.
 
 Grok quota comes from the native CLI billing extension. Its allowance is shared
-across Grok products. The overlay shows the reported period, use and reset.
-Collection uses native CLI authentication and sends no model prompt.
+across Grok products. The overlay folds BB's duplicate `provider-acp` Grok entry
+into this reading unless `provider-acp` reports quota windows, and shows the
+reported period, use and reset without fabricating `0%` when unified billing
+omits a usage percentage. Collection uses native CLI authentication and sends no
+model prompt. Signed-out Grok accounts offer **Sign in** in Agent Usage,
+launching `grok login --device-auth` in a terminal on that host with a **Use
+browser instead** toggle (`grok login --oauth`).
 
 Antigravity quota comes from `agy --print /usage --output-format json` on the
 account's machine. Native sign-in owns authentication; collection sends no model prompt.

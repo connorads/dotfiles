@@ -6,6 +6,7 @@ import type { LoginMethod } from './contract.ts';
 import type { Profile } from '../../../contracts.ts';
 import type { QuotaConfig } from '../quota-cache.ts';
 import { openCodeAccountHost } from './opencode.ts';
+import { grokAccountHost } from './grok-source.ts';
 
 interface LoginPorts {
   terminals: Pick<BbPluginApi['sdk']['terminals'], 'create' | 'get' | 'close'>;
@@ -54,6 +55,14 @@ export function createLogin(ports: LoginPorts) {
         : ['zsh', '-c', 'exec "$HOME/src/bb-plugins/claude-profiles/bin/agy-profile" "$@"', 'agy-profile', profileId, 'acp', '--login'];
       return open(JSON.stringify([hostId, 'antigravity', profileId]), `Antigravity sign-in · ${profileId}`, hostId, argv);
     }
+    const grokHost = grokAccountHost(accountId);
+    if (grokHost !== null) {
+      if (grokHost !== hostId) throw new Error('Account belongs to another machine.');
+      await connected(hostId);
+      // Loopback OAuth reaches only a browser on the account machine; device auth works from any device.
+      return open(JSON.stringify([hostId, 'grok']), 'Grok Build sign-in', hostId,
+        method === 'browser' ? ['grok', 'login', '--oauth'] : ['grok', 'login', '--device-auth']);
+    }
     const accountHost = openCodeAccountHost(accountId);
     if (accountHost !== null) {
       if (accountHost !== hostId) throw new Error('Account belongs to another machine.');
@@ -80,7 +89,7 @@ export function createLogin(ports: LoginPorts) {
         .parse(JSON.parse(accountId.slice('provider-claude-code:'.length)));
       if (accountHost !== hostId) throw new Error('Account belongs to another machine.');
       profileId = 'default';
-    } else throw new Error('Sign-in is available for Claude, Codex and OpenCode accounts only.');
+    } else throw new Error('Sign-in is available for Claude, Codex, OpenCode, Grok Build and Antigravity accounts only.');
     await connected(hostId);
     const profile = (await ports.profiles(hostId, config.profileRoot)).find(value => value.id === profileId);
     if (!profile) throw new Error('Profile no longer exists. Refresh usage before signing in.');
