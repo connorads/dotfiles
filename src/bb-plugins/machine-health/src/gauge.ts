@@ -95,6 +95,11 @@ function armFor(state: State, slots: number, segments: number): Arm {
   return bindingArm(slots, slotLines[level], segments, segmentLines[level]);
 }
 
+/** The reading behind the chip's token, so a surface that leads with it never contradicts the chip. */
+export function leadArm(gauge: Pick<Gauge, 'state' | 'slots' | 'segments'>): ArmReading {
+  return gauge[armFor(gauge.state, gauge.slots.pct, gauge.segments.pct)];
+}
+
 export function causeOf(pressure: Pressure, slots: number, segments: number): Cause {
   const state = stateOf(pressure, slots, segments);
   if (state === 'OK') return 'none';
@@ -144,5 +149,3 @@ export function readGauge(raw: RawGauge): Gauge {
     swapUsedMb: raw.swapUsedMb, swapTotalMb: raw.swapTotalMb, wiredMb: raw.wiredMb,
   };
 }
-
-export const stateGlyph: Record<State, string> = { OK: '⬡', BUSY: '⊟', CRITICAL: '⊠' };

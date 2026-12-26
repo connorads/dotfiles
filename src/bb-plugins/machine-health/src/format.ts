@@ -9,6 +9,12 @@ export function gapText(gap: Gap): string {
   return `${gap.points} ${gap.to}`;
 }
 
+/** The same distance in words, for the dialog's first line. */
+export function gapPhrase({ points, to }: Gap): string {
+  if (to === 'over red' && points === 0) return 'at the red line';
+  return `${points} ${points === 1 ? 'point' : 'points'} ${to}`;
+}
+
 /** Chip label: what the number is, how far from the next line, as plain text. */
 export function gaugeLabel(gauge: Gauge): string {
   const pressure = gauge.pressure === 4 ? ', pressure critical' : gauge.pressure === 2 ? ', pressure warn' : '';
@@ -21,6 +27,17 @@ export interface ThreadRow { threadId: string; title: string; mb: number; refusa
 /** Safe threads first, heaviest first within each group. */
 export function rankThreads(rows: ThreadRow[]): ThreadRow[] {
   return [...rows].sort((a, b) => Number(a.refusal !== null) - Number(b.refusal !== null) || b.mb - a.mb);
+}
+
+/** The one-click Hibernate: the server ranks safe threads first, heaviest first. */
+export function hibernateOffer<Row extends ThreadRow>(rows: Row[]): Row | null {
+  return rows.find(row => row.refusal === null) ?? null;
+}
+
+/** Ticks that Hibernate may still act on. A thread that has started work, or gone, loses its tick. */
+export function safeTicks(ticked: ReadonlySet<string>, rows: ThreadRow[]): ReadonlySet<string> {
+  const safe = new Set(rows.filter(row => row.refusal === null && ticked.has(row.threadId)).map(row => row.threadId));
+  return safe.size === ticked.size ? ticked : safe;
 }
 
 /** The lever: the heaviest idle thread a stop would free, else the app fallback. */

@@ -9,9 +9,11 @@ export type Hibernated = { summary: string; outcomes: Outcome[]; titles: Map<str
  */
 export type Work = {
   running: 'hibernate' | 'stop' | null; hostId: string | null;
+  /** The threads a hibernate acts on, so only their own button says so. */
+  threadIds: string[];
   hibernated: Hibernated | null; status: string | null; error: string | null; retry: string[] | null;
 };
-export const idle: Work = { running: null, hostId: null, hibernated: null, status: null, error: null, retry: null };
+export const idle: Work = { running: null, hostId: null, threadIds: [], hibernated: null, status: null, error: null, retry: null };
 const work = new Map<string, Work>();
 const listeners = new Set<() => void>();
 

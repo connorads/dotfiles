@@ -1,8 +1,8 @@
 // Pure presentation: tones, chip segments per width tier, the host label and
 // the detail rows. Each metric gets a tone so a bad reading surfaces even in
 // the compact tier.
-import { gaugeLabel } from './format.ts';
-import type { Gauge, State } from './gauge.ts';
+import { gapPhrase, gaugeLabel, humanMb } from './format.ts';
+import { armGap, leadArm, segmentLines, slotLines, type Gauge, type Lines, type Pressure, type State } from './gauge.ts';
 import type { Battery, Disk, Memory, Reboot, Ssh } from './vitals-parse.ts';
 
 export type Platform = 'darwin' | 'linux' | 'other';
@@ -39,15 +39,18 @@ export type Machine = {
 };
 
 export type Tone = 'ok' | 'warn' | 'critical' | 'off';
+/** The `data-tone` names @bb-plugins/chip uses for chips and meters; a healthy reading stays neutral. */
+export const sharedTone: Record<Tone, 'warn' | 'danger' | undefined> = { ok: undefined, off: undefined, warn: 'warn', critical: 'danger' };
 
 const high = (value: number, warn: number, critical: number): Tone =>
   value >= critical ? 'critical' : value >= warn ? 'warn' : 'ok';
 
 export const cpuTone = (pct: number) => high(pct, 80, 95);
 export const diskTone = (disk: Disk) => high(disk.usedPct, 90, 95);
+export const ramLines: Lines = { busy: 85, critical: 95 };
 /** macOS RAM% counts reclaimable pages and reads ~90% when healthy: no alarm there; the gauge owns it. */
 export const memoryTone = (memory: Memory, platform: Platform): Tone =>
-  platform === 'darwin' ? 'ok' : high(memory.usedPct, 85, 95);
+  platform === 'darwin' ? 'ok' : high(memory.usedPct, ramLines.busy, ramLines.critical);
 export const stateTone: Record<State, Tone> = { OK: 'ok', BUSY: 'warn', CRITICAL: 'critical' };
 export const batteryTone = (battery: Battery): Tone =>
   battery.onAc ? 'ok' : battery.pct <= 10 ? 'critical' : battery.pct <= 20 ? 'warn' : 'ok';
@@ -128,9 +131,77 @@ export function chip(machine: Machine, compact: boolean, mode: LabelMode): Chip 
   };
 }
 
+/**
+ * Whether to ask this machine for its process sample. The read needs a live macOS host.
+ * An unknown platform still asks, because the reply is what settles it.
+ */
+export const readsProcesses = (machine: Machine | null): boolean =>
+  machine?.status !== 'disconnected' && (machine?.vitals?.platform ?? 'darwin') === 'darwin';
+
+/** The dialog's first line. `meter` is null when there is no figure to draw. */
+export type Lead = { label: string; value: string | null; note: string | null; tone: Tone; meter: { pct: number; lines: Lines | null } | null };
+
+/**
+ * Answers "is this machine in trouble?" with the chip's own memory figure.
+ * `sampled` is the process sample's gauge. It stands in when the machine sample has none,
+ * because macOS RAM% cannot tell a full machine from a healthy one.
+ */
+export function memoryLead(machine: Machine | null, sampled: Gauge | null, now: number): Lead | null {
+  if (machine?.status === 'disconnected') {
+    const seen = machine.lastSeenAt === null ? null : `last seen ${humanAge(now - machine.lastSeenAt)} ago`;
+    return { label: 'Offline', value: null, note: machine.error ?? seen, tone: 'off', meter: null };
+  }
+  const v = machine?.vitals;
+  const gauge = machine?.gauge ?? sampled;
+  if (gauge) {
+    const arm = leadArm(gauge);
+    return { label: 'Memory', value: `${arm.pct}%`, tone: stateTone[gauge.state],
+      note: gauge.cause === 'pressure' ? 'kernel pressure is critical' : gapPhrase(arm.gap),
+      meter: { pct: arm.pct, lines: arm.arm === 'slots' ? slotLines : segmentLines } };
+  }
+  if (!machine) return null;
+  if (!v) return { label: 'No reading', value: null, note: machine.error, tone: 'off', meter: null };
+  if (!v.memory) return null;
+  const pct = v.memory.usedPct;
+  const judged = v.platform !== 'darwin';
+  return { label: 'RAM', value: `${pct}%`, tone: memoryTone(v.memory, v.platform),
+    note: judged ? gapPhrase(armGap(pct, ramLines)) : 'includes reclaimable pages', meter: { pct, lines: judged ? ramLines : null } };
+}
+
+export type Reading = { label: string; value: string; tone: Tone };
+
+/** The line under the lead. A low battery and a due reboot join it, because they also colour the chip. */
+export function readings(machine: Machine, sampled: Gauge | null): Reading[] {
+  const v = machine.vitals;
+  if (machine.status === 'disconnected' || !v) return [];
+  const out: Reading[] = [v.cpuPct === null
+    ? { label: 'CPU', value: 'not sampled', tone: 'off' }
+    : { label: 'CPU', value: `${Math.round(v.cpuPct)}%`, tone: cpuTone(v.cpuPct) }];
+  if (v.disk) out.push({ label: 'Disk', value: `${humanMb(v.disk.freeBytes / 1048576)} free`, tone: diskTone(v.disk) });
+  const gauge = machine.gauge ?? sampled;
+  if (gauge) out.push({ label: 'Swap', value: humanMb(gauge.swapUsedMb), tone: 'ok' });
+  if (v.battery && batteryTone(v.battery) !== 'ok') out.push({ label: 'Battery', value: `${v.battery.pct}%`, tone: batteryTone(v.battery) });
+  if (v.reboot) out.push({ label: 'Reboot', value: 'due', tone: 'warn' });
+  return out;
+}
+
 export type Row = { label: string; value: string; tone: Tone };
 
-export function detailRows(machine: Machine, now: number): Row[] {
+const pressureWord: Record<Pressure, string> = { 1: '', 2: ' · warn', 4: ' · critical' };
+
+/** The compressor facts below the two bars. */
+export function memoryRows(gauge: Gauge): Row[] {
+  const { now, limits, fillsFirst } = gauge.ratio;
+  return [
+    { label: 'Pressure', value: `${gauge.pressure} of 4${pressureWord[gauge.pressure]}`, tone: gauge.pressure === 4 ? 'critical' : 'ok' },
+    { label: 'Wired', value: humanMb(gauge.wiredMb), tone: 'ok' },
+    { label: 'Swap', value: `${humanMb(gauge.swapUsedMb)} of ${humanMb(gauge.swapTotalMb)}`, tone: 'ok' },
+    { label: 'Ratio', value: `${now} pages per segment (limits ${limits}): ${fillsFirst} fill first`, tone: 'ok' },
+  ];
+}
+
+/** The dialog leads with memory, so only the sidebar's list carries the Memory row. */
+export function detailRows(machine: Machine, now: number, view: 'list' | 'dialog'): Row[] {
   const rows: Row[] = [
     { label: 'Machine', value: `${machine.name}${machine.isServer ? ' · bb server' : ' · remote'}`, tone: 'ok' },
   ];
@@ -142,11 +213,11 @@ export function detailRows(machine: Machine, now: number): Row[] {
   }
   rows.push({ label: 'Host', value: `${v.hostname} · ${v.platform}/${v.arch}${v.uptimeSec === null ? '' : ` · up ${humanAge(v.uptimeSec * 1000)}`}`, tone: 'ok' });
   if (v.reboot) rows.push({ label: 'Reboot', value: `required: ${rebootWhy[v.reboot]}`, tone: 'warn' });
-  if (machine.gauge) rows.push({ label: 'Memory', value: gaugeLabel(machine.gauge).replace(/^Memory /, ''), tone: stateTone[machine.gauge.state] });
+  if (view === 'list' && machine.gauge) rows.push({ label: 'Memory', value: gaugeLabel(machine.gauge).replace(/^Memory /, ''), tone: stateTone[machine.gauge.state] });
   rows.push({ label: 'CPU', value: v.cpuPct === null ? 'not sampled yet' : `${v.cpuPct}% · load ${v.load1.toFixed(2)} on ${v.cores} cores`,
     tone: v.cpuPct === null ? 'off' : cpuTone(v.cpuPct) });
-  if (v.memory) rows.push({ label: 'RAM', value: `${v.memory.usedPct}% · ${humanBytes(v.memory.usedBytes)} of ${humanBytes(v.memory.totalBytes)}`
-    + (v.platform === 'darwin' ? ' (over-reads on macOS; trust the Memory row)' : ''), tone: memoryTone(v.memory, v.platform) });
+  // macOS RAM% counts reclaimable pages, so it would only contradict the memory reading.
+  if (v.memory && v.platform !== 'darwin') rows.push({ label: 'RAM', value: `${v.memory.usedPct}% · ${humanBytes(v.memory.usedBytes)} of ${humanBytes(v.memory.totalBytes)}`, tone: memoryTone(v.memory, v.platform) });
   if (v.disk) rows.push({ label: 'Disk', value: `${v.disk.usedPct}% · ${humanBytes(v.disk.freeBytes)} free of ${humanBytes(v.disk.totalBytes)}`, tone: diskTone(v.disk) });
   if (v.battery) rows.push({ label: 'Battery', value: `${v.battery.pct}% · ${v.battery.charging ? 'charging' : v.battery.onAc ? 'on AC' : 'on battery'}`, tone: batteryTone(v.battery) });
   if (v.ssh) rows.push({ label: 'SSH', value: `${v.ssh.inbound} in · ${v.ssh.outbound} out · agent ${v.ssh.agent}`, tone: 'ok' });

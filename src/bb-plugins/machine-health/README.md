@@ -1,9 +1,9 @@
 # Machine Health
 
 A header chip shows the health of the thread's machine. Click it or press
-`Alt+H` to open a dialog with the machine's vitals, memory bars, top apps and
-the bb threads you can hibernate. The **Machines** sidebar footer lists every
-enrolled machine at once.
+`Alt+H` to open a dialog that leads with memory, offers the best thread to
+hibernate, and lists services, threads and apps. The **Machines** sidebar footer lists every
+enrolled machine at once, or says `No machines enrolled.`
 
 ## Chip
 
@@ -13,9 +13,11 @@ enrolled machine at once.
 - An unplugged low battery and a due reboot join them. A compact viewport keeps
   memory and any reading that is not ok.
 - A reading that needs a look turns its figure and icon amber or red. The
-  chip's border takes the worst reading's tone. The tooltip names every reading
+  chip's border takes the worst reading's tone. On hover, and while the dialog is
+  open, a critical figure turns plain for contrast and its icon stays red. The tooltip names every reading
   and the memory state.
 - bb caps the header slot at 256 px. The chip clips at that width.
+- A narrow header hides the figures and keeps the icons. A critical reading keeps its figure.
 - A remote machine shows `⇄` and its name. A compact header keeps `⇄` alone.
 
 | Reading | Warn | Critical |
@@ -33,8 +35,23 @@ NixOS it compares the booted kernel, initrd and modules with
 
 ## Dialog
 
-The summary shows memory state, swap used, CPU and free disk space.
-Memory details and machine vitals expand separately.
+The first line answers whether the machine is in trouble, such as
+`Memory 72% · 8 points to red`. It uses the same compressor arm as the chip's
+figure, with ticks at that arm's amber and red lines. When kernel pressure sets
+the state, the line says so. If the machine sample has no compressor reading, the
+line uses the process sample's. On Linux it shows RAM %. An offline machine shows
+when it was last seen.
+
+When memory is amber or red, the next line offers one Hibernate button for the
+heaviest thread that is safe to stop. It runs the same [checks](#hibernate) as
+the Threads view, and reads `Hibernating…` while it runs. With no safe thread,
+the line suggests ending an app.
+
+One line then gives CPU, free disk and swap. A low battery and a due reboot join
+it, because they also colour the chip. Only a reading that needs a look takes a
+colour. **Details** expands both compressor arms, pressure, wired memory, swap
+and the machine's vitals. RAM % stays out on macOS, where it counts reclaimable
+pages. The sidebar's machine list adds a Memory row.
 
 Three views keep each task in its own list:
 
@@ -58,8 +75,12 @@ Service recognition is heuristic, not a complete process inventory.
 The view includes at most 50 groups, selected by footprint, even without a footprint reading.
 Missing ages, directories and listeners remain unknown. Age alone never triggers cleanup.
 
-Memory, threads, services and apps need macOS. Linux shows vitals only.
-Press `r` to refresh and `Esc` to close. `Esc` first backs out of an open Stop
+Memory, threads, services and apps need macOS. Linux shows vitals only, with one
+line that says so in place of the views.
+The dialog asks only a connected Mac for its processes. An offline machine shows
+no process error. If it drops while the dialog is open, the last lists stay,
+marked as the previous sample. They refresh when it returns.
+The header holds Refresh and Close. Press `r` to refresh and `Esc` to close. `Esc` first backs out of an open Stop
 or Hibernate confirmation. `Q` closes outside text fields. Ticks, expanded rows
 and confirmations stay put when you switch views. One Stop or Hibernate runs
 at a time per machine, across every thread's dialog in the window; the others
@@ -124,7 +145,8 @@ descendant. The telegram channel's `bun server.ts` is one such server.
 After the stops, the server polls the machine every 750 ms for up to 6 s. Each
 thread reports `hibernated`, `stopped but still running`, `refused` or
 `failed`. Ticking more than one thread asks for confirmation; unticking them
-all withdraws it. If the call fails, the ticks stay for a retry. A failure that
+all withdraws it. A thread that starts work before you press Hibernate loses its
+tick at the next refresh. If the call fails, the ticks stay for a retry. A failure that
 arrives after the dialog closed shows, with its ticks, on the next open.
 
 ### Unverified: does a stop free the Claude process?
@@ -156,7 +178,7 @@ has yet seen it end an idle thread's `claude` process. Run this test once:
 Codex threads without a `BB_THREAD_ID` mapping are not listed. A process command
 cannot establish which thread owns it. Recognised `codex app-server` roots,
 including absolute executable paths and daemon commands, and their descendants
-refuse End even without a thread mapping. Bridge workers and their descendants
+refuse Stop even without a thread mapping. Bridge workers and their descendants
 have the same protection. Thread attribution takes priority when available.
 
 ## Design
@@ -175,7 +197,8 @@ flowchart LR
 - **Sample.** One host call reads CPU, RAM, disk, battery, SSH, reboot and, on
   macOS, the compressor counters. Each probe fails soft, so one failure costs
   only its own figure. Every chip, window and split pane shares one sample per
-  machine for 5 s. Polls run only while the window is visible.
+  machine for 5 s. A thread's chip and dialog share one poll, so the dialog opens
+  with the chip's reading. Polls run only while the window is visible.
 - **CPU.** The worker keeps the last `os.cpus()` tick counters and diffs
   against them. A cold call, or a baseline older than 60 s, measures a 250 ms
   window.
@@ -191,7 +214,7 @@ flowchart LR
   environment. The host reads `ps -E`, keeps only `BB_THREAD_ID` and drops the
   rest of the environment, secrets included. Thread terminals inherit the same
   variable but hang off the daemon and survive a stop, so they are not counted.
-- **End process.** The host signals a PID only if its command and start time still match
+- **Stop process.** The host signals a PID only if its command and start time still match
   the sample shown. It refuses provider-tree processes, bb's own processes, pid 1 and
   itself. Protection uses the current process table and ancestry, including
   provider roots with no footprint reading or thread mapping.
@@ -211,7 +234,8 @@ a zod schema drifts from a core type.
 | Toggle full hostname | none; `Alt+Shift+H` is BB's previous thread |
 
 `Alt+M` is BB's model cycle, so the dialog uses `Alt+H`. Rebind in Settings →
-Keyboard. The hostname mode is stored per window.
+Keyboard. The hostname mode is stored per window. It applies to a remote
+machine's chip and the sidebar list, and only the command changes it.
 
 ## Gaps
 

@@ -1,7 +1,7 @@
 // Cases ported from ~/.config/zsh/tests/mem-lib.bats so both surfaces agree.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { armGap, armState, bindingArm, causeOf, pctOf, pressureFrom, ratioOf, readable, readGauge, segmentLines, slotLines, stateOf, tokenOf } from './gauge.ts';
+import { armGap, armState, bindingArm, causeOf, leadArm, pctOf, pressureFrom, ratioOf, readable, readGauge, segmentLines, slotLines, stateOf, tokenOf } from './gauge.ts';
 
 test('state follows the arm lines and critical pressure, not warn pressure', () => {
   assert.equal(stateOf(1, 59, 69), 'OK');
@@ -37,6 +37,14 @@ test('token is the binding arm figure, marked under warn or critical pressure', 
   assert.equal(tokenOf(1, 62, 27), '62%');
   assert.equal(tokenOf(1, 26, 72), '72%');
   assert.equal(tokenOf(1, 26, 27), '27%');
+});
+
+test('the lead arm is always the one behind the token, whatever sets the state', () => {
+  for (const pressure of [1, 2, 4] as const) for (let slots = 0; slots <= 100; slots += 5) for (let segments = 0; segments <= 100; segments += 5) {
+    const gauge = readGauge({ pressure, pages: slots, pagesLimit: 100, segments, segmentsLimit: 100,
+      pageSize: 16384, segmentSize: 65536, swapUsedMb: 0, swapTotalMb: 0, wiredMb: 0 });
+    assert.equal(`${leadArm(gauge).pct}%`, gauge.token.replace('▲', ''), `pressure ${pressure}, slots ${slots}, segments ${segments}`);
+  }
 });
 
 test('percentages truncate and an unknown limit reads zero', () => {

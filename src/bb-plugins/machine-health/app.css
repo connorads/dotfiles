@@ -1,178 +1,183 @@
-/* Tones follow BB's theme tokens; glyphs and figures carry each state without colour too. */
-:root {
-  --mh-ok: var(--diff-added, oklch(77% .17 163));
-  /* A text token: --attention is a fill and reads at about 2.4:1 on the light background. */
-  --mh-warn: var(--warning-text, oklch(55% .14 50));
-  --mh-critical: var(--destructive-text, oklch(65% .19 22));
-}
-[data-tone="ok"] { --mh-tone: var(--muted-foreground); }
-[data-tone="warn"] { --mh-tone: var(--mh-warn); }
-[data-tone="critical"] { --mh-tone: var(--mh-critical); }
-[data-tone="off"] { --mh-tone: var(--muted-foreground); }
-[data-state="OK"] { --mh-tone: var(--mh-ok); }
-[data-state="BUSY"] { --mh-tone: var(--mh-warn); }
-[data-state="CRITICAL"] { --mh-tone: var(--mh-critical); }
+/* Only a reading that needs a look takes a colour; its figure or word carries the state without it. */
+.mh-metric, .mh-lead, .mh-figure, .mh-arm, .mh-tick, .mh-rows > div { --mh-tone: var(--foreground); }
+:is(.mh-metric, .mh-figure, .mh-rows > div)[data-tone="off"] { --mh-tone: var(--muted-foreground); }
+:is(.mh-metric, .mh-lead, .mh-figure, .mh-arm, .mh-tick, .mh-rows > div)[data-tone="warn"] { --mh-tone: var(--warning-text); }
+:is(.mh-metric, .mh-lead, .mh-figure, .mh-arm, .mh-tick, .mh-rows > div)[data-tone="critical"] { --mh-tone: var(--destructive-text); }
 
 /* Chip anatomy from @bb-plugins/chip: muted icons, figures in foreground, colour only on a reading that needs a look. */
 /* bb caps the header slot at 256 px; the tooltip lists every reading. */
 .mh-chip { gap: 10px; max-width: 256px; overflow: hidden; }
-.mh-metric { display: inline-flex; align-items: center; gap: 4px; color: var(--foreground); }
-.mh-metric[data-tone="warn"], .mh-metric[data-tone="critical"], .mh-metric[data-tone="off"] { color: var(--mh-tone); }
+.mh-metric { display: inline-flex; align-items: center; gap: 4px; color: var(--mh-tone); }
 .mh-icon { width: 13px; height: 13px; flex: none; color: var(--muted-foreground); }
-.mh-metric[data-tone="warn"] .mh-icon, .mh-metric[data-tone="critical"] .mh-icon { color: inherit; }
+:is(.mh-metric[data-tone="warn"], .mh-metric[data-tone="critical"]) .mh-icon { color: inherit; }
+/* Red text falls under 4.5:1 on the hover fill, so the figure goes plain and the icon keeps the red. */
+:is(.mh-chip:is(:hover, [aria-expanded="true"]), .mh-machine-row:hover) .mh-metric[data-tone="critical"] .mh-value { color: var(--foreground); }
 .mh-label { display: inline-flex; gap: 4px; min-width: 0; }
+/* A critical chip turns its text red; which machine it is needs no alarm. */
+.mh-chip .mh-label { color: var(--muted-foreground); }
 /* The remote marker never shrinks; the name takes the cut. */
 .mh-remote { flex: none; }
 .mh-label-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 @container page-header (max-width: 900px) {
   .mh-chip { gap: 6px; }
   /* Remote stays a glance reading: the marker shows without its name. */
-  .mh-chip .mh-label-text, .mh-chip .mh-value { display: none; }
-  /* Offline has no icon; its word is the whole chip. */
-  .mh-chip .mh-metric[data-metric="offline"] .mh-value { display: inline; }
+  .mh-chip .mh-label-text { display: none; }
+  /* A critical figure stays, because red alone cannot say how bad it is. Offline has no icon, so its word is the whole chip. */
+  .mh-chip .mh-metric:not([data-tone="critical"], [data-metric="offline"]) .mh-value { display: none; }
 }
+
+/* Sidebar machine list */
+.mh-machines { display: flex; flex-direction: column; gap: 6px; padding: 8px; font-size: var(--text-xs); }
 .mh-machine-row {
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; width: 100%; min-height: 28px; padding: 4px 8px;
   border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--foreground);
-  font: 500 var(--text-xs, 12px)/1 var(--font-sans); font-variant-numeric: tabular-nums; text-align: left; cursor: pointer;
+  font: 500 var(--text-xs)/1 var(--font-sans); font-variant-numeric: tabular-nums; text-align: left; cursor: pointer;
 }
 .mh-machine-row:hover { background: var(--state-hover); }
 .mh-machine-row:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.mh-machine .mh-rows { padding: 6px 8px; }
 
-/* Pop-up shell from @bb-plugins/chip; this panel scrolls as a whole. */
-.bbp-popover-panel.mh-panel { container: machine-health / inline-size; gap: 14px; overflow: auto; padding: 14px 16px; }
-.mh-panel h3 { margin: 0 0 6px; font-size: var(--text-sm, 13px); font-weight: 600; }
-.mh-panel small, .mh-empty, .mh-gloss, .mh-why, .mh-count { color: var(--muted-foreground); font-size: var(--text-xs, 12px); }
-.mh-panel button { font: inherit; color: inherit; }
-.mh-panel button:not(.mh-link):not(.mh-app) {
-  padding: 3px 9px; border: 1px solid var(--border); border-radius: 6px; background: transparent; cursor: pointer;
-}
-.mh-panel button:disabled, .mh-panel button[aria-disabled="true"] { opacity: .5; cursor: default; }
-
-.mh-rows { display: grid; gap: 4px; margin: 0; }
-.mh-rows > div { display: grid; grid-template-columns: 72px 1fr; gap: 10px; }
-.mh-rows dt { color: var(--muted-foreground); }
-.mh-rows dd { margin: 0; color: var(--mh-tone); font-variant-numeric: tabular-nums; }
-.mh-rows > div[data-tone="ok"] dd { color: var(--foreground); }
-
-.mh-state { display: flex; gap: 14px; align-items: baseline; color: var(--muted-foreground); }
-.mh-state strong { color: var(--mh-tone); }
-.mh-marker { color: var(--mh-warn); }
-.mh-arm {
-  display: grid; grid-template-columns: 90px 1fr 44px 92px 110px; gap: 2px 10px; align-items: center; margin-top: 8px;
-  font-variant-numeric: tabular-nums;
-}
-.mh-arm-label, .mh-arm-pct { color: var(--mh-tone); }
-.mh-arm-pct { text-align: right; }
-.mh-arm-size { color: var(--muted-foreground); text-align: right; }
-.mh-gloss { grid-column: 2 / -1; }
-.mh-bar { position: relative; height: 8px; border-radius: 4px; background: var(--muted, rgb(127 127 127 / .2)); }
-.mh-bar-fill { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--mh-tone); }
-.mh-tick { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; }
-.mh-tick-amber { background: var(--mh-warn); }
-.mh-tick-red { background: var(--mh-critical); }
-.mh-row { margin: 8px 0 0; color: var(--muted-foreground); }
-.mh-action { color: var(--foreground); }
-
-.mh-list { margin: 0; padding: 0; list-style: none; }
-.mh-app, .mh-thread { display: grid; align-items: center; gap: 10px; width: 100%; padding: 3px 0; }
-.mh-app { grid-template-columns: 1fr 120px 64px 36px; border: 0; background: none; text-align: left; cursor: pointer; }
-.mh-thread { grid-template-columns: 18px 1fr 64px 200px; }
-.mh-thread[data-safe="false"] .mh-name { color: var(--muted-foreground); }
-.mh-thread input[aria-disabled="true"] { opacity: .5; filter: grayscale(1); cursor: default; }
-.mh-thread .mh-why { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mh-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
-.mh-mb { text-align: right; font-variant-numeric: tabular-nums; }
-.mh-mini { height: 6px; border-radius: 3px; background: var(--muted, rgb(127 127 127 / .2)); overflow: hidden; }
-.mh-mini span { display: block; height: 100%; background: var(--muted-foreground); }
-.mh-procs { margin: 2px 0 6px 12px; padding: 0; list-style: none; }
-.mh-procs li { display: grid; grid-template-columns: 56px 1fr auto; gap: 8px; align-items: center; padding: 2px 0; }
-.mh-procs code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs, 12px); }
-.mh-link { padding: 0; border: 0; background: none; cursor: pointer; text-decoration: underline dotted; }
-.mh-actions { display: flex; gap: 10px; align-items: center; margin-top: 8px; }
-.mh-confirm { display: inline-flex; gap: 6px; align-items: center; }
-.mh-result { margin: 0; }
-.mh-outcome { display: grid; gap: 6px; }
-.mh-outcome:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
-.mh-view:focus { outline: none; }
-.mh-app > .mh-name::before { content: '›' / ''; display: inline-block; width: 12px; margin-right: 4px; color: var(--muted-foreground); text-align: center; }
-.mh-app[aria-expanded="true"] > .mh-name::before { transform: rotate(90deg); }
-.mh-result p, .mh-result ul { margin: 0; }
-.mh-result ul { padding-left: 18px; color: var(--muted-foreground); }
+/* Shared by the list and the dialog */
+.mh-note { margin: 0; color: var(--subtle-foreground); font-size: var(--text-xs); }
 .mh-error { margin: 0; color: var(--destructive-text); }
-.mh-footer { display: flex; justify-content: flex-end; gap: 8px; }
+.mh-rows { display: grid; gap: 4px; margin: 0; font-size: var(--text-xs); }
+.mh-rows > div { display: grid; grid-template-columns: 6em minmax(0, 1fr); gap: 10px; }
+.mh-rows dt { color: var(--muted-foreground); }
+.mh-rows dd { margin: 0; color: var(--mh-tone); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.mh-rows .mh-path { font-family: var(--font-mono); }
 
-.mh-machines { display: flex; flex-direction: column; gap: 6px; padding: 8px; font-size: var(--text-xs, 12px); }
-.mh-machine .mh-rows { padding: 6px 8px; font-size: var(--text-xs, 12px); }
+/* Dialog: the header stays, the body scrolls. Shell and header from @bb-plugins/chip. */
+.bbp-popover-panel.mh-panel { container: machine-health / inline-size; overflow: hidden; }
+.mh-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-height: 0; padding: 12px 14px; overflow-y: auto; overscroll-behavior: contain; }
+.mh-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.mh-button {
+  display: inline-flex; flex: none; align-items: center; justify-content: center; min-height: 28px; box-sizing: border-box; padding: 0 10px;
+  border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--foreground);
+  font: 500 var(--text-sm)/1 var(--font-sans); white-space: nowrap; cursor: pointer; list-style: none;
+}
+.mh-button::-webkit-details-marker { display: none; }
+.mh-button:hover:not(:disabled, [aria-disabled="true"]) { background: var(--state-hover); }
+.mh-button:is(:disabled, [aria-disabled="true"]) { opacity: .5; cursor: default; }
+.mh-link { min-height: 24px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.mh-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+.mh-more { margin-top: 4px; color: var(--muted-foreground); font-size: var(--text-xs); }
+.mh-panel :is(.mh-button, .mh-app, .mh-views button, summary):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; border-radius: 6px; }
+/* No padding to draw inside: the ring goes round the text and the box. */
+.mh-panel :is(.mh-link, .mh-check input):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+
+/* One chevron for every row that opens. */
+.mh-disclosure { list-style: none; cursor: pointer; }
+.mh-disclosure::-webkit-details-marker { display: none; }
+:is(.mh-disclosure, .mh-app > .mh-name)::before {
+  content: '›' / ''; display: inline-block; flex: none; width: 12px; margin-right: 6px; color: var(--subtle-foreground);
+  font: 400 18px/12px var(--font-sans); text-align: center;
+}
+/* These two sit on the first line's baseline, where the taller glyph rides high. */
+:is(.mh-service > .mh-disclosure, .mh-app > .mh-name)::before { position: relative; top: 2px; }
+:is(details[open] > .mh-disclosure, .mh-app[aria-expanded="true"] > .mh-name)::before { transform: rotate(90deg); }
+
+/* First view: memory, its fix, then everything else on one line. */
+.mh-lead { display: grid; gap: 8px; }
+/* The ticks reach past the bar, so it keeps their height clear above and below. */
+.mh-lead > .bbp-meter { margin-block: 3px; }
+.mh-lead p { margin: 0; font-weight: 500; line-height: 1.2; }
+.mh-lead strong { color: var(--mh-tone); font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.mh-lead-note { color: var(--subtle-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
+.mh-tick { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--mh-tone); box-shadow: 0 0 0 1.5px var(--popover); }
+.mh-offer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mh-offer > span { min-width: 0; overflow-wrap: anywhere; }
+/* The saving stays whole when a long title wraps. */
+.mh-offer-saving { color: var(--subtle-foreground); }
+.mh-offer-saving > span { white-space: nowrap; }
+.mh-readings { margin: 8px 0 0; color: var(--subtle-foreground); }
+.mh-readings > span { white-space: nowrap; }
+.mh-figure { color: var(--mh-tone); font-variant-numeric: tabular-nums; }
+
+.mh-diagnostics > summary { display: flex; align-items: center; width: fit-content; min-height: 24px; padding-right: 6px; color: var(--muted-foreground); font-size: var(--text-xs); }
+.mh-diagnostics[open] { padding-bottom: 8px; }
+.mh-diagnostics > :not(summary) { margin: 8px 0 0 18px; }
+.mh-diagnostics > .mh-rows { margin-top: 4px; }
+.mh-memory { display: grid; gap: 8px; }
+.mh-arm { display: grid; grid-template-columns: 6em minmax(0, 1fr) minmax(3em, max-content) minmax(7em, max-content) minmax(9.5em, max-content); align-items: center; gap: 4px 10px; font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.mh-arm > span:first-child { color: var(--muted-foreground); }
+.mh-arm-pct { color: var(--mh-tone); text-align: right; }
+.mh-arm-gap, .mh-arm-size { color: var(--subtle-foreground); }
+.mh-arm-size { text-align: right; }
+
+/* Process views */
+.mh-views { display: flex; gap: 4px; margin: 0 -14px; padding: 12px 14px 0; border-top: 1px solid var(--border-seam, var(--border)); }
+.mh-views button {
+  min-height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted-foreground);
+  font: 500 var(--text-sm)/1 var(--font-sans); cursor: pointer;
+}
+.mh-views button:is(:hover, [aria-pressed="true"]) { background: var(--state-hover); color: var(--foreground); }
+.mh-views button > span { margin-left: 4px; color: var(--subtle-foreground); font-size: var(--text-xs); font-weight: 400; font-variant-numeric: tabular-nums; }
+.mh-view:focus { outline: none; }
+.mh-view .mh-note:not(:first-child) { margin-top: 8px; }
+.mh-list { margin: 0; padding: 0; list-style: none; }
+.mh-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mh-mb { flex: none; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mh-why, .mh-count { color: var(--subtle-foreground); font-size: var(--text-xs); }
+
+.mh-count { text-align: right; font-variant-numeric: tabular-nums; }
+
+.mh-services > li + li { border-top: 1px solid var(--border-seam, var(--border)); }
+.mh-service > summary { display: flex; align-items: baseline; min-height: 32px; padding: 8px 6px 8px 0; border-radius: 6px; }
+.mh-service > summary:hover { background: var(--state-hover); }
+.mh-service-name { display: grid; flex: 1; gap: 2px; min-width: 0; margin-right: 10px; overflow-wrap: anywhere; }
+.mh-service-name strong { font-weight: 500; }
+.mh-service-name > span { color: var(--subtle-foreground); font-size: var(--text-xs); }
+.mh-service[data-thread-status="archived"] .mh-service-thread { color: var(--warning-text); }
+.mh-service-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 4px 0 12px 18px; }
+.mh-service-detail > .mh-note { margin: 0; }
+
+.mh-procs { margin: 0; padding: 0; list-style: none; }
+.mh-app + .mh-procs { padding: 0 0 8px 18px; }
+.mh-procs li { display: grid; grid-template-columns: minmax(4.5em, max-content) minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; min-height: 32px; font-size: var(--text-xs); }
+.mh-procs code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--text-xs); }
+.mh-stop { grid-column: 3; }
+.mh-stop[open] { grid-column: 2 / -1; padding-bottom: 8px; }
+.mh-stop[open] > summary { margin-bottom: 8px; }
+.mh-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.mh-thread { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(5em, max-content) 200px; align-items: center; gap: 0 10px; min-height: 32px; box-sizing: border-box; padding: 4px 0; }
+.mh-thread[data-safe="false"] .mh-name { color: var(--subtle-foreground); }
+.mh-thread .mh-why { overflow-wrap: anywhere; }
+.mh-check { display: inline-grid; place-items: center; width: 24px; min-height: 24px; }
+.mh-check input { margin: 0; }
+.mh-check input[aria-disabled="true"] { opacity: .5; filter: grayscale(1); cursor: default; }
+.mh-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 8px; }
+.mh-view .mh-actions .mh-note { margin: 0; }
+
+.mh-app {
+  display: grid; grid-template-columns: minmax(0, 1fr) 120px minmax(5em, max-content) minmax(2.8em, max-content); align-items: center; gap: 4px 10px; width: 100%; min-height: 32px; padding: 0 6px 0 0;
+  border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.mh-app:hover { background: var(--state-hover); }
+
+.mh-outcome { display: grid; gap: 4px; padding-top: 4px; }
+.mh-outcome:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+.mh-result { margin: 0; }
+.mh-result p, .mh-result ul { margin: 0; }
+.mh-result ul { padding-left: 18px; color: var(--subtle-foreground); }
 
 @container machine-health (max-width: 560px) {
-  .mh-arm { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; }
-  .mh-arm-label { grid-column: 1; }
+  .mh-arm { grid-template-columns: minmax(0, 1fr) auto; }
+  .mh-arm > .bbp-meter { grid-column: 1 / -1; grid-row: 2; margin: 3px 0; }
   .mh-arm-pct { grid-column: 2; grid-row: 1; }
-  .mh-bar { grid-column: 1 / -1; grid-row: 2; }
-  .mh-arm-gap { grid-column: 1; }
-  .mh-arm-size { grid-column: 2; }
-  .mh-gloss { grid-column: 1 / -1; }
-  .mh-thread { grid-template-columns: 18px minmax(0, 1fr) auto; }
-  .mh-thread .mh-why { grid-column: 2 / -1; white-space: normal; overflow-wrap: anywhere; }
-  .mh-app { grid-template-columns: minmax(0, 1fr) 64px 36px; }
-  .mh-app .mh-mini { grid-column: 1 / -1; grid-row: 2; }
-  .mh-state, .mh-actions, .mh-confirm { flex-wrap: wrap; }
-  .mh-rows dd { min-width: 0; overflow-wrap: anywhere; }
+  .mh-thread { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .mh-thread .mh-why { grid-column: 2 / -1; }
+  .mh-app { grid-template-columns: minmax(0, 1fr) minmax(5em, max-content) minmax(2.8em, max-content); padding-block: 6px; }
+  .mh-app > .bbp-meter { grid-column: 1 / -1; grid-row: 2; margin-left: 18px; }
+}
+@container machine-health (max-width: 400px) {
+  .mh-procs li { grid-template-columns: minmax(4em, max-content) minmax(0, 1fr); padding: 4px 0; }
+  .mh-procs li > :is(.mh-why, .mh-stop) { grid-column: 2; justify-self: start; }
 }
 
-/* Summary first; each process view reveals its own detail. */
-.mh-panel > * { flex-shrink: 0; }
-.mh-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
-.mh-heading > strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
-.mh-health { color: var(--mh-tone); font-size: 12px; }
-.mh-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0; padding: 8px 0; }
-.mh-summary dt { color: var(--muted-foreground); font-size: 12px; }
-.mh-summary dd { margin: 4px 0 0; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
-.mh-diagnostics > summary { color: var(--muted-foreground); cursor: pointer; font-size: 12px; }
-.mh-diagnostics[open] > summary { margin-bottom: 12px; }
-.mh-diagnostics > .mh-rows { margin-top: 16px; }
-.mh-panel .mh-views { display: flex; gap: 4px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
-.mh-panel .mh-views button:not(.mh-link) { border: 0; padding: 6px 12px; color: var(--muted-foreground); }
-.mh-panel .mh-views button[aria-pressed="true"] { color: var(--foreground); background: var(--accent); }
-.mh-views button > span { margin-left: 4px; font-size: 12px; font-variant-numeric: tabular-nums; }
-.mh-view { min-height: 120px; }
-.mh-view-note { margin: 0 0 12px; color: var(--muted-foreground); font-size: 12px; line-height: 1.5; }
-.mh-service { border-bottom: 1px solid color-mix(in oklch, var(--foreground) 9%, transparent); }
-.mh-service > summary { display: flex; align-items: center; gap: 12px; padding: 12px 4px; cursor: pointer; list-style: none; }
-.mh-service > summary::-webkit-details-marker { display: none; }
-.mh-service > summary::before { content: '›'; color: var(--muted-foreground); font-size: 18px; width: 12px; flex: none; }
-.mh-service[open] > summary::before { transform: rotate(90deg); }
-.mh-service > summary:hover { background: var(--state-hover); }
-.mh-service-name { display: grid; gap: 4px; flex: 1; min-width: 0; }
-.mh-service-name strong { font-weight: 600; overflow-wrap: anywhere; }
-.mh-service-name > span { color: var(--muted-foreground); font-size: 12px; }
-.mh-service-name > .mh-service-thread { overflow-wrap: anywhere; }
-.mh-service[data-thread-status="archived"] .mh-service-thread { color: var(--mh-warn); font-weight: 600; }
-.mh-service > summary > .mh-mb { font-size: 14px; }
-.mh-service-detail { padding: 0 4px 12px 28px; }
-.mh-service-detail > p:first-child { margin: 0 0 12px; font-size: 12px; color: var(--muted-foreground); }
-.mh-service-detail .mh-rows { font-size: 12px; margin-bottom: 12px; }
-.mh-service-detail dd { min-width: 0; overflow-wrap: anywhere; }
-.mh-service .mh-procs { margin-left: 0; }
-.mh-panel .mh-procs li { grid-template-columns: 56px minmax(0, 1fr) auto; gap: 8px; padding: 6px 0; }
-.mh-panel .mh-procs .mh-confirm { grid-column: 2 / -1; flex-wrap: wrap; }
-.mh-panel button:focus-visible, .mh-panel summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.mh-footer { border-top: 1px solid var(--border); padding-top: 12px; flex-wrap: wrap; }
-@container machine-health (max-width: 400px) {
-  .mh-summary { gap: 8px; }
-  .mh-summary dd { font-size: 18px; }
-  .mh-service-detail { padding-left: 4px; }
-  .mh-panel .mh-procs li { grid-template-columns: 48px minmax(0, 1fr); }
-  .mh-procs li > button, .mh-procs li > .mh-why { grid-column: 2; justify-self: start; }
-}
-.mh-diagnostics > summary { min-height: 24px; }
-.mh-stop { grid-column: 3; }
-.mh-stop > summary { min-height: 24px; padding: 3px 9px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; list-style: none; }
-.mh-stop > summary::-webkit-details-marker { display: none; }
-.mh-stop > summary[aria-disabled="true"] { opacity: .5; cursor: default; }
-.mh-stop[open] { grid-column: 2 / -1; }
-.mh-stop[open] > summary { width: fit-content; margin-bottom: 6px; }
-@container machine-health (max-width: 400px) {
-  .mh-stop { grid-column: 2; justify-self: start; }
+@media (pointer: coarse) {
+  .mh-button, .mh-link, .mh-views button, .mh-app, .mh-thread, .mh-check, .mh-service > summary, .mh-diagnostics > summary, .mh-machine-row { min-height: 44px; }
+  .mh-button { min-width: 44px; }
+  .mh-check { width: 44px; margin-left: -14px; }
 }

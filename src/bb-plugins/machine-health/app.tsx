@@ -1,18 +1,16 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import { definePluginApp, useRpc } from '@get-bb/plugin-sdk/app';
 import type { ExperimentalSidebarFooterDisclosureProps, PluginThreadHeaderActionProps } from '@get-bb/plugin-sdk';
 import type { rpcContract } from './contracts.ts';
 import { chipEl, MachineDialog, Rows, type Anchor } from './dialog.tsx';
-import { chip, type Chip as ChipView, type LabelMode, type Tone } from './src/present.ts';
+import { chip, detailRows, sharedTone, type Chip as ChipView, type LabelMode, type Machine } from './src/present.ts';
+import { createPoll, createPolls, type Page, type Poll } from './src/poll.ts';
 import { MetricIcon } from './icons.tsx';
-import type { ChipTone } from '@bb-plugins/chip';
 import '@bb-plugins/chip';
 import './app.css';
 
 /** The server shares one sample per machine across every chip, window and split pane. */
 const pollMs = 10_000;
-const chipTone: Record<Tone, ChipTone | undefined> = { ok: undefined, off: undefined, warn: 'warn', critical: 'danger' };
-const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
 // Window-local store: the label mode and the open dialog.
 const labelKey = 'bb-plugin-machine-health:label';
@@ -39,37 +37,21 @@ function close() {
   emit();
 }
 
-/**
- * Poll while the window is visible; resync on return to visible. Only the
- * latest request may set state, so a slow reply for the pane's previous
- * thread cannot overwrite the current one.
- */
-function usePolled<T>(read: () => Promise<T>) {
-  const [value, setValue] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const latest = useRef(0);
-  const refresh = useCallback(() => {
-    if (document.visibilityState !== 'visible') return;
-    const request = ++latest.current;
-    read().then(
-      next => { if (request === latest.current) { setValue(next); setError(null); } },
-      cause => { if (request === latest.current) setError(message(cause)); });
-  }, [read]);
-  useEffect(() => {
-    setValue(null);
-    setError(null);
-    refresh();
-    const timer = setInterval(refresh, pollMs);
-    document.addEventListener('visibilitychange', refresh);
-    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
-  }, [refresh]);
-  return { value, error, refresh };
-}
+const page: Page = {
+  isVisible: () => document.visibilityState === 'visible',
+  watch: wake => {
+    const timer = setInterval(wake, pollMs);
+    document.addEventListener('visibilitychange', wake);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', wake); };
+  },
+};
+const usePoll = <T,>(poll: Poll<T>) => useSyncExternalStore(poll.subscribe, poll.get);
 
-function useThreadMachine(threadId: string) {
+const threadPolls = createPolls<Machine | null>(page);
+/** The chip and the dialog of one thread share a poll, so they never disagree. */
+function useThreadPoll(threadId: string): Poll<Machine | null> {
   const rpc = useRpc<typeof rpcContract>();
-  const read = useCallback(async () => (await rpc.call('thread', { threadId })).machine, [rpc, threadId]);
-  return usePolled(read);
+  return threadPolls(threadId, async () => (await rpc.call('thread', { threadId })).machine);
 }
 
 /** The machine label only when it adds something: a remote machine, or the footer's list. */
@@ -83,27 +65,23 @@ function Pills({ view, withLabel }: { view: ChipView; withLabel: boolean }) {
 }
 
 function Chip({ threadId, isCompactViewport }: PluginThreadHeaderActionProps) {
-  const { value: machine } = useThreadMachine(threadId);
+  const { value: machine } = usePoll(useThreadPoll(threadId));
   const mode = useLabelMode();
   const isOpen = useSyncExternalStore(subscribe, () => opened?.threadId === threadId);
   if (!machine) return null;
   const view = chip(machine, isCompactViewport, mode);
-  return <button type="button" className="bbp-chip mh-chip" data-machine-health={threadId} data-tone={chipTone[view.tone]}
+  return <button type="button" className="bbp-chip mh-chip" data-machine-health={threadId} data-tone={sharedTone[view.tone]}
     aria-expanded={isOpen} aria-haspopup="dialog" aria-label={view.summary} title={`${view.summary} (⌥H)`}
     onClick={() => toggle(threadId)}>
     <Pills view={view} withLabel={view.remote} />
   </button>;
 }
 
-function LabelButton() {
-  const mode = useLabelMode();
-  return <button type="button" onClick={toggleLabel}>{mode === 'full' ? 'Short name' : 'Full hostname'}</button>;
-}
-
 function Dialog({ threadId, anchor }: NonNullable<Open>) {
-  const { value: machine, error, refresh } = useThreadMachine(threadId);
+  const poll = useThreadPoll(threadId);
+  const { value: machine, error } = usePoll(poll);
   return <MachineDialog threadId={threadId} anchor={anchor} machine={machine} machineError={error}
-    onRefreshMachine={refresh} labelButton={<LabelButton />} onClose={close} />;
+    onRefreshMachine={poll.refresh} onClose={close} />;
 }
 
 function Overlay() {
@@ -114,21 +92,21 @@ function Overlay() {
 /** Every machine at once, not only the thread's own host. */
 function Machines(_props: ExperimentalSidebarFooterDisclosureProps) {
   const rpc = useRpc<typeof rpcContract>();
-  const read = useCallback(async () => (await rpc.call('machines', {})).machines, [rpc]);
-  const { value: machines, error } = usePolled(read);
+  const { value: machines, error } = usePoll(useMemo(() => createPoll(async () => (await rpc.call('machines', {})).machines, page), [rpc]));
   const mode = useLabelMode();
   const [expanded, setExpanded] = useState<string | null>(null);
   return <div className="mh-machines">
-    {!machines && !error && <p className="mh-empty">Sampling machines…</p>}
+    {!machines && !error && <p className="mh-note">Sampling machines…</p>}
     {error && <p role="alert" className="mh-error">{error}</p>}
+    {machines?.length === 0 && <p className="mh-note">No machines enrolled.</p>}
     {machines?.map(machine => {
       const view = chip(machine, false, mode);
       return <div key={machine.hostId} className="mh-machine">
-        <button type="button" className="mh-machine-row" data-tone={view.tone} aria-label={view.summary}
+        <button type="button" className="mh-machine-row" aria-label={view.summary}
           aria-expanded={expanded === machine.hostId} onClick={() => setExpanded(expanded === machine.hostId ? null : machine.hostId)}>
           <Pills view={view} withLabel />
         </button>
-        {expanded === machine.hostId && <Rows machine={machine} />}
+        {expanded === machine.hostId && <Rows rows={detailRows(machine, Date.now(), 'list')} />}
       </div>;
     })}
   </div>;
