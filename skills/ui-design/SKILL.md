@@ -22,6 +22,24 @@ Recommend a structure from the supplied task and implement it. Ask only when
 an unresolved product rule changes the structure or consequences. Treat
 assumptions as assumptions; a polished prototype is not user research.
 
+## Subtract before styling
+
+Cut elements that do not change the user's next decision before polishing what
+remains.
+
+- **Healthy is silent.** Reserve status badges, banners and helper prose for
+  faults, expiry or required action. Labels like "Gateway online" or "Watching
+  files" hide real problems in noise.
+- **State each fact once.** Avoid repeating the active item in both the header
+  and the selected row, or repeating row keycaps and tooltips in a permanent
+  footer.
+- **Group without boxes inside boxes.** Inside popovers, dialogs and sheets,
+  delineate groups with whitespace, hairline seams or borderless tonal bands
+  rather than nested bordered cards - keeping enough separation that sibling
+  groups never blur into one flat wall.
+- **Demote secondary plumbing.** Place settings toggles, counts and housekeeping
+  in a quiet strip or disclosure below the primary signal.
+
 ## Choose the working view
 
 Read the relevant reference before choosing its structure:

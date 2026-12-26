@@ -59,6 +59,10 @@ only at the end.
 Build the harness next. Read [references/harness.md](references/harness.md)
 before you write it.
 
+Before round 1 polish, run a subtraction pass using `ui-design` under Subtract
+before styling. Delete redundant chrome, healthy-state copy and repeated facts
+first so later rounds do not polish clutter.
+
 Exercise interrupted journeys as well as happy paths. The worst defects in
 these runs appeared only here:
 
