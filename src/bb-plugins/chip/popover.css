@@ -15,12 +15,51 @@
   display: flex; flex-direction: column; max-height: min(720px, calc(100dvh - 80px),
     calc(100dvh - var(--bbp-popover-top, 0px) - var(--bbp-popover-bottom, 0px) - 12px)); overflow: auto; overscroll-behavior: contain;
   border: 1px solid var(--border); border-radius: 14px; background: var(--popover); color: var(--popover-foreground);
-  box-shadow: 0 1px 0 0 color-mix(in oklch, var(--popover-foreground) 6%, transparent) inset,
-    0 24px 64px -12px var(--shadow-color), 0 8px 20px -8px var(--shadow-color);
+  box-shadow: 0 24px 64px -12px var(--shadow-color), 0 8px 20px -8px var(--shadow-color);
   font: var(--text-sm, 13px)/1.4 var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
 
+/* Shared parts. Each works inside ChipPopover and in a plugin's own dialog. */
+.bbp-head {
+  display: flex; flex: none; align-items: center; gap: 8px; min-height: 44px; padding: 8px 8px 8px 14px;
+  border-bottom: 1px solid var(--border-seam, var(--border));
+}
+.bbp-title {
+  flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--foreground); font: 600 var(--text-base, 15px)/1.3 var(--font-sans);
+}
+.bbp-icon-button {
+  display: inline-grid; flex: none; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: var(--muted-foreground); cursor: pointer; transition: background-color .15s, color .15s;
+}
+.bbp-icon-button:hover:not(:disabled, [aria-disabled="true"]) { background: var(--state-hover); color: var(--foreground); }
+.bbp-icon-button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.bbp-icon-button:is(:disabled, [aria-disabled="true"]) { opacity: .5; cursor: default; }
+
+/* Set the fill's width inline. Text tokens, not --warning or --destructive: those fall under 3:1 against the track. */
+.bbp-meter {
+  --bbp-meter-fill: color-mix(in oklch, var(--foreground) 58%, var(--popover));
+  position: relative; display: block; height: 6px; border-radius: 999px;
+  background: color-mix(in oklch, var(--foreground) 10%, transparent);
+}
+.bbp-meter[data-size="sm"] { height: 4px; }
+.bbp-meter[data-tone="ok"] { --bbp-meter-fill: var(--success-foreground, var(--success)); }
+.bbp-meter[data-tone="warn"] { --bbp-meter-fill: var(--warning-text); }
+.bbp-meter[data-tone="danger"] { --bbp-meter-fill: var(--destructive-text); }
+.bbp-meter > i { display: block; height: 100%; border-radius: inherit; background: var(--bbp-meter-fill); }
+
+.bbp-kbd {
+  display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box;
+  border: 1px solid var(--border); border-radius: 4px; background: var(--popover); color: var(--muted-foreground);
+  font: 500 11px/1 var(--font-mono);
+}
+
+@media (pointer: coarse) {
+  .bbp-icon-button { width: 44px; height: 44px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bbp-popover, .bbp-popover::backdrop { animation: none; }
+  .bbp-icon-button { transition: none; }
 }

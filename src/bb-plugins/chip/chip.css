@@ -30,7 +30,8 @@
 /* BB's thread header is the `page-header` inline-size container, so this tracks pane width, not the viewport.
    Collapsed chips keep icon and dot; the full value stays in each chip's title and aria-label. */
 @container page-header (max-width: 900px) {
-  .bbp-chip-value { display: none; }
+  .bbp-chip:not([data-tone="danger"]) .bbp-chip-value { display: none; }
+  .bbp-chip[data-tone="danger"] .bbp-chip-value { max-width: 160px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
