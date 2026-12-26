@@ -38,8 +38,7 @@ Save complete JavaScript Evidence before reading a small view:
 
 ```bash
 rea analyze-javascript-application /absolute/path/to/app --detail complete --json > app-evidence.json
-jq -c '{source: {kind: "inline", evidence: .}, view: {kind: "summary"}}' app-evidence.json > app-view.json
-rea inspect-analysis-view app-view.json
+rea inspect-analysis-view '{"source":{"kind":"evidence-file","path":"app-evidence.json"},"view":{"kind":"summary"}}'
 ```
 
 Use caller-selected output paths in the authorised workspace. CLI output can be
