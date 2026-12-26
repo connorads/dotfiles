@@ -31,7 +31,7 @@ export interface Plan { name: string; usd: number }
 export interface SummaryView extends Summary {
   pricesAt: number | null; firstDay: string; lastDay: string;
   threadInfo: Record<string, ThreadMeta>; threadCount: number; projects: ProjectLine[]; plans: Plan[];
-  monthUsd: number; monthTokens: number; firstAt: number | null;
+  monthUsd: number; monthTokens: number; firstAt: number | null; historyDay?: string | null;
 }
 export interface Progress {
   state: 'idle' | 'running' | 'failed'; startedAt: number | null; finishedAt: number | null; error: string | null;

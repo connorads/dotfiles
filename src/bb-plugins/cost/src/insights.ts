@@ -105,10 +105,15 @@ export function byProvider(points: readonly InsightPoint[], unit: Unit = 'cost')
   });
 }
 
+/** Each request's price in order, or null when its model has no list price. */
+export function requestPrices(rows: readonly UsageRow[], cards: RateCards): (number | null)[] {
+  const price = pricer(cards);
+  return rows.map(row => { const parts = price(row); return parts ? sumParts(parts) : null; });
+}
+
 /** Each request's cost, in order. Unpriced requests count as zero. */
 export function requestCosts(rows: readonly UsageRow[], cards: RateCards): number[] {
-  const price = pricer(cards);
-  return rows.map(row => { const parts = price(row); return parts ? sumParts(parts) : 0; });
+  return requestPrices(rows, cards).map(value => value ?? 0);
 }
 
 /** Each request's total tokens, in order. */
@@ -116,23 +121,48 @@ export function requestTokens(rows: readonly UsageRow[]): number[] {
   return rows.map(row => row.input + row.cacheRead + row.cacheWrite5m + row.cacheWrite1h + row.output);
 }
 
-/** How much larger the thread's last tenth of requests ran than its first tenth, on average. Null for short threads. */
-export function growth(values: readonly number[]): number | null {
-  if (values.length < 20) return null;
-  const tenth = Math.max(1, Math.floor(values.length / 10));
+/** How much larger the thread's last tenth of requests ran than its first tenth, on average. Null for short threads; skips unpriced nulls. */
+export function growth(values: readonly (number | null)[]): number | null {
+  const present = values.filter((value): value is number => value !== null);
+  if (present.length < 20) return null;
+  const tenth = Math.max(1, Math.floor(present.length / 10));
   const mean = (items: readonly number[]) => items.reduce((sum, value) => sum + value, 0) / items.length;
-  const first = mean(values.slice(0, tenth));
-  return first > 0 ? mean(values.slice(-tenth)) / first : null;
+  const first = mean(present.slice(0, tenth));
+  return first > 0 ? mean(present.slice(-tenth)) / first : null;
 }
 
-/** Average consecutive requests into at most `limit` points, so a long thread draws a readable line. */
+/**
+ * Peak-preserving min-max decimation into at most `limit` real requests, preserving both cost and token
+ * extremes in every bucket so neither lens loses a spike.
+ */
 export function downsample(costs: readonly number[], tokenCounts: readonly number[], limit = 160): { index: number; usd: number; tokens: number }[] {
   if (costs.length <= limit) return costs.map((usd, index) => ({ index: index + 1, usd, tokens: tokenCounts[index] ?? 0 }));
-  const size = costs.length / limit;
-  const mean = (items: readonly number[]) => items.reduce((sum, value) => sum + value, 0) / items.length;
-  return Array.from({ length: limit }, (_, bucket) => {
+  const anyCost = costs.some(value => value > 0);
+  const perBucket = anyCost ? 4 : 2;
+  const buckets = Math.max(1, Math.floor(limit / perBucket));
+  const size = costs.length / buckets;
+  const points: { index: number; usd: number; tokens: number }[] = [];
+  for (let bucket = 0; bucket < buckets; bucket += 1) {
     const lo = Math.floor(bucket * size);
     const hi = Math.floor((bucket + 1) * size);
-    return { index: Math.round((bucket + 0.5) * size), usd: mean(costs.slice(lo, hi)), tokens: mean(tokenCounts.slice(lo, hi)) };
-  });
+    if (lo >= hi) continue;
+    let tokMin = lo;
+    let tokMax = lo;
+    let costMin = lo;
+    let costMax = lo;
+    for (let i = lo + 1; i < hi; i += 1) {
+      const tok = tokenCounts[i] ?? 0;
+      if (tok < (tokenCounts[tokMin] ?? 0)) tokMin = i;
+      if (tok > (tokenCounts[tokMax] ?? 0)) tokMax = i;
+      if (anyCost) {
+        const usd = costs[i]!;
+        if (usd < costs[costMin]!) costMin = i;
+        if (usd > costs[costMax]!) costMax = i;
+      }
+    }
+    const chosen = anyCost ? [costMin, costMax, tokMin, tokMax] : [tokMin, tokMax];
+    const unique = [...new Set(chosen)].sort((a, b) => a - b);
+    for (const i of unique) points.push({ index: i + 1, usd: costs[i]!, tokens: tokenCounts[i] ?? 0 });
+  }
+  return points;
 }

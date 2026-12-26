@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { act, fireEvent, waitFor, within } from '@testing-library/react';
 import { loadPluginApp, renderSlot, type PluginRpcTestHandlers } from '@get-bb/plugin-sdk/testing/app';
 import type { PluginNavPanelProps, PluginThreadHeaderActionProps } from '@get-bb/plugin-sdk';
-import type { rpcContract, SummaryView, ThreadView } from './contracts.ts';
+import type { Progress, rpcContract, SummaryView, ThreadView } from './contracts.ts';
+import { clampTooltip, showXAxisLabel, xAxisStep } from './chart.tsx';
+import { nearestScatterPoint } from './insights-view.tsx';
 import { emptyCost } from './src/report.ts';
 import { setGrouped, setPeriod, setUnit, type Days } from './src/period.ts';
 
@@ -123,7 +125,7 @@ test('after a failed period, picking another says it is loading rather than repe
     expect((await slot.findByRole('alert')).textContent).toContain('The last 90 days could not load: Database busy. Showing the last 30 days.');
     act(() => setPeriod(7));
     expect(slot.queryByRole('alert')).toBeNull();
-    expect(slot.getByRole('status').textContent).toBe('The last 7 days are loading. Showing the last 30 days until then.');
+    expect(slot.getByRole('status').textContent).toBe('Loading 7 days…');
     expect(slot.container.querySelector('.cost-column')?.getAttribute('aria-busy')).toBe('true');
     await act(async () => seven.resolve(summary(7)));
     expect(eyebrow(slot)).toBe('Last 7 days at API prices');
@@ -402,6 +404,14 @@ test('switching between cost and tokens updates summary, chart, tables and insig
   try {
     await waitFor(() => expect(eyebrow(slot)).toBe('Last 30 days at API prices'));
     expect(slot.container.querySelector('.cost-hero > strong')?.textContent).toBe('$12.50');
+    expect(slot.container.querySelector('.cost-summary .cost-tiles')).toBeNull();
+    expect(slot.container.querySelector('.cost-split')).toBeNull();
+    expect(slot.container.querySelector('.cost-summary-line')?.textContent).toBe('$12.50 a day · 100 requests · 10.2M tokens');
+    expect(slot.container.querySelector('.cost-summary-plan')?.textContent).toContain('This month $12.50');
+    expect(slot.container.querySelector('.cost-unpriced')?.textContent).toContain('Unpriced');
+    expect(slot.container.querySelector('.cost-unpriced')?.textContent).toContain('gemini-internal');
+    expect(slot.container.querySelector('.cost-legend')?.textContent).toContain('Claude Code 100%');
+    expect(slot.container.querySelector('tbody .bbp-meter[data-size="sm"]')).not.toBeNull();
     const firstRowCost = () => slot.container.querySelector('tbody tr .cost-title')?.textContent;
     expect(firstRowCost()).toBe('Priced thread');
 
@@ -410,9 +420,10 @@ test('switching between cost and tokens updates summary, chart, tables and insig
 
     expect(eyebrow(slot)).toBe('Last 30 days');
     expect(slot.container.querySelector('.cost-hero > strong')?.textContent).toBe('10.2M');
-    expect(slot.container.textContent).toContain('Cached');
-    expect(slot.container.textContent).toContain('90%');
-    expect(slot.container.textContent).toContain('1.2M non-cached');
+    expect(slot.container.querySelector('.cost-summary-line')?.textContent).toBe('10.2M a day · 100 requests · 90% prompt cached · 1.2M non-cached');
+    expect(slot.container.querySelector('.cost-unpriced')).toBeNull();
+    expect(slot.container.querySelector('.cost-legend')?.textContent).toContain('Claude Code 61%');
+    expect(slot.container.querySelector('.cost-legend')?.textContent).toContain('Antigravity 39%');
     expect(slot.container.querySelector('.cost-columns > li')?.getAttribute('aria-label')).toContain('10.2M');
     // Unpriced thread with more tokens moves to the top in token mode.
     expect(firstRowCost()).toBe('Unpriced thread');
@@ -478,10 +489,493 @@ test('the focused thread card and growth sparkline switch to tokens', async () =
   try {
     await slot.findByText('Refactor ledger');
     const card = slot.container.querySelector('.cost-focus')!;
+    const caption = await waitFor(() => {
+      const el = card.querySelector('.cost-growth figcaption');
+      expect(el).not.toBeNull();
+      return el!;
+    });
     expect(card.querySelector('.cost-focus-head strong')?.textContent).toBe('5.0M');
+    expect(card.querySelector('.cost-focus-head')?.textContent).toContain('opus-5-5');
+    expect(card.querySelector('.cost-focus-head')?.textContent).toContain('20 requests');
+    expect(card.querySelector('.cost-focus-models')).toBeNull();
     expect(card.textContent).toContain('Cache read 4.5M');
-    expect(card.textContent).toContain('Tokens per request across 20 requests');
-    expect(card.textContent).toContain('The last tenth used 2.4× the first');
-    expect(card.querySelector('.cost-growth-max')?.textContent).toBe('400k');
+    expect(caption.firstElementChild?.textContent).toBe('The last tenth used 2.4× the first');
+    expect(caption.textContent).toContain('Tokens per request');
+    expect(caption.textContent).not.toContain('across 20 requests');
+    expect(card.querySelector('.cost-growth-axis')).toBeNull();
+    expect(card.textContent).not.toContain('Request 1');
+    expect(card.querySelector('.cost-growth-max')?.textContent).toBe('Peak 400k');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('summary shows plan comparison, hides unpriced at zero, and puts provider percentages in the chart caption', async () => {
+  const base = summary(30);
+  const rich: SummaryView = {
+    ...base,
+    total: {
+      ...base.total,
+      usd: 486.42,
+      requests: 1420,
+      unpricedTokens: 0,
+      tokens: { input: 6_200_000, output: 1_900_000, cacheRead: 88_400_000, cacheWrite: 5_100_000 },
+    },
+    byProvider: { 'claude-code': 312.4, codex: 121.8, antigravity: 52.22 },
+    plans: [{ name: 'Claude Max', usd: 200 }, { name: 'ChatGPT Plus', usd: 20 }],
+    monthUsd: 486.42,
+    monthTokens: 101_600_000,
+    pricesAt: Date.now() - 3_600_000,
+  };
+  const slot = await usagePage(async () => rich);
+  try {
+    await waitFor(() => expect(slot.container.querySelector('.cost-hero > strong')?.textContent).toBe('$486.42'));
+    expect(slot.container.querySelector('.cost-summary-line')?.textContent).toBe('$16.21 a day · 1,420 requests · 101.6M tokens');
+    expect(slot.container.querySelector('.cost-summary-plan')?.textContent).toBe('This month $486.42 · 2.2× your $220 of plans');
+    expect(slot.container.querySelector('.cost-unpriced')).toBeNull();
+    expect(slot.container.textContent).not.toContain('Unpriced');
+    const legend = slot.container.querySelector('.cost-legend')?.textContent ?? '';
+    expect(legend).toContain('Claude Code 64%');
+    expect(legend).toContain('Codex 25%');
+    expect(legend).toContain('Antigravity 11%');
+    const footer = slot.container.querySelector('.cost-footer')?.textContent ?? '';
+    expect(footer).toContain('LiteLLM prices');
+    expect(footer).toContain('History since');
+    expect(footer).not.toContain('Subscriptions do not bill');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('focused thread card keeps the model list when two or more models ran', async () => {
+  const view: ThreadView = {
+    usd: 10, requests: 12, unpricedTokens: 0, lastAt: 1000,
+    parts: { input: 2, cacheRead: 3, cacheWrite: 1, output: 4, other: 0 },
+    tokens: { input: 100_000, cacheRead: 1_000_000, cacheWrite: 50_000, output: 50_000 },
+    models: [
+      {
+        provider: 'claude-code', model: 'claude-opus-5-6', priced: true, usd: 7, requests: 8, unpricedTokens: 0, lastAt: 1000,
+        parts: { input: 1, cacheRead: 2, cacheWrite: 1, output: 3, other: 0 },
+        tokens: { input: 70_000, cacheRead: 700_000, cacheWrite: 40_000, output: 40_000 },
+      },
+      {
+        provider: 'codex', model: 'gpt-6.3-astra', priced: true, usd: 3, requests: 4, unpricedTokens: 0, lastAt: 1000,
+        parts: { input: 1, cacheRead: 1, cacheWrite: 0, output: 1, other: 0 },
+        tokens: { input: 30_000, cacheRead: 300_000, cacheWrite: 10_000, output: 10_000 },
+      },
+    ],
+    pricesAt: null, title: 'Multi-model thread',
+  };
+  const app = await loadPluginApp(() => import('./app.tsx'));
+  const slot = renderSlot<PluginNavPanelProps, typeof rpcContract>(app.navPanels[0]!, { subPath: 'thread/thread-multi' } as PluginNavPanelProps, {
+    rpc: {
+      summary: ({ days }) => summary(days), progress: () => idle, insights: () => ({ points: [] }), thread: () => view,
+      series: () => ({ requests: 12, growth: 1.8, tokenGrowth: 2.0, points: [{ index: 1, usd: 0.5, tokens: 50_000 }, { index: 12, usd: 1.0, tokens: 100_000 }] }),
+    },
+  });
+  try {
+    await slot.findByText('Multi-model thread');
+    const card = slot.container.querySelector('.cost-focus')!;
+    const caption = await waitFor(() => {
+      const el = card.querySelector('.cost-growth figcaption');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(card.querySelector('.cost-focus-model')).toBeNull();
+    expect(card.querySelectorAll('.cost-focus-models > li')).toHaveLength(2);
+    expect(caption.firstElementChild?.textContent).toBe('The last tenth cost 1.8× the first');
+    expect(caption.textContent).toContain('Cost per request across 12 requests');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('tooltip clamps inside narrow plots and flips at the midpoint', async () => {
+  // 390px phone: card plot width is ~328px, tooltip ~180px. Columns 15..18 of 30 must stay inside [4, 324].
+  for (let i = 0; i < 30; i += 1) {
+    const fraction = (i + 0.5) / 30;
+    const anchor = 48 + (328 - 48) * fraction;
+    const left = clampTooltip(anchor, 328, 180, fraction >= 0.5);
+    expect(left).toBeGreaterThanOrEqual(4);
+    expect(left + 180).toBeLessThanOrEqual(324);
+  }
+  const slot = await usagePage(async days => summary(days));
+  try {
+    await waitFor(() => expect(slot.container.querySelectorAll('.cost-columns > li')).toHaveLength(30));
+    const columns = slot.container.querySelectorAll<HTMLElement>('.cost-columns > li');
+    fireEvent.mouseEnter(columns[15]!);
+    const tip = slot.container.querySelector('.cost-tooltip')!;
+    expect(tip.getAttribute('role')).toBe('tooltip');
+    expect(tip.getAttribute('data-edge')).toBe('end');
+    expect(columns[15]!.getAttribute('aria-describedby')).toBe(tip.id);
+    fireEvent.mouseEnter(columns[14]!);
+    expect(slot.container.querySelector('.cost-tooltip')?.hasAttribute('data-edge')).toBe(false);
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('share bars scale to the period total and print the share percentage', async () => {
+  const base = summary(30);
+  const view: SummaryView = {
+    ...base,
+    total: { ...base.total, usd: 486.42, requests: 200 },
+    threads: [{
+      threadId: 'thr-1', cwd: null, providers: ['claude-code'], usd: 42.85, requests: 94, unpricedTokens: 0, lastAt: 1000,
+      parts: { input: 4, cacheRead: 18, cacheWrite: 6, output: 14.85, other: 0 },
+      tokens: { input: 100_000, cacheRead: 2_000_000, cacheWrite: 100_000, output: 100_000 },
+    }],
+    threadInfo: { 'thr-1': { title: 'Checkout flow', projectName: 'web', provider: 'claude-code' } },
+    threadCount: 1,
+    projects: [{
+      key: 'web', name: 'web', projectId: 'proj-1', threads: 1, outsideUsd: 0, outsideTokens: 0, providers: ['claude-code'],
+      usd: 243.21, requests: 100, unpricedTokens: 0, lastAt: 1000,
+      parts: { input: 20, cacheRead: 100, cacheWrite: 30, output: 93.21, other: 0 },
+      tokens: { input: 500_000, cacheRead: 10_000_000, cacheWrite: 500_000, output: 500_000 },
+    }],
+  };
+  const slot = await usagePage(async () => view);
+  try {
+    await slot.findByText('Checkout flow');
+    const threadFill = slot.container.querySelector<HTMLElement>('tbody .cost-share > i')!;
+    expect(parseFloat(threadFill.style.width)).toBeCloseTo((42.85 / 486.42) * 100, 1);
+    expect(slot.container.querySelector('tbody .cost-share-pct')?.textContent).toBe('9%');
+
+    fireEvent.click(slot.getByRole('tab', { name: 'Projects' }));
+    const projectFill = slot.container.querySelector<HTMLElement>('tbody .cost-share > i')!;
+    expect(parseFloat(projectFill.style.width)).toBeCloseTo(50, 1);
+    expect(slot.container.querySelector('tbody .cost-share-pct')?.textContent).toBe('50%');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('daily average divides by recorded history days since firstAt', async () => {
+  const base = summary(30);
+  // History began 3 days before the last day in the 30-day window (2026-03-28..2026-03-30 => 3 days).
+  const firstAt = new Date(2026, 2, 28, 10, 0, 0).getTime();
+  const view: SummaryView = { ...base, total: { ...base.total, usd: 30, requests: 10 }, firstAt };
+  const slot = await usagePage(async () => view);
+  try {
+    await waitFor(() => expect(slot.container.querySelector('.cost-hero > strong')?.textContent).toBe('$30.00'));
+    expect(slot.container.querySelector('.cost-summary-line')?.textContent).toContain('$10.00 a day');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('focused thread card loads independently of summary, shows no price for unpriced threads, and keeps data on refresh error', async () => {
+  const sum = deferred<SummaryView>();
+  const thr = deferred<ThreadView>();
+  const app = await loadPluginApp(() => import('./app.tsx'));
+  let failThread = false;
+  let calls = 0;
+  const unpricedView: ThreadView = {
+    ...emptyCost(), usd: 0, unpricedTokens: 500_000, requests: 4,
+    tokens: { input: 100_000, cacheRead: 300_000, cacheWrite: 50_000, output: 50_000 },
+    models: [{
+      provider: 'antigravity', model: 'gemini-internal', priced: false, usd: 0, unpricedTokens: 500_000, requests: 4, lastAt: 1000,
+      parts: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, other: 0 },
+      tokens: { input: 100_000, cacheRead: 300_000, cacheWrite: 50_000, output: 50_000 },
+    }],
+    pricesAt: null, title: 'Internal model thread',
+  };
+  const slot = renderSlot<PluginNavPanelProps, typeof rpcContract>(app.navPanels[0]!, { subPath: 'thread/thr-u' } as PluginNavPanelProps, {
+    rpc: {
+      summary: () => sum.promise,
+      progress: () => idle,
+      insights: () => ({ points: [] }),
+      series: () => ({ requests: 4, growth: null, tokenGrowth: null, points: [{ index: 1, usd: 0, tokens: 100_000 }, { index: 4, usd: 0, tokens: 200_000 }] }),
+      thread: () => { calls += 1; return calls === 1 ? thr.promise : failThread ? Promise.reject(new Error('offline')) : Promise.resolve(unpricedView); },
+    },
+  });
+  try {
+    // Card reserves space while both summary and thread are still loading.
+    expect(slot.container.querySelector('.cost-focus-loading')).not.toBeNull();
+    // Summary fails, yet the thread card resolves and renders its own headline.
+    await act(async () => sum.reject(new Error('Summary offline')));
+    await act(async () => thr.resolve(unpricedView));
+    await slot.findByText('Internal model thread');
+    const card = slot.container.querySelector('.cost-focus')!;
+    expect(card.querySelector('.cost-focus-head strong')?.textContent).toBe('no price');
+    expect(card.querySelector('.cost-focus-head')?.textContent).not.toContain('$0.00');
+    // Unpriced threads must not draw a flat $0 cost sparkline with an invented peak in Cost mode.
+    expect(card.querySelector('.cost-growth')).toBeNull();
+    // Switching to Tokens shows the real token sparkline and peak.
+    act(() => setUnit('tokens'));
+    expect(card.querySelector('.cost-growth-max')?.textContent).toBe('Peak 200k');
+    act(() => setUnit('cost'));
+    expect(card.querySelector('.cost-growth')).toBeNull();
+    // Close button carries a tooltip.
+    expect(card.querySelector('button[aria-label="Show all usage"]')?.getAttribute('title')).toBe('Show all usage');
+    // A failed refresh keeps the loaded thread visible and offers Retry.
+    failThread = true;
+    await slot.emitRealtime('usage-changed', {});
+    await waitFor(() => expect(within(card as HTMLElement).getByRole('alert').textContent).toContain('could not refresh'));
+    expect(card.textContent).toContain('Internal model thread');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('backfill progress polls while running and surfaces failures in footer and empty states', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(Date.UTC(2026, 2, 30, 12, 0, 0));
+  let step = 0;
+  const stages: Progress[] = [
+    { ...idle, state: 'running', bytes: 1000, bytesDone: 100, records: 12 },
+    { ...idle, state: 'running', bytes: 1000, bytesDone: 600, records: 74 },
+    { ...idle, state: 'failed', finishedAt: Date.UTC(2026, 2, 30, 10, 0, 0), error: 'Host unreachable', bytes: 1000, bytesDone: 600, records: 74 },
+  ];
+  const slot = await usagePage(async days => summary(days), {
+    progress: () => stages[Math.min(step++, stages.length - 1)]!,
+  });
+  try {
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+    expect(slot.container.querySelector('.cost-footer')?.textContent).toContain('Backfill 10% · 12 requests');
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(slot.container.querySelector('.cost-footer')?.textContent).toContain('Backfill 60% · 74 requests');
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    const failedEl = slot.container.querySelector('.cost-footer-failed')!;
+    expect(failedEl.textContent).toBe('Last backfill failed 2h ago: Host unreachable. Run bb cost backfill to try again.');
+    expect(failedEl.getAttribute('role')).toBeNull();
+  } finally {
+    slot.lifecycle.unmount();
+    vi.useRealTimers();
+  }
+
+  // Empty state also reports a failed backfill.
+  const emptyView: SummaryView = { ...summary(30), firstAt: null };
+  const emptySlot = await usagePage(async () => emptyView, {
+    progress: () => ({ ...idle, state: 'failed', error: 'Disk full.' }),
+  });
+  try {
+    expect((await emptySlot.findByRole('alert')).textContent).toContain('Last backfill failed: Disk full.');
+  } finally { emptySlot.lifecycle.unmount(); }
+});
+
+test('scatter dots, radio groups and tabs support keyboard navigation, and models shows an empty state', async () => {
+  const slot = await usagePage(async days => ({
+    ...summary(days),
+    total: { ...summary(days).total, unpricedTokens: 500_000, tokens: { input: 500_000, cacheRead: 0, cacheWrite: 0, output: 0 } },
+    models: Array.from({ length: 5 }, (_, i) => ({
+      provider: 'antigravity' as const, model: `model-${i + 1}`, priced: false, usd: 0, unpricedTokens: 100_000, requests: 1, lastAt: 1000,
+      parts: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, other: 0 },
+      tokens: { input: 100_000, cacheRead: 0, cacheWrite: 0, output: 0 },
+    })),
+  }), {
+    insights: () => ({
+      points: [
+        { threadId: 'thr-long', title: 'Long thread', provider: 'codex', usd: 12, tokens: 2_000_000, requests: 40, turns: 6, peakContext: 120_000, subThreads: 0 },
+        { threadId: 'thr-short', title: 'Short thread', provider: 'claude-code', usd: 2, tokens: 300_000, requests: 5, turns: 1, peakContext: 30_000, subThreads: 0 },
+      ],
+    }),
+  });
+  try {
+    await waitFor(() => expect(eyebrow(slot)).toBe('Last 30 days at API prices'));
+    // All 5 unpriced models render inline without truncating behind a title.
+    expect(slot.container.querySelector('.cost-unpriced')?.textContent).toContain('model-5');
+
+    // Radio group arrow key switches measure.
+    const measure = slot.getByRole('radiogroup', { name: 'Measure' });
+    const costRadio = within(measure).getByRole('radio', { name: 'Cost' });
+    expect(costRadio.tabIndex).toBe(0);
+    expect(within(measure).getByRole('radio', { name: 'Tokens' }).tabIndex).toBe(-1);
+    fireEvent.keyDown(measure, { key: 'ArrowRight' });
+    expect(within(measure).getByRole('radio', { name: 'Tokens' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.keyDown(measure, { key: 'ArrowLeft' });
+    expect(costRadio.getAttribute('aria-checked')).toBe('true');
+
+    // Tablist arrow key moves to Projects and links tabpanel; only the active tab sets aria-controls.
+    const tablist = slot.getByRole('tablist', { name: 'Breakdown' });
+    expect(slot.getByRole('tab', { name: 'Threads' }).getAttribute('aria-controls')).toBe('cost-panel-threads');
+    expect(slot.getByRole('tab', { name: 'Projects' }).getAttribute('aria-controls')).toBeNull();
+    // Up/Down must not switch tabs (left to scroll).
+    fireEvent.keyDown(tablist, { key: 'ArrowDown' });
+    expect(slot.getByRole('tab', { name: 'Threads' }).getAttribute('aria-selected')).toBe('true');
+    // Alt+ArrowRight must not switch tabs or measures.
+    fireEvent.keyDown(tablist, { key: 'ArrowRight', altKey: true });
+    expect(slot.getByRole('tab', { name: 'Threads' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(measure, { key: 'ArrowRight', altKey: true });
+    expect(costRadio.getAttribute('aria-checked')).toBe('true');
+    fireEvent.keyDown(tablist, { key: 'ArrowRight' });
+    expect(slot.getByRole('tab', { name: 'Projects' }).getAttribute('aria-selected')).toBe('true');
+    expect(slot.getByRole('tab', { name: 'Projects' }).getAttribute('aria-controls')).toBe('cost-panel-projects');
+    expect(slot.getByRole('tab', { name: 'Threads' }).getAttribute('aria-controls')).toBeNull();
+    expect(slot.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('cost-tab-projects');
+
+    // Insights scatter dots are keyboard focusable and navigable left-to-right.
+    fireEvent.click(slot.getByRole('tab', { name: 'Insights' }));
+    await waitFor(() => expect(slot.container.querySelectorAll('.cost-dot-group')).toHaveLength(2));
+    expect(slot.container.textContent).not.toContain('Click a dot');
+    const dots = Array.from(slot.container.querySelectorAll<SVGGElement>('.cost-dot-group'));
+    const tabStop = dots.find(dot => dot.getAttribute('tabindex') === '0')!;
+    expect(tabStop.getAttribute('aria-label')).toContain('Short thread');
+    act(() => tabStop.focus());
+    expect(slot.container.querySelector('.cost-scatter-tip')?.getAttribute('role')).toBe('tooltip');
+    fireEvent.keyDown(tabStop, { key: 'ArrowRight' });
+    expect(document.activeElement?.getAttribute('aria-label')).toContain('Long thread');
+  } finally { slot.lifecycle.unmount(); }
+
+  // Models tab empty state.
+  const emptyModels = await usagePage(async days => summary(days));
+  try {
+    await waitFor(() => expect(eyebrow(emptyModels)).toBe('Last 30 days at API prices'));
+    fireEvent.click(emptyModels.getByRole('tab', { name: 'Models' }));
+    expect(emptyModels.getByText('No usage in this period.')).not.toBeNull();
+  } finally { emptyModels.lifecycle.unmount(); }
+});
+
+test('all-unpriced summary shows no price and omits daily and plan figures, and unconfigured plans omit the settings prompt', async () => {
+  const base = summary(30);
+  const unpriced: SummaryView = {
+    ...base,
+    total: {
+      ...emptyCost(), usd: 0, requests: 12, unpricedTokens: 4_000_000,
+      tokens: { input: 500_000, cacheRead: 3_000_000, cacheWrite: 200_000, output: 300_000 },
+    },
+    byProvider: {},
+    tokensByProvider: { antigravity: 4_000_000 },
+    models: [{
+      provider: 'antigravity', model: 'gemini-internal', priced: false, usd: 0, requests: 12, unpricedTokens: 4_000_000, lastAt: 1000,
+      parts: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, other: 0 },
+      tokens: { input: 500_000, cacheRead: 3_000_000, cacheWrite: 200_000, output: 300_000 },
+    }],
+    plans: [{ name: 'Claude Max', usd: 200 }],
+    monthUsd: 0,
+    monthTokens: 4_000_000,
+    historyDay: day(27),
+  };
+  const slot = await usagePage(async () => unpriced);
+  try {
+    await waitFor(() => expect(slot.container.querySelector('.cost-hero > strong')?.textContent).toBe('no price'));
+    expect(slot.container.querySelector('.cost-summary-line')?.textContent).toBe('12 requests · 4.0M tokens');
+    expect(slot.container.querySelector('.cost-summary-plan')).toBeNull();
+    expect(slot.container.querySelector('.cost-unpriced')?.textContent).toContain('Unpriced 100% of tokens');
+    expect(slot.container.textContent).not.toContain('$0.00');
+    expect(slot.container.textContent).not.toContain('0.0×');
+    // Switching to Tokens shows the real token totals and omits "$0.00 at API prices".
+    act(() => setUnit('tokens'));
+    expect(slot.container.querySelector('.cost-hero > strong')?.textContent).toBe('4.0M');
+    expect(slot.container.querySelector('.cost-summary-plan')?.textContent).toBe('This month 4.0M');
+    act(() => setUnit('cost'));
+  } finally { slot.lifecycle.unmount(); }
+
+  // Priced period without plans omits the standing settings nag and respects server historyDay.
+  const noPlans: SummaryView = {
+    ...base,
+    total: { ...base.total, usd: 30, requests: 10 },
+    plans: [],
+    monthUsd: 30,
+    monthTokens: 100_000,
+    historyDay: day(27),
+  };
+  const slot2 = await usagePage(async () => noPlans);
+  try {
+    await waitFor(() => expect(slot2.container.querySelector('.cost-hero > strong')?.textContent).toBe('$30.00'));
+    expect(slot2.container.querySelector('.cost-summary-line')?.textContent).toContain('$10.00 a day');
+    expect(slot2.container.querySelector('.cost-summary-plan')?.textContent).toBe('This month $30.00');
+    expect(slot2.container.textContent).not.toContain('Add plan prices in settings');
+  } finally { slot2.lifecycle.unmount(); }
+});
+
+test('x-axis spacing avoids label collisions on narrow touch widths and steady growth avoids repeating the measure label', async () => {
+  // 360px phone (~298px plot) and 390px phone (~328px plot) widen 30-day labels to 14-day cadence so dates stay well apart.
+  expect(xAxisStep(30, 298)).toBe(14);
+  expect(xAxisStep(30, 328)).toBe(14);
+  expect(xAxisStep(30, 960)).toBe(7);
+  expect(xAxisStep(90, 298)).toBe(42);
+  expect(xAxisStep(7, 298)).toBe(3);
+  const shown360 = Array.from({ length: 30 }, (_, i) => i).filter(i => showXAxisLabel(i, 30, 298));
+  expect(shown360).toEqual([0, 14, 29]);
+
+  // Steady growth caption does not repeat "Cost per request".
+  const view: ThreadView = {
+    usd: 4.2, requests: 20, unpricedTokens: 0, lastAt: 1000,
+    parts: { input: 1, cacheRead: 1, cacheWrite: 1, output: 1.2, other: 0 },
+    tokens: { input: 100_000, cacheRead: 100_000, cacheWrite: 100_000, output: 100_000 },
+    models: [{
+      provider: 'claude-code', model: 'claude-opus-5-5', priced: true, usd: 4.2, requests: 20, unpricedTokens: 0, lastAt: 1000,
+      parts: { input: 1, cacheRead: 1, cacheWrite: 1, output: 1.2, other: 0 },
+      tokens: { input: 100_000, cacheRead: 100_000, cacheWrite: 100_000, output: 100_000 },
+    }],
+    pricesAt: null, title: 'Steady thread',
+  };
+  const app = await loadPluginApp(() => import('./app.tsx'));
+  const slot = renderSlot<PluginNavPanelProps, typeof rpcContract>(app.navPanels[0]!, { subPath: 'thread/thr-steady' } as PluginNavPanelProps, {
+    rpc: {
+      summary: ({ days }) => summary(days), progress: () => idle, insights: () => ({ points: [] }), thread: () => view,
+      series: () => ({
+        requests: 20, growth: 1.02, tokenGrowth: 1.0,
+        points: [{ index: 1, usd: 0.2, tokens: 20_000 }, { index: 20, usd: 0.21, tokens: 20_000 }],
+      }),
+    },
+  });
+  try {
+    await slot.findByText('Steady thread');
+    const caption = await waitFor(() => {
+      const el = slot.container.querySelector('.cost-growth figcaption');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(caption.textContent).toBe('Steady cost per request');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('insights excludes unpriced threads in Cost mode, drops explanatory prose, and touch taps inspect before opening', async () => {
+  const points = [
+    { threadId: 'thr-a', title: 'Priced A', provider: 'claude-code' as const, usd: 10, tokens: 1_000_000, requests: 10, turns: 2, peakContext: 50_000, subThreads: 0 },
+    { threadId: 'thr-b', title: 'Priced B', provider: 'codex' as const, usd: 20, tokens: 2_000_000, requests: 20, turns: 4, peakContext: 80_000, subThreads: 0 },
+    { threadId: 'thr-u', title: 'Unpriced U', provider: 'antigravity' as const, usd: 0, tokens: 5_000_000, requests: 30, turns: 5, peakContext: 90_000, subThreads: 0 },
+  ];
+  expect(nearestScatterPoint([{ point: points[0]!, x: 100, y: 100 }, { point: points[1]!, x: 112, y: 100 }], 110, 100)?.threadId).toBe('thr-b');
+  expect(nearestScatterPoint([{ point: points[0]!, x: 100, y: 100 }], 200, 200, 28)).toBeNull();
+
+  const slot = await usagePage(async days => summary(days), { insights: () => ({ points }) });
+  try {
+    await waitFor(() => expect(eyebrow(slot)).toBe('Last 30 days at API prices'));
+    fireEvent.click(slot.getByRole('tab', { name: 'Insights' }));
+    await waitFor(() => expect(slot.container.querySelectorAll('.cost-dot-group')).toHaveLength(2));
+    // Median of [10, 20] is $15.00, not $10.00 (which counting unpriced $0 would give).
+    const tiles = slot.container.querySelector('.cost-tiles')?.textContent ?? '';
+    expect(tiles).toContain('$15.00');
+    expect(slot.container.textContent).toContain('1 unpriced thread excluded in Cost mode.');
+    // Explanatory prose is removed.
+    expect(slot.container.textContent).not.toContain('half cost less');
+    expect(slot.container.textContent).not.toContain('1 in 10 cost more');
+    expect(slot.container.textContent).not.toContain('Threads per cost range');
+    expect(slot.container.textContent).not.toContain('One dot per');
+    expect(slot.container.textContent).toContain('Logarithmic axes.');
+
+    // Touch tap selects nearest dot and offers "Open thread" instead of navigating immediately.
+    const svg = slot.container.querySelector<SVGSVGElement>('.cost-scatter svg')!;
+    const firstCircle = slot.container.querySelector<SVGCircleElement>('.cost-dot')!;
+    const cx = Number(firstCircle.getAttribute('cx'));
+    const cy = Number(firstCircle.getAttribute('cy'));
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, right: 640, bottom: 300, width: 640, height: 300, x: 0, y: 0, toJSON: () => ({}),
+    });
+    // jsdom lacks PointerEvent, so attach pointerType onto a MouseEvent carrying real client coordinates.
+    const touchDown = Object.assign(new MouseEvent('pointerdown', { bubbles: true, clientX: cx, clientY: cy }), { pointerType: 'touch' });
+    fireEvent(svg, touchDown);
+    const openBtn = slot.getByRole('button', { name: 'Open thread' });
+    expect(openBtn).not.toBeNull();
+    // Clicking the dot after touch pointerDown does not immediately navigate.
+    fireEvent.click(firstCircle.parentElement!);
+    expect(slot.container.querySelector('.cost-tip-open')).not.toBeNull();
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('projects table paginates past 25 rows and models table prints non-zero split amounts', async () => {
+  const base = summary(30);
+  const projects = Array.from({ length: 30 }, (_, i) => ({
+    key: `proj-${i}`, name: `project-${i + 1}`, projectId: `p-${i}`, threads: 1, outsideUsd: 0, outsideTokens: 0,
+    providers: ['claude-code' as const], usd: 30 - i, requests: 1, unpricedTokens: 0, lastAt: 1000,
+    parts: { input: 1, cacheRead: 0, cacheWrite: 0, output: 0, other: 0 },
+    tokens: { input: 1000, cacheRead: 0, cacheWrite: 0, output: 0 },
+  }));
+  const models = [{
+    provider: 'claude-code' as const, model: 'claude-opus-5-5', priced: true, usd: 12.5, requests: 10, unpricedTokens: 0, lastAt: 1000,
+    parts: { input: 2.5, cacheRead: 6, cacheWrite: 0, output: 4, other: 0 },
+    tokens: { input: 100_000, cacheRead: 1_000_000, cacheWrite: 0, output: 50_000 },
+  }];
+  const slot = await usagePage(async () => ({ ...base, projects, models }));
+  try {
+    await waitFor(() => expect(eyebrow(slot)).toBe('Last 30 days at API prices'));
+    fireEvent.click(slot.getByRole('tab', { name: 'Projects' }));
+    expect(slot.container.querySelectorAll('tbody tr')).toHaveLength(25);
+    fireEvent.click(slot.getByRole('button', { name: 'Show all 30' }));
+    expect(slot.container.querySelectorAll('tbody tr')).toHaveLength(30);
+    fireEvent.click(slot.getByRole('button', { name: 'Show top 25' }));
+    expect(slot.container.querySelectorAll('tbody tr')).toHaveLength(25);
+
+    fireEvent.click(slot.getByRole('tab', { name: 'Models' }));
+    expect(slot.container.querySelector('.cost-mix-values')?.textContent).toBe('Cache read $6.00 · Input $2.50 · Output $4.00');
   } finally { slot.lifecycle.unmount(); }
 });

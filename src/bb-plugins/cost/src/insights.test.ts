@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { byLength, byProvider, downsample, foldThreads, growth, histogram, requestTokens, rootOf, stats, type InsightPoint } from './insights.ts';
+import { byLength, byProvider, downsample, foldThreads, growth, histogram, requestPrices, requestTokens, rootOf, stats, type InsightPoint } from './insights.ts';
 import type { UsageRow } from './ledger.ts';
 
 const point = (threadId: string, usd: number, extra: Partial<InsightPoint> = {}): InsightPoint =>
@@ -53,18 +53,26 @@ test('costs and tokens fall into decade bins, length bands and provider summarie
   assert.equal(providers.find(row => row.provider === 'antigravity')?.total, 200_000_000);
 });
 
-test('growth compares the last tenth of requests with the first for cost and tokens', () => {
+test('growth compares the last tenth of requests with the first and downsample preserves peaks', () => {
   assert.equal(growth(Array(10).fill(1)), null);
   assert.equal(growth([...Array(10).fill(1), ...Array(10).fill(3)]), 3);
-  const costs = Array.from({ length: 1000 }, (_, i) => i);
-  const tokenCounts = Array.from({ length: 1000 }, (_, i) => i * 1000);
-  const sampled = downsample(costs, tokenCounts, 100);
-  assert.equal(sampled.length, 100);
-  assert.equal(sampled[0]!.usd, 4.5);
-  assert.equal(sampled[0]!.tokens, 4500);
+  // Unpriced (null) requests are skipped rather than counted as $0.
+  assert.equal(growth([...Array(10).fill(1), ...Array(20).fill(null)]), null);
+  assert.equal(growth([...Array(10).fill(1), ...Array(10).fill(null), ...Array(10).fill(2)]), 2);
+  // Cost peak and token peak on different requests both survive downsampling.
+  const costs = Array.from({ length: 1600 }, (_, i) => i === 800 ? 5 : 0.1);
+  const tokenCounts = Array.from({ length: 1600 }, (_, i) => i === 420 ? 400_000 : 10_000);
+  const sampled = downsample(costs, tokenCounts, 160);
+  assert.ok(sampled.length <= 160);
+  assert.equal(Math.max(...sampled.map(point => point.usd)), 5);
+  assert.equal(Math.max(...sampled.map(point => point.tokens)), 400_000);
+  // Unpriced threads fall back to token peaks.
+  const unpriced = downsample(Array(400).fill(0), Array.from({ length: 400 }, (_, i) => i === 123 ? 900_000 : 5_000), 100);
+  assert.equal(Math.max(...unpriced.map(point => point.tokens)), 900_000);
   const row: UsageRow = {
     day: null, provider: 'claude-code', model: 'm', threadId: null, cwd: null, speed: 'standard',
     over200k: 0, over272k: 0, requests: 1, input: 100, cacheRead: 900, cacheWrite5m: 50, cacheWrite1h: 25, output: 125, webSearches: 0, lastAt: 1,
   };
   assert.deepEqual(requestTokens([row]), [1200]);
+  assert.deepEqual(requestPrices([row], {}), [null]);
 });

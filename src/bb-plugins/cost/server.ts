@@ -3,7 +3,7 @@ import { hostContract, rpcContract, type Plan, type Progress, type SummaryView }
 import { Ledger, migrations, type Database, type FileCursor } from './src/ledger.ts';
 import { parseLiteLlm, priceSourceUrl } from './src/prices.ts';
 import { groupProjects, localDay, summarise, sumTokens, threadCost, topThreads, type ProjectRef } from './src/report.ts';
-import { downsample, foldThreads, growth, requestCosts, requestTokens, rootOf, type InsightPoint } from './src/insights.ts';
+import { downsample, foldThreads, growth, requestPrices, requestTokens, rootOf, type InsightPoint } from './src/insights.ts';
 import type { UsageRow } from './src/ledger.ts';
 import { canonicalProvider, type Provider } from './src/records.ts';
 export { rpcContract } from './contracts.ts';
@@ -144,6 +144,7 @@ export default function plugin(bb: BbPluginApi) {
     backfill = new AbortController();
     const { signal } = backfill;
     progress = { ...idle(), state: 'running', startedAt: Date.now() };
+    bb.realtime.publish('usage-changed', {});
     void (async () => {
       try {
         await refreshPrices(false);
@@ -235,11 +236,13 @@ export default function plugin(bb: BbPluginApi) {
     };
     const threads = topThreads(view.threads, 200);
     const shown = new Set(threads.flatMap(line => line.threadId ? [line.threadId] : []));
+    const { firstAt } = store().counts();
     return { ...view, threads, threadCount: view.threads.length, pricesAt: prices?.fetchedAt ?? null, firstDay: localDay(first), lastDay: localDay(now),
       threadInfo: Object.fromEntries([...info].filter(([id]) => shown.has(id)).map(([id, value]) => [id,
         { title: value.title, projectName: value.projectId ? projects.get(value.projectId) ?? null : null, provider: value.provider }])),
       projects: groupProjects(view.threads, projectOf, projectAt),
-      plans: parsePlans((await settings.get()).plans), monthUsd, monthTokens, firstAt: store().counts().firstAt };
+      plans: parsePlans((await settings.get()).plans), monthUsd, monthTokens, firstAt,
+      historyDay: firstAt ? localDay(new Date(firstAt)) : null };
   }
 
   bb.rpc.register(rpcContract, {
@@ -274,9 +277,10 @@ export default function plugin(bb: BbPluginApi) {
     },
     series: async ({ threadId }) => {
       const rows = store().threadRequests(threadId);
-      const costs = requestCosts(rows, store().prices()?.cards ?? {});
+      const prices = requestPrices(rows, store().prices()?.cards ?? {});
+      const costs = prices.map(value => value ?? 0);
       const tokenCounts = requestTokens(rows);
-      return { requests: costs.length, points: downsample(costs, tokenCounts), growth: growth(costs), tokenGrowth: growth(tokenCounts) };
+      return { requests: costs.length, points: downsample(costs, tokenCounts), growth: growth(prices), tokenGrowth: growth(tokenCounts) };
     },
     progress: async () => progress.state === 'running' ? progress : (await bb.storage.kv.get<Progress>('lastBackfill')) ?? progress,
   });

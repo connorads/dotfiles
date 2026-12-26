@@ -8,27 +8,27 @@ Subscription plans do not bill these amounts. The figures show usage in API term
 - The thread header chip shows the thread's estimate. Hover over it for the split by token type and model.
   Click it to open the Usage page at that thread. A failed refresh keeps the last estimate on the chip.
 - The **Usage** page in the navigation rail shows the last 7, 30 or 90 days. Pick the period and measure (**Cost** or **Tokens**) in the page header.
-  - **Cost** shows API-price dollars with a summary of the total, this month against your plans, the daily average, requests and the unpriced share.
-  - **Tokens** switches every view to total tokens (input, cache read, cache write and output), including unpriced models. The summary shows monthly tokens, daily average, tokens per request and the cached prompt share with non-cached tokens.
+  - **Cost** shows the API-price total, daily average across recorded history days, request count, token total and this month (with the plan multiple when plans are configured). When nothing in the period is priced, the hero reads `no price` and omits daily and plan figures. An unpriced warning appears only when unpriced tokens are above zero and names every unpriced model inline.
+  - **Tokens** switches every view to total tokens (input, cache read, cache write and output), including unpriced models. The summary shows daily average, requests, prompt cache share with non-cached tokens, and monthly totals.
   - While a new period or grouping loads, the previous figures stay, dimmed and labelled with their own period.
-    The thread card's all-time figures stay at full strength.
-    A line above them names the period that is loading. A failed load keeps them on screen with a **Retry** button.
+    The thread card loads independently of the summary and stays at full strength.
+    A status pill names the period that is loading without shifting the page or covering the switches. A failed load keeps them on screen with a **Retry** button.
     A retry that fails again says how many retries have failed.
     Insights follows the figures on screen, not a period still loading or one that failed.
-  - Daily columns stacked by provider. Hover over or focus a column for its split. The chart is one tab stop;
-    the arrow keys, Home and End move between days.
-  - **Threads**: each BB thread, and each directory used outside BB, such as a terminal CLI session.
-  - **Projects**: BB projects with their threads. Usage outside BB joins the project whose checkout contains its directory.
+  - Daily columns stacked by provider, with provider shares in the chart caption and responsive x-axis spacing. Hover over or focus a column for its split (`Today so far` on the partial current day). The chart is one tab stop;
+    Left, Right, Home and End move between days. Header switches use arrow keys, Home and End; tabs use Left, Right, Home and End so Up and Down keep scrolling. Modifier keys are ignored.
+  - **Threads**: each BB thread, and each directory used outside BB, such as a terminal CLI session, with its share of period usage.
+  - **Projects**: BB projects with their threads and share of period usage (paginated at 25 rows with a **Show all** toggle). Usage outside BB joins the project whose checkout contains its directory.
     The deepest checkout wins. Checkouts two segments deep or shallower, such as a home directory, never match.
-  - **Models**: usage by model, with a bar for the split between cache reads, cache writes, input and output.
+  - **Models**: usage by model, with a bar and non-zero split amounts for cache reads, cache writes, input and output.
   - **Insights**: the median, mean and 90th-percentile thread, how concentrated usage is, a histogram of thread totals,
-    and a scatter against length. Length is requests, turns or peak context. A table gives the median and
+    and a keyboard-accessible scatter against length (arrow keys move between threads, Enter opens one; on touch, tapping inspects the nearest dot and shows an **Open thread** button). Unpriced threads are excluded in Cost mode and included in Tokens mode. Length is requests, turns or peak context. A table gives the median and
     per-request average in each length band, and another compares providers.
   - **Days**: every day's figures as a table.
 - The header's **With sub-threads** switch folds each sub-thread into the thread that started it, across every view.
   When the header is too narrow for the sub-thread or measure switch, they move to the top of the page. The period label says when sub-threads are folded in.
-- The thread card plots each request's cost or tokens over the thread's life and compares its last tenth of requests with its first.
-- `bb cost backfill` reads all history. `bb cost status` shows progress. The [skill](skills/cost/SKILL.md) lists every command.
+- The thread card leads with the growth comparison between the last tenth and first tenth of requests (excluding unpriced requests in Cost mode), plots a peak-preserving per-request sparkline for both cost and tokens, shows `no price` and hides the cost sparkline when its models lack list prices, and puts a single model beside the title (or a list when multiple models ran).
+- `bb cost backfill` reads all history. The Usage page polls progress locally while a backfill runs and shows when a backfill failed with the retry command. `bb cost status` shows progress. The [skill](skills/cost/SKILL.md) lists every command.
 
 ## How it reads usage
 
