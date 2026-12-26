@@ -7,14 +7,15 @@ import { experimental_defineHostEntry } from '@get-bb/plugin-sdk';
 import { hostContract } from './contracts.ts';
 import { cleanupArchivedThread } from './src/archive-cleanup.ts';
 import { createCpuSampler, snapshot } from './src/cpu.ts';
+import { parseSsListeners, readLinuxCwds, readLinuxStartTime, readLinuxTable } from './src/linux.ts';
 import type { Sample } from './src/machine.ts';
 import { parsePs, parseThreadIds, parseTopMem, rawGauge, sysctlKeys } from './src/parse.ts';
 import { developmentServices, identityRefusal, parseLsofFields, parseProcessTimes } from './src/services.ts';
 import type { Platform } from './src/present.ts';
 import { providerTrees, terminateRefusal, threadWork, triage } from './src/triage.ts';
 import {
-  agentFromExit, batteryFromSysfs, diskFromStatfs, nixosBootParts, parseLsofSsh, parseMeminfo, parsePmset, parseSsSsh,
-  parseVmStat, rebootFrom, type Battery, type Ssh,
+  agentFromExit, batteryFromSysfs, diskFromStatfs, nixosBootParts, parseLsofSsh, parseMeminfo, parseMeminfoSwap,
+  parsePmset, parseSsSsh, parseVmStat, rebootFrom, type Battery, type Ssh,
 } from './src/vitals-parse.ts';
 
 /**
@@ -68,7 +69,16 @@ async function darwinMemory(signal: AbortSignal) {
     capture('/usr/sbin/sysctl', [...sysctlKeys], signal),
     capture('/usr/bin/vm_stat', [], signal),
   ]);
-  return { raw: rawGauge(sysctl, vmStat), ram: parseVmStat(vmStat) };
+  return { raw: rawGauge(sysctl, vmStat), ram: parseVmStat(vmStat), swap: null };
+}
+
+let cachedClkTck: number | null = null;
+async function linuxClkTck(signal: AbortSignal): Promise<number> {
+  if (cachedClkTck !== null) return cachedClkTck;
+  const result = await run('getconf', ['CLK_TCK'], signal, { timeoutMs: 2_000 });
+  const parsed = Number(result.stdout.trim());
+  cachedClkTck = Number.isInteger(parsed) && parsed > 0 ? parsed : 100;
+  return cachedClkTck;
 }
 
 async function linuxBattery(): Promise<Battery | null> {
@@ -127,11 +137,16 @@ async function reboot() {
 }
 
 /**
- * The process table and each provider tree. `ps -E` appends every process's
- * environment; parseThreadIds keeps BB_THREAD_ID and drops the rest, secrets
- * included, before anything leaves this function.
+ * The process table and each provider tree. On macOS `ps -E` appends every
+ * process's environment; on Linux `/proc/<pid>/environ` is read directly.
+ * Both parsers keep only BB_THREAD_ID and drop the rest, secrets included.
  */
 async function readProcesses(signal: AbortSignal) {
+  if (platform === 'linux') {
+    const { procs, threadIds, trees } = await readLinuxTable({ clkTck: await linuxClkTck(signal), signal });
+    return { procs, threadIds, trees };
+  }
+  if (platform !== 'darwin') throw new Error('Process inspection requires macOS or Linux.');
   const [ps, env] = await Promise.all([
     capture('/bin/ps', ['-axo', 'pid=,ppid=,command='], signal),
     capture('/bin/ps', ['-E', '-axo', 'pid=,command='], signal),
@@ -143,6 +158,22 @@ async function readProcesses(signal: AbortSignal) {
   return { procs, threadIds, trees: providerTrees(procs, threadIds) };
 }
 
+async function readStartTime(pid: number, signal: AbortSignal): Promise<string | null> {
+  if (platform === 'linux') return readLinuxStartTime(pid);
+  if (platform !== 'darwin') return null;
+  return parseProcessTimes(await capture('/bin/ps', ['-p', String(pid), '-o', 'pid=,lstart=,etime='], signal)).get(pid)?.started ?? null;
+}
+
+async function hasProcessExited(pid: number, started: string, signal: AbortSignal): Promise<boolean> {
+  if (platform === 'linux') {
+    const current = await readLinuxStartTime(pid);
+    return current === null || current !== started;
+  }
+  const probe = await run('/bin/ps', ['-p', String(pid), '-o', 'pid=,lstart=,etime='], signal);
+  const current = parseProcessTimes(probe.stdout).get(pid);
+  return probe.code === 1 || (probe.code === 0 && Boolean(current && current.started !== started));
+}
+
 export default experimental_defineHostEntry({
   contract: hostContract,
   handlers: {
@@ -150,7 +181,9 @@ export default experimental_defineHostEntry({
       const [cpuPct, memory, dsk, bat, sh, rb] = await Promise.all([
         softly(cpu()),
         platform === 'darwin' ? softly(darwinMemory(signal))
-          : platform === 'linux' ? softly(text('/proc/meminfo').then(info => ({ raw: null, ram: parseMeminfo(info ?? '') })))
+          : platform === 'linux' ? softly(text('/proc/meminfo').then(info => ({
+            raw: null, ram: parseMeminfo(info ?? ''), swap: parseMeminfoSwap(info ?? ''),
+          })))
           : null,
         disk(), softly(battery(signal)), softly(ssh(signal)), softly(reboot()),
       ]);
@@ -159,15 +192,35 @@ export default experimental_defineHostEntry({
         vitals: {
           hostname: os.hostname(), platform, arch: os.arch(), uptimeSec: uptime === null ? null : Math.round(uptime),
           cores: soft(() => os.cpus().length) ?? 0, load1: soft(() => os.loadavg()[0]) ?? 0,
-          cpuPct, memory: memory?.ram ?? null, disk: dsk, battery: bat, ssh: sh, reboot: rb,
+          cpuPct, memory: memory?.ram ?? null, swap: memory?.swap ?? null, disk: dsk, battery: bat, ssh: sh, reboot: rb,
           sampledAt: Date.now(),
         },
         memory: memory?.raw ?? null,
       };
     },
     triage: async (_input, { signal }) => {
-      // ps -E and top -stats are macOS spellings; elsewhere they fail and would read as a missing process table.
-      if (platform !== 'darwin') throw new Error('Memory triage reads macOS compressor counters; this machine has none.');
+      if (platform === 'linux') {
+        const clkTck = await linuxClkTck(signal);
+        const [table, ports] = await Promise.all([
+          readLinuxTable({ clkTck, includeFootprints: true, signal }),
+          run('ss', ['-tnlpH'], signal),
+        ]);
+        const result = triage(table.procs, table.trees, table.footprints);
+        for (const app of result.apps) for (const proc of app.processes) proc.started = table.times.get(proc.pid)?.started ?? null;
+        const listeners = parseSsListeners(ports.stdout);
+        const preliminary = developmentServices(table.procs, table.trees, {
+          footprints: table.footprints, times: table.times, directories: new Map(), listeners, threadIds: table.threadIds,
+        }).slice(0, 50);
+        const directories = preliminary.length
+          ? await readLinuxCwds(preliminary.map(s => s.rootPid), '/proc', signal) : new Map<number, string[]>();
+        const services = developmentServices(table.procs, table.trees, {
+          footprints: table.footprints, times: table.times, directories, listeners, threadIds: table.threadIds,
+        }).slice(0, 50);
+        const serviceError = !table.uptimeReadable || ports.code !== 0
+          ? 'Some process ages, directories or listeners could not be read. Missing values are unknown.' : null;
+        return { raw: null, ...result, services, serviceError };
+      }
+      if (platform !== 'darwin') throw new Error('Process triage requires macOS or Linux.');
       // top reads phys_footprint for every process in one call (about 0.8 s), so RSS never picks the sample.
       const [{ raw }, { procs, trees, threadIds }, top] = await Promise.all([
         darwinMemory(signal), readProcesses(signal), capture('/usr/bin/top', ['-l', '1', '-stats', 'pid,mem'], signal),
@@ -194,11 +247,18 @@ export default experimental_defineHostEntry({
       return { threads: threadWork(trees, procs, threadIds) };
     },
     cleanupThread: async ({ threadId }, { signal }) => {
-      if (platform !== 'darwin') return { stopped: [], stillRunning: [], skipped: [], error: 'Archive cleanup requires macOS.' };
+      if (platform !== 'darwin' && platform !== 'linux') {
+        return { stopped: [], stillRunning: [], skipped: [], error: 'Archive cleanup requires macOS or Linux.' };
+      }
       return cleanupArchivedThread(threadId, {
         ownPids: [process.pid, process.ppid],
         read: async () => {
           signal.throwIfAborted();
+          if (platform === 'linux') {
+            const table = await readLinuxTable({ clkTck: await linuxClkTck(signal), signal });
+            signal.throwIfAborted();
+            return { procs: table.procs, trees: table.trees, threadIds: table.threadIds, times: table.times };
+          }
           const [table, timing] = await Promise.all([
             readProcesses(signal), run('/bin/ps', ['-axo', 'pid=,lstart=,etime='], signal),
           ]);
@@ -211,8 +271,7 @@ export default experimental_defineHostEntry({
       });
     },
     terminate: async ({ pid, command, started }, { signal }) => {
-      const times = parseProcessTimes(await capture('/bin/ps', ['-p', String(pid), '-o', 'pid=,lstart=,etime='], signal));
-      const identity = identityRefusal(started, times.get(pid)?.started ?? null);
+      const identity = identityRefusal(started, await readStartTime(pid, signal));
       if (identity) return { ok: false as const, reason: identity };
       const reason = terminateRefusal({ pid, command }, await readProcesses(signal), [process.pid, process.ppid]);
       if (reason) return { ok: false as const, reason };
@@ -220,9 +279,7 @@ export default experimental_defineHostEntry({
         process.kill(pid, 'SIGTERM');
         for (let attempt = 0; attempt < 6; attempt++) {
           await new Promise(resolve => setTimeout(resolve, 500));
-          const probe = await run('/bin/ps', ['-p', String(pid), '-o', 'pid=,lstart=,etime='], signal);
-          const current = parseProcessTimes(probe.stdout).get(pid);
-          if (probe.code === 1 || (probe.code === 0 && current && current.started !== started)) {
+          if (await hasProcessExited(pid, started, signal)) {
             return { ok: true as const, outcome: 'exited' as const };
           }
         }

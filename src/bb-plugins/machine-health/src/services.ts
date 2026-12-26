@@ -1,7 +1,7 @@
 import type { Proc } from './parse.ts';
 import { processOwners, type AppProcess, type ProviderTree } from './triage.ts';
 
-export interface ProcessTime { started: string; ageSec: number }
+export interface ProcessTime { started: string; ageSec: number | null }
 export interface Service {
   rootPid: number; name: string; cwd: string | null; listeners: string[];
   ageSec: number | null; mb: number; evidence: string; processes: AppProcess[];

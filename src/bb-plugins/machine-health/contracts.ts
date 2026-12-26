@@ -36,6 +36,7 @@ export const vitalsSchema = z.object({
   load1: z.number(),
   cpuPct: pct.nullable(),
   memory: z.object({ usedPct: pct, usedBytes: z.number(), totalBytes: z.number() }).nullable(),
+  swap: z.object({ usedBytes: z.number(), totalBytes: z.number() }).nullable(),
   disk: z.object({ usedPct: pct, freeBytes: z.number(), totalBytes: z.number() }).nullable(),
   battery: z.object({ pct, onAc: z.boolean(), charging: z.boolean() }).nullable(),
   ssh: z.object({ inbound: z.number().int(), outbound: z.number().int(), agent: z.enum(['keys', 'empty', 'down', 'unchecked']) }).nullable(),
@@ -68,7 +69,7 @@ const service = z.object({
 });
 const cleanupResult = z.object({ stopped: z.array(z.number()), stillRunning: z.array(z.number()),
   skipped: z.array(z.object({ pid: z.number(), reason: z.string() })), error: z.string().nullable() });
-export const triageSampleSchema = z.object({ raw: rawGaugeSchema, apps: z.array(appGroup), threads: z.array(threadUsage), services: z.array(service), serviceError: z.string().nullable() });
+export const triageSampleSchema = z.object({ raw: rawGaugeSchema.nullable(), apps: z.array(appGroup), threads: z.array(threadUsage), services: z.array(service), serviceError: z.string().nullable() });
 
 // The pure core owns the types; these fail to compile if a schema drifts from them.
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
@@ -88,7 +89,7 @@ const pid = z.number().int().positive();
 const command = z.string().min(1);
 const started = z.string().min(1);
 
-/** Runs on the machine being read. Triage, processes and terminate need macOS tools. */
+/** Runs on the machine being read. Triage, processes, terminate and archive cleanup support macOS and Linux. */
 export const hostContract = defineRpcContract({
   /** Vitals, plus compressor counters on macOS. Each probe fails soft. */
   sample: { input: z.object({}), output: sampleSchema },
@@ -118,10 +119,10 @@ export const rpcContract = defineRpcContract({
   thread: { input: z.object({ threadId }), output: z.object({ machine: machineSchema.nullable() }) },
   /** Every enrolled machine, for the sidebar footer. */
   machines: { input: z.object({}), output: z.object({ machines: z.array(machineSchema) }) },
-  /** What holds memory on the thread's machine; macOS only. */
+  /** What holds memory on the thread's machine; gauge is present on macOS. */
   triage: {
     input: z.object({ threadId }),
-    output: z.object({ hostId, gauge: gaugeSchema, apps: z.array(appGroup), threads: z.array(threadRow), services: z.array(service), serviceError: z.string().nullable(), action: z.string() }),
+    output: z.object({ hostId, gauge: gaugeSchema.nullable(), apps: z.array(appGroup), threads: z.array(threadRow), services: z.array(service), serviceError: z.string().nullable(), action: z.string() }),
   },
   hibernate: {
     input: z.object({ hostId, threadIds: z.array(threadId).min(1).max(50) }),

@@ -3,7 +3,7 @@
 // the compact tier.
 import { gapPhrase, gaugeLabel, humanMb } from './format.ts';
 import { armGap, leadArm, segmentLines, slotLines, type Gauge, type Lines, type Pressure, type State } from './gauge.ts';
-import type { Battery, Disk, Memory, Reboot, Ssh } from './vitals-parse.ts';
+import type { Battery, Disk, Memory, Reboot, Ssh, Swap } from './vitals-parse.ts';
 
 export type Platform = 'darwin' | 'linux' | 'other';
 
@@ -17,6 +17,7 @@ export type Vitals = {
   load1: number;
   cpuPct: number | null;
   memory: Memory | null;
+  swap: Swap | null;
   disk: Disk | null;
   battery: Battery | null;
   /** Null when neither lsof nor ss is available. */
@@ -132,11 +133,14 @@ export function chip(machine: Machine, compact: boolean, mode: LabelMode): Chip 
 }
 
 /**
- * Whether to ask this machine for its process sample. The read needs a live macOS host.
- * An unknown platform still asks, because the reply is what settles it.
+ * Whether to ask this machine for its process sample. macOS and Linux support
+ * process triage; an unknown platform still asks, because the reply settles it.
  */
-export const readsProcesses = (machine: Machine | null): boolean =>
-  machine?.status !== 'disconnected' && (machine?.vitals?.platform ?? 'darwin') === 'darwin';
+export const readsProcesses = (machine: Machine | null): boolean => {
+  if (machine?.status === 'disconnected') return false;
+  const platform = machine?.vitals?.platform;
+  return platform === undefined || platform === 'darwin' || platform === 'linux';
+};
 
 /** The dialog's first line. `meter` is null when there is no figure to draw. */
 export type Lead = { label: string; value: string | null; note: string | null; tone: Tone; meter: { pct: number; lines: Lines | null } | null };
@@ -180,6 +184,7 @@ export function readings(machine: Machine, sampled: Gauge | null): Reading[] {
   if (v.disk) out.push({ label: 'Disk', value: `${humanMb(v.disk.freeBytes / 1048576)} free`, tone: diskTone(v.disk) });
   const gauge = machine.gauge ?? sampled;
   if (gauge) out.push({ label: 'Swap', value: humanMb(gauge.swapUsedMb), tone: 'ok' });
+  else if (v.swap) out.push({ label: 'Swap', value: humanMb(v.swap.usedBytes / 1048576), tone: 'ok' });
   if (v.battery && batteryTone(v.battery) !== 'ok') out.push({ label: 'Battery', value: `${v.battery.pct}%`, tone: batteryTone(v.battery) });
   if (v.reboot) out.push({ label: 'Reboot', value: 'due', tone: 'warn' });
   return out;
@@ -218,6 +223,7 @@ export function detailRows(machine: Machine, now: number, view: 'list' | 'dialog
     tone: v.cpuPct === null ? 'off' : cpuTone(v.cpuPct) });
   // macOS RAM% counts reclaimable pages, so it would only contradict the memory reading.
   if (v.memory && v.platform !== 'darwin') rows.push({ label: 'RAM', value: `${v.memory.usedPct}% · ${humanBytes(v.memory.usedBytes)} of ${humanBytes(v.memory.totalBytes)}`, tone: memoryTone(v.memory, v.platform) });
+  if (v.swap && !machine.gauge) rows.push({ label: 'Swap', value: `${humanBytes(v.swap.usedBytes)} of ${humanBytes(v.swap.totalBytes)}`, tone: 'ok' });
   if (v.disk) rows.push({ label: 'Disk', value: `${v.disk.usedPct}% · ${humanBytes(v.disk.freeBytes)} free of ${humanBytes(v.disk.totalBytes)}`, tone: diskTone(v.disk) });
   if (v.battery) rows.push({ label: 'Battery', value: `${v.battery.pct}% · ${v.battery.charging ? 'charging' : v.battery.onAc ? 'on AC' : 'on battery'}`, tone: batteryTone(v.battery) });
   if (v.ssh) rows.push({ label: 'SSH', value: `${v.ssh.inbound} in · ${v.ssh.outbound} out · agent ${v.ssh.agent}`, tone: 'ok' });

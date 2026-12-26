@@ -4,8 +4,8 @@ import { appName, type Proc } from './parse.ts';
 
 /** The bb worker that spawns one provider process per Claude thread. */
 const bridgeWorker = 'bb-provider-bridge-worker';
-/** Every bb process, server, helpers and workers, runs from the app bundle. */
-const bbBundle = '/bb.app/';
+/** BB's own processes across the macOS bundle, npm:bb-app servers and plugin workers. */
+const bbProcess = /\/bb\.app\/|\/node_modules\/(?:\.bin\/)?bb-app(?:\/|\s|$)|bb-plugin-host-worker|\/\.bb\/plugins\/toolchain-/;
 const commandCap = 240;
 const workCap = 100;
 /** How many apps the dialog receives, and how many processes under each. */
@@ -106,7 +106,7 @@ function infrastructurePids(procs: Proc[]): Set<number> {
 
 const ownerOf = (proc: Proc, threadPids: Set<number>, infrastructure: Set<number>): Owner =>
   threadPids.has(proc.pid) ? 'thread'
-    : infrastructure.has(proc.pid) || proc.command.includes(bbBundle) ? 'bb' : null;
+    : infrastructure.has(proc.pid) || bbProcess.test(proc.command) ? 'bb' : null;
 
 export function processOwners(procs: Proc[], trees: ProviderTree[]): Map<number, Owner> {
   const threadPids = new Set(trees.flatMap(tree => tree.pids));

@@ -41,8 +41,9 @@ export function safeTicks(ticked: ReadonlySet<string>, rows: ThreadRow[]): Reado
 }
 
 /** The lever: the heaviest idle thread a stop would free, else the app fallback. */
-export function actionText(rows: ThreadRow[]): string {
+export function actionText(rows: ThreadRow[], hasGauge = true): string {
   const first = rankThreads(rows)[0];
-  if (!first || first.refusal) return 'No idle agent runtime here. Ending an app frees pages from both arms.';
-  return `Hibernate “${first.title}” (${humanMb(first.mb)}) to free its pages from both arms.`;
+  const freed = hasGauge ? 'pages from both arms' : 'memory';
+  if (!first || first.refusal) return `No idle agent runtime here. Ending an app frees ${freed}.`;
+  return `Hibernate “${first.title}” (${humanMb(first.mb)}) to free ${hasGauge ? 'its pages from both arms' : 'memory'}.`;
 }

@@ -75,9 +75,10 @@ Service recognition is heuristic, not a complete process inventory.
 The view includes at most 50 groups, selected by footprint, even without a footprint reading.
 Missing ages, directories and listeners remain unknown. Age alone never triggers cleanup.
 
-Memory, threads, services and apps need macOS. Linux shows vitals only, with one
-line that says so in place of the views.
-The dialog asks only a connected Mac for its processes. An offline machine shows
+Memory, threads, services and apps work on macOS and Linux. On Linux, RAM % leads
+in place of the macOS compressor gauge, and swap reads from `/proc/meminfo` when
+configured.
+The dialog asks connected macOS and Linux machines for their processes. An offline machine shows
 no process error. If it drops while the dialog is open, the last lists stay,
 marked as the previous sample. They refresh when it returns.
 The header holds Refresh and Close. Press `r` to refresh and `Esc` to close. `Esc` first backs out of an open Stop
@@ -97,7 +98,7 @@ Unarchiving cancels the pending cleanup. Re-archiving resets the grace window.
 The server checks that the thread remains archived or deleted before calling the host.
 A failed state lookup or unavailable host aborts cleanup safely.
 
-On macOS, cleanup targets every non-infrastructure process carrying that thread's `BB_THREAD_ID`, including thread-terminal shells and detached daemons rather than only recognised development services.
+On macOS and Linux, cleanup targets every non-infrastructure process carrying that thread's `BB_THREAD_ID`, including thread-terminal shells and detached daemons rather than only recognised development services.
 It refuses BB infrastructure, provider trees, PID 1, the host worker and processes without readable start times.
 Before each SIGTERM, it checks the command, start time, thread attribution and ownership again.
 Parents receive SIGTERM first, with up to three seconds to exit, followed by surviving children.
@@ -188,7 +189,7 @@ flowchart LR
   Chip[Header chip, polls 10 s] -- thread --> Server
   Footer[Machines footer] -- machines --> Server
   Server -- 5 s cache per machine --> Sample[host: sample]
-  Dialog -- triage --> Triage[host: ps, ps -E, top]
+  Dialog -- triage --> Triage[host: ps/top or /proc/ss]
   Dialog -- hibernate --> Gate[bb state, host: processes, bb state]
   Gate -- safe --> Stop[threads.stop]
   Stop -- poll 6 s --> Gate
@@ -205,19 +206,25 @@ flowchart LR
 - **Compressor.** One `sysctl` call without `-n`, so each line names its key
   and a missing key zeroes only its own field. If either limit reads 0 (Linux,
   or a blocked `sysctl`), the machine has no gauge rather than a false `OK 0%`.
-- **Footprint.** `top -l 1 -stats pid,mem` reads `phys_footprint` for every
-  process in about 0.8 s, without root. RSS swings as pages move in and out of
-  the compressor: the `nix eval` above read 273 MB RSS and 2.9 GB footprint.
-  Sums over-count shared pages, so rankings are reliable and totals approximate.
+- **Footprint.** On macOS, `top -l 1 -stats pid,mem` reads `phys_footprint` for
+  every process in about 0.8 s, without root. RSS swings as pages move in and
+  out of the compressor: the `nix eval` above read 273 MB RSS and 2.9 GB
+  footprint. On Linux, `/proc/<pid>/status` sums `VmRSS` and `VmSwap` in O(1)
+  without walking VMAs. Sums over-count shared pages, so rankings are reliable
+  and totals approximate.
 - **Thread attribution.** bb's Claude provider runs one `claude` process per
   thread, a child of `bb-provider-bridge-worker.mjs`, with `BB_THREAD_ID` in its
-  environment. The host reads `ps -E`, keeps only `BB_THREAD_ID` and drops the
+  environment. On macOS the host reads `ps -E`; on Linux it reads
+  `/proc/<pid>/environ` directly. Both keep only `BB_THREAD_ID` and drop the
   rest of the environment, secrets included. Thread terminals inherit the same
   variable but hang off the daemon and survive a stop, so they are not counted.
 - **Stop process.** The host signals a PID only if its command and start time still match
-  the sample shown. It refuses provider-tree processes, bb's own processes, pid 1 and
-  itself. Protection uses the current process table and ancestry, including
-  provider roots with no footprint reading or thread mapping.
+  the sample shown (macOS `ps` `lstart`, or Linux monotonic `/proc/<pid>/stat`
+  start ticks). It refuses provider-tree processes, bb's own processes (the
+  macOS app bundle, `npm:bb-app` server/daemon, plugin host workers and
+  toolchain daemons), pid 1 and itself. Protection uses the current process
+  table and ancestry, including provider roots with no footprint reading or
+  thread mapping.
 - **Tools.** The host runs tools with `LC_ALL=C` and a `PATH` of the system
   dirs, then `/run/current-system/sw/bin` (NixOS keeps `ss` there on the rpi5),
   then the inherited `PATH`. Tools never see the worker's other variables.
@@ -253,8 +260,8 @@ machine's chip and the sidebar list, and only the command changes it.
   `pclose` does.
 - Archived threads whose provider process still runs are refused, so their
   memory stays held until bb ends the process.
-- Not yet verified live: a remote machine and the Linux and NixOS branches
-  (fixtures only).
+- Not yet verified live: a remote machine and Linux/NixOS hosts (covered by
+  fixtures and synthetic `/proc` trees).
 
 ## Development
 

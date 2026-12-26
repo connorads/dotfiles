@@ -8,6 +8,7 @@ const vitals = (over: Partial<Vitals> = {}): Vitals => ({
   hostname: 'connors-mbair.local', platform: 'darwin', arch: 'arm64', uptimeSec: 3 * 3600, cores: 8, load1: 2.5,
   cpuPct: 12.4,
   memory: { usedPct: 91, usedBytes: 14.5 * GiB, totalBytes: 16 * GiB },
+  swap: null,
   disk: { usedPct: 70, freeBytes: 140 * GiB, totalBytes: 460 * GiB },
   battery: { pct: 100, onAc: true, charging: false },
   ssh: { inbound: 0, outbound: 0, agent: 'unchecked' },
@@ -97,11 +98,18 @@ test('the dialog leads with memory, so only its detail rows drop the Memory row'
   assert.deepEqual(labels('list').filter(label => !labels('dialog').includes(label)), ['Memory']);
 });
 
-test('Linux detail rows keep RAM, which is a usable figure there', () => {
-  const linux = machine({ gauge: null, vitals: vitals({ platform: 'linux', memory: { usedPct: 88, usedBytes: 7 * GiB, totalBytes: 8 * GiB } }) });
-  const ram = detailRows(linux, 31_000, 'dialog').find(r => r.label === 'RAM');
+test('Linux detail rows keep RAM and swap when no macOS gauge is present', () => {
+  const linux = machine({ gauge: null, vitals: vitals({
+    platform: 'linux',
+    memory: { usedPct: 88, usedBytes: 7 * GiB, totalBytes: 8 * GiB },
+    swap: { usedBytes: 1.5 * GiB, totalBytes: 8 * GiB },
+  }) });
+  const rows = detailRows(linux, 31_000, 'dialog');
+  const ram = rows.find(r => r.label === 'RAM');
   assert.equal(ram?.value, '88% · 7.0 GB of 8.0 GB');
   assert.equal(ram?.tone, 'warn');
+  assert.equal(rows.find(r => r.label === 'Swap')?.value, '1.5 GB of 8.0 GB');
+  assert.equal(detailRows(machine({ vitals: vitals({ swap: { usedBytes: GiB, totalBytes: 2 * GiB } }) }), 31_000, 'dialog').find(r => r.label === 'Swap'), undefined);
 });
 
 test('the lead gives the chip figure, its distance to the next line and that arm’s ticks', () => {
@@ -154,6 +162,8 @@ test('an unreachable machine leads with that, not with memory', () => {
 test('one line of readings: CPU, disk and swap, each with its own tone', () => {
   const line = (m: Machine) => readings(m, null).map(r => `${r.label} ${r.value} ${r.tone}`);
   assert.deepEqual(line(machine({ gauge: readGauge(raw({ swapUsedMb: 4280 })) })), ['CPU 12% ok', 'Disk 140.0G free ok', 'Swap 4.2G ok']);
+  assert.deepEqual(line(machine({ gauge: null, vitals: vitals({ platform: 'linux', swap: { usedBytes: 2 * GiB, totalBytes: 8 * GiB } }) })),
+    ['CPU 12% ok', 'Disk 140.0G free ok', 'Swap 2.0G ok']);
   assert.deepEqual(line(machine({ gauge: null, vitals: vitals({ cpuPct: 96, disk: null }) })), ['CPU 96% critical']);
   assert.deepEqual(line(machine({ gauge: null, vitals: vitals({ cpuPct: null, disk: null }) })), ['CPU not sampled off']);
 });
@@ -184,11 +194,11 @@ test('human units', () => {
   assert.equal(humanAge(3 * 86_400_000), '3d');
 });
 
-test('only a machine that may be a live Mac is asked for its process sample', () => {
+test('live macOS and Linux machines are asked for their process sample', () => {
   assert.equal(readsProcesses(machine()), true);
   assert.equal(readsProcesses(machine({ status: 'disconnected', vitals: null })), false);
   assert.equal(readsProcesses(machine({ status: 'disconnected' })), false, 'last vitals do not make it reachable');
-  assert.equal(readsProcesses(machine({ vitals: vitals({ platform: 'linux' }) })), false);
+  assert.equal(readsProcesses(machine({ vitals: vitals({ platform: 'linux' }) })), true);
   assert.equal(readsProcesses(machine({ vitals: vitals({ platform: 'other' }) })), false);
   assert.equal(readsProcesses(machine({ vitals: null })), true, 'a failed sample leaves the platform unknown');
   assert.equal(readsProcesses(null), true, 'the first reading is still on its way');

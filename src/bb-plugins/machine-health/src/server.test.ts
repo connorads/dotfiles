@@ -111,7 +111,7 @@ test('cleanup invalidates the machine sample cache even when the host fails', as
     if (method === 'cleanupThread') throw new Error('host offline');
     return { memory: null, vitals: {
       hostname: 'demo', platform: 'darwin', arch: 'arm64', uptimeSec: 60, cores: 8, load1: 0,
-      cpuPct: 1, memory: null, disk: null, battery: null, ssh: null, reboot: null, sampledAt: 123,
+      cpuPct: 1, memory: null, swap: null, disk: null, battery: null, ssh: null, reboot: null, sampledAt: 123,
     } };
   });
   await s.harness.behavior.callRpc('thread', { threadId });
@@ -136,6 +136,24 @@ test('triage enriches service ownership through the SDK and the public RPC schem
   assert.equal(response.services[0]!.threadId, threadId);
   assert.equal(response.services[0]!.threadStatus, 'archived');
   assert.equal(response.services[0]!.threadTitle, 'Demo server');
+});
+
+test('Linux triage succeeds with null gauge and uses non-compressor action wording', async t => {
+  const s = server(t);
+  s.harness.sdk.stub('threads.interactions.list', async () => []);
+  s.setThread({ title: 'Idle Linux thread', archivedAt: null, deletedAt: null });
+  s.setReply(() => ({
+    raw: null,
+    apps: [{ app: 'claude', mb: 700, count: 1, processes: [{ pid: 21, mb: 700, command: 'claude', started: '2000', owner: 'thread' }] }],
+    threads: [{ threadId, rootPid: 21, mb: 700, processes: 1, work: null }],
+    services: [],
+    serviceError: null,
+  }));
+  const response = rpcContract.triage.output.parse(await s.harness.behavior.callRpc('triage', { threadId }));
+  assert.equal(response.gauge, null);
+  assert.equal(response.threads[0]!.title, 'Idle Linux thread');
+  assert.equal(response.threads[0]!.refusal, null);
+  assert.equal(response.action, 'Hibernate “Idle Linux thread” (700M) to free memory.');
 });
 
 test('agent configuration injects the current BB host name and id', async t => {

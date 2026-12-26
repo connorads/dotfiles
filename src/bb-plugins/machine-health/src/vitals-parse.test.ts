@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  agentFromExit, batteryFromSysfs, diskFromStatfs, parseLsofSsh, parseMeminfo, parsePmset, parseSsSsh, parseVmStat, rebootFrom,
+  agentFromExit, batteryFromSysfs, diskFromStatfs, parseLsofSsh, parseMeminfo, parseMeminfoSwap, parsePmset, parseSsSsh, parseVmStat, rebootFrom,
 } from './vitals-parse.ts';
 
 const vmStat = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
@@ -31,6 +31,14 @@ test('meminfo: used is total minus MemAvailable', () => {
   const memory = parseMeminfo('MemTotal:        8000000 kB\nMemFree:          100000 kB\nMemAvailable:    2000000 kB\n');
   assert.deepEqual(memory, { usedPct: 75, usedBytes: 6_000_000 * 1024, totalBytes: 8_000_000 * 1024 });
   assert.equal(parseMeminfo('MemTotal: 8000000 kB\n'), null);
+});
+
+test('meminfo swap: used is SwapTotal minus SwapFree; zero or absent total reads as null', () => {
+  assert.deepEqual(parseMeminfoSwap('SwapTotal:       8388608 kB\nSwapFree:        6291456 kB\n'), {
+    usedBytes: 2_097_152 * 1024, totalBytes: 8_388_608 * 1024,
+  });
+  assert.equal(parseMeminfoSwap('SwapTotal:             0 kB\nSwapFree:              0 kB\n'), null);
+  assert.equal(parseMeminfoSwap('SwapTotal:       8388608 kB\n'), null);
 });
 
 test('statfs rounds up like df: this Mac read 97% in both', () => {

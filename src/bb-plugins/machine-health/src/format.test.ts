@@ -33,7 +33,9 @@ test('safe threads rank first, heaviest first', () => {
 
 test('the action names the heaviest idle thread, else the app fallback', () => {
   assert.equal(actionText(rows), 'Hibernate “Big idle” (1.5G) to free its pages from both arms.');
-  assert.match(actionText([rows[0]!]), /No idle agent runtime/);
+  assert.equal(actionText(rows, false), 'Hibernate “Big idle” (1.5G) to free memory.');
+  assert.match(actionText([rows[0]!]), /No idle agent runtime.*both arms/);
+  assert.equal(actionText([rows[0]!], false), 'No idle agent runtime here. Ending an app frees memory.');
   assert.match(actionText([]), /No idle agent runtime/);
 });
 

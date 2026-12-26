@@ -2,6 +2,7 @@
 // (or numbers) and returns a reading or null; none of them fork or touch disk.
 
 export type Memory = { usedPct: number; usedBytes: number; totalBytes: number };
+export type Swap = { usedBytes: number; totalBytes: number };
 export type Disk = { usedPct: number; freeBytes: number; totalBytes: number };
 export type Battery = { pct: number; onAc: boolean; charging: boolean };
 export type SshAgent = 'keys' | 'empty' | 'down' | 'unchecked';
@@ -33,17 +34,26 @@ export function parseVmStat(text: string): Memory | null {
   return { usedPct: pct(used, total), usedBytes: used * pageSize, totalBytes: total * pageSize };
 }
 
+const meminfoKib = (text: string, key: string): number | null => {
+  const match = new RegExp(`^${key}:\\s+(\\d+) kB`, 'm').exec(text);
+  return match ? Number(match[1]) * 1024 : null;
+};
+
 /** Linux `/proc/meminfo`: used is total minus MemAvailable, the kernel's own reclaimable estimate. */
 export function parseMeminfo(text: string): Memory | null {
-  const kib = (key: string) => {
-    const match = new RegExp(`^${key}:\\s+(\\d+) kB`, 'm').exec(text);
-    return match ? Number(match[1]) * 1024 : null;
-  };
-  const total = kib('MemTotal');
-  const available = kib('MemAvailable');
+  const total = meminfoKib(text, 'MemTotal');
+  const available = meminfoKib(text, 'MemAvailable');
   if (!total || available === null) return null;
   const used = Math.max(0, total - available);
   return { usedPct: pct(used, total), usedBytes: used, totalBytes: total };
+}
+
+/** Linux `/proc/meminfo` swap: null when unconfigured (`SwapTotal: 0`) or unreadable. */
+export function parseMeminfoSwap(text: string): Swap | null {
+  const total = meminfoKib(text, 'SwapTotal');
+  const free = meminfoKib(text, 'SwapFree');
+  if (!total || free === null) return null;
+  return { usedBytes: Math.max(0, total - free), totalBytes: total };
 }
 
 /** `fs.statfs` of $HOME, rounded the way `df` rounds: used / (used + available to non-root). */

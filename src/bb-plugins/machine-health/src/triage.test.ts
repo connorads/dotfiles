@@ -175,3 +175,20 @@ test('provider protection uses the current ancestry and preserves PID identity c
   const attributed = providerTrees([procs[1]!, { ...root, ppid: 20 }, child], new Map([[401, 'thr_synthetic']]));
   assert.match(terminateRefusal(root, { procs: [root, child], trees: attributed }, [])!, /Stop the thread/);
 });
+
+test('npm:bb-app server, daemon and plugin workers are protected without blocking thread terminals or user repos', () => {
+  const table: Proc[] = [
+    { pid: 500, ppid: 1, command: 'node /home/c/.local/share/mise/installs/npm-bb-app/0.51.0/node_modules/bb-app/dist/bb-app.js --server-bind-host 127.0.0.1' },
+    { pid: 501, ppid: 500, command: '/nix/store/node/bin/node /home/c/.local/share/mise/installs/npm-bb-app/0.51.0/node_modules/bb-app/server/dist/index.js' },
+    { pid: 502, ppid: 500, command: '/nix/store/node/bin/node /home/c/.local/share/mise/installs/npm-bb-app/0.51.0/node_modules/bb-app/host-daemon/dist/daemon-bundle.mjs' },
+    { pid: 503, ppid: 502, command: '/nix/store/node/bin/node /opt/bb/bb-plugin-host-worker.mjs /home/c/.bb/plugin-host-artifacts/machine-health/host.mjs' },
+    { pid: 504, ppid: 501, command: '/home/c/.bb/plugins/toolchain-0.28.2/node_modules/@esbuild/linux-x64/bin/esbuild --service=0.28.2' },
+    { pid: 505, ppid: 502, command: '/bin/zsh -l' },
+    { pid: 506, ppid: 1, command: 'node /home/c/git/bb-app/server.js' },
+  ];
+  const result = triage(table, [], new Map(table.map(p => [p.pid, 50])));
+  const owners = new Map(result.apps.flatMap(a => a.processes.map(p => [p.pid, p.owner])));
+  for (const pid of [500, 501, 502, 503, 504]) assert.equal(owners.get(pid), 'bb', `pid ${pid} should be protected`);
+  assert.equal(owners.get(505), null, 'thread terminal under host-daemon stays stoppable');
+  assert.equal(owners.get(506), null, 'unrelated repo named bb-app stays stoppable');
+});

@@ -299,7 +299,7 @@ export function MachineDialog({ threadId, anchor, machine, machineError, onRefre
         {gauge && <MemoryBars gauge={gauge} />}
         {machine && <Rows rows={detailRows(machine, now, 'dialog')} />}
       </details>}
-      {!hasProcesses && !offline && <p className="mh-note">Services, threads and apps need macOS.</p>}
+      {!hasProcesses && !offline && <p className="mh-note">Services, threads and apps need macOS or Linux.</p>}
       {offline && data && <p className="mh-note">Showing the previous process sample.</p>}
       {hasProcesses && !data && !triageError && <p className="mh-note" role="status">Reading processes…</p>}
       {hasProcesses && triageError && <p role="alert" className="mh-error">{data ? 'Refresh failed. Showing the previous process sample. ' : ''}{triageError}</p>}

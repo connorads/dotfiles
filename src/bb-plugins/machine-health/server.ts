@@ -89,7 +89,7 @@ export default function plugin(bb: BbPluginApi) {
       const hostId = await hostOf(threadId);
       if (!hostId) throw new Error('This thread has no machine to read.');
       const sample = await host.call('triage', {}, { hostId, timeoutMs: 25_000 });
-      if (!readable(sample.raw)) throw new Error('Memory triage reads macOS compressor counters; this machine has none.');
+      const gauge = sample.raw && readable(sample.raw) ? readGauge(sample.raw) : null;
       const threads = rankThreads(await Promise.all(sample.threads.map(async usage => {
         try {
           const thread = await facts(usage.threadId);
@@ -101,7 +101,7 @@ export default function plugin(bb: BbPluginApi) {
         }
       })));
       const services = await enrichServiceThreads(sample.services, threadId => bb.sdk.threads.get({ threadId }));
-      return { hostId, gauge: readGauge(sample.raw), apps: sample.apps, threads, services, serviceError: sample.serviceError, action: actionText(threads) };
+      return { hostId, gauge, apps: sample.apps, threads, services, serviceError: sample.serviceError, action: actionText(threads, gauge !== null) };
     },
     hibernate: async ({ hostId, threadIds }) => {
       const onHost = new Set<string>();
