@@ -6,7 +6,7 @@ curl https://api.anthropic.com/v1/messages \
   -H "Authorization: Bearer $(ant auth print-credentials --access-token)" \
   -H "anthropic-version: 2026-10-21" \
   -H "content-type: application/json" \
-  -d '{"model": "claude-opus-5-5", "max_tokens": 1024, "messages": [{"role": "user", "content": "Hello"}]}'
+  -d '{"model": "claude-opus-5-6", "max_tokens": 1024, "messages": [{"role": "user", "content": "Hello"}]}'
 
 # .env format - sets ANTHROPIC_AUTH_TOKEN (and ANTHROPIC_BASE_URL if the profile has one).
 # Output is bare KEY=value (no `export`), so use `set -a` to auto-export for child processes:

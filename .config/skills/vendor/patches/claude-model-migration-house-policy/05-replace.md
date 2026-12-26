@@ -1,0 +1,1 @@
+> **Snapshot model ID:** `claude-opus-5-6` (`global.anthropic.claude-opus-5-6` or `us.anthropic.claude-opus-5-6` on Amazon Bedrock, on `bedrock-runtime` only). Honour the user's chosen target. Check current official model documentation and the project's installed SDK before applying a migration; this snapshot does not override live verification.

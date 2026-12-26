@@ -7,6 +7,7 @@
     ".agents/skills/claude-api/java/claude-api/tool-use.md",
     ".agents/skills/claude-api/typescript/claude-api/tool-use.md",
     ".agents/skills/claude-api/python/claude-api/tool-use.md",
-    ".agents/skills/claude-api/go/claude-api/tool-use.md"
+    ".agents/skills/claude-api/go/claude-api/tool-use.md",
+    ".agents/skills/claude-api/rust/claude-api/tool-use.md"
   ]
 }

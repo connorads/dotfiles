@@ -19,7 +19,7 @@ using Anthropic.Models.Messages;
 
 var parameters = new MessageCreateParams
 {
-    Model = "claude-opus-5-5",
+    Model = "claude-opus-5-6",
     MaxTokens = 16000,
     Tools = [
         new Tool {
@@ -37,8 +37,6 @@ var parameters = new MessageCreateParams
     Messages = [new UserMessageParam { Content = "Weather in Paris?" }],
 };
 ```
-
-Derived from `anthropic-sdk-csharp/src/Anthropic/Models/Messages/Tool.cs` and `ToolUnion.cs:799` (implicit conversion).
 
 `InputExamples` takes example inputs as dictionaries, on the non-beta `Tool` with no beta header:
 
@@ -103,6 +101,37 @@ if (toolResults.Count > 0)
 
 ## Structured Output
 
+`Create<T>` builds the schema from a class and parses the reply. `Parsed()` is `null` on a block that isn't text, such as a thinking block.
+
+```csharp
+using Anthropic.Models.Messages;
+using Anthropic.Services;   // Create<T>
+
+var response = await client.Messages.Create<Contact>(new MessageCreateParams
+{
+    Model = "claude-opus-5-6",
+    MaxTokens = 16000,
+    Messages = [new UserMessageParam { Content = "Extract the contact: Jane Doe wants a demo." }],
+});
+
+// A refused or cut-off reply may not parse.
+if (response.StopReason == "end_turn")
+{
+    // Read the last text block: an earlier one can hold unfinished JSON.
+    Contact contact = Enumerable.Reverse(response.Content).Select(b => b.Parsed()).OfType<Contact>().First();
+    Console.WriteLine(contact.Name);
+}
+
+class Contact
+{
+    public string Name { get; set; } = "";
+}
+```
+
+For a stream or a batch, `StructuredOutput.CreateJsonFormat<Contact>()` gives the `OutputConfig.Format` and `StructuredOutput.Parse<Contact>(text)` reads the reply (namespace `Anthropic.Helpers`).
+
+With a raw schema:
+
 ```csharp
 OutputConfig = new OutputConfig {
     Format = new JsonOutputFormat {
@@ -111,12 +140,13 @@ OutputConfig = new OutputConfig {
             ["properties"] = JsonSerializer.SerializeToElement(
                 new { name = new { type = "string" } }),
             ["required"] = JsonSerializer.SerializeToElement(new[] { "name" }),
+            ["additionalProperties"] = JsonSerializer.SerializeToElement(false),
         },
     },
 },
 ```
 
-`JsonOutputFormat.Type` is auto-set to `"json_schema"` by the constructor. `Schema` is `required`.
+`JsonOutputFormat.Type` is auto-set to `"json_schema"` by the constructor. `Schema` is `required`. Parse the last text block, and only when the stop reason is `end_turn` (`shared/tool-use-concepts.md` -> When output doesn't match the schema).
 
 ---
 
@@ -148,7 +178,7 @@ AnthropicClient client = new();
 
 var message = await client.Messages.Create(new MessageCreateParams
 {
-    Model = "claude-opus-5-5",
+    Model = "claude-opus-5-6",
     MaxTokens = 4096,
     Messages = [new UserMessageParam { Content = "Use Python to add the numbers from 1 to 100." }],
     Tools = [new ToolUnion(new CodeExecutionTool20260120())],
@@ -210,7 +240,7 @@ AnthropicClient client = new();
 
 var message = await client.Messages.Create(new MessageCreateParams
 {
-    Model = "claude-opus-5-5",
+    Model = "claude-opus-5-6",
     MaxTokens = 1024,
     Messages = [new UserMessageParam { Content = "Summarize https://example.com" }],
     Tools = [new ToolUnion(new WebFetchTool20260318 { UseCache = false })],
@@ -269,7 +299,7 @@ for (int i = 0; i < 20; i++)
 {
     Message response = await client.Messages.Create(new MessageCreateParams
     {
-        Model = "claude-opus-5-5",
+        Model = "claude-opus-5-6",
         MaxTokens = 4096,
         Messages = messages,
         Tools = tools,
@@ -368,7 +398,7 @@ var weatherTool = new BetaRunnableTool
 
 var betaParams = new MessageCreateParams
 {
-    Model = "claude-opus-5-5",
+    Model = "claude-opus-5-6",
     MaxTokens = 16000,
     Messages = [new BetaUserMessageParam { Content = "Is it raining in Tokyo?" }],
 };
@@ -435,7 +465,7 @@ var sendEmail = new BetaRunnableTool
 var runner = client.Beta.Messages.ToolRunner(
     new MessageCreateParams
     {
-        Model = "claude-opus-5-5",
+        Model = "claude-opus-5-6",
         MaxTokens = 1024,
         Messages = [new BetaUserMessageParam { Content = "Email sam@example.com the meeting notes." }],
     },
@@ -444,6 +474,33 @@ var runner = client.Beta.Messages.ToolRunner(
 
 BetaMessage final = await runner.RunUntilDoneAsync();
 Console.WriteLine(final.StopReason?.Raw());
+```
+
+### Other runner helpers
+
+- **Streaming:** `runner.Streaming()` yields one event stream per turn and still runs the tools, so streaming doesn't need a manual loop.
+- **MCP tools:** the SDK converts an MCP server's tools and forwards the calls. After `dotnet add package Anthropic.Mcp`, pass `await BetaMcp.ListToolsAsync(mcpClient)` as the runner's tools (namespace `Anthropic.Helpers.Beta.Mcp`; `mcpClient` is a `ModelContextProtocol.Client.McpClient`).
+- **Memory tool:** subclass `BetaAbstractMemoryTool` and pass it as a runner tool. It declares the tool and routes each typed command to your `ViewAsync`, `CreateAsync`, `StrReplaceAsync`, `InsertAsync`, `DeleteAsync` or `RenameAsync`. You write the storage, and must reject paths that resolve outside the memory directory.
+
+---
+
+## Microsoft.Extensions.AI
+
+If the project uses `IChatClient`, don't write an adapter: the SDK has one. With the `Microsoft.Extensions.AI` package, it also turns C# methods into tools. Unlike the tool runner, that loop can run a call from a reply that `max_tokens` cut off (through at least 13.22.0), so set a generous limit.
+
+```csharp
+using Anthropic;
+using Microsoft.Extensions.AI;
+
+IChatClient chat = new AnthropicClient()
+    .AsIChatClient("claude-opus-5-6", defaultMaxOutputTokens: 16000)   // 1024 if unset
+    .AsBuilder().UseFunctionInvocation().Build();
+
+var getWeather = AIFunctionFactory.Create(
+    (string location) => $"Clear skies in {location}", "get_weather", "Get the current weather in a city");
+
+ChatResponse reply = await chat.GetResponseAsync("Is it raining in Tokyo?", new() { Tools = [getWeather] });
+Console.WriteLine(reply.Text);
 ```
 
 ---

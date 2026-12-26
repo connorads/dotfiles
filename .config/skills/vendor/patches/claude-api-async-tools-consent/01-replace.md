@@ -1,0 +1,2 @@
+{{marker}}
+**Offer async tools for every new session and deployment, and turn them on only if the user asks for them or agrees** (the API leaves them off unless you set the field, which needs the latest SDK or `ant`, on a `self_hosted` worker too). Before you turn them on, say that they can add cost, even past a `budget` (offer one), and that an approval holds only its own call. Until the user agrees, leave the field out, even where a sample sets it. Once the user agrees, read `shared/managed-agents-async-tools.md`, set

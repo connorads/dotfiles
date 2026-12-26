@@ -1,0 +1,6 @@
+{
+  "reason": "Billed user-profile checks run only when the user starts them",
+  "files": [
+    ".agents/skills/claude-api/shared/user-profiles.md"
+  ]
+}

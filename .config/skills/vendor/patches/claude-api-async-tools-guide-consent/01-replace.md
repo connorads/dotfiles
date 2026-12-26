@@ -1,0 +1,1 @@
+Offer them for new sessions and deployments. Before you turn them on, tell the user that they can add runtime and token cost, even past a budget, and turn them on only if the user agrees. Leave them off until then, and when the user says no or says

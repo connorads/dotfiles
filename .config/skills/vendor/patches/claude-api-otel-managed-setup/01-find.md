@@ -1,1 +1,1 @@
-| TypeScript | `npm install @opentelemetry/api @opentelemetry/sdk-trace-node`
+| TypeScript | `npm install @opentelemetry/api @opentelemetry/sdk-trace @opentelemetry/context-async-hooks @opentelemetry/core`

@@ -1,11 +1,10 @@
 ```sh
-# macOS
+# Linux, WSL and macOS - latest release, no sudo. Run it again to upgrade; end with `sh -s X.Y.Z` to pin a version
+curl -fsSL https://platform.claude.com/install/ant.sh | sh
+
+# macOS with Homebrew
 brew install anthropics/tap/ant
 
-# Linux / WSL - pick the release from github.com/anthropics/anthropic-cli/releases
-curl -fsSL "https://github.com/anthropics/anthropic-cli/releases/download/v${VERSION}/ant_${VERSION}_$(uname -s | tr A-Z a-z)_$(uname -m | sed -e s/x86_64/amd64/ -e s/aarch64/arm64/).tar.gz" \
-  | sudo tar -xz -C /usr/local/bin ant
-
-# Or from source (Go 1.25+)
+# Or from source (Go 1.26.11+)
 go install github.com/anthropics/anthropic-cli/v2/cmd/ant@latest
 ```

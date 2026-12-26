@@ -1,0 +1,1 @@
+**Turn async tools on for every new session and deployment** (the API leaves them off unless you set the field, which needs the latest SDK or `ant`, on a `self_hosted` worker too). Read `shared/managed-agents-async-tools.md`, set

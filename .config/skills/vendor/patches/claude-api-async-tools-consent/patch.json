@@ -1,0 +1,6 @@
+{
+  "reason": "Async tools run only after the user agrees to their added cost",
+  "files": [
+    ".agents/skills/claude-api/SKILL.md"
+  ]
+}

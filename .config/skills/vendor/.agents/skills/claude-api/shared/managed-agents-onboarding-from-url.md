@@ -6,12 +6,12 @@ The job is five beats - **fetch -> extract -> propose -> write -> apply** - and 
 
 **Check the CLI before you fetch anything** - both checks are read-only, so run them yourself and fix what they show before the user has spent any effort:
 
-- **`ant --version` is 1.34.0 or later** - required for vaults with `ant apply`. Use an existing managed executable. Missing or older: report the prerequisite and follow `shared/anthropic-cli.md` -> Install and auth. Do not install, upgrade or remove quarantine automatically.
+- **`ant --version` is 2.18.0 or later** - earlier versions can refuse to apply some agents and deployments. Use an existing managed executable. Missing or older: report the prerequisite and follow `shared/anthropic-cli.md` -> Install and auth. Do not install, upgrade or remove quarantine automatically.
 - **The configured credential targets the expected organisation and workspace.** Use `fnox exec -- ant auth status` for an already-configured API key, or `ant auth status` for an existing native OAuth profile. Missing or unexpected credentials: report the prerequisite. Follow the local command-credential guide before changing storage or delivery.
 
-On Claude Platform on AWS both checks change. The floor is **`ant` 1.42.0**, the first version that signs with AWS credentials. `ant auth login` doesn't apply: the user sets `AWS_REGION` and `ANTHROPIC_AWS_WORKSPACE_ID` (`shared/anthropic-cli.md` -> Install and auth), and `ant auth status` must show AWS as the active credential, with the workspace they expect.
+On Claude Platform on AWS the second check changes. `ant auth login` doesn't apply: the user sets `AWS_REGION` and `ANTHROPIC_AWS_WORKSPACE_ID` (`shared/anthropic-cli.md` -> Install and auth), and `ant auth status` must show AWS as the active credential, with the workspace they expect.
 
-On Claude Models on Google Cloud (Anthropic managed) both checks change too. Use the latest `ant` (1.43.0 or later). `ant auth login` doesn't apply: the user follows `shared/google-cloud-anthropic-managed.md` -> `ant` CLI, and `ant auth status` must show `Google Cloud` as the active credential, with the `workspace_id` they expect.
+On Claude Models on Google Cloud (Anthropic managed) the second check changes too. Use the latest `ant`. `ant auth login` doesn't apply: the user follows `shared/google-cloud-anthropic-managed.md` -> `ant` CLI, and `ant auth status` must show `Google Cloud` as the active credential, with the `workspace_id` they expect.
 
 ---
 
@@ -46,7 +46,7 @@ Fetch the URL. With `curl`, don't follow redirects (`-L`): check each redirect's
 | Piece | Look for | If the page is silent |
 |---|---|---|
 | Agents | One per role or system prompt; a lead + subagents, or a `coordinator` roster -> `multiagent_20261001` with `subagents` and workflows on, plus the system-prompt line for runs; a roster of cheaper workers or narrow tools also turns inline agents off under both `subagents` and `workflows` (`shared/managed-agents-multiagent.md`) | One agent |
-| Model | A model ID | `claude-opus-5-5`. Replace a retired or unknown ID (`shared/models.md`) and say so |
+| Model | A model ID | `claude-opus-5-6`. Replace a retired or unknown ID (`shared/models.md`) and say so |
 | System prompt, kickoff | The text, and whether the kickoff is a message or an outcome | Draft them. One deliverable -> outcome + starter rubric (`shared/managed-agents-outcomes.md`); chat or Q&A -> message |
 | Tools | Toolset, per-tool config, permission policies, custom tools | `agent_toolset_20260401` |
 | MCP servers | Name, URL, which tools, their policy | None |
@@ -92,7 +92,7 @@ Show one proposal before writing anything: the tier, the file tree, each agent's
 - [ ] **One list of everything the user has to bring**, asked for in this turn, not piecemeal over the next ten: each account or app to create, each token (which kind, which scopes, where in the vendor's UI it is minted), each ID the files need and where to find it (most APIs want an ID where people know a name: a channel ID, a member ID, a project key), each repo or data source, and the schedule with its timezone. Where the vendor offers a faster path - an app manifest, a one-click install link from its own docs - point at it. (The bundled-quickstart flow keeps its own rule: the agent finds repo, channel, team and project names itself.)
 - [ ] **The user's setup against the source's assumptions.** A prompt written for one layout carries rules that break in another: "never read the channel you post to" fails the user who wants one channel for both. Ask about each such choice now (source and destination the same? one workspace or several? who is the audience?) and adjust the wording in the proposal, not after a run fails on it.
 - [ ] **The user has read what the agent will read**: prompts, kickoff, skill files, data files, store descriptions. Show it in full, or point at the file and wait.
-- [ ] **The schedule is the user's, not the page's.** State it in words ("weekdays at 08:00 New York time") and get a yes. More often than hourly is a flag in either tier: it multiplies cost and whatever a bad prompt does, and it can fire before you pause (§5).
+- [ ] **The schedule is the user's, not the page's.** State it in words ("weekdays at 08:00 New York time") and get a yes. More often than hourly is a flag in either tier: it multiplies cost and whatever a bad prompt does.
 - [ ] **Viability gate** from `shared/managed-agents-onboarding.md` §4: every verb has a tool, every server a credential, every host is reachable, "done" is checkable. Surface only the gaps.
 - [ ] **Vendor check, both tiers:** **every host, domain and URL anywhere in the files you write** (MCP URLs, credential hosts, `allowed_hosts`, `allowed_domains` on the web tools and addresses in a prompt are the usual places, not the whole list), and every package, is confirmed on the vendor's own site, which you located independently of the page (a site the page names or links to doesn't count), and each row of the credential table cites that page. "Confirmed" means you fetched that page in this session; what you remember, or couldn't reach, is unconfirmed. A vendor may document `api.example.com` on `docs.example.dev`; when the domains differ, say so in the row so the user sees it. Not confirmed, or different from what the page says -> flag it and leave it out of every file and command until the user has checked it themselves.
 
@@ -129,7 +129,7 @@ The directory name is kebab-case; `name:` inside a file may differ and defaults 
 ---
 # agents/daily-brief/agent.md
 name: daily-brief
-model: claude-opus-5-5
+model: claude-opus-5-6
 tools:
   - type: agent_toolset_20260401
     default_config: {permission_policy: {type: auto}}
@@ -167,10 +167,12 @@ display_name: daily-brief
 # agents/daily-brief/deployment-daily.yaml
 agent: ./agent.md
 environment_id: ./environment.yaml
+async_tools: {type: enabled}
 vault_ids: []          # filled in with the vlt_... ID in §5, step 3
 resources:
   - ./memory_store-notes.yaml
-schedule: {type: cron, expression: "0 8 * * 1-5", timezone: America/New_York}
+# Off until uncommented and applied. To turn it off after that, apply `schedule: null`.
+# schedule: {type: cron, expression: "0 8 * * 1-5", timezone: America/New_York}
 initial_events:
   - type: user.message
     content:
@@ -179,10 +181,11 @@ initial_events:
           Write today's brief.
 ```
 
-- **Reference siblings by relative path.** `ant apply` applies what a file references, in dependency order, and fills in the IDs. A lead lists its subagents' files: `multiagent: {type: multiagent_20261001, subagents: {type: enabled, predefined_agents: [../researcher/agent.md]}, workflows: {type: enabled}}`. Paths in either `predefined_agents` list need `ant` 1.40.0 or later: if `ant --version` is older, have the user upgrade (the CLI check at the top gives the command) before you write a file that lists other agents' files.
+- **Reference siblings by relative path.** `ant apply` applies what a file references, in dependency order, and fills in the IDs. A lead lists its subagents' files: `multiagent: {type: multiagent_20261001, subagents: {type: enabled, predefined_agents: [../researcher/agent.md]}, workflows: {type: enabled}}`.
 - **`vault_ids` is the exception: IDs, not paths.** A path there is sent as written, which is why §5 applies in two passes.
 - **Long text is a block scalar** (`text: |`), so no line of it can be read as YAML structure.
 - **Shared environment or vault?** Keep it in the directory of the agent that owns it and reference it from the others. Each file creates its own resource.
+- **Write `schedule` commented out, every line of it, in every deployment file, copied ones too.** §5, step 4 turns it on.
 - Deployment fields: `shared/managed-agents-scheduled-deployments.md`. Don't invent field names.
 
 ## 5. Apply
@@ -212,20 +215,20 @@ Keep these controls in each script:
 - On Claude Platform on AWS or Claude Models on Google Cloud (Anthropic managed), a credential that outranks the platform settings would send the secret to the Claude API or another platform. For AWS, start every `ant` command with `env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_PROFILE -u ANTHROPIC_FEDERATION_RULE_ID -u ANTHROPIC_ORGANIZATION_ID -u ANTHROPIC_SERVICE_ACCOUNT_ID -u ANTHROPIC_IDENTITY_TOKEN -u ANTHROPIC_IDENTITY_TOKEN_FILE -u ANTHROPIC_AWS_BASE_URL -u ANTHROPIC_GOOGLE_CLOUD_PROJECT -u ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID -u ANTHROPIC_GOOGLE_CLOUD_LOCATION AWS_REGION=<region> ANTHROPIC_AWS_WORKSPACE_ID=<workspace id>`; a leftover `ANTHROPIC_AWS_API_KEY` outranks the user's AWS credentials unless that key is how they sign in. For Google Cloud, start it with `env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_PROFILE -u ANTHROPIC_WORKSPACE_ID -u ANTHROPIC_GOOGLE_CLOUD_BASE_URL -u ANTHROPIC_GOOGLE_CLOUD_LOCATION -u ANTHROPIC_FEDERATION_RULE_ID -u ANTHROPIC_ORGANIZATION_ID -u ANTHROPIC_SERVICE_ACCOUNT_ID -u ANTHROPIC_IDENTITY_TOKEN -u ANTHROPIC_IDENTITY_TOKEN_FILE ANTHROPIC_GOOGLE_CLOUD_PROJECT=<project> ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID=<workspace id>`. Fill in both values.
 - For MCP bearer credentials, match `mcp_server_url` to the agent's confirmed MCP server URL. For an environment-variable credential, set its confirmed `secret_name`, limited `allowed_hosts`, and required injection location.
 - Before a live agent run, check authentication and read access to each source or destination through the vendor's documented endpoints. Those checks use only the confirmed host and injected variables. Never enable shell tracing or print request bodies containing credentials.
+- `ant` can miss a piped body (`shared/anthropic-cli.md`). Build the JSON body in an unexported variable, send it with `printf '%s' "$body" | ant ...`, then run `unset body`. Never use a here-string, which can put the secret in a temporary file. If `ant` stops with `Required flag "auth" not set`, nothing was created: run the script again.
 - Count the vault's credentials with `ant beta:vaults:credentials list --vault-id "$VAULT_ID"`. The listing shows names and hosts. Do not continue until every approved table row is present and its checks pass.
 
 A vault container is managed by `ant apply`; credentials are provisioned separately and stay outside version control. Browser-only OAuth uses the server's own documented flow. Report any missing scope, uncertain host, or unavailable secure delivery as a concrete prerequisite.
 
-**3. The deployment.** Write the vault ID into `vault_ids`, then dry-run, apply, and pause before anything fires:
+**3. The deployment.** Write the vault ID into `vault_ids`, check that `schedule` is commented out, then dry-run and apply:
 
 ```sh
 ant apply --dry-run -v agents/daily-brief/deployment-daily.yaml    # agent and environment show as unchanged; create = lockfile not found
 ant apply agents/daily-brief/deployment-daily.yaml &&
-  DEPLOYMENT_ID=$(jq -r '.resources["./agents/daily-brief/deployment-daily.yaml"].id' claude-lock.json) &&
-  ant beta:deployments pause --deployment-id "$DEPLOYMENT_ID"
+  DEPLOYMENT_ID=$(jq -r '.resources["./agents/daily-brief/deployment-daily.yaml"].id' claude-lock.json)
 ```
 
-A deployment is live from the moment it is created, so run apply and pause as one command, as above, and not when the cron is about to fire.
+A schedule is live from the moment it is applied. Without one, the deployment runs only when started by hand. The plan must show no `schedule` line.
 
 **4. Seed, check, then smoke test.** `ant apply` creates stores and vaults empty and uploads no data:
 
@@ -235,7 +238,7 @@ ant beta:memory-stores:memories create --memory-store-id "$STORE_ID" --path /pre
 content: "@./agents/daily-brief/data/preferences.md"
 YAML
 ant beta:memory-stores:memories list --memory-store-id "$STORE_ID" --view full    # read it back: the file's text, not its path
-FILE_ID=$(ant beta:files upload --file "agents/daily-brief/data/style-guide.md" --transform id -r)   # then list it under the deployment's resources, or pass --resource to sessions create
+FILE_ID=$(ant files upload --file "agents/daily-brief/data/style-guide.md" --transform id -r)   # then list it under the deployment's resources, or pass --resource to sessions create
 ```
 
 **Don't spend a run on something a check would have caught.** Before the first run, confirm all three and say so in one line:
@@ -247,11 +250,12 @@ FILE_ID=$(ant beta:files upload --file "agents/daily-brief/data/style-guide.md" 
 Then the run:
 
 ```sh
-ant beta:deployments run --deployment-id "$DEPLOYMENT_ID"                       # manual runs work while paused
+ant beta:deployments run --deployment-id "$DEPLOYMENT_ID"                       # manual runs need no schedule
 ant beta:deployment-runs list --deployment-id "$DEPLOYMENT_ID" --max-items 1    # -> session ID
 ant beta:sessions connect <session-id>                                         # watch it live (needs a terminal)
-ant beta:deployments unpause --deployment-id "$DEPLOYMENT_ID"                   # once a run looks right - the user's call
 ```
+
+Once a run looks right, say the schedule is still off and ask whether to turn it on; the yes in §3 doesn't count. On a yes, uncomment `schedule`, dry-run and apply the deployment file, then read out `schedule.upcoming_runs_at` from `ant beta:deployments retrieve --deployment-id "$DEPLOYMENT_ID"`.
 
 No deployment? Start a session and send the kickoff from its file, so its text never sits on a command line:
 
@@ -259,11 +263,11 @@ No deployment? Start a session and send the kickoff from its file, so its text n
 AGENT_ID=$(jq -r '.resources["./agents/daily-brief/agent.md"].id' claude-lock.json)
 ENV_ID=$(jq -r '.resources["./agents/daily-brief/environment.yaml"].id' claude-lock.json)
 VAULT_ID=$(jq -r '.resources["./agents/daily-brief/vault.yaml"].id' claude-lock.json)
-SID=$(ant beta:sessions create --agent "$AGENT_ID" --environment-id "$ENV_ID" --vault-id "$VAULT_ID" --transform id -r)
+SID=$(ant beta:sessions create --agent "$AGENT_ID" --environment-id "$ENV_ID" --vault-id "$VAULT_ID" --async-tools '{type: enabled}' --transform id -r)
 ant beta:sessions:events send --session-id "$SID" < agents/daily-brief/kickoff.yaml    # events: [...], same shape as initial_events
 ```
 
-In a body piped to `ant` or a structured flag value, a string that starts with `@` is replaced by that local file's contents, resolved from the directory you run the command in; write a literal leading `@` as `\@`, unquoted or in single quotes. (`ant apply` does not do this to the files it reads.) Never assume the replacement happened - read the result back, as above. A wrong credential or a blocked host that the checks didn't cover shows up on first use, not at create time.
+In a body sent on stdin or a structured flag value, a string that starts with `@` is replaced by that local file's contents, resolved from the directory you run the command in; write a literal leading `@` as `\@`, unquoted or in single quotes. (`ant apply` does not do this to the files it reads.) Never assume the replacement happened - read the result back, as above. A wrong credential or a blocked host that the checks didn't cover shows up on first use, not at create time.
 
 ## 6. Hand off
 
@@ -273,7 +277,8 @@ In a body piped to `ant` or a structured flag value, a string that starts with `
   - Secrets are kept out of the sandbox. An MCP credential is added by Anthropic's proxy to calls to its MCP server, and the agent sees nothing; an environment-variable credential shows the agent a placeholder, swapped for the real value on the way out, only to its allowed hosts. Only a service that sends the secret back, such as an endpoint that echoes request headers, could show it to the agent, so keep such hosts off the credential's allowed hosts.
   - The deployment ties it together: which agent version runs, in which environment, with which vault and memory, on what schedule. Each time it fires, or on a manual run, it starts a fresh session.
   - The memory store is how the user steers the agent (what they seed there) and how one run carries on from the last (what the agent writes there). A store attached without `access` is `read_write`, so the agent can also rewrite what was seeded; attach it `read_only`, as `- {path: ./memory_store-<name>.yaml, access: read_only}` under `resources`, unless the agent must write to it (`shared/managed-agents-memory.md`).
-- **With a deployment, nobody watches a scheduled run.** A call that pauses for approval (a call `auto` can't decide, or any `always_ask` call) makes that run wait until someone answers it. After the first scheduled runs, have the user take each run's session ID from `ant beta:deployment-runs list --deployment-id <id>` and open it with `ant beta:sessions connect <session-id>`, which shows a waiting call and lets them answer it. If their app can receive webhooks, they can register an endpoint for `session.status_idled` in the Console and have the app answer paused calls, denying any call they have no rule for (`shared/managed-agents-webhooks.md`).
+- **Whether each schedule is on.** If off, say nothing runs by itself until they uncomment `schedule` and apply. Commenting out or deleting an applied `schedule` leaves it running: apply `schedule: null` to stop it.
+- **With a deployment, nobody watches a scheduled run.** A call that pauses for approval (a call `auto` can't decide, or any `always_ask` call) makes that run wait until someone answers it. After the first scheduled runs, have the user take each run's session ID from `ant beta:deployment-runs list --deployment-id <id>` and open it with `ant beta:sessions connect <session-id>`, which shows a waiting call and lets them answer it. If their app can receive webhooks, they can register an endpoint for `session.status_idled` in the Console and have the app answer paused calls, denying any call they have no rule for (`shared/managed-agents-webhooks.md`). With async tools that webhook might not come, so the app also lists the events of `running` sessions.
 - The tree you wrote, the source URL and its tier. Offer a short `agents/<agent-name>/README.md` recording them (no frontmatter, so a walk ignores it).
 - **Commit `agents/` and `claude-lock.json` together.** Without the lockfile the next `ant apply` creates duplicates.
 - **To change anything:** edit the file, run `ant apply` (no arguments reconciles everything the lockfile tracks). An edited agent gets a new version, and what references its file moves to it in the same run.
