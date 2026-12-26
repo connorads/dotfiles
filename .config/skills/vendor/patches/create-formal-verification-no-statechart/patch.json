@@ -1,0 +1,6 @@
+{
+  "reason": "statechart is not vendored; read model-checker traces directly",
+  "files": [
+    "poteto-plugins/.agents/skills/create-formal-verification-skill/SKILL.md"
+  ]
+}

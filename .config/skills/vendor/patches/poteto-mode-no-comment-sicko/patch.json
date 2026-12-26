@@ -1,0 +1,6 @@
+{
+  "reason": "no-comments needs a Cursor-only subagent; the vendored deslop skill covers unnecessary comments",
+  "files": [
+    "poteto-plugins/.agents/skills/poteto-mode/SKILL.md"
+  ]
+}

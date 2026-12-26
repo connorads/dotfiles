@@ -1,0 +1,1 @@
+- Before commit → `/deslop` from the `cursor-team-kit` plugin. Before review → **no-comments**.
