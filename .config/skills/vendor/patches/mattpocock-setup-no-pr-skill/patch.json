@@ -1,0 +1,6 @@
+{
+  "reason": "the pr skill is not vendored; do not write a dead reference into target repos",
+  "files": [
+    "mattpocock/.agents/skills/setup-matt-pocock-skills/SKILL.md"
+  ]
+}

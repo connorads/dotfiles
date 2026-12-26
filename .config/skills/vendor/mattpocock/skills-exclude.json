@@ -1,9 +1,10 @@
 {
   "ask-matt": "Router over the whole upstream repo; assumes every skill is installed.",
   "claude-handoff": "Overlaps the vendored handoff skill.",
+  "ea": "Upstream keeps it in skills/in-progress/; overlaps personal bb-coordinator, and pursues retro changes without asking. Decide again when it moves to a stable folder.",
   "loop-me": "In progress upstream.",
   "perfect-docs": "Upstream keeps it in skills/in-progress/; decide again when it moves to a stable folder.",
-  "pr": "PR-body template; overlaps humanlayer show-me, which it credits, and personal pr-before-after. setup-matt-pocock-skills names it only for GitLab MR descriptions.",
+  "pr": "PR-body template; overlaps humanlayer show-me, which it credits, and personal pr-before-after.",
   "setup-ts-deep-modules": "Overlaps the authored architecture and typescript skills.",
   "software-factory": "In progress upstream."
 }
