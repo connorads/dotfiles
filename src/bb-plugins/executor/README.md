@@ -26,7 +26,12 @@ passes Executor's own MCP tools through with an `executor_` prefix
 4. In a thread, the header chip shows the Executor mark and the active
    connection name. It shows just the mark when there is no connection and
    **Off** when tools are explicitly disabled. Click it or press `⌥E` to
-   switch. Picking a signed-out connection starts its sign-in.
+   switch. Picking a signed-out connection, or a default that resolves to
+   one, starts its sign-in.
+5. In the popover, the line at the bottom lists the focused connection's apps,
+   or says what is wrong with the one action that fixes it. `r` runs **Sign in**
+   or **Retry** when that line offers it. `c` checks every connection. While
+   the add form is open, the pick, `p` and `r` keys wait. `Esc` closes the form.
 
 New drafts start with the configured default. Sending successfully or leaving
 the composer resets its choice; a failed send keeps it. Enter, Cmd/Ctrl+Enter
@@ -35,8 +40,9 @@ saves it at the dispatch checkpoint before starting the agent. Existing threads
 keep their saved choices.
 Other plugins that submit the draft directly do not carry this choice.
 
-Settings → Executor also signs a connection out, makes it the default, or
-removes it (press **Remove** twice). **Use a code** signs in with a device code
+Settings → Executor also signs a connection out or removes it (press
+**Remove** twice). Its **Global default** select sets the default for every
+project without its own. **Use a code** signs in with a device code
 instead, for a browser that cannot reach BB, such as BB on another machine.
 Rebind `⌥E` in Settings → Keyboard.
 
@@ -65,8 +71,9 @@ flowchart LR
   Executor API keys are not used: they ignore connection limits.
 - **Choice inheritance**: threads resolve in this order: the thread's own pick,
   then its parent or BB workflow origin thread, then its project default, then
-  the global default (which can also be Off). Press `p` in the `⌥E` popover or
-  use **Project defaults** in Settings → Executor to bind a project (for example
+  the global default (which can also be Off). Press `p` in the `⌥E` popover to
+  make the focused connection the project's default or to clear it, or use
+  **Project defaults** in Settings → Executor to bind a project (for example
   Acme) to its own scoped connection. No CLI switch command is exposed so
   agents stay within the human-configured connection.
   Connections with the same approval mode share tool schemas. Model and browser
@@ -88,7 +95,8 @@ flowchart LR
   `search({ limit: 1 })` when exposed) to surface live status dots, connected
   apps and accounts, `unavailableApps` warnings, and offline states without
   wiping saved grants. Results cache for two minutes and refresh on demand with
-  **Check all** or `c`.
+  **Check all** or `c`. A check you ask for reports its failure. When BB cannot
+  refresh, the last rows stay with **Could not refresh** and **Try again**.
 - Tool schemas and instructions are cached separately for model and browser
   approval modes. The plugin reloads when either changes, including changes
   that keep the same tool names. Loading never waits on the network.
@@ -107,9 +115,14 @@ internally:
 
 - **Inline composer card:** When an Executor tool pauses for approval, BB shows
   an inline card above the composer with the connection, app, tool, linked
-  account and bounded arguments. Choose **`1` Allow once**, **`2` This thread**,
-  **`3` Always: `<tool>`**, **`4` Always: all `<app>`**, or **`Esc` Deny** (with
-  an optional steering note).
+  account, message and bounded arguments. Choose **`1` Allow once**, **`2` This
+  thread**, **`3` Always this tool**, **`4` Always all `<app>`**, or **`Esc`
+  Deny** (with an optional steering note).
+- **Approval keys:** The card ignores held keys, keys typed in the composer or
+  any other field, and keys pressed while a dialog, menu or list is open. When
+  several cards are open, only the one that holds focus answers.
+  `src/approval-keys.ts` decides this. The claude-connectors plugin holds an
+  identical copy.
 - **Approval memory:** Thread grants clear when the thread switches connections,
   is archived or deleted, or after 14 days. Persistent **Always allow** rules
   apply per connection and can be removed under **Settings → Executor → Allowed

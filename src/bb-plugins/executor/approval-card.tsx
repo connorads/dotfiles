@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { PluginPendingInteractionProps } from '@get-bb/plugin-sdk/app';
+import { approvalKeyAction, readApprovalKeyContext, type ApprovalKeyAction } from './src/approval-keys.ts';
 import {
   approvalPayloadSchema,
   type ApprovalResponse,
   type InputField,
 } from './src/approval.ts';
+
+const RESPONSES: Record<Exclude<ApprovalKeyAction, 'deny' | 'close-note'>, ApprovalResponse> = {
+  'allow-once': { action: 'allow-once' },
+  'allow-thread': { action: 'allow-thread', scope: 'tool' },
+  'always-tool': { action: 'always-allow', scope: 'tool' },
+  'always-all': { action: 'always-allow', scope: 'app' },
+};
 
 function formatArgValue(value: unknown): { text: string; mono: boolean } {
   if (typeof value === 'string') return { text: value, mono: false };
@@ -40,27 +48,32 @@ export function ApprovalCard(props: PluginPendingInteractionProps) {
   const [formValues, setFormValues] = useState<Record<string, string | boolean>>(() =>
     parsed.success && parsed.data.kind === 'input' ? initialFormValues(parsed.data.fields) : {},
   );
+  const cardRef = useRef<HTMLDivElement>(null);
   const noteRef = useRef<HTMLInputElement>(null);
   const allowOnceRef = useRef<HTMLButtonElement>(null);
+  // Synchronous, so a second key or click before React renders again sends no second answer.
+  const sending = useRef(false);
   const propsRef = useRef(props);
   propsRef.current = props;
 
   const send = useCallback(async (response: ApprovalResponse) => {
-    if (busy) return;
+    if (sending.current) return;
+    sending.current = true;
     setBusy(true);
     setError(null);
     try {
       await propsRef.current.submit(response);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
+      sending.current = false;
       setBusy(false);
     }
-  }, [busy]);
+  }, []);
 
   const decline = useCallback(() => {
-    const trimmed = note.trim();
+    const trimmed = showNote ? note.trim() : '';
     void send(trimmed ? { action: 'deny', note: trimmed } : { action: 'deny' });
-  }, [note, send]);
+  }, [note, send, showNote]);
 
   useEffect(() => {
     if (showNote) noteRef.current?.focus({ preventScroll: true });
@@ -71,46 +84,50 @@ export function ApprovalCard(props: PluginPendingInteractionProps) {
   useEffect(() => {
     if (!isApproval) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (busy || event.metaKey || event.ctrlKey || event.altKey) return;
-      const target = event.target;
-      if (target instanceof Element && target.closest('input, textarea, select')) {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          setShowNote(false);
-          allowOnceRef.current?.focus({ preventScroll: true });
-        }
-        return;
-      }
-      if (event.key === '1') { event.preventDefault(); void send({ action: 'allow-once' }); }
-      else if (event.key === '2') { event.preventDefault(); void send({ action: 'allow-thread', scope: 'tool' }); }
-      else if (event.key === '3') { event.preventDefault(); void send({ action: 'always-allow', scope: 'tool' }); }
-      else if (event.key === '4') { event.preventDefault(); void send({ action: 'always-allow', scope: 'app' }); }
-      else if (event.key === 'Escape') { event.preventDefault(); decline(); }
+      const card = cardRef.current;
+      if (!card || sending.current) return;
+      const action = approvalKeyAction(event, readApprovalKeyContext(event.target, card, noteRef.current));
+      if (!action) return;
+      event.preventDefault();
+      if (action === 'close-note') {
+        setShowNote(false);
+        setNote('');
+        allowOnceRef.current?.focus({ preventScroll: true });
+      } else if (action === 'deny') decline();
+      else void send(RESPONSES[action]);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, decline, isApproval, send]);
+  }, [decline, isApproval, send]);
 
   if (!parsed.success) {
     return <div className="ex-approval" role="region" aria-label={interaction.title}>
-      <div className="ex-approval-head">
-        <strong>{interaction.title}</strong>
-      </div>
-      <p className="text-xs text-destructive">Approval details could not be read.</p>
+      <strong>{interaction.title}</strong>
+      <p className="ex-error">Approval details could not be read.</p>
       <div className="ex-approval-actions">
-        <button type="button" className="ex-approval-btn ex-approval-btn-deny" disabled={busy} onClick={() => void propsRef.current.cancel()}>
-          Dismiss
-        </button>
+        <button type="button" className="ex-button" onClick={() => void propsRef.current.cancel()}>Dismiss</button>
       </div>
     </div>;
   }
 
   const data = parsed.data;
-  const accountLabel = data.accounts && data.accounts.length > 0 ? data.accounts.join(', ') : null;
+  // aria-disabled, not disabled: a disabled button drops keyboard focus to the page body.
+  const waiting = busy || undefined;
+  const heading = <div className="ex-approval-head">
+    <div className="ex-approval-title">
+      <span className="ex-badge">{data.connectionName}</span>
+      <strong>{data.appName}</strong>
+      <span className="ex-muted" aria-hidden="true">/</span>
+      <code className="ex-approval-tool">{data.tool}</code>
+    </div>
+    {data.accounts && data.accounts.length > 0 && <span className="ex-muted">{data.accounts.join(', ')}</span>}
+  </div>;
+  const failure = error && <p className="ex-error" role="alert">{error}</p>;
 
   if (data.kind === 'input') {
     const submitForm = (event: FormEvent) => {
       event.preventDefault();
+      if (busy) return;
       const content: Record<string, string | number | boolean> = {};
       for (const field of data.fields) {
         const raw = formValues[field.name];
@@ -140,18 +157,8 @@ export function ApprovalCard(props: PluginPendingInteractionProps) {
       void send({ action: 'submit', content });
     };
 
-    return <form className="ex-approval" role="region" aria-label={`Input for ${data.appName} ${data.tool}`} onSubmit={submitForm}>
-      <div className="ex-approval-head">
-        <div className="ex-approval-title">
-          <span className="ex-badge ex-badge-conn">{data.connectionName}</span>
-          <span className="ex-approval-app">{data.appName}</span>
-          <span className="ex-approval-muted" aria-hidden="true">/</span>
-          <code className="ex-approval-tool">{data.tool}</code>
-          <span className="ex-badge ex-badge-input">input</span>
-        </div>
-        {accountLabel && <span className="ex-approval-account">{accountLabel}</span>}
-      </div>
-
+    return <form className="ex-approval" data-bb-approval-card role="region" aria-label={`Input for ${data.appName} ${data.tool}`} onSubmit={submitForm}>
+      {heading}
       <p className="ex-approval-desc">{data.message}</p>
 
       {data.fields.length > 0 && <div className="ex-approval-fields">
@@ -163,41 +170,39 @@ export function ApprovalCard(props: PluginPendingInteractionProps) {
               <input id={id} type="checkbox" checked={Boolean(formValues[field.name])} disabled={busy}
                 onChange={e => setFormValues(prev => ({ ...prev, [field.name]: e.target.checked }))} />
               <span>{label}</span>
-              {field.description && <span className="ex-approval-muted">{field.description}</span>}
+              {field.description && <span className="ex-muted">{field.description}</span>}
             </label>;
           }
           if (field.enum && field.enum.length > 0) {
             return <div key={field.name} className="ex-approval-field">
               <label htmlFor={id} className="ex-approval-field-label">{label}{field.required ? ' *' : ''}</label>
-              <select id={id} className="ex-select" value={String(formValues[field.name] ?? '')} disabled={busy}
+              <select id={id} className="ex-select" aria-required={field.required || undefined} value={String(formValues[field.name] ?? '')} disabled={busy}
                 onChange={e => setFormValues(prev => ({ ...prev, [field.name]: e.target.value }))}>
                 {field.enum.map(option => <option key={option} value={option}>{option}</option>)}
               </select>
             </div>;
           }
+          const numeric = field.type === 'number' || field.type === 'integer';
           return <div key={field.name} className="ex-approval-field">
             <label htmlFor={id} className="ex-approval-field-label">{label}{field.required ? ' *' : ''}</label>
-            <input id={id} className="ex-input" type={field.type === 'number' || field.type === 'integer' ? 'number' : 'text'}
-              step={field.type === 'integer' ? 1 : 'any'}
+            <input id={id} className="ex-input" type={numeric ? 'number' : 'text'}
+              step={numeric ? (field.type === 'integer' ? 1 : 'any') : undefined}
+              aria-required={field.required || undefined}
               placeholder={field.description ?? ''}
               value={String(formValues[field.name] ?? '')}
-              disabled={busy}
+              readOnly={busy}
               onChange={e => setFormValues(prev => ({ ...prev, [field.name]: e.target.value }))} />
           </div>;
         })}
       </div>}
 
-      {error && <p className="ex-approval-error text-xs text-destructive" role="alert">{error}</p>}
+      {failure}
 
       <div className="ex-approval-actions">
-        <button type="submit" className="ex-approval-btn ex-approval-btn-primary" disabled={busy}>
-          Submit
-        </button>
+        <button type="submit" className="ex-button ex-button-primary" aria-disabled={waiting}>Submit</button>
         <div className="ex-approval-deny-group">
-          <button type="button" className="ex-approval-btn ex-approval-btn-deny" disabled={busy}
-            onClick={() => void send({ action: 'cancel' })}>
-            Cancel
-          </button>
+          <button type="button" className="ex-button ex-button-quiet" aria-disabled={waiting}
+            onClick={() => void send({ action: 'cancel' })}>Cancel</button>
         </div>
       </div>
     </form>;
@@ -205,74 +210,66 @@ export function ApprovalCard(props: PluginPendingInteractionProps) {
 
   const entries = Object.entries(data.arguments);
 
-  return <div className="ex-approval" role="region" aria-label={`Approve ${data.appName} ${data.tool}`}>
-    <div className="ex-approval-head">
-      <div className="ex-approval-title">
-        <span className="ex-badge ex-badge-conn">{data.connectionName}</span>
-        <span className="ex-approval-app">{data.appName}</span>
-        <span className="ex-approval-muted" aria-hidden="true">/</span>
-        <code className="ex-approval-tool">{data.tool}</code>
-        <span className="ex-badge ex-badge-write">writes</span>
-      </div>
-      {accountLabel && <span className="ex-approval-account">{accountLabel}</span>}
-    </div>
+  return <div ref={cardRef} className="ex-approval" data-bb-approval-card role="region" aria-label={`Approve ${data.appName} ${data.tool}`}>
+    {heading}
+    {data.message && <p className="ex-approval-desc">{data.message}</p>}
 
-    <div className="ex-approval-args">
-      {entries.length === 0
-        ? <span className="ex-approval-muted">(no arguments)</span>
-        : entries.map(([key, value]) => {
-          const formatted = formatArgValue(value);
-          return <div key={key} className="ex-approval-arg">
-            <span className="ex-approval-arg-k">{key}</span>
-            {formatted.mono
-              ? <pre className="ex-approval-arg-pre">{formatted.text}</pre>
-              : <span className="ex-approval-arg-v">{formatted.text}</span>}
-          </div>;
-        })}
-      {data.truncated && <span className="ex-approval-muted ex-approval-truncated">Long values truncated for display.</span>}
-    </div>
+    {entries.length > 0 && <div className="ex-approval-args">
+      {entries.map(([key, value]) => {
+        const formatted = formatArgValue(value);
+        return <div key={key} className="ex-approval-arg">
+          <span className="ex-approval-arg-k">{key}</span>
+          {formatted.mono
+            ? <pre className="ex-approval-arg-v">{formatted.text}</pre>
+            : <span className="ex-approval-arg-v">{formatted.text}</span>}
+        </div>;
+      })}
+    </div>}
+    {/* Outside the scrolling list, so nobody approves without seeing it. */}
+    {data.truncated && <p className="ex-muted">Long values truncated for display.</p>}
 
-    {error && <p className="ex-approval-error text-xs text-destructive" role="alert">{error}</p>}
+    {failure}
 
     <div className="ex-approval-actions">
-      <button ref={allowOnceRef} type="button" className="ex-approval-btn ex-approval-btn-primary" disabled={busy}
-        onClick={() => void send({ action: 'allow-once' })}>
-        <kbd aria-hidden="true">1</kbd> Allow once
+      <button ref={allowOnceRef} type="button" className="ex-button ex-button-primary" aria-disabled={waiting}
+        onClick={() => void send(RESPONSES['allow-once'])}>
+        <kbd className="bbp-kbd" aria-hidden="true">1</kbd> Allow once
       </button>
-      <button type="button" className="ex-approval-btn" disabled={busy}
-        onClick={() => void send({ action: 'allow-thread', scope: 'tool' })}>
-        <kbd aria-hidden="true">2</kbd> This thread
+      <button type="button" className="ex-button" aria-disabled={waiting}
+        title={`Allow ${data.appName} / ${data.tool} on ${data.connectionName} in this thread`}
+        onClick={() => void send(RESPONSES['allow-thread'])}>
+        <kbd className="bbp-kbd" aria-hidden="true">2</kbd> This thread
       </button>
-      <button type="button" className="ex-approval-btn" disabled={busy}
-        title={`Always allow ${data.tool} on ${data.connectionName}`}
-        onClick={() => void send({ action: 'always-allow', scope: 'tool' })}>
-        <kbd aria-hidden="true">3</kbd> Always: {data.tool}
+      <button type="button" className="ex-button" aria-disabled={waiting}
+        title={`Always allow ${data.appName} / ${data.tool} on ${data.connectionName}`}
+        onClick={() => void send(RESPONSES['always-tool'])}>
+        <kbd className="bbp-kbd" aria-hidden="true">3</kbd> Always this tool
       </button>
-      <button type="button" className="ex-approval-btn" disabled={busy}
+      <button type="button" className="ex-button" aria-disabled={waiting}
         title={`Always allow all ${data.appName} tools on ${data.connectionName}`}
-        onClick={() => void send({ action: 'always-allow', scope: 'app' })}>
-        <kbd aria-hidden="true">4</kbd> Always: all {data.appName}
+        onClick={() => void send(RESPONSES['always-all'])}>
+        <kbd className="bbp-kbd" aria-hidden="true">4</kbd> <span className="ex-button-label">Always all {data.appName}</span>
       </button>
       <div className="ex-approval-deny-group">
-        <button type="button" className="ex-approval-btn ex-approval-btn-ghost" disabled={busy}
-          aria-expanded={showNote}
-          onClick={() => setShowNote(prev => !prev)}>
-          Note…
-        </button>
-        <button type="button" className="ex-approval-btn ex-approval-btn-deny" disabled={busy}
-          onClick={decline}>
-          <kbd aria-hidden="true">esc</kbd> Deny
+        <button type="button" className="ex-button ex-button-quiet" aria-disabled={waiting} aria-expanded={showNote}
+          onClick={() => {
+            if (busy) return;
+            setShowNote(prev => {
+              if (prev) setNote('');
+              return !prev;
+            });
+          }}>Note…</button>
+        <button type="button" className="ex-button ex-button-quiet" aria-disabled={waiting} onClick={decline}>
+          <kbd className="bbp-kbd" aria-hidden="true">esc</kbd> Deny
         </button>
       </div>
     </div>
 
     {showNote && <form className="ex-approval-note" onSubmit={e => { e.preventDefault(); decline(); }}>
-      <input ref={noteRef} type="text" className="ex-input ex-approval-note-input" maxLength={500}
+      <input ref={noteRef} type="text" className="ex-input" maxLength={500} aria-label="Note to agent"
         placeholder="Optional note to agent (e.g. save as draft instead)…"
-        value={note} onChange={e => setNote(e.target.value)} disabled={busy} />
-      <button type="submit" className="ex-approval-btn ex-approval-btn-deny" disabled={busy}>
-        Send denial
-      </button>
+        value={note} onChange={e => setNote(e.target.value)} readOnly={busy} />
+      <button type="submit" className="ex-button" aria-disabled={waiting}>Send denial</button>
     </form>}
   </div>;
 }

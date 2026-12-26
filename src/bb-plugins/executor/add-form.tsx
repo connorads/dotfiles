@@ -70,6 +70,6 @@ export function AddForm({ initialUrl, count, onBusy, onAdded, onClose, onLost }:
       {/* Escape and a click outside wait for the add, so this is the way out on touch, where there is no Escape key. */}
       {busy && <button type="button" className="ex-button" onClick={onClose}>Close</button>}
     </div>
-    {problem && <p className="ex-error ex-add-error" role="alert">{problem}</p>}
+    {problem && <p className="ex-error" role="alert">{problem}</p>}
   </form>;
 }

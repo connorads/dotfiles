@@ -583,6 +583,7 @@ it('popover: Escape leaves the add form and keeps the popover open', async () =>
   fireEvent(dialog, new Event('cancel', { cancelable: true }));
   await waitFor(() => expect(overlay.queryByRole('form', { name: 'Add connection' })).toBeNull());
   expect(overlay.getByRole('dialog')).toBeTruthy();
+  expect((document.activeElement as HTMLElement).dataset['row']).toBe('default');
   fireEvent(dialog, new Event('cancel', { cancelable: true }));
   await waitFor(() => expect(overlay.queryByRole('dialog')).toBeNull());
 });
@@ -1033,7 +1034,7 @@ it('popover: inspector tray shows discovered apps, inline Sign in on reauth, Ret
   act(() => toggle('t-inspect', 'keyboard'));
   expect(await overlay.findByText('GitHub')).toBeTruthy();
   expect(overlay.getByText(/alice/)).toBeTruthy();
-  expect(overlay.getAllByText(/Live · 142 tools/).length).toBeGreaterThan(0);
+  expect(overlay.getByRole('button', { name: /^1 Northwind/ }).querySelector('.ex-row-aside')?.textContent).toBe('1 app ✓');
 
   fireEvent.click(overlay.getByRole('button', { name: 'Check all' }));
   await waitFor(() => expect(overlay.rpcCalls.some(c => c.method === 'checkAll' && (c.input as { force: boolean }).force)).toBe(true));
@@ -1131,7 +1132,7 @@ it('project defaults: chip, draft, popover p shortcut and settings Projects tabl
   // Open popover for p-acme: top row shows Project default -> Acme, and p toggles project default.
   fireEvent.click(btn);
   expect(await overlay.findByRole('button', { name: /Project default.*Acme/ })).toBeTruthy();
-  const resetBtn = overlay.getByRole('button', { name: /Acme is Acme's default/ });
+  const resetBtn = overlay.getByRole('button', { name: /Clear Acme's default/ });
   fireEvent.click(resetBtn);
   await waitFor(() => expect(overlay.rpcCalls.find(c => c.method === 'setProjectChoice')?.input).toEqual({
     projectId: 'p-acme',
@@ -1403,4 +1404,489 @@ it('popover: typing and pasting in the callback URL input do not trigger popover
   expect(overlay.queryByRole('textbox', { name: 'Connection URL' })).toBeNull();
   fireEvent.paste(input, { clipboardData: { getData: () => 'https://mcp.executor.sh/mcp' } });
   expect(overlay.queryByRole('textbox', { name: 'Connection URL' })).toBeNull();
+});
+
+const alerts = (surface: { queryAllByRole: (role: string) => HTMLElement[] }) => surface.queryAllByRole('alert').map(a => a.textContent);
+
+function approvalCard(id: string, payload: Record<string, unknown> = {}) {
+  const sent: unknown[] = [];
+  const registration = app.pendingInteractions.find(p => p.id === 'executor-approval')!;
+  const card = renderSlot(registration, {
+    interaction: {
+      id, rendererId: 'executor-approval', title: 'Allow GitHub / issues.create?',
+      payload: {
+        kind: 'approval', connectionId: 'work', connectionName: 'Work', appId: 'app_gh', appName: 'GitHub', tool: 'issues.create',
+        arguments: { title: 'Synthetic issue' }, ...payload,
+      },
+    },
+    submit: async (value: unknown) => { sent.push(value); },
+    cancel: async () => {},
+  } as never, {});
+  return { card, sent };
+}
+
+/** Lets a wrongly sent answer reach `submit` before the assertion that nothing was sent. */
+const settle = () => act(async () => { await Promise.resolve(); });
+
+/** Page furniture around a card, removed after the test. */
+function furniture(html: string): HTMLElement {
+  const box = document.createElement('div');
+  box.dataset['furniture'] = '';
+  box.innerHTML = html;
+  document.body.append(box);
+  return box;
+}
+afterEach(() => { document.querySelectorAll('[data-furniture]').forEach(node => node.remove()); });
+
+it.each([
+  ['the composer', '<div contenteditable="true"><p data-target>3</p></div>'],
+  ['a menu', '<div role="menu"><button data-target>Item</button></div>'],
+  ['a list', '<div role="listbox"><div data-target tabindex="0">Item</div></div>'],
+  ['an open dialog', '<dialog open><button data-target>Row</button></dialog>'],
+])('approval card: keys pressed in %s do not answer it', async (_, html) => {
+  const { sent } = approvalCard('int-guard');
+  const target = furniture(html).querySelector('[data-target]')!;
+  for (const key of ['1', '2', '3', '4', 'Escape']) fireEvent.keyDown(target, { key });
+  await settle();
+  expect(sent).toEqual([]);
+});
+
+it('approval card: an open modal, a held key and a handled key do not answer it; a fresh press does', async () => {
+  const { sent } = approvalCard('int-modal');
+  const modal = furniture('<div aria-modal="true"></div>');
+  fireEvent.keyDown(window, { key: '1' });
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+  modal.remove();
+  fireEvent.keyDown(window, { key: '1', repeat: true });
+  const handled = new KeyboardEvent('keydown', { key: '1', cancelable: true });
+  handled.preventDefault();
+  window.dispatchEvent(handled);
+  await settle();
+  expect(sent).toEqual([]);
+  fireEvent.keyDown(window, { key: '1' });
+  await waitFor(() => expect(sent).toEqual([{ action: 'allow-once' }]));
+});
+
+it('approval card: of two cards, only the one holding focus answers a key', async () => {
+  const first = approvalCard('int-a');
+  const second = approvalCard('int-b');
+  fireEvent.keyDown(window, { key: '1' });
+  await settle();
+  expect([first.sent, second.sent]).toEqual([[], []]);
+  const allow = second.card.container.querySelector<HTMLElement>('[data-bb-approval-card] button')!;
+  allow.focus();
+  fireEvent.keyDown(allow, { key: '4' });
+  await waitFor(() => expect(second.sent).toEqual([{ action: 'always-allow', scope: 'app' }]));
+  expect(first.sent).toEqual([]);
+});
+
+it('approval card: Escape in the note closes the note and denies nothing', async () => {
+  const { card, sent } = approvalCard('int-note');
+  fireEvent.click(card.getByRole('button', { name: 'Note…' }));
+  fireEvent.keyDown(card.getByPlaceholderText(/Optional note/), { key: 'Escape' });
+  await waitFor(() => expect(card.queryByPlaceholderText(/Optional note/)).toBeNull());
+  expect(document.activeElement).toBe(card.getByRole('button', { name: /Allow once/ }));
+  expect(sent).toEqual([]);
+});
+
+it('approval card: one answer is sent, and a waiting button keeps focus', async () => {
+  const { card, sent } = approvalCard('int-once');
+  const allow = card.getByRole('button', { name: /Allow once/ });
+  allow.focus();
+  fireEvent.click(allow);
+  fireEvent.click(card.getByRole('button', { name: /Always this tool/ }));
+  await settle();
+  expect(sent).toEqual([{ action: 'allow-once' }]);
+  expect(allow.getAttribute('aria-disabled')).toBe('true');
+  expect(document.activeElement).toBe(allow);
+});
+
+it("approval card: shows Executor's message and names the scope of each Always button", () => {
+  const { card } = approvalCard('int-copy', { message: 'Creates a public issue.', arguments: {} });
+  expect(card.getByText('Creates a public issue.')).toBeTruthy();
+  expect(card.getByRole('button', { name: /Always this tool/ }).title).toBe('Always allow GitHub / issues.create on Work');
+  expect(card.getByRole('button', { name: /Always all GitHub/ }).title).toBe('Always allow all GitHub tools on Work');
+  expect(card.container.textContent).not.toMatch(/writes|no arguments/);
+});
+
+it('popover: picking a default that is signed out starts its sign-in and stays open', async () => {
+  const out = stateOf({ connections: [connection('coding', 'Coding', { isDefault: true, status: 'signed-out' })] });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, {
+    rpc: { state: () => out, threadChoice: () => ({ kind: 'off' }), setThreadChoice: () => null, signIn: () => null },
+  });
+  act(() => toggle('t-default-signin', 'keyboard'));
+  const row = await overlay.findByRole('button', { name: /^d Default/ });
+  expect(row.querySelector('.ex-row-aside')?.textContent).toContain('Coding · sign in');
+  expect(row.querySelector('.ex-row-aside')?.hasAttribute('data-warn')).toBe(true);
+  fireEvent.keyDown(overlay.getByRole('dialog'), { key: 'd' });
+  await waitFor(() => expect(overlay.rpcCalls.find(c => c.method === 'signIn')?.input).toEqual({ id: 'coding', method: 'browser' }));
+  expect(overlay.rpcCalls.find(c => c.method === 'setThreadChoice')?.input).toEqual({ threadId: 't-default-signin', choice: { kind: 'default' } });
+  expect(overlay.getByRole('dialog')).toBeTruthy();
+});
+
+it('popover: a failed Check all says why and Try again repeats it; the automatic check stays quiet', async () => {
+  let fail = true;
+  const overlay = renderSlot(app.appOverlays[0]!, {}, {
+    rpc: { state: () => two, threadChoice: () => ({ kind: 'default' }), checkAll: () => { if (fail) throw new Error('Executor plugin server is not responding.'); return null; } },
+  });
+  // The store outlives each test, and the popover decides on its automatic check from the view it opens with.
+  await settle();
+  act(() => toggle('t-check-fail', 'keyboard'));
+  const check = await overlay.findByRole('button', { name: 'Check all' });
+  await waitFor(() => expect(overlay.rpcCalls.filter(c => c.method === 'checkAll')).toHaveLength(1));
+  await settle();
+  expect(alerts(overlay)).toEqual([]);
+  fireEvent.click(check);
+  expect((await overlay.findByRole('alert')).textContent).toContain('Could not refresh. Executor plugin server is not responding.');
+  fail = false;
+  fireEvent.click(overlay.getByRole('button', { name: 'Try again' }));
+  await waitFor(() => expect(overlay.queryByRole('alert')).toBeNull());
+  expect(overlay.rpcCalls.filter(c => c.method === 'checkAll').map(c => c.input)).toEqual([{ force: false }, { force: true }, { force: true }]);
+});
+
+it('popover and settings: a failed refresh says the rows are old, and Try again reads them again', async () => {
+  let fail = false;
+  const rpc = { state: () => { if (fail) throw new Error('Executor plugin server is not responding.'); return two; }, threadChoice: () => ({ kind: 'default' }) };
+  const overlay = renderSlot(app.appOverlays[0]!, {}, { rpc });
+  act(() => toggle('t-stale-view', 'keyboard'));
+  await overlay.findByRole('button', { name: /^1 Coding/ });
+  await settle();
+  fail = true;
+  await overlay.emitRealtime('state', null);
+  expect((await overlay.findByRole('alert')).textContent).toContain('Could not refresh. Executor plugin server is not responding.');
+  expect(overlay.getByRole('button', { name: /^1 Coding/ })).toBeTruthy();
+  fireEvent.click(overlay.getByRole('button', { name: 'Executor settings' }));
+  expect(alerts(overlay)).toHaveLength(1);
+  fail = false;
+  fireEvent.click(overlay.getByRole('button', { name: 'Try again' }));
+  await waitFor(() => expect(overlay.queryByRole('alert')).toBeNull());
+});
+
+it('popover: a failed Retry on one connection says why', async () => {
+  const offline = stateOf({ connections: [connection('coding', 'Coding', {
+    isDefault: true, health: { state: 'unreachable', checkedAt: Date.now(), message: 'fetch failed', apps: [], toolCount: null },
+  })] });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, {
+    rpc: { state: () => offline, threadChoice: () => ({ kind: 'default' }), checkAll: () => null, check: () => { throw new Error('Executor plugin server is not responding.'); } },
+  });
+  act(() => toggle('t-retry-fail', 'keyboard'));
+  fireEvent.click(await overlay.findByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(alerts(overlay)).toEqual(['Could not check Coding. Executor plugin server is not responding.']));
+});
+
+it('settings: a failed check shows in its row, and a failed Check all under the heading', async () => {
+  const slot = renderSlot(app.settingsSections[0]!, {}, {
+    rpc: { state: () => two, check: () => { throw new Error('Check failed.'); }, checkAll: () => { throw new Error('Executor plugin server is not responding.'); } },
+  });
+  fireEvent.click(await slot.findByRole('button', { name: 'Check' }));
+  const row = await slot.findByRole('alert');
+  expect([row.textContent, row.closest('li')?.textContent?.includes('Coding')]).toEqual(['Check failed.', true]);
+  fireEvent.click(slot.getByRole('button', { name: 'Check all' }));
+  expect(await slot.findByText(/Could not refresh\. Executor plugin server is not responding\./)).toBeTruthy();
+});
+
+it('popover: hovering a row changes neither the project action nor the tray; focusing one does', async () => {
+  const view = stateOf({
+    connections: [
+      connection('coding', 'Coding', { isDefault: true, health: { state: 'ok', checkedAt: Date.now(), message: null, apps: [{ app: 'GitHub', account: null, ok: true, reason: null }], toolCount: 3 } }),
+      connection('ops', 'Ops', { approvalMode: 'browser' }),
+    ],
+    projects: [{ id: 'p-one', name: 'Atlas', choice: null }],
+  });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, { rpc: { state: () => view, threadChoice: () => ({ kind: 'default' }), checkAll: () => null } });
+  act(() => toggle('t-hover', 'keyboard', undefined, 'p-one'));
+  expect(await overlay.findByRole('button', { name: /Make Coding Atlas's default/ })).toBeTruthy();
+  const ops = overlay.getByRole('button', { name: /^2 Ops/ });
+  vi.useFakeTimers();
+  try {
+    fireEvent.mouseEnter(ops);
+    fireEvent.mouseMove(ops);
+    act(() => { vi.advanceTimersByTime(1_000); });
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(overlay.getByRole('button', { name: /Make Coding Atlas's default/ })).toBeTruthy();
+  expect(overlay.getByText('GitHub')).toBeTruthy();
+  act(() => ops.focus());
+  expect(overlay.getByRole('button', { name: /Make Ops Atlas's default/ })).toBeTruthy();
+  expect(overlay.getByText('Not checked yet')).toBeTruthy();
+  expect(overlay.getByText('Approves in browser')).toBeTruthy();
+  act(() => overlay.getByRole('button', { name: /^o Off/ }).focus());
+  expect(overlay.queryByRole('region', { name: /details/ })).toBeNull();
+});
+
+it('popover: Escape in settings goes back to the connections and to the Settings button', async () => {
+  const overlay = renderSlot(app.appOverlays[0]!, {}, { rpc: { state: () => two, threadChoice: () => ({ kind: 'default' }) } });
+  act(() => toggle('t-settings-escape', 'keyboard'));
+  await overlay.findByRole('button', { name: /^1 Coding/ });
+  fireEvent.click(overlay.getByRole('button', { name: 'Executor settings' }));
+  expect(document.activeElement).toBe(overlay.getByRole('button', { name: 'Back to connections' }));
+  fireEvent(overlay.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+  await waitFor(() => expect(overlay.getByRole('dialog', { name: 'Executor connection' })).toBeTruthy());
+  expect(document.activeElement).toBe(overlay.getByRole('button', { name: 'Executor settings' }));
+});
+
+it('settings: shows each host with the full URL in its title, and leaves the default to the Global default select', async () => {
+  const slot = renderSlot(app.settingsSections[0]!, {}, { rpc: { state: () => two } });
+  const row = (await slot.findByText('Ops', { selector: 'li *' })).closest('li')!;
+  expect(row.textContent).toContain('mcp.executor.sh');
+  expect(row.textContent).not.toContain('https://');
+  expect(row.querySelector('[title="https://mcp.executor.sh/mcp?connection=ops"]')).toBeTruthy();
+  expect(slot.queryByRole('button', { name: 'Make default' })).toBeNull();
+  expect(slot.getByRole('combobox', { name: 'Global default' })).toBeTruthy();
+});
+
+const health = (state: StateView['connections'][number]['health']['state'], checkedAt: number | null = Date.now()) =>
+  ({ state, checkedAt, message: null, apps: [], toolCount: null });
+
+it('popover: r does what the tray offers, so it neither restarts a sign-in nor signs a working connection in again', async () => {
+  const view = stateOf({
+    connections: [
+      connection('fine', 'Fine', { isDefault: true, health: health('ok') }),
+      connection('waiting', 'Waiting', { status: 'signing-in' }),
+      connection('degraded', 'Degraded', { health: health('degraded') }),
+      connection('checking', 'Checking', { health: health('checking') }),
+      connection('unknown', 'Unknown'),
+      connection('out', 'Out', { status: 'signed-out' }),
+    ],
+  });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, {
+    rpc: { state: () => view, threadChoice: () => ({ kind: 'default' }), checkAll: () => null, check: () => null, signIn: () => null },
+  });
+  act(() => toggle('t-repair-scope', 'keyboard'));
+  for (const name of [/^1 Fine/, /^2 Waiting/, /^3 Degraded/, /^4 Checking/, /^5 Unknown/]) {
+    const row = await overlay.findByRole('button', { name });
+    act(() => row.focus());
+    fireEvent.keyDown(row, { key: 'r' });
+    await settle();
+  }
+  expect(overlay.rpcCalls.filter(c => c.method === 'signIn' || c.method === 'check')).toEqual([]);
+  const out = overlay.getByRole('button', { name: /^6 Out/ });
+  act(() => out.focus());
+  fireEvent.keyDown(out, { key: 'r' });
+  await waitFor(() => expect(overlay.rpcCalls.filter(c => c.method === 'signIn').map(c => c.input)).toEqual([{ id: 'out', method: 'browser' }]));
+});
+
+it('popover: Retry waits while a pick saves', async () => {
+  const view = stateOf({ connections: [connection('coding', 'Coding', { isDefault: true }), connection('ops', 'Ops', { health: health('unreachable') })] });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, {
+    rpc: { state: () => view, threadChoice: () => ({ kind: 'default' }), setThreadChoice: () => new Promise(() => {}), checkAll: () => null, check: () => null },
+  });
+  act(() => toggle('t-retry-wait', 'keyboard'));
+  fireEvent.click(await overlay.findByRole('button', { name: /^2 Ops/ }));
+  const retry = await overlay.findByRole('button', { name: 'Retry' });
+  expect(retry.getAttribute('aria-disabled')).toBe('true');
+  fireEvent.click(retry);
+  await settle();
+  expect(overlay.rpcCalls.some(c => c.method === 'check')).toBe(false);
+});
+
+it('settings: a row that is already being checked sends no second check', async () => {
+  const view = stateOf({ connections: [connection('coding', 'Coding', { health: health('checking') })] });
+  const slot = renderSlot(app.settingsSections[0]!, {}, { rpc: { state: () => view, checkAll: () => null, check: () => null } });
+  const row = (await slot.findByText('Coding', { selector: 'li *' })).closest('li')!;
+  const check = Array.from(row.querySelectorAll('button')).find(button => button.textContent?.includes('Checking…'))!;
+  expect(check.getAttribute('aria-disabled')).toBe('true');
+  fireEvent.click(check);
+  await settle();
+  expect(slot.rpcCalls.some(c => c.method === 'check')).toBe(false);
+});
+
+it('popover: the tray does not say "Not checked yet" while the first check runs', async () => {
+  const view = stateOf({ connections: [connection('coding', 'Coding', { isDefault: true, health: health('checking', null) })] });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, { rpc: { state: () => view, threadChoice: () => ({ kind: 'connection', id: 'coding' }), checkAll: () => null } });
+  act(() => toggle('t-first-check', 'keyboard'));
+  expect((await overlay.findByRole('button', { name: /^1 Coding/ })).querySelector('.ex-row-aside')?.textContent).toContain('checking…');
+  expect(overlay.getByRole('region', { name: 'Coding details' })).toBeTruthy();
+  expect(overlay.queryByText('Not checked yet')).toBeNull();
+});
+
+it('approval card: a key pressed on an input card does not answer an approval card', async () => {
+  const { sent } = approvalCard('int-beside-input');
+  const registration = app.pendingInteractions.find(p => p.id === 'executor-approval');
+  const form = renderSlot(registration!, {
+    interaction: {
+      id: 'int-input', rendererId: 'executor-approval', title: 'Input needed',
+      payload: {
+        kind: 'input', connectionId: 'work', connectionName: 'Work', appId: 'app_billing', appName: 'Billing',
+        tool: 'refund.create', message: 'Choose a refund reason', fields: [],
+      },
+    },
+    submit: async () => {},
+    cancel: async () => {},
+  } as never, {});
+  const submit = form.getByRole('button', { name: 'Submit' });
+  submit.focus();
+  for (const key of ['1', 'Escape']) fireEvent.keyDown(submit, { key });
+  await settle();
+  expect(sent).toEqual([]);
+});
+
+it('settings: two grants removed at once each wait for their own request', async () => {
+  const grant = (tool: string) => ({
+    connectionId: 'work', connectionName: 'Work', key: `tool:app_mail:${tool}`, scope: 'tool' as const,
+    appId: 'app_mail', appName: 'Google', tool, createdAt: 1_700_000_000_000,
+  });
+  const finish: (() => void)[] = [];
+  const slot = renderSlot(app.settingsSections[0]!, {}, {
+    rpc: {
+      state: () => stateOf({ connections: [connection('work', 'Work')], grants: [grant('draft'), grant('send')] }),
+      checkAll: () => null,
+      revokeGrant: () => new Promise(resolve => { finish.push(() => resolve(null)); }),
+    },
+  });
+  const draft = await slot.findByRole('button', { name: 'Remove Google / draft' });
+  const send = slot.getByRole('button', { name: 'Remove Google / send' });
+  const waiting = () => [draft, send].map(button => button.getAttribute('aria-disabled'));
+  fireEvent.click(draft);
+  fireEvent.click(send);
+  fireEvent.click(draft);
+  await settle();
+  expect(waiting()).toEqual(['true', 'true']);
+  expect(slot.rpcCalls.filter(c => c.method === 'revokeGrant')).toHaveLength(2);
+  await act(async () => finish[0]!());
+  await waitFor(() => expect(waiting()).toEqual([null, 'true']));
+});
+
+const grantOf = (tool: string) => ({
+  connectionId: 'work', connectionName: 'Work', key: `tool:app_mail:${tool}`, scope: 'tool' as const,
+  appId: 'app_mail', appName: 'Google', tool, createdAt: 1_700_000_000_000,
+});
+
+it('popover: with the add form open, a key on a header button neither picks a row nor runs a hidden action', async () => {
+  const view = stateOf({ ...two, projects: [{ id: 'p-one', name: 'Atlas', choice: null }] });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, {
+    rpc: { state: () => view, threadChoice: () => ({ kind: 'default' }), setThreadChoice: () => null, setProjectChoice: () => null, checkAll: () => null, check: () => null, signIn: () => null },
+  });
+  act(() => toggle('t-add-keys', 'keyboard', undefined, 'p-one'));
+  const dialog = await overlay.findByRole('dialog');
+  await overlay.findByRole('button', { name: /Make Coding Atlas's default/ });
+  act(() => overlay.getByRole('button', { name: /^2 Ops/ }).focus());
+  fireEvent.keyDown(dialog, { key: 'a' });
+  const url = 'https://mcp.executor.sh/mcp?connection=c_7';
+  fireEvent.change(await overlay.findByRole('textbox', { name: 'Connection URL' }), { target: { value: url } });
+  const settings = overlay.getByRole('button', { name: 'Executor settings' });
+  act(() => settings.focus());
+  for (const key of ['p', 'r', 'a', 'd', 'o', '1', '2']) fireEvent.keyDown(settings, { key });
+  await settle();
+  expect(overlay.rpcCalls.filter(c => ['setThreadChoice', 'setProjectChoice', 'signIn', 'check'].includes(c.method))).toEqual([]);
+  expect((overlay.getByRole('textbox', { name: 'Connection URL' }) as HTMLInputElement).value).toBe(url);
+});
+
+it('settings: removing the last connection in the list keeps focus among connections, not in Allowed tools', async () => {
+  let view = stateOf({ connections: [connection('work', 'Work'), connection('ops', 'Ops')], grants: [grantOf('draft'), grantOf('send')] });
+  const slot = renderSlot(app.settingsSections[0]!, {}, {
+    rpc: { state: () => view, checkAll: () => null, remove: () => { view = stateOf({ ...view, connections: [view.connections[0]!] }); return null; } },
+  });
+  const row = (await slot.findByText('Ops', { selector: 'li *' })).closest('li')!;
+  const remove = Array.from(row.querySelectorAll('button')).find(button => button.textContent === 'Remove')!;
+  act(() => remove.focus());
+  fireEvent.click(remove);
+  fireEvent.click(remove);
+  await waitFor(() => expect(slot.rpcCalls.some(c => c.method === 'remove')).toBe(true));
+  await slot.emitRealtime('state', null);
+  await waitFor(() => expect(document.activeElement?.closest('ul')?.getAttribute('aria-label')).toBe('Connections'));
+  expect(document.activeElement?.closest('li')?.textContent).toContain('Work');
+});
+
+it('settings: removing a saved approval moves focus to the next one, then to a connection', async () => {
+  let view = stateOf({ connections: [connection('work', 'Work')], grants: [grantOf('draft'), grantOf('send')] });
+  const slot = renderSlot(app.settingsSections[0]!, {}, {
+    rpc: {
+      state: () => view, checkAll: () => null,
+      revokeGrant: input => { view = stateOf({ ...view, grants: view.grants.filter(g => g.key !== (input as { key: string }).key) }); return null; },
+    },
+  });
+  const draft = await slot.findByRole('button', { name: 'Remove Google / draft' });
+  act(() => draft.focus());
+  fireEvent.click(draft);
+  await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Remove Google / send'));
+  fireEvent.click(document.activeElement!);
+  await waitFor(() => expect(slot.queryByText('Allowed tools')).toBeNull());
+  expect(document.activeElement?.closest('ul')?.getAttribute('aria-label')).toBe('Connections');
+});
+
+it('settings: a sign-in that is cancelled leaves focus on its row; focus the person moved away stays away', async () => {
+  const waiting = stateOf({
+    connections: [connection('coding', 'Coding'), connection('ops', 'Ops', { status: 'signing-in' })],
+    signIns: [{ kind: 'device', id: 'ops', userCode: 'WXYZ-1234', verificationUri: 'https://executor.sh/device', verificationUriComplete: null, expiresAt: Date.now() + 600_000 }],
+  });
+  const out = stateOf({ connections: [connection('coding', 'Coding'), connection('ops', 'Ops', { status: 'signed-out' })] });
+  let view = waiting;
+  const slot = renderSlot(app.settingsSections[0]!, {}, { rpc: { state: () => view, checkAll: () => null, cancelSignIn: () => { view = out; return null; } } });
+  const cancel = await slot.findByRole('button', { name: 'Cancel' });
+  act(() => cancel.focus());
+  fireEvent.click(cancel);
+  await waitFor(() => expect(slot.rpcCalls.some(c => c.method === 'cancelSignIn')).toBe(true));
+  await slot.emitRealtime('state', null);
+  await waitFor(() => expect(document.activeElement?.textContent).toBe('Sign in'));
+  expect(document.activeElement?.closest('li')?.textContent).toContain('Ops');
+
+  view = waiting;
+  await slot.emitRealtime('state', null);
+  const again = await slot.findByRole('button', { name: 'Cancel' });
+  act(() => { again.focus(); again.blur(); });
+  view = out;
+  await slot.emitRealtime('state', null);
+  await waitFor(() => expect(slot.queryByRole('button', { name: 'Cancel' })).toBeNull());
+  expect(document.activeElement).toBe(document.body);
+});
+
+it('settings: unticking browser approvals removes the mode from a pasted URL, and later edits leave it unticked', async () => {
+  const slot = renderSlot(app.settingsSections[0]!, {}, { rpc: { state: () => stateOf({}), add: () => ({ ok: true, id: 'c-9' }), signIn: () => null } });
+  const url = await slot.findByRole('textbox', { name: 'Connection URL' });
+  const box = slot.getByRole('checkbox') as HTMLInputElement;
+  fireEvent.change(url, { target: { value: 'https://mcp.executor.sh/mcp?connection=c_9&elicitation_mode=browser' } });
+  expect(box.checked).toBe(true);
+  fireEvent.click(box);
+  fireEvent.change(url, { target: { value: 'https://mcp.executor.sh/mcp?connection=c_90&elicitation_mode=browser' } });
+  expect(box.checked).toBe(false);
+  fireEvent.click(slot.getByRole('button', { name: 'Add and sign in' }));
+  await waitFor(() => expect(slot.rpcCalls.find(c => c.method === 'add')?.input).toEqual({ name: 'Connection 1', url: 'https://mcp.executor.sh/mcp?connection=c_90' }));
+});
+
+it('approval card: required input fields say so, and only number fields carry a step', () => {
+  const registration = app.pendingInteractions.find(p => p.id === 'executor-approval');
+  const card = renderSlot(registration!, {
+    interaction: {
+      id: 'int-required', rendererId: 'executor-approval', title: 'Input needed',
+      payload: {
+        kind: 'input', connectionId: 'work', connectionName: 'Work', appId: 'app_billing', appName: 'Billing',
+        tool: 'refund.create', message: 'Refund details',
+        fields: [
+          { name: 'reason', type: 'string', title: 'Reason', required: true, enum: ['duplicate', 'damaged'] },
+          { name: 'memo', type: 'string', title: 'Memo', required: true },
+          { name: 'amount', type: 'number', title: 'Amount', required: false },
+          { name: 'count', type: 'integer', title: 'Count', required: false },
+        ],
+      },
+    },
+    submit: async () => {},
+    cancel: async () => {},
+  } as never, {});
+  const attributes = (name: string) => [/Reason/, /Memo/, /Amount/, /Count/].map(label => card.getByLabelText(label).getAttribute(name));
+  expect(attributes('aria-required')).toEqual(['true', 'true', null, null]);
+  expect(attributes('step')).toEqual([null, null, 'any', '1']);
+});
+
+it('popover: a row action in settings keeps focus on that row, not on the dialog', async () => {
+  let view = two;
+  const overlay = renderSlot(app.appOverlays[0]!, {}, {
+    rpc: {
+      state: () => view, threadChoice: () => ({ kind: 'default' }), checkAll: () => null,
+      signOut: () => { view = stateOf({ connections: [connection('coding', 'Coding', { isDefault: true, status: 'signed-out' }), two.connections[1]!] }); return null; },
+    },
+  });
+  act(() => toggle('t-settings-focus', 'keyboard'));
+  await overlay.findByRole('button', { name: /^1 Coding/ });
+  fireEvent.click(overlay.getByRole('button', { name: 'Executor settings' }));
+  const signOut = overlay.getByRole('button', { name: 'Sign out' });
+  act(() => signOut.focus());
+  fireEvent.click(signOut);
+  await waitFor(() => expect(overlay.rpcCalls.some(c => c.method === 'signOut')).toBe(true));
+  await overlay.emitRealtime('state', null);
+  await waitFor(() => expect(signOut.isConnected).toBe(false));
+  await settle();
+  expect(document.activeElement?.textContent).toBe('Sign in');
+  expect(document.activeElement?.closest('li')?.textContent).toContain('Coding');
 });

@@ -17,7 +17,7 @@ export type Open = { threadId: string | null; projectId: string | null; anchor: 
  */
 export type Unsaved = { threadId: string | null; message: string } | null;
 /**
- * loadError: why the last state read failed; shown only while there is no view to keep.
+ * loadError: why the last state read failed. The last view stays on screen beside it.
  * saves: the pick whose save is in flight per thread, so a popover reopened mid-save waits for it too.
  */
 interface State {
@@ -94,21 +94,26 @@ export async function refresh() {
   }
 }
 
-/** Triggers a read-only server health probe. Never throws; results arrive via `state`. */
+/**
+ * Triggers a read-only server health probe; results arrive via `state`.
+ * `force` marks a check the person asked for, so it rejects when it fails. An automatic check stays quiet.
+ */
 export async function checkAll(force = false) {
-  if (!client) return;
   try {
-    await client.call('checkAll', { force });
+    await rpc().call('checkAll', { force });
     await refresh();
-  } catch { /* health checks are best-effort */ }
+  } catch (cause) {
+    if (force) throw cause;
+  }
 }
 
 export async function checkOne(id: string, force = true) {
-  if (!client) return;
   try {
-    await client.call('check', { id, force });
+    await rpc().call('check', { id, force });
     await refresh();
-  } catch { /* health checks are best-effort */ }
+  } catch (cause) {
+    if (force) throw cause;
+  }
 }
 
 /** Loads whether a thread inherits from a parent/workflow owner thread. Best-effort. */

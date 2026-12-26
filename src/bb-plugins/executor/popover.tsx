@@ -1,36 +1,36 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { UrlLink } from '@get-bb/plugin-sdk/app';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { experimental_Icon as Icon, UrlLink } from '@get-bb/plugin-sdk/app';
 import { ChipPopover } from '@bb-plugins/chip';
 import { AddForm, looksLikeMcpUrl } from './add-form.tsx';
+import { AppList } from './app-list.tsx';
+import { RefreshProblem, useCheckAll } from './check-all.tsx';
 import type { ConnectionView, OwnerResolutionView, ScopedChoiceView, StateView } from './contracts.ts';
-import { ExecutorMark } from './mark.tsx';
-import { useMorphHeight } from './motion.ts';
 import { ExecutorSettings } from './settings.tsx';
 import { ShimmerText } from './shimmer.tsx';
 import { SignInPanel } from './sign-in.tsx';
 import {
-  checkAll, checkOne, choose, dismissUnsaved, dotStateFor, globalDefaultOf, healthKind, message, refresh, reportUnsaved,
+  checkAll, checkOne, choose, dismissUnsaved, dotStateFor, healthKind, message, reportUnsaved,
   resolve, setProjectChoice, startSignIn as requestSignIn, timeAgo, useNow, visibleChip, type Anchor, type Choice,
 } from './store.ts';
+
+type Aside = { text?: string; warn?: boolean; error?: boolean; shimmer?: boolean };
 
 type Row = {
   id: string;
   keycap: string;
   choice: Choice;
-  label: ReactNode;
-  aside?: ReactNode;
-  asideWarn?: boolean;
-  asideError?: boolean;
-  shimmerAside?: boolean;
-  dotState?: 'ok' | 'warn' | 'danger' | 'checking' | 'muted';
+  label: string;
+  /** What the default row resolves to. Its connection's state follows it, as in "Coding · sign in". */
+  resolvesTo?: string;
+  aside?: Aside;
+  dotState?: ReturnType<typeof dotStateFor>;
+  /** The connection this row puts the thread on, which for the default row is the inherited one. */
   connection?: ConnectionView;
-  dividerBefore?: boolean;
 };
 
-const HOVER_REST_MS = 140;
 const MAX_VISIBLE_APPS = 7;
 
-function connectionAside(connection: ConnectionView, connError: string | undefined): { text?: string; warn?: boolean; error?: boolean; shimmer?: boolean } {
+function connectionAside(connection: ConnectionView, connError: string | undefined): Aside {
   const kind = healthKind(connection, connError);
   if (kind === 'signing-in') return { text: 'signing in', warn: true, shimmer: true };
   if (kind === 'reauth') return { text: 're-auth needed', warn: true, error: true };
@@ -49,41 +49,40 @@ function connectionAside(connection: ConnectionView, connError: string | undefin
   return {};
 }
 
-function rowsFor(view: StateView, projectId: string | null, owner: OwnerResolutionView | null): Row[] {
+function defaultRow(view: StateView, projectId: string | null, owner: OwnerResolutionView | null): Row {
   const inherited = resolve(view, { kind: 'default' }, { projectId, owner });
   const project = projectId ? view.projects?.find(p => p.id === projectId) : undefined;
-  const defaultLabel = owner ? 'Parent thread' : project?.choice ? 'Project default' : 'Default';
-  const defaultAside = inherited.kind === 'connection' ? inherited.name : inherited.kind === 'off' ? 'off' : 'none';
-  const defaultDot = inherited.kind === 'connection'
-    ? dotStateFor(healthKind(inherited.connection, view.errors[inherited.connection.id]))
-    : undefined;
+  const row: Row = {
+    id: 'default',
+    keycap: 'd',
+    choice: { kind: 'default' },
+    label: owner ? 'Parent thread' : project?.choice ? 'Project default' : 'Default',
+  };
+  if (inherited.kind !== 'connection') return { ...row, resolvesTo: inherited.kind === 'off' ? 'off' : 'none' };
+  const connection = inherited.connection;
+  const aside = connectionAside(connection, view.errors[connection.id]);
+  return {
+    ...row, connection, resolvesTo: inherited.name,
+    // The connection's own row counts its apps; here only a problem is worth repeating.
+    ...(aside.warn ? { aside } : {}),
+    dotState: dotStateFor(healthKind(connection, view.errors[connection.id])),
+  };
+}
 
+function rowsFor(view: StateView, projectId: string | null, owner: OwnerResolutionView | null): Row[] {
   return [
-    {
-      id: 'default',
-      keycap: 'd',
-      choice: { kind: 'default' },
-      label: defaultLabel,
-      aside: defaultAside,
-      dotState: defaultDot,
-    },
+    defaultRow(view, projectId, owner),
     // Keys 1-9 reach the first nine; later connections are still rows, picked by arrows or pointer.
-    ...view.connections.map((connection, index): Row => {
-      const aside = connectionAside(connection, view.errors[connection.id]);
-      return {
-        id: `c:${connection.id}`,
-        keycap: index < 9 ? String(index + 1) : '',
-        choice: { kind: 'connection', id: connection.id },
-        label: connection.name,
-        connection,
-        aside: aside.text,
-        asideWarn: aside.warn,
-        asideError: aside.error,
-        shimmerAside: aside.shimmer,
-        dotState: dotStateFor(healthKind(connection, view.errors[connection.id])),
-      };
-    }),
-    { id: 'off', keycap: 'o', choice: { kind: 'off' }, label: 'Off', aside: 'no Executor tools', dividerBefore: true },
+    ...view.connections.map((connection, index): Row => ({
+      id: `c:${connection.id}`,
+      keycap: index < 9 ? String(index + 1) : '',
+      choice: { kind: 'connection', id: connection.id },
+      label: connection.name,
+      connection,
+      aside: connectionAside(connection, view.errors[connection.id]),
+      dotState: dotStateFor(healthKind(connection, view.errors[connection.id])),
+    })),
+    { id: 'off', keycap: 'o', choice: { kind: 'off' }, label: 'Off' },
   ];
 }
 
@@ -111,19 +110,19 @@ export function ExecutorPopover({ view, loadError, threadId, projectId, choice, 
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const rowsBox = useRef<HTMLElement>(null);
-  const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const backButton = useRef<HTMLButtonElement>(null);
+  const settingsButton = useRef<HTMLButtonElement>(null);
   const [error, setError] = useState<string | null>(null);
-  const [retrying, setRetrying] = useState(false);
-  const [checkingAll, setCheckingAll] = useState(false);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
-  const [inspectedRow, setInspectedRow] = useState<string | null>(null);
+  // The last row to hold focus. `p`, `r` and the tray act on it, or on the current row when there is none.
+  const [focusedRow, setFocusedRow] = useState<string | null>(null);
+  const check = useCheckAll(view, loadError);
   // A save outlives a popover closed mid-save; it must not close the next one.
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
-    return () => { alive.current = false; clearTimeout(hoverTimer.current); };
+    return () => { alive.current = false; };
   }, []);
   // Lazily check stale signed-in connections once when the popover opens.
   const checkedOnOpen = useRef(false);
@@ -146,9 +145,8 @@ export function ExecutorPopover({ view, loadError, threadId, projectId, choice, 
   const showAdd = adding !== null || view?.connections.length === 0;
   const hasRows = (view?.connections.length ?? 0) > 0;
   const anySignedIn = view?.connections.some(c => c.status === 'signed-in') ?? false;
-  const anyChecking = checkingAll || (view?.connections.some(c => c.health?.state === 'checking') ?? false);
-  const hasAnyChecked = view?.connections.some(c => c.health?.checkedAt !== null) ?? false;
-  const now = useNow(15_000, hasAnyChecked);
+  const checkedAt = Math.max(0, ...(view?.connections.map(c => c.health?.checkedAt ?? 0) ?? []));
+  const now = useNow(15_000, checkedAt > 0);
 
   function openAdd(url = '') {
     setError(null);
@@ -186,6 +184,20 @@ export function ExecutorPopover({ view, loadError, threadId, projectId, choice, 
   const focusRow = useCallback((id: string) => {
     dialog.current?.querySelector<HTMLElement>(`[data-row="${id}"]`)?.focus({ preventScroll: true });
   }, []);
+  function showPanel(settings: boolean) {
+    // The rows' first focus must not take over from the Settings button on the way back.
+    focused.current = true;
+    setFocusedRow(null);
+    setShowSettings(settings);
+  }
+  // Each panel's header button replaces the other's, so focus moves between them. Layout effect: it runs before
+  // ChipPopover sees the focused button go and puts focus on the dialog.
+  const shown = useRef(showSettings);
+  useLayoutEffect(() => {
+    if (shown.current === showSettings) return;
+    shown.current = showSettings;
+    (showSettings ? backButton : settingsButton).current?.focus({ preventScroll: true });
+  }, [showSettings]);
   // Focus the thread's current row once, when the state first arrives.
   const focused = useRef(false);
   useEffect(() => {
@@ -211,6 +223,8 @@ export function ExecutorPopover({ view, loadError, threadId, projectId, choice, 
 
   async function pick(row: Row) {
     if (busy) return;
+    // A key press picks a row without focusing it, and not every browser focuses a clicked button.
+    focusRow(row.id);
     setError(null);
     setPending(row.id);
     try {
@@ -243,44 +257,37 @@ export function ExecutorPopover({ view, loadError, threadId, projectId, choice, 
     }
   }
 
-  async function runCheckAll() {
-    if (anyChecking) return;
-    setCheckingAll(true);
-    try { await checkAll(true); } finally { if (alive.current) setCheckingAll(false); }
-  }
-
-  async function runCheckOne(id: string) {
-    if (actionBusy) return;
-    setActionBusy(`check:${id}`);
-    try { await checkOne(id, true); } finally { if (alive.current) setActionBusy(null); }
-  }
-
-  // Resolve which connection the bottom inspector tray previews.
-  const activeInspectId = inspectedRow ?? current;
-  const inherited = resolve(view, { kind: 'default' }, { projectId, owner });
-  const inspectedConnection: ConnectionView | null = (() => {
-    if (!view || activeInspectId === 'off' || activeInspectId === 'add') return null;
-    if (activeInspectId === 'default') return inherited.kind === 'connection' ? inherited.connection : null;
-    if (activeInspectId.startsWith('c:')) {
-      const id = activeInspectId.slice(2);
-      return view.connections.find(c => c.id === id) ?? null;
+  async function runCheckOne(connection: ConnectionView) {
+    if (actionBusy || busy) return;
+    setError(null);
+    setActionBusy(`check:${connection.id}`);
+    try {
+      await checkOne(connection.id, true);
+    } catch (cause) {
+      setError(`Could not check ${connection.name}. ${message(cause)}`);
+    } finally {
+      setActionBusy(null);
     }
-    return inherited.kind === 'connection' ? inherited.connection : null;
-  })();
+  }
 
-  // Project default target (`p` shortcut): applies the inspected connection (or Off) as this project's default.
+  /** `r` and the tray's button. Nothing when the tray offers neither: a new sign-in would cancel one that waits. */
+  function repair(connection: ConnectionView) {
+    const kind = healthKind(connection, view?.errors[connection.id]);
+    if (retries(kind)) void runCheckOne(connection);
+    else if (signsIn(kind)) void startSignIn(connection, 'browser');
+  }
+
+  const activeRowId = rows.some(row => row.id === focusedRow) ? focusedRow! : current;
+  const target = rows.find(row => row.id === activeRowId);
+  const targetConnection = target?.connection ?? null;
+  const targetsOff = target?.id === 'off' || target?.resolvesTo === 'off' && !targetConnection;
+
+  // `p` makes the target row's connection, or Off, this project's default, or clears it.
   const project = projectId ? view?.projects?.find(p => p.id === projectId) : undefined;
-  const projectTarget: { choice: ScopedChoiceView; label: string } | null = (() => {
-    if (!projectId || !view || !hasRows) return null;
-    if (activeInspectId === 'off') return { choice: { kind: 'off' }, label: 'Off' };
-    if (inspectedConnection) return { choice: { kind: 'connection', id: inspectedConnection.id }, label: inspectedConnection.name };
-    const fallback = globalDefaultOf(view);
-    if (fallback?.kind === 'connection') {
-      const found = view.connections.find(c => c.id === fallback.id);
-      if (found) return { choice: fallback, label: found.name };
-    }
-    return null;
-  })();
+  const projectTarget: { choice: ScopedChoiceView; label: string } | null = !projectId || !hasRows ? null
+    : targetsOff ? { choice: { kind: 'off' }, label: 'Off' }
+    : targetConnection ? { choice: { kind: 'connection', id: targetConnection.id }, label: targetConnection.name }
+    : null;
   const isAlreadyProjectDefault = Boolean(projectTarget && sameScoped(project?.choice, projectTarget.choice));
 
   async function toggleProjectDefault() {
@@ -293,7 +300,7 @@ export function ExecutorPopover({ view, loadError, threadId, projectId, choice, 
     } catch (cause) {
       setError(`Could not update this project's default. ${message(cause)}`);
     } finally {
-      if (alive.current) setActionBusy(null);
+      setActionBusy(null);
     }
   }
 
@@ -301,8 +308,6 @@ export function ExecutorPopover({ view, loadError, threadId, projectId, choice, 
     if (showSettings || event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target as HTMLElement;
     if (target.closest('.ex-signin, .ex-add')) return;
-    clearTimeout(hoverTimer.current);
-    rowsBox.current?.setAttribute('data-keys', '');
     const index = rows.findIndex(row => row.id === target.dataset['row']);
     const move = (step: number) => {
       const next = index < 0
@@ -312,16 +317,12 @@ export function ExecutorPopover({ view, loadError, threadId, projectId, choice, 
     };
     if (event.key === 'ArrowDown' || event.key === 'j') { event.preventDefault(); move(1); return; }
     if (event.key === 'ArrowUp' || event.key === 'k') { event.preventDefault(); move(-1); return; }
+    if (event.key === 'c' && anySignedIn) { event.preventDefault(); if (!check.checking) void check.run(); return; }
+    // The add form hides the project action and the tray, and a pick would close it with a URL half typed.
+    if (showAdd) return;
     if (event.key === 'a') { event.preventDefault(); if (!busy) openAdd(); return; }
-    if (event.key === 'c' && anySignedIn) { event.preventDefault(); void runCheckAll(); return; }
     if (event.key === 'p' && projectTarget && !busy) { event.preventDefault(); void toggleProjectDefault(); return; }
-    if (event.key === 'r' && inspectedConnection && !busy) {
-      event.preventDefault();
-      const kind = healthKind(inspectedConnection, view?.errors[inspectedConnection.id]);
-      if (kind === 'unreachable') void runCheckOne(inspectedConnection.id);
-      else void startSignIn(inspectedConnection, 'browser');
-      return;
-    }
+    if (event.key === 'r' && targetConnection && !busy) { event.preventDefault(); repair(targetConnection); return; }
     const byKey = rows.find(row => row.keycap === event.key);
     if (byKey) { event.preventDefault(); void pick(byKey); }
   }
@@ -338,6 +339,8 @@ export function ExecutorPopover({ view, loadError, threadId, projectId, choice, 
 
   const title = showSettings ? 'Executor settings' : 'Executor connection';
   const projectLabel = project?.name ? `${project.name}'s` : "this project's";
+  const projectAction = projectTarget && (isAlreadyProjectDefault
+    ? `Clear ${projectLabel} default` : `Make ${projectTarget.label} ${projectLabel} default`);
 
   return <ChipPopover ref={dialog} aria-label={title} trigger={visibleChip} anchor={anchor} width={400}
     instant={instant} panelClassName="ex-panel" className="ex-dialog" onKeyDown={onKeyDown} onPaste={onPaste}
@@ -345,273 +348,143 @@ export function ExecutorPopover({ view, loadError, threadId, projectId, choice, 
     // outcome in view. The form's Close leaves on purpose; an add that ends after the popover closed switches nothing.
     onClose={pending === 'add' ? () => {} : onClose}
     // Escape leaves the add form first; with no connections the form is the whole popover.
-    onEscape={pending === 'add' ? () => {} : !showSettings && adding !== null && hasRows ? () => setAdding(null) : undefined}>
-    <header className="ex-header">
-      <span className="ex-header-title">
-        <span className="ex-header-mark" aria-hidden="true"><ExecutorMark /></span>
-        <h2>{title}</h2>
-      </span>
-      <div className="ex-header-actions">
-        {!showSettings && anySignedIn && <button type="button" className="ex-button" aria-disabled={anyChecking || undefined}
-          onClick={() => void runCheckAll()}>
-          <ShimmerText text={anyChecking ? 'Checking…' : 'Check all'} active={anyChecking} />
-        </button>}
-        <button type="button" className="ex-button" aria-disabled={busy !== null || undefined} onClick={event => {
-          if (busy) return;
-          event.currentTarget.focus();
-          setShowSettings(!showSettings);
-        }}>{showSettings ? 'Back to connections' : 'Executor settings'}</button>
-      </div>
+    onEscape={pending === 'add' ? () => {}
+      : showSettings ? () => showPanel(false)
+      : adding !== null && hasRows ? () => setAdding(null) : undefined}>
+    <header className="bbp-head">
+      {showSettings && <button ref={backButton} type="button" className="bbp-icon-button ex-back" aria-label="Back to connections"
+        title="Back to connections (Esc)" onClick={() => showPanel(false)}><Icon name="ArrowLeft" className="size-4" /></button>}
+      <h2 className="bbp-title">{title}</h2>
+      {!showSettings && anySignedIn && <button type="button" className="bbp-icon-button" aria-label="Check all"
+        title={`Check all (c)${checkedAt > 0 ? ` · checked ${timeAgo(checkedAt, now)}` : ''}`}
+        aria-disabled={check.checking || undefined} aria-busy={check.checking || undefined}
+        onFocus={() => setFocusedRow(null)}
+        onClick={() => { if (!check.checking) void check.run(); }}><Icon name="ArrowReloadHorizontal" className="size-4" /></button>}
+      {!showSettings && <button ref={settingsButton} type="button" className="bbp-icon-button" aria-label="Executor settings"
+        title="Executor settings" aria-disabled={busy !== null || undefined}
+        onFocus={() => setFocusedRow(null)}
+        onClick={() => { if (!busy) showPanel(true); }}><Icon name="Settings" className="size-4" /></button>}
     </header>
     {showSettings ? <div className="ex-settings"><ExecutorSettings /></div> : <>
-      {!view ? loadError
-          ? <div className="ex-empty ex-load-failed" role="alert">
-            <span>Could not load connections. {loadError}</span>
-            <button type="button" className="ex-button" aria-disabled={retrying || undefined} onClick={() => {
-              if (retrying) return;
-              setRetrying(true);
-              void refresh().finally(() => setRetrying(false));
-            }}>{retrying ? 'Trying again…' : 'Try again'}</button>
-          </div>
-          : <p className="ex-empty">Loading…</p>
-        : view.connections.length === 0 ? <p className="ex-empty">No connections yet. Add one from Executor's Connect page.</p>
-        : <section ref={rowsBox} className="ex-rows" aria-label="Connections"
-          onMouseMove={() => rowsBox.current?.removeAttribute('data-keys')}>
-          {rows.map(row => <div key={row.id} className={row.dividerBefore ? 'ex-row-group-break' : undefined}>
-            <button type="button" className="ex-row" data-row={row.id}
-              data-inspected={row.id === activeInspectId ? '' : undefined}
-              aria-pressed={row.id === current} aria-busy={row.id === busy || undefined}
-              aria-disabled={busy !== null && row.id !== busy ? true : undefined}
-              onFocus={() => setInspectedRow(row.id)}
-              onMouseEnter={() => {
-                clearTimeout(hoverTimer.current);
-                if (row.connection || row.id === 'default' || row.id === 'off') {
-                  hoverTimer.current = setTimeout(() => setInspectedRow(row.id), HOVER_REST_MS);
-                }
-              }}
-              onMouseLeave={() => clearTimeout(hoverTimer.current)}
-              onClick={() => void pick(row)}>
-              {row.keycap ? <kbd>{row.keycap}</kbd> : <span aria-hidden />}
-              <span className="ex-row-main">
-                {row.dotState && <span className="ex-dot" data-state={row.dotState} aria-hidden="true" />}
-                <span className="ex-row-label">{row.label}</span>
-                {row.connection?.approvalMode === 'browser' && <span className="ex-mode-tag">browser</span>}
-              </span>
-              <span className="ex-row-aside" data-warn={row.asideWarn ? '' : undefined}
-                data-error={row.asideError ? '' : undefined}>
-                {row.id === busy ? 'saving…'
-                  : row.shimmerAside && typeof row.aside === 'string'
-                    ? <ShimmerText text={row.aside} active />
-                    : row.aside}
-                {row.id === current && <span className="ex-check" aria-hidden> ✓</span>}
-              </span>
-            </button>
-          </div>)}
-          {!showAdd && <button type="button" className="ex-row ex-row-add" data-row="add" aria-disabled={busy !== null || undefined}
+      {check.problem && <RefreshProblem reason={check.problem} stale={view !== null} retry={check.retry} />}
+      {!view ? !loadError && <p className="ex-empty">Loading…</p>
+        : !hasRows ? <p className="ex-empty">No connections yet. Add one from Executor's Connect page.</p>
+        : <section className="ex-rows" aria-label="Connections">
+          {rows.map(row => <button key={row.id} type="button" className="ex-row" data-row={row.id}
+            tabIndex={row.id === activeRowId ? 0 : -1}
+            title={row.connection ? row.connection.host || row.connection.url : undefined}
+            aria-pressed={row.id === current} aria-busy={row.id === busy || undefined}
+            aria-disabled={busy !== null && row.id !== busy ? true : undefined}
+            onFocus={() => setFocusedRow(row.id)}
+            onClick={() => void pick(row)}>
+            <RowLabel keycap={row.keycap} dotState={row.dotState}>{row.label}</RowLabel>
+            <span className="ex-row-aside" data-warn={row.aside?.warn && row.id !== busy ? '' : undefined}
+              data-error={row.aside?.error && row.id !== busy ? '' : undefined}>
+              {row.id === busy ? 'saving…' : <RowAside row={row} />}
+              {row.id === current && <span className="ex-check" aria-hidden> ✓</span>}
+            </span>
+          </button>)}
+          {!showAdd && <button type="button" className="ex-row" data-row="add" aria-disabled={busy !== null || undefined}
             onClick={() => { if (!busy) openAdd(); }}>
-            <kbd>a</kbd>
-            <span className="ex-row-main"><span className="ex-row-label">Add connection…</span></span>
-            <span className="ex-row-aside">or paste a URL</span>
+            <RowLabel keycap="a">Add connection…</RowLabel>
           </button>}
         </section>}
       {addedName && pending && !rows.some(row => row.id === pending) &&
         <p className="ex-empty" role="status">Switching to {addedName} and starting its sign-in…</p>}
       {view && showAdd && <AddForm key={adding ?? ''} initialUrl={adding ?? ''} count={view.connections.length}
         onBusy={next => setPending(next ? 'add' : null)} onAdded={added} onClose={onClose} onLost={text => reportUnsaved(threadId, text)} />}
-      {signIns.map(signIn => <SignInPanel key={signIn.id} signIn={signIn}
-        name={view?.connections.find(c => c.id === signIn.id)?.name ?? signIn.id} />)}
-      {view && hasRows && !showAdd && <InspectorTray
-        rowId={activeInspectId}
-        connection={inspectedConnection}
-        inheritedOff={activeInspectId === 'default' && inherited.kind === 'off'}
-        error={inspectedConnection ? view.errors[inspectedConnection.id] : undefined}
-        busy={actionBusy !== null || busy !== null}
-        now={now}
-        onSignIn={startSignIn}
-        onCheck={runCheckOne}
-      />}
       {unsaved && <p className="ex-error" role="alert">{unsaved}</p>}
       {error && <p className="ex-error" role="alert">{error}</p>}
-      <footer className="ex-footer">
-        {projectTarget && !showAdd && pending !== 'add' && <button type="button" className="ex-project-action"
-          aria-disabled={actionBusy !== null || busy !== null || undefined}
-          aria-busy={actionBusy === 'project' || undefined}
-          title={isAlreadyProjectDefault ? `Reset ${projectLabel} default to inherit global default` : `Set ${projectTarget.label} as ${projectLabel} default`}
+      {projectTarget && !showAdd && <div className="ex-project">
+        <button type="button" className="ex-row" aria-disabled={actionBusy !== null || busy !== null || undefined}
+          aria-busy={actionBusy === 'project' || undefined} title={projectAction ?? undefined}
           onClick={() => void toggleProjectDefault()}>
-          <kbd>p</kbd>
-          <span className="ex-project-action-text">
-            {actionBusy === 'project'
-              ? `Saving ${projectLabel} default…`
-              : isAlreadyProjectDefault
-                ? `${projectTarget.label} is ${projectLabel} default ✓`
-                : `Make ${projectTarget.label} ${projectLabel} default`}
-          </span>
-          {isAlreadyProjectDefault && actionBusy !== 'project' && <span className="ex-project-reset">Reset</span>}
-        </button>}
-        {hasRows && pending !== 'add' && <span className="ex-keys">
-          <kbd>↑</kbd><kbd>↓</kbd> inspect <kbd>↵</kbd> pick
-          {inspectedConnection && <><kbd>r</kbd> {healthKind(inspectedConnection, view?.errors[inspectedConnection.id]) === 'unreachable' ? 'retry' : 'sign in'}</>}
-          <kbd>esc</kbd> close
-        </span>}
-        <span>{threadId ? "Applies to this thread's next Executor call." : 'Applies before the agent starts. Off disables Executor tools.'}</span>
-      </footer>
+          <RowLabel keycap="p">{actionBusy === 'project' ? `Saving ${projectLabel} default…` : projectAction}</RowLabel>
+        </button>
+      </div>}
+      {signIns.map(signIn => <SignInPanel key={signIn.id} signIn={signIn}
+        name={view?.connections.find(c => c.id === signIn.id)?.name ?? signIn.id} />)}
+      {view && targetConnection && !showAdd && <ConnectionTray
+        connection={targetConnection}
+        error={view.errors[targetConnection.id]}
+        busy={actionBusy !== null || busy !== null}
+        onRepair={() => repair(targetConnection)}
+        onCode={() => void startSignIn(targetConnection, 'device')}
+      />}
     </>}
   </ChipPopover>;
 }
 
-function InspectorTray({ rowId, connection, inheritedOff, error, busy, now, onSignIn, onCheck }: {
-  rowId: string;
-  connection: ConnectionView | null;
-  inheritedOff: boolean;
-  error: string | undefined;
-  busy: boolean;
-  now: number;
-  onSignIn: (connection: ConnectionView, method: 'browser' | 'device') => Promise<void>;
-  onCheck: (id: string) => Promise<void>;
-}) {
-  const { outerRef, innerRef } = useMorphHeight(0.26);
-
-  return <section ref={outerRef} className="ex-inspector" aria-label={connection ? `${connection.name} details` : 'Connection details'}>
-    <div ref={innerRef} className="ex-inspector-inner">
-      {(rowId === 'off' || inheritedOff) ? <>
-        <div className="ex-insp-head">
-          <span className="ex-insp-host">Executor tools disabled</span>
-        </div>
-        <p className="ex-insp-copy">No Executor tools will be exposed to this thread.</p>
-      </> : !connection ? (
-        <p className="ex-insp-copy">Select a connection to inspect its status and apps.</p>
-      ) : (
-        <ConnectionInspector connection={connection} error={error} busy={busy} now={now} onSignIn={onSignIn} onCheck={onCheck} />
-      )}
-    </div>
-  </section>;
+/** Keycap, state dot and label. Each slot stays when it is empty, so every label starts at the same place. */
+function RowLabel({ keycap, dotState, children }: { keycap: string; dotState?: Row['dotState']; children: ReactNode }) {
+  return <>
+    <span className="ex-row-key">{keycap && <kbd className="bbp-kbd">{keycap}</kbd>}</span>
+    <span className="ex-dot" data-state={dotState ?? 'none'} aria-hidden="true" />
+    <span className="ex-row-label">{children}</span>
+  </>;
 }
 
-function ConnectionInspector({ connection, error, busy, now, onSignIn, onCheck }: {
+function RowAside({ row }: { row: Row }) {
+  if (row.id === 'off') return <span className="sr-only">no Executor tools</span>;
+  const { text, shimmer } = row.aside ?? {};
+  return <>
+    {row.resolvesTo && <span className="ex-row-resolved">{row.resolvesTo}</span>}
+    {row.resolvesTo && text && ' · '}
+    {text && (shimmer ? <ShimmerText text={text} active /> : text)}
+  </>;
+}
+
+type Kind = ReturnType<typeof healthKind>;
+/** The sign-in is still good after these, so the way out is another check. */
+const retries = (kind: Kind) => kind === 'unreachable' || kind === 'error';
+const signsIn = (kind: Kind) => kind === 'reauth' || kind === 'signed-out';
+
+/** What a broken connection's tray says. Null: it works, or its sign-in panel is already open. */
+function problemOf(connection: ConnectionView, kind: Kind, error: string | undefined): { title: string; reason: string | null } | null {
+  const reason = connection.health?.message ?? error ?? null;
+  if (kind === 'reauth') return { title: 'Sign-in needs renewal', reason };
+  if (kind === 'signed-out') return { title: `${connection.name} is signed out`, reason };
+  if (kind === 'unreachable') {
+    return { title: `Could not reach ${connection.host || connection.url}`, reason: reason ? `${reason} · Saved sign-in kept.` : 'Saved sign-in kept.' };
+  }
+  if (kind === 'error') return { title: 'Last request failed', reason };
+  if (kind === 'degraded') {
+    const broken = connection.health?.apps.filter(app => !app.ok) ?? [];
+    return { title: `${broken.map(app => app.app).join(', ') || 'App'} unavailable`, reason: broken[0]?.reason ?? reason };
+  }
+  return null;
+}
+
+/** The target row's apps, or its problem with the one action that fixes it. */
+function ConnectionTray({ connection, error, busy, onRepair, onCode }: {
   connection: ConnectionView;
   error: string | undefined;
   busy: boolean;
-  now: number;
-  onSignIn: (connection: ConnectionView, method: 'browser' | 'device') => Promise<void>;
-  onCheck: (id: string) => Promise<void>;
+  onRepair: () => void;
+  onCode: () => void;
 }) {
   const kind = healthKind(connection, error);
-  const dotState = dotStateFor(kind);
-  const health = connection.health;
-  const host = connection.host || connection.url;
-  const modeLabel = connection.approvalMode === 'browser' ? 'browser' : 'model';
-  const toolText = health?.toolCount !== null && health?.toolCount !== undefined
-    ? `${health.toolCount.toLocaleString()} tool${health.toolCount === 1 ? '' : 's'}`
-    : null;
+  if (kind === 'signing-in') return null;
+  const problem = problemOf(connection, kind, error);
+  const apps = connection.health?.apps ?? [];
+  const checkedAt = connection.health?.checkedAt ?? null;
+  const works = !problem || kind === 'degraded';
 
-  const statusText = kind === 'ok' ? (toolText ? `Live · ${toolText}` : 'Live')
-    : kind === 'degraded' ? (toolText ? `App issue · ${toolText}` : 'App issue')
-    : kind === 'reauth' ? 'Sign-in rejected'
-    : kind === 'unreachable' ? 'Offline'
-    : kind === 'checking' ? 'Checking…'
-    : kind === 'signing-in' ? 'Waiting for approval'
-    : kind === 'signed-out' ? 'Signed out'
-    : kind === 'error' ? 'Error'
-    : 'Signed in';
-
-  const reason = health?.message ?? error ?? null;
-  const apps = health?.apps ?? [];
-  const brokenApps = apps.filter(a => !a.ok);
-  const visibleApps = apps.slice(0, MAX_VISIBLE_APPS);
-  const hiddenCount = Math.max(0, apps.length - visibleApps.length);
-  const showAccountInline = apps.length <= 2;
-
-  return <>
-    <div className="ex-insp-head">
-      <span className="ex-insp-host" title={connection.url}>
-        {host}<span className="ex-sep" aria-hidden="true">·</span>{modeLabel}
-      </span>
-      <span className="ex-insp-status" data-state={dotState}>
-        <span className="ex-dot" data-state={dotState} aria-hidden="true" />
-        <ShimmerText text={statusText} active={kind === 'checking' || kind === 'signing-in'} />
-      </span>
+  return <section className="ex-tray" aria-label={`${connection.name} details`}>
+    <div className="ex-tray-copy">
+      {problem ? <p><strong>{problem.title}</strong>{problem.reason && <> · <span className="ex-muted">{problem.reason}</span></>}</p>
+        : apps.length > 0 ? <p><AppList apps={apps} max={MAX_VISIBLE_APPS} /></p>
+        : checkedAt === null && kind !== 'checking' && <p className="ex-muted">Not checked yet</p>}
+      {works && connection.approvalMode === 'browser' && <p className="ex-muted">Approves in browser</p>}
     </div>
-
-    {(kind === 'reauth' || kind === 'signed-out') && <div className="ex-insp-callout" data-tone={kind === 'reauth' ? 'danger' : 'warn'}>
-      <div className="ex-insp-callout-copy">
-        <strong>{kind === 'reauth' ? 'Sign-in needs renewal' : `${connection.name} is signed out`}</strong>
-        <span>{reason ?? 'Sign in once in your browser so threads can use this connection.'}</span>
-      </div>
-      <div className="ex-insp-callout-actions">
-        <button type="button" className="ex-button ex-button-primary" aria-disabled={busy || undefined}
-          onClick={() => void onSignIn(connection, 'browser')}>Sign in</button>
-        <button type="button" className="ex-button" aria-disabled={busy || undefined}
-          onClick={() => void onSignIn(connection, 'device')}>Code</button>
-      </div>
-    </div>}
-
-    {kind === 'unreachable' && <div className="ex-insp-callout" data-tone="danger">
-      <div className="ex-insp-callout-copy">
-        <strong>Could not reach {host}</strong>
-        <span>{reason ? `${reason} · Saved sign-in kept.` : 'Saved sign-in kept. Check network or VPN.'}</span>
-      </div>
-      <div className="ex-insp-callout-actions">
-        <button type="button" className="ex-button" aria-disabled={busy || undefined}
-          onClick={() => void onCheck(connection.id)}>Retry</button>
-      </div>
-    </div>}
-
-    {kind === 'error' && reason && <div className="ex-insp-callout" data-tone="danger">
-      <div className="ex-insp-callout-copy">
-        <strong>Last request failed</strong>
-        <span>{reason}</span>
-      </div>
-      <div className="ex-insp-callout-actions">
-        <button type="button" className="ex-button" aria-disabled={busy || undefined}
-          onClick={() => void onCheck(connection.id)}>Check</button>
-        <button type="button" className="ex-button" aria-disabled={busy || undefined}
-          onClick={() => void onSignIn(connection, 'browser')}>Reconnect</button>
-      </div>
-    </div>}
-
-    {(kind === 'ok' || kind === 'degraded' || kind === 'unknown' || kind === 'checking') && <>
-      {apps.length > 0
-        ? <p className="ex-app-list">
-          {visibleApps.map((app, idx) => <Fragment key={`${app.app}:${app.account ?? ''}`}>
-            {idx > 0 && <span className="ex-sep" aria-hidden="true">·</span>}
-            <span className="ex-app-item" data-ok={app.ok ? 'true' : 'false'}
-              title={app.reason ?? (app.account ? `${app.app} — ${app.account}` : app.app)}>
-              {!app.ok && <span className="ex-dot ex-app-dot" data-state="warn" aria-hidden="true" />}
-              <span className="ex-app-name">{app.app}</span>
-              {showAccountInline && app.account && <span className="ex-app-account"> ({app.account})</span>}
-            </span>
-          </Fragment>)}
-          {hiddenCount > 0 && <span className="ex-app-more"> +{hiddenCount} more</span>}
-        </p>
-        : <p className="ex-insp-copy">
-          {kind === 'checking'
-            ? <ShimmerText text="Checking sign-in and apps…" active />
-            : kind === 'ok' ? 'Connected and verified.'
-            : 'Click Check all to verify sign-in and list apps.'}
-        </p>}
-
-      {kind === 'degraded' && <div className="ex-insp-callout" data-tone="warn">
-        <div className="ex-insp-callout-copy">
-          <strong>{brokenApps.map(a => a.app).join(', ') || 'App'} unavailable</strong>
-          <span>{brokenApps[0]?.reason ?? 'Open Executor to reconnect the affected app.'}</span>
-        </div>
-        <div className="ex-insp-callout-actions">
-          <UrlLink className="ex-button ex-button-warn" href={connection.webUrl}>Open Executor</UrlLink>
-        </div>
-      </div>}
-
-      <div className="ex-insp-meta">
-        <span className="ex-muted ex-tabular">
-          {health?.checkedAt ? `Checked ${timeAgo(health.checkedAt, now)}` : 'Not checked yet'}
-        </span>
-        <span className="ex-insp-links">
-          <button type="button" className="ex-inline-link" aria-disabled={busy || kind === 'checking' || undefined}
-            onClick={() => void onCheck(connection.id)}>Check</button>
-          <button type="button" className="ex-inline-link" aria-disabled={busy || undefined}
-            onClick={() => void onSignIn(connection, 'browser')}>Reconnect</button>
-          <UrlLink className="ex-inline-link" href={connection.webUrl}>Executor ↗</UrlLink>
-        </span>
-      </div>
-    </>}
-  </>;
+    <div className="ex-tray-actions">
+      {signsIn(kind) && <>
+        <button type="button" className="ex-button ex-button-primary" title="Sign in (r)" aria-disabled={busy || undefined} onClick={onRepair}>Sign in</button>
+        <button type="button" className="ex-button" title="Sign in with a code instead" aria-disabled={busy || undefined} onClick={onCode}>Code</button>
+      </>}
+      {retries(kind) && <button type="button" className="ex-button" title="Retry (r)" aria-disabled={busy || undefined} onClick={onRepair}>Retry</button>}
+      {kind === 'degraded' && <UrlLink className="ex-button" href={connection.webUrl}>Open Executor</UrlLink>}
+      {!problem && <UrlLink className="ex-link" href={connection.webUrl}>Executor <span aria-hidden="true">↗</span></UrlLink>}
+    </div>
+  </section>;
 }

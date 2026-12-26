@@ -1,101 +1,35 @@
-/* Quiet material chrome over BB theme tokens. Pop-up shell from @bb-plugins/chip. */
-@property --ex-scrollbar-hover {
-  syntax: "<number>";
-  inherits: false;
-  initial-value: 0;
-}
+/* Executor's surfaces over BB theme tokens. The pop-up shell, header, icon buttons and keycaps come from @bb-plugins/chip. */
 
-.ex-panel {
-  --ex-ring: color-mix(in oklab, var(--foreground) 13%, transparent);
-  --ex-catchlight: color-mix(in oklab, var(--foreground) 7%, transparent);
-  --ex-btn-hover: color-mix(in oklab, var(--foreground) 6%, transparent);
-  --ex-btn-active: color-mix(in oklab, var(--foreground) 10%, transparent);
-  --ex-elev-btn:
-    0 1px 1.5px 0 rgba(0, 0, 0, 0.16),
-    0 0 0 0.5px var(--ex-ring),
-    0 -0.5px 0 0 var(--ex-catchlight);
-  --ex-elev-card:
-    0 1px 2px 0 rgba(0, 0, 0, 0.14),
-    0 0 0 0.5px var(--ex-ring),
-    0 -0.5px 0 0 var(--ex-catchlight);
-  font-weight: 440;
-  letter-spacing: -0.04px;
-  text-wrap-style: pretty;
-}
-.ex-panel code, .ex-panel kbd { text-wrap-style: auto; }
-.ex-panel input { text-wrap-style: stable; }
-
-.ex-chip-off { color: var(--muted-foreground); }
-.ex-chip-source { color: var(--muted-foreground); font-weight: 440; }
+/* Chip and draft */
+.ex-chip-off, .ex-chip-source { color: var(--muted-foreground); }
+.ex-chip-source { font-weight: 400; }
 .ex-draft { display: inline-flex; align-items: center; gap: 6px; }
-.ex-draft-error { color: var(--destructive-text, var(--destructive)); font-size: 12px; }
-.ex-tabular { font-variant-numeric: tabular-nums; }
-.ex-sep { margin: 0 5px; opacity: .45; user-select: none; }
+.ex-draft-error { color: var(--destructive-text); font-size: var(--text-xs, 12px); }
 
-.bbp-popover-panel.ex-panel {
-  overflow: auto;
-  box-shadow:
-    0 14px 36px -4px color-mix(in oklab, var(--shadow-color, #000) 42%, transparent),
-    0 4px 12px -2px color-mix(in oklab, var(--shadow-color, #000) 24%, transparent),
-    0 0 0 0.5px color-mix(in oklab, var(--foreground) 14%, transparent),
-    0 -0.5px 0 0 color-mix(in oklab, var(--foreground) 8%, transparent);
+/* Shared text */
+.ex-muted { color: var(--subtle-foreground); font-size: var(--text-xs, 12px); }
+.ex-countdown { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ex-error { margin: 0; color: var(--destructive-text); font-size: var(--text-xs, 12px); text-wrap: pretty; overflow-wrap: anywhere; }
+.ex-panel > .ex-error { padding: 6px 14px 8px; }
+.ex-empty { margin: 0; padding: 12px 14px; color: var(--muted-foreground); }
+.ex-problem {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  color: var(--destructive-text); font-size: var(--text-sm, 13px); text-wrap: pretty;
 }
+.ex-problem > span { min-width: 0; overflow-wrap: anywhere; }
+.ex-panel > .ex-problem { padding: 8px 14px; }
+.ex-panel > .ex-problem:not(:last-child) { border-bottom: 1px solid var(--border-seam, var(--border)); }
 
-/* Chromium-safe floating hover scrollbars (fine pointers only) */
-@media (hover: hover) and (pointer: fine) {
-  .bbp-popover-panel.ex-panel::-webkit-scrollbar { width: 8px; height: 8px; }
-  .bbp-popover-panel.ex-panel::-webkit-scrollbar-track,
-  .bbp-popover-panel.ex-panel::-webkit-scrollbar-corner { background: transparent; }
-  .bbp-popover-panel.ex-panel::-webkit-scrollbar-thumb {
-    min-height: 28px; border: 2px solid transparent; border-radius: 9999px;
-    background-color: transparent; background-clip: padding-box;
-  }
-  .bbp-popover-panel.ex-panel:hover { --ex-scrollbar-hover: 1; }
-  .bbp-popover-panel.ex-panel:hover::-webkit-scrollbar-thumb { background-color: var(--border); }
-  .bbp-popover-panel.ex-panel::-webkit-scrollbar-thumb:hover { background-color: var(--muted-foreground); }
-  @supports not selector(::-webkit-scrollbar) {
-    .bbp-popover-panel.ex-panel { scrollbar-width: thin; scrollbar-color: transparent transparent; }
-    .bbp-popover-panel.ex-panel:hover { scrollbar-color: var(--border) transparent; }
-  }
-}
+/* State dots. The word beside each one carries the state too. */
+.ex-dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 999px; background: var(--subtle-foreground); }
+.ex-dot[data-state="none"] { background: transparent; }
+.ex-dot[data-state="ok"] { background: var(--success-foreground); }
+.ex-dot[data-state="warn"] { background: var(--warning-text); }
+.ex-dot[data-state="danger"] { background: var(--destructive-text); }
+.ex-dot[data-state="checking"] { animation: ex-dot-breathe 1.2s ease-in-out infinite; }
+@keyframes ex-dot-breathe { 50% { opacity: .28; } }
 
-/* Header */
-.ex-header {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px;
-  border-bottom: 1px solid var(--border-seam, var(--border));
-}
-.ex-header-title { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
-.ex-header-mark { display: inline-flex; flex: none; width: 15px; height: 15px; }
-.ex-header-mark img { width: 15px; height: 15px; border-radius: 3px; }
-.ex-header h2 {
-  margin: 0; font: 530 13.5px/1.2 var(--font-sans); letter-spacing: -0.08px;
-  color: var(--foreground); white-space: nowrap;
-}
-.ex-header-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
-
-.ex-settings { padding: 12px 14px; }
-.ex-muted { color: var(--muted-foreground); font-size: var(--text-xs, 11.5px); }
-.ex-empty { margin: 0; padding: 12px 14px; color: var(--muted-foreground); font-size: var(--text-sm, 13px); }
-.ex-load-failed { display: grid; justify-items: start; gap: 8px; color: var(--destructive-text, var(--destructive)); text-wrap: pretty; }
-
-/* Calm, crisp 6px semantic status dots — no neon halos */
-.ex-dot {
-  display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 999px;
-  background: var(--muted-foreground); opacity: .45;
-}
-.ex-dot[data-state="ok"] { opacity: 1; background: var(--success-foreground, var(--success, #22c55e)); }
-.ex-dot[data-state="warn"] { opacity: 1; background: var(--warning-text, var(--warning, #f59e0b)); }
-.ex-dot[data-state="danger"] { opacity: 1; background: var(--destructive-text, var(--destructive, #ef4444)); }
-.ex-dot[data-state="checking"] {
-  opacity: .9; background: var(--muted-foreground);
-  animation: ex-dot-breathe 1.2s ease-in-out infinite;
-}
-@keyframes ex-dot-breathe {
-  0%, 100% { opacity: .9; }
-  50% { opacity: .28; }
-}
-
-/* Counter-translating GPU text shimmer (zero background-position repaints) */
+/* Counter-translating text shimmer: it animates on the compositor and never repaints a background position. */
 .ex-shimmer {
   --ex-shimmer-duration: 1200ms;
   --ex-shimmer-spread: 5ch;
@@ -103,18 +37,8 @@
   display: inline-grid;
   vertical-align: baseline;
 }
-.ex-shimmer-base, .ex-shimmer-layer {
-  grid-area: 1 / 1;
-  white-space: pre;
-  transition: opacity 220ms ease-out;
-}
-.ex-shimmer-layer {
-  position: relative;
-  overflow: clip;
-  color: var(--muted-foreground);
-  opacity: 0;
-  pointer-events: none;
-}
+.ex-shimmer-base, .ex-shimmer-layer { grid-area: 1 / 1; white-space: pre; transition: opacity 220ms ease-out; }
+.ex-shimmer-layer { position: relative; overflow: clip; color: var(--subtle-foreground); opacity: 0; pointer-events: none; }
 .ex-shimmer[data-active="true"] .ex-shimmer-base { opacity: 0; }
 .ex-shimmer[data-active="true"] .ex-shimmer-layer { opacity: 1; }
 .ex-shimmer-sweep {
@@ -122,24 +46,11 @@
   inset: 0 calc(-1 * var(--ex-shimmer-spread));
   pointer-events: none;
   user-select: none;
-  mask-image: linear-gradient(
-    90deg,
-    transparent calc(50% - var(--ex-shimmer-spread)),
-    #000 50%,
-    transparent calc(50% + var(--ex-shimmer-spread))
-  );
+  mask-image: linear-gradient(90deg, transparent calc(50% - var(--ex-shimmer-spread)), #000 50%, transparent calc(50% + var(--ex-shimmer-spread)));
 }
-.ex-shimmer-sweep-text {
-  display: block;
-  margin-inline: var(--ex-shimmer-spread);
-  color: var(--foreground);
-}
-.ex-shimmer[data-run="true"] .ex-shimmer-sweep {
-  animation: ex-shimmer-window var(--ex-shimmer-duration) linear infinite both;
-}
-.ex-shimmer[data-run="true"] .ex-shimmer-sweep-text {
-  animation: ex-shimmer-text var(--ex-shimmer-duration) linear infinite both;
-}
+.ex-shimmer-sweep-text { display: block; margin-inline: var(--ex-shimmer-spread); color: var(--foreground); }
+.ex-shimmer[data-run="true"] .ex-shimmer-sweep { animation: ex-shimmer-window var(--ex-shimmer-duration) linear infinite both; }
+.ex-shimmer[data-run="true"] .ex-shimmer-sweep-text { animation: ex-shimmer-text var(--ex-shimmer-duration) linear infinite both; }
 @keyframes ex-shimmer-window {
   from { translate: calc(-50% + var(--ex-shimmer-spread) - var(--ex-shimmer-gutter)) 0; }
   to   { translate: calc(50% - var(--ex-shimmer-spread) + var(--ex-shimmer-gutter)) 0; }
@@ -149,341 +60,183 @@
   to   { translate: calc(-50% - var(--ex-shimmer-gutter)) 0; }
 }
 
-/* Native menu rows: default cursor, quiet hover fill, no harsh white focus box on mount */
-.ex-rows { display: grid; padding: 5px; gap: 1px; }
-.ex-row-group-break { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--border-seam, var(--border)); }
-.ex-row {
-  display: grid; grid-template-columns: 20px 1fr auto; align-items: center; gap: 9px; width: 100%; min-height: 30px; padding: 4px 8px;
-  border: 0; border-radius: 7px; background: transparent; color: var(--foreground);
-  font: 440 13px/1.3 var(--font-sans); letter-spacing: -0.04px; text-align: left; cursor: default;
-  transition: background-color 110ms ease-out;
+/* Controls */
+.ex-button {
+  display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; height: 28px; max-width: 100%; padding: 0 10px;
+  border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--foreground);
+  font: 500 var(--text-sm, 13px)/1 var(--font-sans); text-decoration: none; white-space: nowrap; cursor: pointer;
+  transition: background-color .15s, opacity .15s;
 }
-.ex-row:hover:not(:disabled), .ex-row:focus { background: var(--state-hover, var(--accent)); outline: none; }
-.ex-row:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ring) 65%, transparent); }
-/* One clear target row: hovered while pointer moves, focused during keyboard navigation. */
-.ex-rows:not([data-keys]):hover .ex-row:focus:not(:hover) { background: transparent; box-shadow: none; }
-.ex-rows[data-keys] .ex-row:hover:not(:focus) { background: transparent; }
-.ex-row[data-inspected]:not(:hover):not(:focus) { background: color-mix(in oklab, var(--state-hover, var(--accent)) 55%, transparent); }
-.ex-row:disabled, .ex-row[aria-disabled="true"] { opacity: .52; }
-.ex-row[aria-pressed="true"] .ex-row-label { font-weight: 530; }
+.ex-button:hover:not([aria-disabled="true"]) { background: var(--state-hover); }
+.ex-button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ex-button-primary { border-color: transparent; background: var(--foreground); color: var(--background); }
+.ex-button-primary:hover:not([aria-disabled="true"]) { background: color-mix(in oklab, var(--foreground) 88%, var(--background)); }
+.ex-button-quiet { border-color: transparent; color: var(--muted-foreground); }
+.ex-button-quiet:hover:not([aria-disabled="true"]) { color: var(--foreground); }
+.ex-button[aria-disabled="true"] { opacity: .5; cursor: default; }
+.ex-button-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+.ex-link {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 24px; border-radius: 4px;
+  color: var(--muted-foreground); font: 500 var(--text-sm, 13px)/1.2 var(--font-sans); text-decoration: none; white-space: nowrap;
+}
+.ex-link:hover { color: var(--foreground); }
+.ex-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ex-input, .ex-select {
+  box-sizing: border-box; height: 28px; min-width: 0; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px;
+  background: transparent; color: var(--foreground); font: 400 var(--text-sm, 13px)/1.2 var(--font-sans);
+}
+.ex-select { max-width: 240px; background: var(--popover); }
+.ex-select[aria-busy="true"] { opacity: .5; }
+.ex-input { text-wrap-style: stable; }
+.ex-input::placeholder { color: var(--subtle-foreground); }
+.ex-input:focus-visible, .ex-select:focus-visible { outline: 2px solid var(--ring); outline-offset: -1px; }
+.ex-badge {
+  flex: none; padding: 1px 6px; border-radius: 4px; background: var(--muted); color: var(--muted-foreground);
+  font: 500 11px/1.4 var(--font-sans);
+}
+.ex-code { padding: 1px 6px; border-radius: 4px; background: var(--muted); font: 600 var(--text-sm, 13px)/1.4 var(--font-mono); }
 
-.ex-row kbd, .ex-keys kbd {
-  display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 4px;
-  border: 0; background: var(--popover); color: var(--muted-foreground);
-  box-shadow: 0 0 0 0.5px var(--ex-ring, var(--border)), 0 1px 0 0 var(--ex-ring, var(--border));
-  font: 500 10.5px/1 var(--font-mono); letter-spacing: 0.02px;
+/* Popover rows */
+.ex-back { margin-left: -6px; }
+.ex-rows { padding: 6px; }
+.ex-project { padding: 0 6px 6px; }
+.ex-row {
+  display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; min-height: 30px; padding: 4px 8px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--foreground);
+  font: 400 var(--text-sm, 13px)/1.3 var(--font-sans); text-align: left; cursor: pointer;
 }
-.ex-row-main { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.ex-row-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ex-mode-tag {
-  flex: none; padding: 1px 5px; border-radius: 4px;
-  box-shadow: 0 0 0 0.5px var(--ex-ring, var(--border));
-  color: var(--muted-foreground); font: 500 10px/1.3 var(--font-mono); letter-spacing: 0.04px;
-}
+.ex-row:hover:not([aria-disabled="true"]), .ex-row[aria-pressed="true"] { background: var(--state-hover); }
+.ex-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ex-row[aria-disabled="true"] { opacity: .5; cursor: default; }
+.ex-row[aria-pressed="true"] .ex-row-label { font-weight: 500; }
+.ex-row-key { display: inline-flex; flex: none; justify-content: center; min-width: 18px; }
+.ex-row-label { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The project's name comes last, and a cut would hide what the action changes. */
+.ex-project .ex-row-label { white-space: normal; overflow-wrap: anywhere; }
 .ex-row-aside {
-  color: var(--muted-foreground); font: 440 11.5px/1.2 var(--font-sans);
-  font-variant-numeric: tabular-nums; white-space: nowrap;
+  display: flex; flex: 0 1 auto; align-items: center; min-width: 0; max-width: 60%; color: var(--subtle-foreground);
+  font-size: var(--text-xs, 12px); font-variant-numeric: tabular-nums; white-space: pre;
 }
-.ex-row-aside[data-warn] { color: var(--warning-text, var(--warning)); font-weight: 530; }
-.ex-row-aside[data-error] { color: var(--destructive-text, var(--destructive)); font-weight: 530; }
+.ex-row-resolved { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ex-row-aside[data-warn] { color: var(--warning-text); }
+.ex-row-aside[data-error] { color: var(--destructive-text); }
+/* --destructive-text falls below 4.5:1 on the hover fill. The word still carries the state. */
+.ex-row:is(:hover:not([aria-disabled="true"]), [aria-pressed="true"]) .ex-row-aside[data-error] { color: var(--foreground); }
 .ex-check { color: var(--foreground); font-weight: 600; }
 
-/* Single-surface morphing inspector tray */
-.ex-inspector {
+/* The target row's apps, or its problem and one action */
+.ex-tray {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 14px;
   border-top: 1px solid var(--border-seam, var(--border));
-  background: var(--surface-recessed, color-mix(in oklab, var(--muted) 32%, transparent));
 }
-.ex-inspector-inner {
-  display: grid; gap: 7px;
-  padding: 10px 12px 10px;
-}
-.ex-insp-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.ex-insp-host {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font: 440 11.5px/1.25 var(--font-mono); color: var(--muted-foreground);
-}
-.ex-insp-status {
-  display: inline-flex; flex: none; align-items: center; gap: 5px;
-  font: 530 11.5px/1.2 var(--font-sans); font-variant-numeric: tabular-nums;
-  color: var(--muted-foreground); white-space: nowrap;
-}
-.ex-insp-status[data-state="ok"] { color: var(--success-foreground, var(--success, #22c55e)); }
-.ex-insp-status[data-state="warn"] { color: var(--warning-text, var(--warning)); }
-.ex-insp-status[data-state="danger"] { color: var(--destructive-text, var(--destructive)); }
-.ex-insp-copy { margin: 0; font-size: 12px; color: var(--muted-foreground); text-wrap: pretty; }
-
-/* Quiet typographic app list (replaces pill clutter) */
-.ex-app-list {
-  margin: 0;
-  font: 440 12px/1.5 var(--font-sans);
-  letter-spacing: -0.02px;
-  color: var(--foreground);
-  text-wrap: pretty;
-}
-.ex-app-item { display: inline; }
-.ex-app-item[data-ok="false"] { color: var(--warning-text, var(--warning)); font-weight: 530; }
+/* Below this width the actions take their own line instead of squeezing the reason. */
+.ex-tray-copy { display: grid; flex: 1 1 220px; gap: 2px; min-width: 0; }
+.ex-tray p { margin: 0; overflow-wrap: anywhere; text-wrap: pretty; }
+.ex-tray strong { font-weight: 500; }
+.ex-tray-actions { display: flex; flex: none; align-items: center; gap: 6px; }
+.ex-sep { margin: 0 5px; color: var(--subtle-foreground); user-select: none; }
+.ex-app-list [data-ok="false"] { color: var(--warning-text); }
 .ex-app-dot { margin-right: 4px; vertical-align: 1px; }
-.ex-app-name { color: inherit; }
-.ex-app-account { color: var(--muted-foreground); font-weight: 440; }
-.ex-app-more { color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-.ex-insp-callout {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 8px 10px; border-radius: 8px;
-  background: var(--popover, var(--background));
-  box-shadow: var(--ex-elev-card);
-}
-.ex-insp-callout[data-tone="warn"] {
-  background: color-mix(in oklab, var(--warning, #f59e0b) 8%, var(--popover, var(--background)));
-  box-shadow: 0 0 0 0.5px color-mix(in oklab, var(--warning, #f59e0b) 42%, transparent);
-}
-.ex-insp-callout[data-tone="danger"] {
-  background: color-mix(in oklab, var(--destructive, #ef4444) 8%, var(--popover, var(--background)));
-  box-shadow: 0 0 0 0.5px color-mix(in oklab, var(--destructive, #ef4444) 44%, transparent);
-}
-.ex-insp-callout-copy { display: grid; gap: 2px; min-width: 0; font-size: 11.5px; }
-.ex-insp-callout-copy strong { font-weight: 530; color: var(--foreground); }
-.ex-insp-callout-copy span { color: var(--muted-foreground); text-wrap: pretty; }
-.ex-insp-callout-actions { display: inline-flex; flex: none; align-items: center; gap: 5px; }
-
-.ex-insp-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 1px; }
-.ex-insp-links { display: inline-flex; align-items: center; gap: 10px; }
-.ex-inline-link {
-  padding: 2px 4px; margin: -2px -4px; border: 0; border-radius: 4px; background: none;
-  color: var(--muted-foreground); font: 530 11.5px/1.2 var(--font-sans); text-decoration: none; cursor: default;
-  transition: color 110ms ease-out, background-color 110ms ease-out;
-}
-.ex-inline-link:hover { color: var(--foreground); background: var(--ex-btn-hover); }
-.ex-inline-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.ex-inline-link[aria-disabled="true"] { opacity: .45; pointer-events: none; }
-
-/* Sign-in panel & tactile 0.5px-rimmed buttons */
-.ex-signin {
-  display: grid; gap: 8px; margin: 8px 12px; padding: 10px 12px; border-radius: 8px;
-  background: var(--surface-recessed, transparent);
-  box-shadow: var(--ex-elev-card, 0 0 0 0.5px var(--border));
-}
+/* Sign-in panel: a band in the popover, and part of its row in Settings */
+.ex-signin { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.ex-panel > .ex-signin { padding: 10px 14px; border-top: 1px solid var(--border-seam, var(--border)); }
 .ex-signin-line { margin: 0; font-size: var(--text-sm, 13px); color: var(--foreground); text-wrap: pretty; }
-.ex-signin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.ex-signin-paste { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.ex-signin-paste .ex-input { flex: 1 1 190px; min-width: 0; }
-.ex-signin .ex-error { padding: 0; }
-.ex-code { padding: 1px 6px; border-radius: 4px; background: var(--muted); font: 600 13px/1.4 var(--font-mono); letter-spacing: .06em; }
-.ex-button {
-  display: inline-flex; align-items: center; justify-content: center; height: 25px; padding: 0 9px; border-radius: 6px;
-  border: 0; background: var(--popover, transparent); color: var(--foreground);
-  box-shadow: var(--ex-elev-btn, 0 0 0 0.5px var(--border));
-  font: 530 11.5px/1 var(--font-sans); letter-spacing: -0.02px; text-decoration: none; white-space: nowrap; cursor: default;
-  transition: background-image 100ms ease-out, background-color 100ms ease-out;
-}
-.ex-button:hover { background-image: linear-gradient(var(--ex-btn-hover, rgba(255,255,255,.06)), var(--ex-btn-hover, rgba(255,255,255,.06))); }
-.ex-button:active { background-image: linear-gradient(var(--ex-btn-active, rgba(255,255,255,.10)), var(--ex-btn-active, rgba(255,255,255,.10))); }
-.ex-button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.ex-button-primary {
-  background: var(--foreground); color: var(--background);
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, transparent 100%);
-  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.25), 0 0 0 0.5px color-mix(in oklab, var(--foreground) 50%, transparent);
-}
-.ex-button-primary:hover {
-  background-image: linear-gradient(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.08)), linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, transparent 100%);
-}
-.ex-button-warn {
-  background: color-mix(in oklab, var(--warning, #f59e0b) 12%, var(--popover, var(--background)));
-  box-shadow: 0 0 0 0.5px color-mix(in oklab, var(--warning, #f59e0b) 48%, transparent);
-  color: var(--warning-text, var(--warning));
-}
+.ex-signin-actions, .ex-signin-paste { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ex-signin-paste .ex-input { flex: 1 1 190px; }
 
-.ex-badge {
-  flex: none; padding: 1px 6px; border-radius: 999px; background: var(--muted);
-  color: var(--muted-foreground); font: 530 10px/1.4 var(--font-sans); letter-spacing: 0.05px;
-}
-.ex-status[data-status="signed-out"] { color: var(--warning-text, var(--warning)); }
-.ex-status[data-health="reauth"] { color: var(--destructive-text, var(--destructive)); }
-.ex-health-detail[data-state="ok"] { color: var(--success-foreground, var(--success, #22c55e)); }
-.ex-health-detail[data-state="warn"] { color: var(--warning-text, var(--warning)); }
-.ex-health-detail[data-state="danger"] { color: var(--destructive-text, var(--destructive)); }
+/* Add form. minmax(0, 1fr): an input's intrinsic width would otherwise widen the column past the panel on touch. */
+.ex-add { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 4px 14px 12px; }
+.ex-add-row { display: flex; gap: 6px; }
+.ex-add-row .ex-input { flex: 1; }
 
-.ex-error { margin: 0; padding: 6px 12px; color: var(--destructive-text, var(--destructive)); font-size: var(--text-xs, 12px); text-wrap: pretty; }
-
-.ex-footer {
-  display: grid; gap: 5px; padding: 8px 12px;
-  border-top: 1px solid var(--border-seam, var(--border)); background: var(--surface-recessed, transparent);
-  color: var(--subtle-foreground, var(--muted-foreground)); font-size: var(--text-xs, 11px); letter-spacing: 0.01px;
+/* Settings, on BB's own page and inside the popover */
+.ex-settings { padding: 12px 14px; }
+.ex-settings-body { min-width: 0; }
+.ex-heading { margin: 0; color: var(--foreground); font: 600 var(--text-xs, 12px)/1.35 var(--font-sans); }
+.ex-settings-section { padding-top: 16px; border-top: 1px solid var(--border-seam, var(--border)); }
+.ex-settings-head, .ex-global-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.ex-global-row { align-items: center; }
+.ex-summary-line { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--text-xs, 12px); font-weight: 500; }
+.ex-summary-item { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
+.ex-summary-item[data-state="ok"] { color: var(--success-foreground); }
+.ex-summary-item[data-state="danger"] { color: var(--destructive-text); }
+.ex-settings-list { list-style: none; padding: 0; border: 1px solid var(--border-seam, var(--border)); border-radius: 12px; }
+.ex-connection-row { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 10px 12px; }
+.ex-connection-row + .ex-connection-row { border-top: 1px solid var(--border-seam, var(--border)); }
+/* Inside the popover the list is a run of rows, not a card in a card. */
+.ex-panel .ex-settings-list { border: 0; border-radius: 0; }
+.ex-panel .ex-connection-row { padding-inline: 0; }
+.ex-connection { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px; }
+.ex-connection-name { flex-basis: 180px; }
+.ex-connection-host {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--subtle-foreground); font-size: var(--text-xs, 12px); font-variant-numeric: tabular-nums;
 }
-.ex-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 11px; }
-.ex-project-action {
-  display: flex; align-items: center; gap: 7px; width: calc(100% + 10px); margin: -2px -5px 2px; padding: 4px 5px;
-  border: 0; border-radius: 6px; background: transparent; color: var(--foreground);
-  font: 440 12px/1.25 var(--font-sans); letter-spacing: -0.02px; text-align: left; cursor: default;
-  transition: background-color 110ms ease-out;
+.ex-status[data-state="warn"] { color: var(--warning-text); }
+.ex-status[data-state="danger"] { color: var(--destructive-text); }
+.ex-settings-apps { margin: 0; color: var(--foreground); font-size: var(--text-xs, 12px); }
+.ex-settings-apps .ex-link { font-size: inherit; }
+/* A narrow row gives the name its own line, and the actions the line below. */
+@container (max-width: 480px) {
+  .ex-connection-name { flex-basis: 100%; }
 }
-.ex-project-action:hover { background: var(--state-hover, var(--accent)); }
-.ex-project-action:focus-visible { outline: 2px solid var(--ring); outline-offset: -1px; }
-.ex-project-action[aria-disabled="true"] { opacity: .55; }
-.ex-project-action kbd {
-  display: inline-grid; place-items: center; flex: none; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 4px;
-  border: 0; background: var(--popover); color: var(--muted-foreground);
-  box-shadow: 0 0 0 0.5px var(--ex-ring, var(--border)), 0 1px 0 0 var(--ex-ring, var(--border));
-  font: 500 10.5px/1 var(--font-mono);
-}
-.ex-project-action-text { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ex-project-reset { flex: none; color: var(--muted-foreground); font-size: 11px; }
-
-/* Settings view */
-.ex-global-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-.ex-select {
-  height: 28px; min-width: 180px; max-width: 240px; padding: 0 8px; border: 0; border-radius: 6px;
-  background: var(--background); color: var(--foreground);
-  box-shadow: 0 0 0 0.5px color-mix(in oklab, var(--foreground) 18%, transparent), 0 1px 1.5px 0 rgba(0, 0, 0, 0.12);
-  font: 440 12.5px/1 var(--font-sans);
-}
-.ex-select:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.ex-select[aria-busy="true"] { opacity: .55; }
-.ex-projects-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12.5px; }
-.ex-projects-table th { text-align: left; font: 530 11.5px/1.2 var(--font-sans); color: var(--muted-foreground); padding: 4px 0 6px; }
+.ex-projects-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: var(--text-sm, 13px); }
+.ex-projects-table th { padding: 4px 0 6px; color: var(--subtle-foreground); font: 400 var(--text-xs, 12px)/1.2 var(--font-sans); text-align: left; }
 .ex-projects-table td { padding: 6px 0; border-top: 1px solid var(--border-seam, var(--border)); vertical-align: middle; }
-.ex-projects-table th:last-child, .ex-projects-table td:last-child { width: 46%; text-align: right; }
+.ex-projects-table :is(th, td):last-child { width: 50%; text-align: right; }
 .ex-projects-table td:first-child { padding-right: 10px; }
-.ex-projects-table .ex-select { width: 100%; max-width: 220px; }
-.ex-settings-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.ex-summary-line { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 11.5px; font-weight: 530; }
-.ex-summary-item { display: inline-flex; align-items: center; gap: 5px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
-.ex-summary-item[data-state="ok"] { color: var(--success-foreground, var(--success, #22c55e)); }
-.ex-summary-item[data-state="danger"] { color: var(--destructive-text, var(--destructive)); }
-.ex-settings-list {
-  list-style: none; margin: 0; padding: 0;
-  border: 1px solid var(--border-seam, var(--border)); border-radius: 10px; overflow: hidden;
+.ex-projects-table .ex-select { width: 100%; }
+.ex-check-option { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--muted-foreground); font-size: var(--text-xs, 12px); }
+.ex-check-option code { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.ex-check-option + .ex-error { margin-top: 6px; }
+.ex-grant-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* Approval and input cards, above the composer. The claude-connectors card shares this layout. */
+.ex-approval {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px;
+  background: var(--popover); color: var(--popover-foreground); font: 400 var(--text-sm, 13px)/1.4 var(--font-sans);
 }
-.ex-settings-apps { margin-top: 6px; padding-left: 14px; font-size: 11.5px; color: var(--muted-foreground); }
-.ex-check-option {
-  display: inline-flex; align-items: center; gap: 6px; margin-top: 8px;
-  font-size: 12px; color: var(--muted-foreground); cursor: default;
+.ex-approval p { margin: 0; overflow-wrap: anywhere; }
+.ex-approval strong { font-weight: 600; }
+.ex-approval-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
+.ex-approval-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.ex-approval-tool { color: var(--foreground); font: 500 var(--text-sm, 13px)/1.3 var(--font-mono); overflow-wrap: anywhere; }
+.ex-approval-desc { color: var(--muted-foreground); white-space: pre-line; }
+.ex-approval-args {
+  display: grid; gap: 6px; max-height: 168px; overflow-y: auto; padding-top: 10px;
+  border-top: 1px solid var(--border-seam, var(--border));
 }
-.ex-check-option code { font-family: var(--font-mono); font-size: 11px; }
+.ex-approval-arg { display: grid; grid-template-columns: minmax(76px, 120px) minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.ex-approval-arg-k { color: var(--subtle-foreground); font: 400 var(--text-xs, 12px)/1.4 var(--font-mono); overflow-wrap: anywhere; }
+.ex-approval-arg-v { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+pre.ex-approval-arg-v { font: 400 var(--text-xs, 12px)/1.4 var(--font-mono); }
+.ex-approval-fields { display: grid; gap: 8px; }
+.ex-approval-field { display: grid; gap: 4px; }
+.ex-approval-field-label { color: var(--muted-foreground); font-size: var(--text-xs, 12px); }
+.ex-approval-checkbox { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ex-approval-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ex-approval-deny-group { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.ex-approval-note { display: flex; gap: 6px; align-items: center; }
+.ex-approval-note .ex-input { flex: 1 1 auto; }
+/* The keycap sits on the button's own ink, so the primary button's inverted fill does not hide it. */
+.ex-button-primary .bbp-kbd { border-color: transparent; background: color-mix(in oklab, var(--background) 18%, transparent); color: inherit; }
+@media (max-width: 640px) {
+  .ex-approval-arg { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+
+/* 16 px input text stops mobile browsers zooming into a form. */
+@media (pointer: coarse) {
+  .ex-row, .ex-link, .ex-approval-checkbox, .ex-check-option { min-height: 44px; }
+  .ex-button, .ex-input, .ex-select { height: 44px; }
+  .ex-input, .ex-select { font-size: 16px; }
+  .ex-row-key, :is(.ex-panel, .ex-approval) .bbp-kbd { display: none; }
+}
 
 @media (prefers-reduced-motion: reduce) {
-  .ex-row, .ex-button, .ex-inline-link, .ex-shimmer-base, .ex-shimmer-layer { transition: none; }
+  .ex-button, .ex-shimmer-base, .ex-shimmer-layer { transition: none; }
   .ex-dot[data-state="checking"] { animation: none; }
   .ex-shimmer-sweep, .ex-shimmer-sweep-text { animation: none !important; display: none; }
   .ex-shimmer[data-active="true"] .ex-shimmer-base { opacity: 1; }
   .ex-shimmer[data-active="true"] .ex-shimmer-layer { opacity: 0; }
-}
-
-.ex-connection-row + .ex-connection-row { border-top: 1px solid var(--border-seam, var(--border)); }
-.ex-connection-row button[aria-disabled="true"], .ex-add-submit[aria-disabled="true"] { opacity: .5; cursor: default; }
-.ex-connection-row { container-type: inline-size; }
-.ex-connection { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
-.ex-connection-name { flex-basis: 180px; }
-/* A narrow row gives the name and the whole URL their own lines, and the actions a line below. */
-@container (max-width: 480px) {
-  .ex-connection-name { flex-basis: 100%; }
-  .ex-connection-url { white-space: normal; overflow-wrap: anywhere; }
-}
-@media (pointer: coarse) {
-  .ex-connection button, .ex-add-submit { min-height: 44px; }
-}
-
-/* minmax(0, 1fr): an input's intrinsic width would otherwise widen the column past the panel on touch. */
-.ex-add { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 4px 12px 10px; }
-.ex-add-row { display: flex; gap: 6px; }
-.ex-add-row .ex-input { flex: 1; min-width: 0; }
-.ex-add-error { padding: 0; }
-.ex-input {
-  height: 28px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border);
-  background: transparent; color: var(--foreground); font: 440 12px/1 var(--font-sans);
-}
-.ex-input::placeholder { color: var(--muted-foreground); }
-.ex-input:focus-visible { outline: 2px solid var(--ring); outline-offset: -1px; }
-.ex-button:disabled, .ex-button[aria-disabled="true"] { opacity: .5; cursor: default; }
-.ex-button[aria-disabled="true"]:hover { background-image: none; }
-
-/* Touch: popover rows, buttons and inputs reach the 44 px the Settings rows and the chip use.
-   16 px input text stops mobile browsers zooming into the add form. */
-@media (pointer: coarse) {
-  .ex-row, .ex-project-action { min-height: 44px; }
-  .ex-button, .ex-input, .ex-select { height: 44px; }
-  .ex-input { font-size: 16px; }
-  .ex-approval-btn { min-height: 44px; }
-  .ex-approval-btn kbd { display: none; }
-}
-
-/* Inline approval & form elicitation card (matches claude-connectors approval card styling). */
-.ex-approval {
-  display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--border);
-  border-radius: var(--radius, 10px); background: var(--card, var(--popover));
-  color: var(--foreground); font: 13px/1.4 var(--font-sans);
-}
-.ex-approval-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.ex-approval-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-.ex-approval-app { font-weight: 600; color: var(--foreground); }
-.ex-approval-tool { font: 600 12.5px/1.2 var(--font-mono); color: var(--foreground); overflow-wrap: anywhere; }
-.ex-approval-account { font-size: 11.5px; color: var(--muted-foreground); }
-.ex-approval-muted { color: var(--muted-foreground); }
-.ex-approval-desc { margin: -2px 0 0; color: var(--muted-foreground); font-size: 12px; }
-.ex-badge {
-  display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px;
-  font: 550 10.5px/1.4 var(--font-sans); letter-spacing: .01em;
-}
-.ex-badge-conn { background: var(--secondary); color: var(--muted-foreground); }
-.ex-badge-write {
-  background: color-mix(in oklab, var(--warning, #eab308) 14%, transparent);
-  color: var(--warning-foreground, var(--warning, #ca8a04));
-}
-.ex-badge-input {
-  background: color-mix(in oklab, var(--brand, var(--primary)) 14%, transparent);
-  color: var(--brand, var(--primary));
-}
-.ex-approval-args {
-  display: grid; gap: 5px; max-height: 168px; overflow-y: auto; padding: 8px 10px;
-  border: 1px solid var(--border); border-radius: 7px;
-  background: var(--surface-recessed, color-mix(in oklab, var(--secondary) 55%, transparent));
-  font-size: 12px;
-}
-.ex-approval-arg { display: grid; grid-template-columns: minmax(76px, 120px) 1fr; gap: 8px; align-items: baseline; }
-.ex-approval-arg-k { color: var(--muted-foreground); font: 500 11.5px/1.3 var(--font-mono); overflow-wrap: anywhere; }
-.ex-approval-arg-v { color: var(--foreground); overflow-wrap: anywhere; white-space: pre-wrap; }
-.ex-approval-arg-pre {
-  margin: 0; font: 400 11.5px/1.35 var(--font-mono); color: var(--foreground);
-  white-space: pre-wrap; overflow-wrap: anywhere;
-}
-.ex-approval-truncated { padding-top: 2px; font-style: italic; font-size: 11.5px; }
-.ex-approval-fields { display: grid; gap: 8px; }
-.ex-approval-field { display: grid; gap: 4px; }
-.ex-approval-field-label { font-size: 11.5px; font-weight: 500; color: var(--muted-foreground); }
-.ex-approval-checkbox { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--foreground); }
-.ex-approval-error { margin: 0; }
-.ex-approval-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.ex-approval-deny-group { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
-.ex-approval-btn {
-  display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 10px;
-  border: 1px solid var(--border); border-radius: 7px; background: var(--secondary); color: var(--foreground);
-  font: 500 12px/1 var(--font-sans); cursor: pointer; transition: background-color .12s, border-color .12s, filter .12s;
-}
-.ex-approval-btn:hover:not(:disabled) { background: var(--state-hover, var(--accent)); }
-.ex-approval-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.ex-approval-btn:disabled { opacity: .6; cursor: progress; }
-.ex-approval-btn kbd {
-  display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 3px;
-  border: 1px solid currentColor; opacity: .7; font: 500 10px/1 var(--font-mono);
-}
-.ex-approval-btn-primary {
-  background: var(--brand, var(--primary)); border-color: transparent;
-  color: var(--primary-foreground, var(--background)); font-weight: 600;
-}
-.ex-approval-btn-primary:hover:not(:disabled) { background: var(--brand, var(--primary)); filter: brightness(1.08); }
-.ex-approval-btn-ghost { background: transparent; color: var(--muted-foreground); }
-.ex-approval-btn-deny { background: transparent; color: var(--muted-foreground); }
-.ex-approval-btn-deny:hover:not(:disabled) {
-  border-color: color-mix(in oklab, var(--destructive-text, var(--destructive)) 45%, var(--border));
-  background: color-mix(in oklab, var(--destructive-text, var(--destructive)) 10%, transparent);
-  color: var(--destructive-text, var(--destructive));
-}
-.ex-approval-note { display: flex; gap: 6px; align-items: center; }
-.ex-approval-note-input { flex: 1 1 auto; }
-.ex-grant-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-
-@media (max-width: 640px) {
-  .ex-approval-arg { grid-template-columns: 1fr; gap: 2px; }
-  .ex-approval-deny-group { margin-left: 0; }
-  .ex-approval-btn kbd { display: none; }
 }

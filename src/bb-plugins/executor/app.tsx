@@ -41,7 +41,8 @@ function useSync() {
     const prev = previousStatuses.current;
     for (const item of view.connections) {
       if (prev.get(item.id) === 'signing-in' && item.status === 'signed-in' && (item.health?.state ?? 'unknown') === 'unknown') {
-        void checkOne(item.id, true);
+        // Forced to skip the server's cache, but nobody pressed it, so a failure stays quiet.
+        checkOne(item.id, true).catch(() => {});
       }
     }
     previousStatuses.current = new Map(view.connections.map(c => [c.id, c.status]));

@@ -71,7 +71,7 @@ export function SignInPanel({ signIn, name }: { signIn: SignInView; name: string
         setError(null);
         rpc().call('cancelSignIn', { id: signIn.id }).catch(cause => setError(message(cause))).finally(() => setCancelling(false));
       }}>Cancel</button>
-      <span className="ex-muted">Expires in {countdown(signIn.expiresAt, now)}</span>
+      <span className="ex-muted ex-countdown">Expires in {countdown(signIn.expiresAt, now)}</span>
     </div>
     {pasteVisible && <form className="ex-signin-paste" aria-label={`Paste callback URL for ${name}`} onSubmit={event => void submitCallback(event)}>
       <input
