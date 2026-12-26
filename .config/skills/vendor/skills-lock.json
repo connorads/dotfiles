@@ -193,9 +193,9 @@
     "modern-web-guidance": {
       "source": "GoogleChrome/modern-web-guidance",
       "sourceType": "github",
-      "ref": "v1.0.3",
+      "ref": "v1.0.5",
       "skillPath": "skills/modern-web-guidance/SKILL.md",
-      "computedHash": "3bbe99737af239ef4acf33763f7cdf2c9695a0f9a46d07597908a264708d7002"
+      "computedHash": "cea4e1fd92b904de76fde0c8509b57ee371872d132aedcf67ba343579371d5f9"
     },
     "mutation-testing": {
       "source": "citypaul/.dotfiles",
