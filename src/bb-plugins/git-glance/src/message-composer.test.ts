@@ -45,12 +45,12 @@ function harness() {
           effects[index] = { dependencies, cleanup: effect() };
         },
       };
-      if (name === '@get-bb/plugin-sdk/app') return { useRpc: () => ({ call: (method: string, input: unknown) => {
+      if (name === '@get-bb/plugin-sdk/app') return { experimental_Icon: 'icon', useRpc: () => ({ call: (method: string, input: unknown) => {
         calls.push({ method, input });
         if (method === 'generateMessage') return response.promise;
         return Promise.resolve(method === 'review' ? { head: 'head', index: 'index', count: 1, blocked: null, draftKey: 'repo' } : {});
       } }) };
-      if (name === './src/format.ts') return { plural: () => '1 staged file' };
+      if (name === './src/format.ts') return { plural: (count: number, word: string) => `${count} ${word}` };
       if (name === './ui.tsx') return { message: (cause: Error) => cause.message };
       throw new Error(`Unexpected import ${name}`);
     },
@@ -58,8 +58,8 @@ function harness() {
   });
   function render(repository = 'repo') {
     cursor = 0; effectCursor = 0;
-    return exported.CommitComposer!({ threadId: 'thread', repository, branch: 'main', op: null,
-      onRun: async () => { commits++; return true; }, onCancel: () => {} });
+    return exported.CommitComposer!({ threadId: 'thread', repository, stagedCount: 1, indexKey: 'index', op: null,
+      onRun: async () => { commits++; return true; } });
   }
   function find(element: Element, predicate: (element: Element) => boolean): Element {
     if (predicate(element)) return element;
@@ -67,7 +67,8 @@ function harness() {
     for (const child of children) { try { return find(child, predicate); } catch {} }
     throw new Error('Element not found');
   }
-  const button = (label: string) => find(render(), element => element.type === 'button' && element.props.children === label);
+  const text = (element: Element) => [element.props.children].flat().filter(child => typeof child === 'string').join('');
+  const button = (label: string) => find(render(), element => element.type === 'button' && text(element) === label);
   const click = (label: string) => (button(label).props.onClick as () => void)();
   const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
   return { render, find, button, click, flush, calls, storage,
@@ -79,7 +80,7 @@ function harness() {
   };
 }
 async function opened() {
-  const h = harness(); h.click('Commit staged changes'); await h.flush(); return h;
+  const h = harness(); h.click('Commit 1 staged file'); await h.flush(); return h;
 }
 
 test('explicit generation blocks duplicate clicks and commits until completion, then saves editable text', async () => {
@@ -88,7 +89,7 @@ test('explicit generation blocks duplicate clicks and commits until completion, 
   const click = h.button('Generate message').props.onClick as () => void;
   click(); click();
   assert.equal(h.calls.filter(call => call.method === 'generateMessage').length, 1);
-  assert.equal(h.button('Commit complete staged index').props.disabled, true);
+  assert.equal(h.button('Commit').props.disabled, true);
   h.response.resolve({ message: 'Generated subject' }); await h.flush();
   assert.equal(h.storage.get('git-glance:commit:repo'), 'Generated subject');
   assert.equal(h.commits, 0);
@@ -110,7 +111,7 @@ test('edits, close, cancellation, repository changes and unmount invalidate late
   for (const action of ['edit', 'close', 'cancel', 'repo', 'unmount']) {
     const h = await opened(); h.click('Generate message');
     if (action === 'edit') h.edit('New edit');
-    if (action === 'close') h.click('Close and keep draft');
+    if (action === 'close') h.click('Commit 1 staged file');
     if (action === 'cancel') h.click('Cancel generation');
     if (action === 'repo') h.render('another-repo');
     if (action === 'unmount') h.unmount();

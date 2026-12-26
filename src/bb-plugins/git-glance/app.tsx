@@ -7,6 +7,7 @@ import { chip, GitPopover, type Anchor } from './popover.tsx';
 import { receiveOp, receiveSnapshot, renew, renewAll, useRepo } from './repo-store.ts';
 import { describe } from './sync-bar.tsx';
 import './app.css';
+import { operationNames } from './ui.tsx';
 import { mountCommitLinks, type CommitLink } from './chat-links.ts';
 import { mountComposerShortcut } from './composer-shortcut.ts';
 import { CommitPreview } from './commit-preview.tsx';
@@ -16,6 +17,7 @@ import { mountCheckoutLinks, openCheckoutEvent, type CheckoutLink } from './chec
 type Open = { threadId: string; anchor: Anchor; instant: boolean; commit?: string; checkout?: CheckoutLink } | null;
 let opened: Open = null;
 const listeners = new Set<() => void>();
+const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 function show(next: Open) { opened = next; listeners.forEach(listener => listener()); }
 /** Keyboard opens skip the entrance: a shortcut used all day must feel instant. */
 function toggle(threadId: string, via: 'pointer' | 'keyboard') {
@@ -26,7 +28,7 @@ function toggle(threadId: string, via: 'pointer' | 'keyboard') {
 function close() { show(null); }
 
 function Overlay() {
-  const current = useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => opened);
+  const current = useSyncExternalStore(subscribe, () => opened);
   useRealtime('snapshot', receiveSnapshot);
   useRealtime('op', receiveOp);
   useRealtime('repository', payload => { void renew((payload as { threadId: string }).threadId); });
@@ -56,8 +58,7 @@ function Overlay() {
 function Chip({ threadId, isCompactViewport }: PluginThreadHeaderActionProps) {
   const rpc = useRpc<typeof rpcContract>();
   const { snapshot: data, op, error, fetch, fetchRequestError } = useRepo(threadId, rpc);
-  const isOpen = useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    () => opened?.threadId === threadId);
+  const isOpen = useSyncExternalStore(subscribe, () => opened?.threadId === threadId);
   if (!data && !error) return null;
   const repo = data?.kind === 'none' ? null : data;
   const files = repo ? new Set(repo.changes.map(c => c.path)).size + repo.hidden : 0;
@@ -70,14 +71,14 @@ function Chip({ threadId, isCompactViewport }: PluginThreadHeaderActionProps) {
       op?.status === 'running' && `${describe(op.request).doing}…`, repo.branch.ahead && `${repo.branch.ahead} to push`, repo.branch.behind && `${repo.branch.behind} to pull`,
       files ? `${files} changed` : 'clean', repo.remotes.length > 0 && (fetchFailed ? 'Fetch failed. Counts use cached remote data.' : 'Counts use cached remote data. Open to check the remote.')].filter(Boolean).join(', ')
     : error ? `Git status unavailable: ${error}` : 'Choose a Git repository';
-  return <GlanceChip data-git-glance={threadId} expanded={isOpen} tone={error || fetchFailed ? 'warn' : danger ? 'danger' : undefined}
+  return <GlanceChip data-git-glance={threadId} expanded={isOpen} tone={danger ? 'danger' : error || fetchFailed ? 'warn' : undefined}
     aria-label={label} title={`${label} (⌥G)`} onClick={event => toggle(threadId, event.detail === 0 ? 'keyboard' : 'pointer')}
     icon={op?.status === 'running' ? <span className="gg-spinner gg-spinner-sm" />
       : <Icon name={danger || error || fetchFailed ? 'AlertTriangle' : 'GitBranch'} />}>
-    {!isCompactViewport && <ChipValue className="gg-chip-branch">{repo?.operation ? repo.operation : branch}</ChipValue>}
+    {!isCompactViewport && <ChipValue>{repo?.operation ? operationNames[repo.operation] : branch}</ChipValue>}
     {repo && repo.branch.ahead > 0 && !isCompactViewport && <span className="gg-chip-ahead">↑{repo.branch.ahead}</span>}
     {repo && repo.branch.behind > 0 && !isCompactViewport && <span className="gg-chip-behind">↓{repo.branch.behind}</span>}
-    {files > 0 && <span aria-hidden="true">· {files}</span>}
+    {files > 0 && <span aria-hidden="true">{!isCompactViewport && <span className="gg-chip-dot">· </span>}{files}</span>}
   </GlanceChip>;
 }
 

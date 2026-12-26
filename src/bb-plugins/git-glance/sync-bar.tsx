@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { experimental_Icon as Icon } from '@get-bb/plugin-sdk/app';
 import type { FailureReason, OpKind, OpRequest, OpState, Repo } from './contracts.ts';
 import { plural } from './src/format.ts';
+import { useAgo } from './ui.tsx';
 
 /** Labels for an operation: what it is, and what it is doing while it runs. */
 export function describe(request: OpRequest): { name: string; doing: string } {
@@ -20,7 +21,7 @@ export function describe(request: OpRequest): { name: string; doing: string } {
   }
 }
 export const hints: Record<FailureReason, string | null> = {
-  rejected: 'The remote has commits you do not have. Pull first, then push.',
+  rejected: 'The remote has commits you do not have. Fetch, then rebase or merge in lazygit.',
   diverged: 'Local and remote both have new commits. Rebase or merge in lazygit.',
   dirty: 'Local changes would be overwritten. Commit or stash them first.',
   conflict: 'Stopped on conflicts. Resolve them in lazygit.',
@@ -30,6 +31,9 @@ export const hints: Record<FailureReason, string | null> = {
   'no-remote': null, timeout: null, cancelled: null, unknown: null,
 };
 
+/** Both sides have new commits, so neither a fast-forward pull nor a push can succeed. */
+export const hasDiverged = ({ branch }: Repo) => branch.ahead > 0 && branch.behind > 0;
+
 export type Availability = Record<OpKind, { enabled: boolean; title: string }>;
 /** Which remote operations make sense now, and why not when they do not. */
 export function available(repo: Repo, op: OpState | null): Availability {
@@ -37,12 +41,12 @@ export function available(repo: Repo, op: OpState | null): Availability {
   const busy = op?.status === 'running' ? `${describe(op.request).name} is running.` : null;
   const none = remotes.length === 0 ? 'This repository has no remotes.' : null;
   const detached = branch.head ? null : 'HEAD is detached. Check out a branch first.';
-  const diverged = branch.ahead > 0 && branch.behind > 0;
+  const diverged = hasDiverged(repo) ? 'Local and remote have diverged. Rebase or merge in lazygit.' : null;
   const reason = {
     fetch: busy ?? none,
     pull: busy ?? none ?? detached ?? (!branch.upstream ? 'No upstream branch to pull from.'
-      : diverged ? 'Local and remote have diverged. Rebase or merge in lazygit (⌘⇧G).' : branch.behind === 0 ? 'Nothing to pull. Fetch to check for new commits.' : null),
-    push: busy ?? none ?? detached ?? (branch.upstream && branch.ahead === 0 ? 'Nothing to push.' : null),
+      : diverged ?? (branch.behind === 0 ? 'Nothing to pull. Fetch to check for new commits.' : null)),
+    push: busy ?? none ?? detached ?? diverged ?? (branch.upstream && branch.ahead === 0 ? 'Nothing to push.' : null),
   };
   const titles = {
     fetch: 'Fetch from the remote (f)',
@@ -56,15 +60,18 @@ export function available(repo: Repo, op: OpState | null): Availability {
 /** How long after a start or cancel click the same button ignores clicks: covers a double-click and repeated presses. */
 const clickGuardMs = 1000;
 
-export function SyncBar({ repo, op, starting, fetched, onSync, onCancel }: {
+export function SyncBar({ repo, op, starting, fetched, unchecked, onSync, onCancel }: {
   repo: Repo; op: OpState | null;
   /** `op` is a request the server has not answered yet: it shows as running but cannot be cancelled. */
   starting: boolean;
-  fetched: string | null; onSync: (op: OpKind) => void; onCancel: () => void;
+  /** When the remote was last checked, in milliseconds. `unchecked` says it never was and nothing else explains why. */
+  fetched: number | null; unchecked: boolean; onSync: (op: OpKind) => void; onCancel: () => void;
 }) {
   const can = available(repo, op);
   const running = op?.status === 'running' ? op : null;
   const { branch } = repo;
+  const since = useAgo(fetched === null ? null : fetched / 1000);
+  const checked = since && `Remote checked ${since}`;
   /** The last start or cancel click: the second click of a double-click must not cancel what the first started, or restart what it cancelled. */
   const pressed = useRef<{ kind: OpKind; at: number } | null>(null);
   const button = ({ kind, icon, label, count, tone }: { kind: OpKind; icon: string; label: string; count: number | null; tone: string }) => {
@@ -72,13 +79,13 @@ export function SyncBar({ repo, op, starting, fetched, onSync, onCancel }: {
     // aria-disabled, not disabled, while starting: a disabled button drops keyboard focus to the page.
     return <button type="button" className="gg-sync" data-tone={tone} data-active={active || undefined}
       disabled={!active && !can[kind].enabled} aria-disabled={active && starting ? true : undefined}
-      title={active ? running?.progress?.phase ?? `${describe({ kind }).doing}…` : can[kind].title}
+      title={active ? running?.progress?.phase ?? `${describe({ kind }).doing}…` : kind === 'fetch' && checked && can.fetch.enabled ? `${can.fetch.title}\n${checked}` : can[kind].title}
       onClick={event => {
         const last = pressed.current;
         if ((active && starting) || (last?.kind === kind && event.timeStamp - last.at < clickGuardMs)) return;
         pressed.current = { kind, at: event.timeStamp };
         if (active) onCancel(); else onSync(kind);
-      }} aria-label={active ? starting ? `Starting ${kind}` : `Cancel ${kind}` : can[kind].title}>
+      }} aria-label={active ? starting ? `Starting ${kind}` : `Cancel ${kind}` : can[kind].enabled ? can[kind].title : `${label}${count ? ` ${count}` : ''}: ${can[kind].title}`}>
       {active ? <span className="gg-spinner gg-spinner-sm" /> : <Icon name={icon} className="size-3.5" />}
       <span className="gg-sync-label">{active ? running?.progress?.percent != null ? `${running.progress.percent}%` : describe({ kind }).doing : label}</span>
       {!active && count !== null && count > 0 && <span className="gg-sync-count">{count}</span>}
@@ -90,8 +97,6 @@ export function SyncBar({ repo, op, starting, fetched, onSync, onCancel }: {
     {button({ kind: 'push', icon: 'ArrowUp', label: branch.upstream || repo.remotes.length === 0 ? 'Push' : 'Publish',
       count: branch.upstream ? branch.ahead : null, tone: branch.ahead > 0 || (!branch.upstream && repo.remotes.length > 0) ? 'ahead' : 'quiet' })}
     {button({ kind: 'fetch', icon: 'ArrowReloadHorizontal', label: 'Fetch', count: null, tone: 'quiet' })}
-    {repo.remotes.length > 0 && <span className="gg-fetched" title="Counts use cached remote data. Fetch checks for changes.">
-      {fetched ? `Remote checked ${fetched === 'now' ? 'just now' : `${fetched} ago`}` : 'Remote not checked'}
-    </span>}
+    {unchecked && repo.remotes.length > 0 && running?.request.kind !== 'fetch' && <span className="gg-unchecked">Remote not checked</span>}
   </div>;
 }

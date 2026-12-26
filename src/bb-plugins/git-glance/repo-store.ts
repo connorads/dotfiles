@@ -1,7 +1,7 @@
 // Live repository state per thread, shared by the header chip and the pop-up. A
 // mounted view holds a lease the server renews into a host watch; snapshots and
 // operation updates then arrive over realtime instead of being polled.
-import { useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { PluginRpcClient } from '@get-bb/plugin-sdk/app';
 import type { FetchHealth, OpMessage, OpState, Snapshot, SnapshotMessage, rpcContract } from './contracts.ts';
 
@@ -111,10 +111,8 @@ export function useRepo(threadId: string, rpc: Rpc): RepoState {
       void current.rpc?.call('unwatch', { threadId, clientId }).catch(() => {});
     };
   }, [threadId]);
-  return useSyncExternalStore(
-    listener => { item.listeners.add(listener); return () => { item.listeners.delete(listener); }; },
-    () => item.state,
-  );
+  const subscribe = useCallback((listener: () => void) => { item.listeners.add(listener); return () => { item.listeners.delete(listener); }; }, [item]);
+  return useSyncExternalStore(subscribe, () => item.state);
 }
 
 if (typeof window !== 'undefined') window.addEventListener('focus', renewAll);

@@ -1,16 +1,24 @@
-import { useEffect, useRef, useState } from 'react';
-import { useRpc } from '@get-bb/plugin-sdk/app';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { experimental_Icon as Icon, useRpc } from '@get-bb/plugin-sdk/app';
 import type { CommitReview, OpRequest, OpState, rpcContract } from './contracts.ts';
 import { plural } from './src/format.ts';
 import { message } from './ui.tsx';
 
-export function CommitComposer({ threadId, repository, branch, op, onRun, onCancel }: {
-  threadId: string; repository: string; branch: string; op: OpState | null;
-  onRun: (request: OpRequest) => Promise<boolean>; onCancel: () => void;
+export function CommitComposer({ threadId, repository, stagedCount, indexKey, op, onRun, children }: {
+  threadId: string; repository: string; op: OpState | null;
+  /** Null when there are more staged files than the snapshot lists. */
+  stagedCount: number | null;
+  /** Changes whenever HEAD or the listed staged files do. */
+  indexKey: string;
+  onRun: (request: OpRequest) => Promise<boolean>;
+  /** Sits on the button's row. */
+  children?: ReactNode;
 }) {
   const rpc = useRpc<typeof rpcContract>();
   const [open, setOpen] = useState(false);
-  const [review, setReview] = useState<CommitReview | null>(null);
+  const [review, setReview] = useState<CommitReview & { indexKey: string } | null>(null);
+  const currentIndex = useRef(indexKey);
+  currentIndex.current = indexKey;
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const submitted = useRef(false);
@@ -38,6 +46,8 @@ export function CommitComposer({ threadId, repository, branch, op, onRun, onCanc
   useEffect(() => () => { invalidate(); }, [threadId, repository]);
   const draftKey = review ? `git-glance:commit:${review.draftKey}` : null;
   const busy = op?.status === 'running';
+  // The server refuses a commit whose index moved since its review, so ask for the new review first.
+  const blocked = review?.blocked ?? (review && review.indexKey !== indexKey && !busy && !pending ? 'Staged files changed since this review.' : null);
   // The form holds focus while the index is read, so typed text never reaches the
   // pop-up's row keys (d discards); the textarea takes it once it can be edited.
   /** The caret has been placed since the form opened; later returns keep the user's caret. */
@@ -62,7 +72,7 @@ export function CommitComposer({ threadId, repository, branch, op, onRun, onCanc
     setReview(null);
     rpc.call('review', { threadId }).then(value => {
       if (version !== reviewVersion.current) return;
-      setReview(value);
+      setReview({ ...value, indexKey: currentIndex.current });
       setDraft(localStorage.getItem(`git-glance:commit:${value.draftKey}`) ?? '');
     }, cause => { if (version === reviewVersion.current) setError(message(cause)); });
   };
@@ -78,7 +88,7 @@ export function CommitComposer({ threadId, repository, branch, op, onRun, onCanc
     else if (wasSubmitted) refresh();
   }, [op, draftKey]);
   const generate = async () => {
-    if (generation.current || busy || pending || !review || review.blocked || !draftKey) return;
+    if (generation.current || busy || pending || !review || blocked || !draftKey) return;
     const requestId = crypto.randomUUID();
     const original = localStorage.getItem(draftKey);
     generation.current = requestId;
@@ -96,7 +106,7 @@ export function CommitComposer({ threadId, repository, branch, op, onRun, onCanc
     }
   };
   const submit = () => {
-    if (generation.current || submitted.current || busy || !review || review.blocked || !draft.split('\n')[0]?.trim()) return;
+    if (generation.current || submitted.current || busy || !review || blocked || !draft.split('\n')[0]?.trim()) return;
     submitted.current = true;
     setPending(true);
     if (draftKey) localStorage.setItem(`${draftKey}:pending`, JSON.stringify([draft, review.head, review.index]));
@@ -107,27 +117,28 @@ export function CommitComposer({ threadId, repository, branch, op, onRun, onCanc
       if (draftKey) localStorage.removeItem(`${draftKey}:pending`);
     });
   };
+  const label = stagedCount === null ? 'Commit staged files' : stagedCount > 0 ? `Commit ${plural(stagedCount, 'staged file')}` : 'Commit staged changes';
   return <div className="gg-composer">
-    <button ref={toggle} type="button" className="gg-ghost" aria-expanded={open} title="Commit staged changes (c)" disabled={busy} onClick={() => { if (open) close(); else { setOpen(true); refresh(); } }}>Commit staged changes</button>
+    {children}
+    <button ref={toggle} type="button" className={!open && stagedCount !== 0 ? 'gg-primary' : 'gg-ghost'} aria-expanded={open} title={open ? 'Close and keep the draft (esc)' : 'Commit staged changes (c)'}
+      disabled={busy} onClick={() => { if (open) close(); else { setOpen(true); refresh(); } }}>{label}{open && <Icon name="ChevronUp" className="size-3" />}</button>
     {open && <form ref={form} tabIndex={-1} aria-label="Commit staged changes" onSubmit={event => { event.preventDefault(); submit(); }} onKeyDown={event => {
       event.stopPropagation();
       if (event.key === 'Escape') { event.preventDefault(); close(); }
       if (event.key === 'Enter' && event.target instanceof HTMLTextAreaElement && !event.shiftKey && !event.repeat && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); }
     }}>
-      <p>{repository} · {branch} · {review ? `${plural(review.count, 'staged file')}` : 'Reading complete index…'}</p>
-      <p>Enter commits. Shift+Enter inserts a newline.</p>
-      <p>Commits the complete index, including files staged elsewhere. Unstaged edits stay outside the commit.</p>
-      <label>Commit subject and optional body<textarea ref={textarea} rows={5} maxLength={65536} value={draft} disabled={busy || !review}
-        placeholder={'Subject\n\nOptional body'} onChange={event => { const value = event.target.value; invalidate(); setDraft(value); if (draftKey) localStorage.setItem(draftKey, value); }} /></label>
+      <textarea ref={textarea} aria-label="Commit subject and optional body" rows={4} maxLength={65536} value={draft} disabled={busy || !review}
+        placeholder={'Subject\n\nOptional body'} onChange={event => { const value = event.target.value; invalidate(); setDraft(value); if (draftKey) localStorage.setItem(draftKey, value); }} />
+      {review ? !blocked && <p>{`${plural(review.count, 'staged file')} · edits outside the index stay out`}</p> : !error && <p>Reading the index…</p>}
       {error && <p role="alert">{error}</p>}
-      {review?.blocked && <p role="status">{review.blocked}</p>}
+      {blocked && <p role="status">{blocked}</p>}
       <div className="gg-commit-actions">
-      <button type="submit" className="gg-commit-submit" disabled={busy || pending || generating || !review || !!review.blocked || !draft.split('\n')[0]?.trim()}>Commit complete staged index</button>
-      <button type="button" className="gg-ghost" disabled={busy || pending || generating || !review || !!review.blocked} onClick={() => { void generate(); }}>{generating ? 'Generating message…' : 'Generate message'}</button>
-      {generating && <button type="button" className="gg-ghost" onClick={invalidate}>Cancel generation</button>}
-      {busy && <button type="button" className="gg-ghost" onClick={onCancel}>Cancel operation</button>}
-      <button type="button" className="gg-ghost" disabled={busy || pending} onClick={refresh}>Review index again</button>
-      <button type="button" className="gg-ghost" onClick={close}>Close and keep draft</button>
+        <button type="submit" className="gg-primary" title="Commit (↵). Shift+↵ starts a new line." disabled={busy || pending || generating || !review || !!blocked || !draft.split('\n')[0]?.trim()}>Commit</button>
+        <button type="button" className="gg-ghost" disabled={busy || pending || generating || !review || !!blocked} onClick={() => { void generate(); }}>{generating ? 'Generating message…' : 'Generate message'}</button>
+        {generating && <button type="button" className="gg-ghost" onClick={invalidate}>Cancel generation</button>}
+        {(blocked || error) && <button type="button" className="gg-ghost" disabled={busy || pending}
+          // This button leaves with the old review, so the form takes focus first.
+          onClick={() => { form.current?.focus({ preventScroll: true }); refresh(); }}>Review index again</button>}
       </div>
     </form>}
   </div>;

@@ -62,7 +62,9 @@ const setInput = (input: HTMLInputElement, value: string) => act(() => {
   input.dispatchEvent(new Event('input', { bubbles: true }));
 });
 
-beforeEach(() => { vi.stubGlobal('CSS', { escape: (value: string) => value }); });
+beforeEach(() => {
+  // Lets act() flush updates without a warning for each one.
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.stubGlobal('CSS', { escape: (value: string) => value }); });
 afterEach(() => { slot?.lifecycle.unmount(); slot = undefined; vi.unstubAllGlobals(); });
 
 function renderPicker(overrides: {
@@ -78,7 +80,7 @@ function renderPicker(overrides: {
   });
   slot = renderSlot<Parameters<typeof FolderPicker>[0], Pick<typeof rpcContract, 'folders' | 'repositories' | 'recentPicks' | 'select'>>(
     { component: FolderPicker },
-    { threadId: 't', embedded: true, onSelected },
+    { threadId: 't', embedded: true, onSelected, onClose: () => {} },
     {
       rpc: {
         folders,

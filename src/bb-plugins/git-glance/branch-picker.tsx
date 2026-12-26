@@ -1,18 +1,39 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { experimental_Icon as Icon, useRpc } from '@get-bb/plugin-sdk/app';
 import type { Branch, OpRequest, rpcContract } from './contracts.ts';
 import { age } from './src/format.ts';
 import { message } from './ui.tsx';
 
 /** Filter as you type, arrows to move, enter to switch; local branches first. */
-export function BranchPicker({ threadId, instant, onSwitch, onClose }: {
+export function BranchPicker({ threadId, instant, trigger, onSwitch, onClose, onLeave }: {
   threadId: string; instant: boolean; onSwitch: (request: OpRequest) => void; onClose: () => void;
+  /** The button that toggles the picker, so a press on it is not also a press elsewhere. */
+  trigger: RefObject<HTMLElement | null>;
+  /** The user went elsewhere in the pop-up: close, and leave focus where they put it. */
+  onLeave: () => void;
 }) {
   const rpc = useRpc<typeof rpcContract>();
   const [branches, setBranches] = useState<Branch[] | { error: string } | null>(null);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
+  const picker = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const leave = useRef(onLeave);
+  useEffect(() => { leave.current = onLeave; }, [onLeave]);
+  useEffect(() => {
+    const root = picker.current;
+    const page = root?.ownerDocument;
+    const elsewhere = (event: Event) => {
+      const { target } = event;
+      if (!(target instanceof Node) || !root || root.contains(target) || trigger.current?.contains(target)) return;
+      // A press on the picker's own plain text focuses the pop-up around it; the user has not left.
+      if (event.type === 'focusin' && target.contains(root)) return;
+      leave.current();
+    };
+    page?.addEventListener('pointerdown', elsewhere);
+    page?.addEventListener('focusin', elsewhere);
+    return () => { page?.removeEventListener('pointerdown', elsewhere); page?.removeEventListener('focusin', elsewhere); };
+  }, [trigger]);
   const id = useId();
   const now = Date.now();
   useEffect(() => {
@@ -44,20 +65,20 @@ export function BranchPicker({ threadId, instant, onSwitch, onClose }: {
     else if (event.key === 'Enter') { event.preventDefault(); choose(shown[active]); }
   }
   const firstRemote = shown.findIndex(branch => branch.kind === 'remote');
-  return <div className="gg-picker" data-instant={instant || undefined} role="dialog" aria-label="Switch branch" onKeyDown={keyboard}>
+  return <div ref={picker} className="gg-picker" data-instant={instant || undefined} role="dialog" aria-label="Switch branch" onKeyDown={keyboard}>
     <div className="gg-picker-search">
       <Icon name="Search" className="size-3.5" />
       <input autoFocus role="combobox" aria-label="Filter branches" aria-autocomplete="list" aria-controls={`${id}-list`}
         aria-expanded={shown.length > 0} aria-activedescendant={shown[active] ? `${id}-${active}` : undefined} placeholder="Switch to branch…" value={query} onChange={event => setQuery(event.target.value)} />
-      <kbd>esc</kbd>
+      <kbd className="bbp-kbd">esc</kbd>
     </div>
     {branches === null ? <div className="gg-diff-loading" aria-busy><i /><i /><i /></div>
       : !Array.isArray(branches) ? <p className="gg-note gg-danger">{branches.error}</p>
       : shown.length === 0 ? <p className="gg-note">No branch matches “{query}”.</p>
-      : <ul ref={list} id={`${id}-list`} className="gg-picker-list" role="listbox" aria-label="Branches">
+      : <ul ref={list} id={`${id}-list`} tabIndex={-1} className="gg-picker-list" role="listbox" aria-label="Branches">
         {shown.map((branch, index) => <li key={`${branch.kind}:${branch.name}`} role="presentation">
           {index === firstRemote && <div className="gg-picker-group">Remote</div>}
-          <button type="button" role="option" id={`${id}-${index}`} aria-selected={index === active} data-active={index === active || undefined}
+          <button type="button" role="option" tabIndex={-1} id={`${id}-${index}`} aria-selected={index === active} data-active={index === active || undefined}
             disabled={branch.current} onMouseEnter={() => setActive(index)} onClick={() => choose(branch)}
             title={branch.current ? 'Current branch' : branch.kind === 'remote' ? `Create ${branch.name.slice(branch.name.indexOf('/') + 1)} tracking ${branch.name}` : `Switch to ${branch.name}`}>
             <Icon name={branch.current ? 'Check' : branch.kind === 'remote' ? 'Cloud' : 'GitBranch'} className="size-3.5" />

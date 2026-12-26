@@ -10,48 +10,44 @@
   --gg-lane-3: var(--attention, oklch(80% .15 80));
   --gg-lane-4: oklch(72% .16 350);
   --gg-lane-5: oklch(76% .11 200);
-  /* --attention is a fill colour; as text on the panel it needs more contrast. */
-  --gg-attention-text: color-mix(in oklch, var(--attention) 65%, var(--foreground));
-  --gg-ahead-text: var(--gg-lane-0);
   --gg-add: var(--diff-added, oklch(70% .17 150));
   --gg-del: var(--diff-removed, oklch(65% .19 22));
   /* Emil Kowalski's ease-out: fast start, long settle. */
   --gg-ease: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-/* Light theme: small attention and accent text needs a darker mix to reach 4.5:1 on the panel. */
-:root:not(.dark) {
-  --gg-attention-text: color-mix(in oklch, var(--attention) 45%, var(--foreground));
-  --gg-ahead-text: color-mix(in oklch, var(--gg-lane-0) 80%, var(--foreground));
-}
-
 /* Header chip: anatomy from @bb-plugins/chip; only the branch's own marks here. */
-.bbp-chip[data-tone="danger"] .gg-chip-branch { text-transform: capitalize; }
-.gg-chip-ahead { color: var(--gg-ahead-text); }
-.gg-chip-behind { color: var(--gg-attention-text); }
-@container page-header (max-width: 900px) { .gg-chip-ahead, .gg-chip-behind { display: none; } }
+.gg-chip-ahead, .gg-chip-behind { flex: none; font-variant-numeric: tabular-nums; }
+.gg-chip-ahead { color: var(--foreground); }
+.gg-chip-behind { color: var(--warning-text); }
+@container page-header (max-width: 900px) {
+  .gg-chip-ahead, .gg-chip-behind, .bbp-chip:not([data-tone="danger"]) .gg-chip-dot { display: none; }
+}
 
 /* Pop-up shell from @bb-plugins/chip. */
 /* Zoom: a large centred view with room for side-by-side diffs. A click morphs
-   between sizes; the z key switches at once. */
+   between sizes; the + and _ keys switch at once. */
 /* Lets height transition to and from auto: expanding sections and the zoom. */
 .gg-panel { container: git-glance / inline-size; }
+.gg-list { container: gg-list / inline-size; }
+/* The branch picker hangs over the edge of a short panel; .gg-body still scrolls the lists. */
+.gg-panel:has(.gg-picker) { overflow: visible; }
 .gg-dialog { interpolate-size: allow-keywords; }
 .gg-dialog[data-morph] { transition: top .24s var(--gg-ease), left .24s var(--gg-ease), width .24s var(--gg-ease); }
 .gg-dialog[data-morph] .gg-panel { transition: height .24s var(--gg-ease), max-height .24s var(--gg-ease); }
 .gg-dialog[data-zoomed] .gg-panel { height: 92vh; max-height: 92vh; }
-.gg-dialog[data-zoomed]::backdrop { background: color-mix(in oklch, var(--background) 45%, transparent); backdrop-filter: blur(2px); }
+.gg-dialog[data-zoomed]::backdrop { background: color-mix(in oklch, var(--background) 45%, transparent); }
 .gg-dialog[data-zoomed] .gg-diff { max-height: 62vh; }
 .gg-dialog[data-zoomed] .gg-message { max-height: 320px; }
 /* Zoomed: lists on the left, the selected file, stash or commit on the right. */
 .gg-body[data-split] { display: grid; grid-template-columns: minmax(320px, 36%) minmax(0, 1fr); padding: 0; overflow: hidden; }
-.gg-body[data-split] > .gg-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 0 8px; border-right: 1px solid var(--border-seam, var(--border)); scrollbar-width: thin; }
+.gg-body[data-split] > .gg-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 0 8px; border-right: 1px solid var(--border-seam, var(--border)); }
 .gg-body[data-split] .gg-section-head { top: -6px; }
 .gg-body[data-split] [aria-expanded="true"].gg-change-row,
 .gg-body[data-split] [aria-expanded="true"].gg-commit,
-.gg-body[data-split] [aria-expanded="true"].gg-stash-main { background: var(--state-active); box-shadow: inset 2px 0 0 var(--gg-lane-0); }
+.gg-body[data-split] [aria-expanded="true"].gg-stash-main { background: var(--state-hover); box-shadow: inset 2px 0 0 var(--gg-lane-0); }
 .gg-detail { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; overflow: auto; padding: 12px 16px; animation: gg-fade .16s ease-out; }
-.gg-detail-head { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--foreground); font: 500 12.5px var(--font-mono); }
+.gg-detail-head { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--foreground); font: 500 var(--text-xs, 12px) var(--font-mono); }
 .gg-detail-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .gg-detail .gg-diff[data-fill] { flex: 1; max-height: none; min-height: 120px; margin: 0; }
 .gg-detail .gg-commit-panel { padding: 0; }
@@ -65,21 +61,18 @@
 .gg-spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--gg-lane-0); animation: gg-spin .7s linear infinite; }
 @keyframes gg-spin { to { transform: rotate(360deg); } }
 
-/* Header */
+/* Header: repository and branch, then sync and any exception. */
 .gg-header {
-  --gg-tone: var(--gg-lane-0);
-  position: relative; display: grid; gap: 8px; padding: 12px 14px 14px;
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px 8px 10px 14px;
   border-bottom: 1px solid var(--border-seam, var(--border));
-  background: radial-gradient(120% 140% at 0% 0%, color-mix(in oklch, var(--gg-tone) 13%, transparent), transparent 62%);
 }
-.gg-header[data-tone="dirty"] { --gg-tone: var(--warning); }
-.gg-header[data-tone="clean"] { --gg-tone: var(--success); }
-.gg-header[data-tone="danger"] { --gg-tone: var(--destructive); }
-.gg-eyebrow { display: flex; align-items: center; gap: 6px; min-height: 24px; color: var(--muted-foreground); font-size: var(--text-xs, 12px); font-weight: 500; }
-.gg-tag { padding: 1px 6px; border-radius: 999px; background: var(--muted); color: var(--muted-foreground); font-size: 10.5px; letter-spacing: .02em; }
+/* Icon buttons sit 8px from the edge; everything below them keeps the 14px inset. */
+.gg-header > :not(.gg-title, .gg-progress) { margin: 0 6px 0 0; }
+.gg-eyebrow { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 28px; margin: 0; color: var(--muted-foreground); font-size: var(--text-xs, 12px); font-weight: 500; }
+.gg-tag { padding: 1px 6px; border-radius: 999px; background: var(--muted); color: var(--muted-foreground); font-size: 11px; }
 .gg-spacer { flex: 1; }
 .gg-ghost {
-  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border: 0; border-radius: 6px;
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border: 0; border-radius: 6px;
   background: transparent; color: var(--muted-foreground); font: inherit; cursor: pointer;
   transition: background-color .15s, color .15s, transform .16s var(--gg-ease);
 }
@@ -87,21 +80,21 @@
 .gg-ghost:hover:not(:disabled) { background: var(--state-hover); color: var(--foreground); }
 .gg-ghost:disabled { opacity: .5; cursor: progress; }
 .gg-ghost:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.gg-icon-button { width: 24px; padding: 0; justify-content: center; }
-/* The eyebrow and the repository button shrink, so a long repository name is cut short instead of widening the header. */
-.gg-eyebrow, .gg-eyebrow > [data-folders-trigger] { min-width: 0; }
-.gg-eyebrow > [data-folders-trigger] > :last-child, .gg-header .gg-eyebrow > :first-child, .gg-header .gg-icon-button { flex: none; }
+.gg-title { display: flex; align-items: center; gap: 4px; min-width: 0; }
+/* A long repository name gives way before the branch does, and neither widens the header. */
+.gg-repo { flex: 0 4 auto; min-width: 72px; margin-left: -8px; font-size: var(--text-sm, 13px); }
+.gg-repo > :not(.gg-repo-name) { flex: none; }
 .gg-repo-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gg-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.gg-title-icon { width: 18px; height: 18px; flex: none; color: var(--gg-tone); }
-.gg-title h2 {
-  margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font: 600 17px/1.2 var(--font-mono); letter-spacing: -.01em; color: var(--foreground);
+.gg-title-icon { width: 14px; height: 14px; flex: none; color: var(--muted-foreground); }
+.gg-branch-title { display: flex; min-width: 0; margin: 0; }
+.gg-branch-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 600 var(--text-base, 15px)/1.3 var(--font-mono); color: var(--foreground);
 }
 /* Branch title doubles as the branch picker's trigger. */
 .gg-title { position: relative; }
 .gg-branch {
-  display: inline-flex; align-items: center; gap: 4px; min-width: 0; margin: -2px -6px; padding: 2px 6px; border: 0; border-radius: 6px;
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 28px; padding: 2px 6px; border: 0; border-radius: 6px;
   background: transparent; color: inherit; cursor: pointer; transition: background-color .15s, transform .16s var(--gg-ease);
 }
 .gg-branch:hover, .gg-branch[aria-expanded="true"] { background: var(--state-hover); }
@@ -111,44 +104,48 @@
 .gg-branch[aria-expanded="true"] .gg-branch-chevron { transform: rotate(180deg); }
 .gg-picker {
   position: absolute; top: calc(100% + 6px); left: 0; z-index: 5; width: min(480px, 100%);
-  display: grid; overflow: hidden; border: 1px solid var(--border-hairline); border-radius: 10px; background: var(--popover);
-  box-shadow: 0 16px 40px -12px rgb(0 0 0 / .4), 0 4px 12px -6px rgb(0 0 0 / .25);
+  display: grid; overflow: hidden; border: 1px solid var(--border); border-radius: 14px; background: var(--popover);
+  box-shadow: 0 24px 64px -12px var(--shadow-color), 0 8px 20px -8px var(--shadow-color);
   transform-origin: top left; animation: gg-in .15s var(--gg-ease);
 }
 .gg-picker[data-instant] { animation: none; }
-.gg-picker-search { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border-seam, var(--border)); color: var(--muted-foreground); }
-.gg-picker-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--foreground); font: 13px var(--font-sans); }
-.gg-picker-search kbd { margin-left: 0; }
-.gg-picker-list { list-style: none; margin: 0; padding: 4px; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }
-.gg-picker-group { padding: 8px 8px 4px; color: var(--subtle-foreground, var(--muted-foreground)); font: 600 10.5px/1 var(--font-sans); letter-spacing: .06em; text-transform: uppercase; }
+.gg-picker-search { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--border-seam, var(--border)); color: var(--muted-foreground); }
+.gg-picker-search:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: -2px; border-radius: 13px 13px 0 0; }
+.gg-picker-search input { flex: 1; min-width: 0; min-height: 28px; border: 0; outline: none; background: transparent; color: var(--foreground); font: var(--text-sm, 13px) var(--font-sans); }
+.gg-picker-list { list-style: none; margin: 0; padding: 4px; max-height: min(320px, calc(100dvh - var(--bbp-popover-top, 0px) - 180px)); overflow-y: auto; overscroll-behavior: contain; }
+.gg-picker-group { padding: 8px 8px 4px; color: var(--subtle-foreground); font: 600 var(--text-xs, 12px)/1 var(--font-sans); }
 .gg-picker-list button {
   display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 8px; border: 0; border-radius: 6px;
-  background: transparent; color: var(--muted-foreground); font: 12.5px var(--font-sans); text-align: left; cursor: pointer;
+  background: transparent; color: var(--muted-foreground); font: var(--text-sm, 13px) var(--font-sans); text-align: left; cursor: pointer;
 }
 .gg-picker-list button[data-active] { background: var(--state-hover); color: var(--foreground); }
 .gg-picker-list button:disabled { cursor: default; color: var(--foreground); }
-.gg-picker-list button:disabled svg { color: var(--success); }
-.gg-picker-name { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); font: 500 12.5px var(--font-mono); }
+.gg-picker-list button:disabled svg { color: var(--success-foreground); }
+.gg-picker-name { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); font: 500 var(--text-xs, 12px) var(--font-mono); }
 .gg-picker-subject { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gg-picker-list .gg-age { flex: none; font: 11.5px var(--font-mono); color: var(--subtle-foreground, var(--muted-foreground)); }
-.gg-upstream { display: inline-flex; align-items: center; gap: 4px; flex: 0 100 auto; min-width: 8em; color: var(--subtle-foreground, var(--muted-foreground)); font: 12px var(--font-mono); }
+.gg-picker-list .gg-age { flex: none; font: var(--text-xs, 12px) var(--font-sans); font-variant-numeric: tabular-nums; color: var(--subtle-foreground); }
+.gg-upstream { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--subtle-foreground); font: var(--text-xs, 12px) var(--font-mono); }
 .gg-upstream > :first-child { flex: none; }
 .gg-upstream-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gg-facts { display: flex; flex-wrap: wrap; gap: 6px; }
+.gg-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.gg-unchecked { color: var(--subtle-foreground); font-size: var(--text-xs, 12px); white-space: nowrap; }
+.gg-diverged { display: inline-flex; align-items: center; gap: 6px; color: var(--warning-text); font-size: var(--text-xs, 12px); font-weight: 500; white-space: nowrap; }
+.gg-diverged .gg-ghost { border: 1px solid var(--border); color: var(--foreground); }
 .gg-fact {
-  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px;
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: 999px;
   border: 1px solid var(--border); background: var(--surface-recessed, transparent); color: var(--muted-foreground);
-  font: 500 11.5px/1 var(--font-sans); font-variant-numeric: tabular-nums;
+  font: 500 var(--text-xs, 12px)/1 var(--font-sans); font-variant-numeric: tabular-nums;
 }
-.gg-fact[data-tone="behind"] { color: var(--gg-attention-text); border-color: color-mix(in oklch, var(--attention) 40%, transparent); background: color-mix(in oklch, var(--attention) 10%, transparent); }
-.gg-sha { font-family: var(--font-mono); cursor: pointer; transition: color .15s, border-color .15s, transform .16s var(--gg-ease); }
+.gg-sha { font-family: var(--font-mono); cursor: pointer; transition: color .15s, transform .16s var(--gg-ease); }
 .gg-sha:active { transform: scale(0.96); }
 .gg-swap { display: inline-grid; flex: none; }
 .gg-swap > * { grid-area: 1 / 1; transition: opacity .2s cubic-bezier(0.2, 0, 0, 1), scale .2s cubic-bezier(0.2, 0, 0, 1), filter .2s cubic-bezier(0.2, 0, 0, 1); }
 .gg-swap > :last-child, .gg-swap[data-done] > :first-child { opacity: 0; scale: .25; filter: blur(4px); }
 .gg-swap[data-done] > :last-child { opacity: 1; scale: 1; filter: none; }
-.gg-sha .gg-swap[data-done] > :last-child { color: var(--success); }
-.gg-sha:hover { color: var(--foreground); border-color: var(--border-hairline); }
+.gg-sha .gg-swap[data-done] > :last-child { color: var(--success-foreground); }
+.gg-sha:hover { color: var(--foreground); }
+:is(.gg-sha, .gg-breadcrumbs button, .gg-failure-body summary):focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; border-radius: 6px; }
+.gg-sha:focus-visible { border-radius: 999px; }
 .gg-banner {
   display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 8px; font-size: var(--text-xs, 12px);
   border: 1px solid var(--surface-destructive-border, color-mix(in oklch, var(--destructive) 40%, transparent));
@@ -161,71 +158,67 @@
 .gg-banner span, .gg-failure-body { text-wrap: pretty; }
 
 /* Sync: pull, push, fetch */
-.gg-sync-bar { display: inline-flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: 4px; margin-right: 4px; }
+.gg-sync-bar { display: inline-flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: 4px; }
 .gg-sync {
   --gg-sync: var(--muted-foreground);
-  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 7px;
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 6px;
   border: 1px solid var(--border); background: var(--popover); color: var(--gg-sync);
-  font: 500 12px/1 var(--font-sans); font-variant-numeric: tabular-nums; cursor: pointer;
+  font: 500 var(--text-xs, 12px)/1 var(--font-sans); font-variant-numeric: tabular-nums; cursor: pointer;
   transition: background-color .15s, border-color .15s, color .15s, transform .16s var(--gg-ease);
 }
-.gg-sync[data-tone="ahead"] { --gg-sync: var(--gg-ahead-text); }
-.gg-sync[data-tone="behind"] { --gg-sync: var(--gg-attention-text); }
+.gg-sync[data-tone="ahead"] { --gg-sync: var(--foreground); }
+.gg-sync[data-tone="behind"] { --gg-sync: var(--warning-text); }
 .gg-sync[data-tone="ahead"]:not(:disabled), .gg-sync[data-tone="behind"]:not(:disabled) {
-  border-color: color-mix(in oklch, var(--gg-sync) 45%, transparent); background: color-mix(in oklch, var(--gg-sync) 12%, var(--popover));
+  border-color: color-mix(in oklch, var(--gg-sync) 45%, transparent); background: color-mix(in oklab, var(--gg-sync) 12%, var(--popover)); color: var(--foreground);
 }
-.gg-sync:hover:not(:disabled) { background: color-mix(in oklch, var(--gg-sync) 18%, var(--popover)); color: var(--foreground); }
+.gg-sync:hover:not(:disabled) { background: var(--state-hover); color: var(--foreground); }
 .gg-sync:active:not(:disabled) { transform: scale(0.96); }
-.gg-sync:disabled { opacity: .45; cursor: default; }
+/* Ink, not opacity: the counts on a diverged branch still have to be read. */
+.gg-sync:disabled { --gg-sync: var(--subtle-foreground); border-color: var(--border-seam, var(--border)); cursor: default; }
 .gg-sync:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.gg-sync[data-active] { --gg-sync: var(--foreground); border-color: var(--border-hairline); min-width: 92px; }
-.gg-sync[data-active]:disabled { opacity: 1; }
+.gg-sync[data-active] { --gg-sync: var(--foreground); min-width: 92px; }
 .gg-sync[aria-disabled="true"] { cursor: progress; }
 .gg-sync[aria-disabled="true"]:active { transform: none; }
-.gg-sync-count { display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--gg-sync); color: var(--popover); font-size: 11px; font-weight: 700; }
+.gg-sync-count { display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--gg-sync); color: var(--popover); font-size: 11px; font-weight: 600; }
+.gg-sync:disabled .gg-sync-count { background: var(--muted); color: var(--subtle-foreground); }
 .gg-sync-cancel { width: 12px; height: 12px; margin-left: auto; opacity: .55; }
 .gg-sync[data-active]:hover .gg-sync-cancel { opacity: 1; color: var(--destructive-text); }
-.gg-fetched { margin-left: 2px; color: var(--subtle-foreground, var(--muted-foreground)); font-size: 11.5px; }
 .gg-spinner-sm { width: 12px; height: 12px; border-width: 1.5px; flex: none; }
 
 .gg-progress { position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; overflow: hidden; background: color-mix(in oklch, var(--gg-lane-0) 18%, transparent); }
 .gg-progress i {
-  display: block; height: 100%; width: 100%; background: var(--gg-lane-0); box-shadow: 0 0 8px var(--gg-lane-0);
-  transform-origin: left; transform: scaleX(var(--gg-progress, 0)); transition: transform .25s var(--gg-ease);
+  display: block; height: 100%; background: var(--gg-lane-0); transition: width .25s var(--gg-ease);
 }
-.gg-progress[data-indeterminate] i { width: 35%; transform: none; animation: gg-indeterminate 1.1s ease-in-out infinite; }
+.gg-progress[data-indeterminate] i { width: 35%; animation: gg-indeterminate 1.1s ease-in-out infinite; }
 @keyframes gg-indeterminate { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
 
 .gg-failure { align-items: flex-start; }
 .gg-failure-body { flex: 1; min-width: 0; display: grid; gap: 6px; }
 .gg-failure-body pre {
   margin: 0; padding: 6px 8px; border-radius: 6px; max-height: 96px; overflow: auto; white-space: pre-wrap; word-break: break-word;
-  background: color-mix(in oklch, var(--destructive) 10%, transparent); color: var(--foreground); font: 11px/1.45 var(--font-mono);
+  background: color-mix(in oklch, var(--destructive) 10%, transparent); color: var(--foreground); font: var(--text-xs, 12px)/1.45 var(--font-mono);
 }
+.gg-failure-body summary { line-height: 24px; cursor: pointer; }
+.gg-failure-body > .gg-ghost { justify-self: start; margin-left: -8px; }
 .gg-failure .gg-ghost { color: var(--destructive-text); }
 .gg-success {
-  display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px; font-size: var(--text-xs, 12px);
-  color: var(--success-foreground, var(--success)); background: color-mix(in oklch, var(--success) 10%, transparent);
-  border: 1px solid color-mix(in oklch, var(--success) 28%, transparent); overflow: clip;
-  transition: opacity .2s var(--gg-ease), transform .2s var(--gg-ease), height .2s var(--gg-ease), padding .2s var(--gg-ease), margin .2s var(--gg-ease);
+  display: flex; align-items: center; gap: 8px; color: var(--foreground); font-size: var(--text-xs, 12px); overflow: clip;
+  transition: opacity .2s var(--gg-ease), transform .2s var(--gg-ease), height .2s var(--gg-ease), margin .2s var(--gg-ease);
   @starting-style { opacity: 0; transform: translateY(-2px); }
 }
 /* Softer than the entrance: fade, nudge and close the gap the grid left for it. */
-.gg-success[data-leaving] { opacity: 0; transform: translateY(-2px); height: 0; padding-block: 0; margin-top: -8px; border-width: 0; }
+.gg-success[data-leaving] { opacity: 0; transform: translateY(-2px); height: 0; margin-top: -8px; }
+.gg-success svg { flex: none; color: var(--success-foreground); }
 
 /* Body */
-.gg-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 0 8px; scrollbar-width: thin; }
-.gg-clean { display: flex; align-items: center; gap: 12px; margin: 8px 14px 6px; padding: 12px; border-radius: 10px; background: color-mix(in oklch, var(--success) 8%, transparent); border: 1px solid color-mix(in oklch, var(--success) 22%, transparent); }
-.gg-clean div { display: grid; gap: 1px; }
-.gg-clean strong { font-weight: 600; color: var(--foreground); }
-.gg-clean span:not(.gg-clean-mark) { color: var(--muted-foreground); font-size: var(--text-xs, 12px); }
-.gg-clean-mark { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: color-mix(in oklch, var(--success) 22%, transparent); color: var(--success); }
-.gg-summary { display: flex; align-items: center; gap: 10px; padding: 6px 14px 4px; color: var(--muted-foreground); font-size: var(--text-xs, 12px); }
+.gg-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 0 8px; border-radius: 0 0 13px 13px; }
+.gg-clean-mark { width: 14px; height: 14px; flex: none; color: var(--success-foreground); }
+.gg-summary { display: flex; align-items: center; gap: 10px; min-height: 28px; color: var(--muted-foreground); font-size: var(--text-xs, 12px); }
 .gg-summary strong { color: var(--foreground); font-weight: 600; }
-.gg-stat { display: inline-flex; gap: 6px; font: 500 11.5px/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+.gg-stat { display: inline-flex; gap: 6px; font: 500 var(--text-xs, 12px)/1 var(--font-mono); font-variant-numeric: tabular-nums; }
 .gg-add { color: var(--gg-add); }
 .gg-del { color: var(--gg-del); }
-.gg-muted { color: var(--subtle-foreground, var(--muted-foreground)); font-family: var(--font-sans); }
+.gg-muted { color: var(--subtle-foreground); font-family: var(--font-sans); }
 .gg-blocks { display: inline-flex; gap: 2px; }
 .gg-blocks i { width: 7px; height: 7px; border-radius: 2px; background: var(--muted); }
 .gg-blocks i[data-block="added"] { background: var(--gg-add); }
@@ -233,52 +226,47 @@
 .gg-note { margin: 6px 14px; color: var(--muted-foreground); font-size: var(--text-xs, 12px); }
 .gg-danger { color: var(--destructive-text); }
 
-.gg-section { margin-top: 4px; }
+.gg-section { margin-top: 8px; }
 .gg-section ul, .gg-commit-list { list-style: none; margin: 0; padding: 0; }
 .gg-section-head {
-  position: sticky; top: -6px; z-index: 1; display: flex; align-items: center; gap: 6px; width: 100%; height: 30px; padding: 0 14px;
-  border: 0; background: color-mix(in oklch, var(--popover) 92%, transparent); backdrop-filter: blur(8px);
-  color: var(--muted-foreground); font: 600 11px/1 var(--font-sans); letter-spacing: .06em; text-transform: uppercase; text-align: left; cursor: pointer;
+  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 6px; width: 100%; height: 30px; padding: 0 14px;
+  border: 0; background: var(--popover);
+  color: var(--muted-foreground); font: 600 var(--text-xs, 12px)/1 var(--font-sans); text-align: left; cursor: pointer;
 }
 .gg-section-head:hover { color: var(--foreground); }
 .gg-chevron { width: 12px; height: 12px; transition: transform .18s var(--gg-ease); }
 .gg-section-head[aria-expanded="true"] .gg-chevron { transform: rotate(90deg); }
 .gg-section-icon { width: 13px; height: 13px; }
 .gg-section[data-area="conflicted"] .gg-section-icon { color: var(--destructive-text); }
-.gg-section[data-area="staged"] .gg-section-icon { color: var(--success); }
+.gg-section[data-area="staged"] .gg-section-icon { color: var(--success-foreground); }
 .gg-section[data-area="unstaged"] .gg-section-icon { color: var(--warning-text); }
-.gg-count { margin-left: 2px; padding: 2px 6px; border-radius: 999px; background: var(--muted); color: var(--muted-foreground); font-size: 10.5px; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.gg-count { margin-left: 2px; padding: 2px 6px; border-radius: 999px; background: var(--muted); color: var(--muted-foreground); font-size: 11px; font-variant-numeric: tabular-nums; }
 
-[data-row]:focus-visible { outline: none; box-shadow: inset 2px 0 0 var(--ring); background: var(--state-hover); }
+/* These run edge to edge in a scroller, which would clip BB's own ring outside them. */
+:is([data-row], .gg-commit, .gg-folder-list button):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; background: var(--state-hover); }
 
 .gg-change-row {
-  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto auto 14px; align-items: center; gap: 10px;
+  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 10px;
   width: 100%; height: 32px; padding: 0 14px 0 22px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
 }
-.gg-change-row:hover { background: var(--state-hover); }
+.gg-change-row:hover, .gg-change:is(:hover, :focus-within) > .gg-change-row { background: var(--state-hover); }
 .gg-change-row:disabled { cursor: default; }
 .gg-change[data-open] > .gg-change-row { background: var(--state-hover); }
 .gg-code {
-  --gg-code: var(--warning-text);
-  display: grid; place-items: center; width: 18px; height: 18px; border-radius: 5px;
-  background: color-mix(in oklch, var(--gg-code) 16%, transparent); color: var(--gg-code); font: 700 10.5px/1 var(--font-mono);
+  display: grid; place-items: center; width: 18px; height: 18px; color: var(--warning-text); font: 600 var(--text-xs, 12px)/1 var(--font-mono);
 }
-.gg-code[data-code="A"], .gg-code[data-code="C"], .gg-code[data-code="?"] { --gg-code: var(--gg-add); }
-.gg-code[data-code="D"], .gg-code[data-code="U"] { --gg-code: var(--gg-del); }
-.gg-code[data-code="R"] { --gg-code: var(--gg-lane-0); }
-.gg-code[data-code="T"] { --gg-code: var(--muted-foreground); }
+.gg-code[data-code="A"], .gg-code[data-code="C"], .gg-code[data-code="?"] { color: var(--gg-add); }
+.gg-code[data-code="D"], .gg-code[data-code="U"] { color: var(--gg-del); }
+.gg-code[data-code="R"], .gg-code[data-code="T"] { color: var(--muted-foreground); }
 .gg-path { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .gg-name { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); font-weight: 500; }
 .gg-code[data-code="D"] + .gg-path .gg-name { text-decoration: line-through; text-decoration-color: color-mix(in oklch, var(--gg-del) 60%, transparent); }
 /* rtl + bdi puts the ellipsis at the start, keeping the nearest folders visible. */
-.gg-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; color: var(--subtle-foreground, var(--muted-foreground)); font-size: var(--text-xs, 12px); }
-.gg-row-chevron { width: 13px; height: 13px; color: var(--subtle-foreground, var(--muted-foreground)); opacity: 0; transition: transform .18s var(--gg-ease), opacity .15s; }
-.gg-change-row:hover .gg-row-chevron, .gg-change-row:focus-visible .gg-row-chevron, .gg-change[data-open] .gg-row-chevron { opacity: 1; }
-.gg-change[data-open] .gg-row-chevron { transform: rotate(180deg); }
+.gg-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; color: var(--subtle-foreground); font-size: var(--text-xs, 12px); }
 
 .gg-diff {
   margin: 2px 14px 10px 22px; max-height: 380px; overflow: auto; border: 1px solid var(--border); border-radius: 8px;
-  background: var(--surface-recessed-solid, var(--card)); font-size: 12px;
+  background: var(--surface-recessed-solid, var(--popover)); font-size: var(--text-xs, 12px);
   transition: height .22s var(--gg-ease), opacity .16s ease-out;
   @starting-style { height: 0; opacity: 0; }
 }
@@ -293,8 +281,8 @@
 /* Commits */
 .gg-commits { margin-top: 8px; }
 .gg-commit {
-  display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 14px 0 12px; border: 0;
-  background: transparent; color: var(--muted-foreground); font: inherit; text-align: left; cursor: pointer;
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 14px 0 12px; border: 0; overflow-x: clip;
+  background: transparent; color: var(--subtle-foreground); font: inherit; text-align: left; cursor: pointer;
 }
 .gg-commit:hover { background: var(--state-hover); }
 .gg-commit[data-unpushed] { color: var(--foreground); }
@@ -302,8 +290,9 @@
 .gg-graph path { fill: none; stroke-width: 2; stroke-linecap: round; }
 .gg-graph .gg-node { stroke-width: 2; }
 .gg-graph .gg-halo { opacity: .22; }
-.gg-commit-list li:last-child .gg-graph { mask-image: linear-gradient(to bottom, #000 60%, transparent); }
-.gg-subject { flex: 1 1 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gg-commit-list li:last-child .gg-graph { mask-image: linear-gradient(to bottom, black 60%, transparent); }
+/* The subject gives way first, down to a few words, so a ref stays readable beside it. */
+.gg-subject { flex: 1 99999 auto; min-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gg-ref {
   --gg-ref: var(--muted-foreground);
   display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; max-width: 160px; height: 20px; padding: 0 7px; border-radius: 6px;
@@ -313,18 +302,17 @@
 .gg-ref > svg, .gg-ref > span:first-child { flex: none; }
 /* A floor keeps a few characters of every ref readable when the row is tight. */
 .gg-ref-name { min-width: 4ch; overflow: hidden; text-overflow: ellipsis; }
-.gg-ref[data-kind="head"] { background: color-mix(in oklch, var(--gg-ref) 16%, transparent); }
-.gg-ref[data-kind="local"] { --gg-ref: var(--foreground); border-color: var(--border-hairline); }
-.gg-ref[data-kind="remote"] { --gg-ref: var(--subtle-foreground, var(--muted-foreground)); border-style: dashed; }
-.gg-ref[data-kind="tag"] { --gg-ref: var(--gg-attention-text); }
-.gg-meta { display: inline-flex; gap: 10px; flex: none; justify-content: flex-end; min-width: 92px; font: 11.5px/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--subtle-foreground, var(--muted-foreground)); }
-.gg-short { opacity: 0; transition: opacity .15s; }
+.gg-ref[data-kind="local"] { --gg-ref: var(--foreground); border-color: var(--border); }
+.gg-ref[data-kind="remote"] { --gg-ref: var(--subtle-foreground); border-style: dashed; }
+.gg-ref[data-kind="tag"] { --gg-ref: var(--warning-text); }
+.gg-ref-more { display: none; flex: none; font-variant-numeric: tabular-nums; }
+.gg-meta { display: inline-flex; gap: 10px; flex: none; justify-content: flex-end; min-width: 92px; font: var(--text-xs, 12px)/1 var(--font-sans); font-variant-numeric: tabular-nums; color: var(--subtle-foreground); }
+.gg-short { font-family: var(--font-mono); opacity: 0; transition: opacity .15s; }
 .gg-commit:hover .gg-short, .gg-commit:focus-visible .gg-short { opacity: 1; }
 /* The split view's detail pane shows the sha; the list's room goes to subjects and refs. */
 .gg-body[data-split] .gg-meta > .gg-short { display: none; }
 .gg-body[data-split] .gg-commit .gg-meta { min-width: 0; }
-.gg-age { min-width: 32px; text-align: right; }
-.gg-copied { display: inline-flex; align-items: center; gap: 4px; color: var(--success); font-family: var(--font-sans); }
+.gg-age { min-width: 32px; text-align: right; white-space: nowrap; }
 
 /* Live change: one tint flash on a row that just appeared or changed */
 .gg-change, .gg-commit-list li { position: relative; }
@@ -339,55 +327,40 @@
 .gg-stash-list { list-style: none; margin: 0; padding: 0; }
 .gg-stash-row { position: relative; display: flex; align-items: center; }
 .gg-stash-main {
-  display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; height: 32px; padding: 0 14px 0 22px; border: 0;
+  /* In line with the file names above. */
+  display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; height: 32px; padding: 0 14px 0 52px; border: 0;
   background: transparent; color: var(--foreground); font: inherit; text-align: left; cursor: pointer;
 }
-.gg-stash-main:hover, .gg-stash[data-open] .gg-stash-main { background: var(--state-hover); }
-.gg-stash-icon { width: 14px; height: 14px; flex: none; color: var(--gg-lane-3); }
-.gg-stash-ref { flex: none; color: var(--subtle-foreground, var(--muted-foreground)); font: 11.5px var(--font-mono); }
-.gg-stash-main .gg-age { flex: none; font: 11.5px var(--font-mono); color: var(--subtle-foreground, var(--muted-foreground)); }
-/* Actions sit over the row's right edge, shown on hover or keyboard focus. */
-.gg-stash-actions {
-  position: absolute; right: 10px; display: flex; gap: 2px; padding-left: 24px; opacity: 0; pointer-events: none;
-  background: linear-gradient(to right, transparent, var(--popover) 24px); transition: opacity .15s;
+.gg-stash-row:is(:hover, :focus-within) .gg-stash-main, .gg-stash[data-open] .gg-stash-main { background: var(--state-hover); }
+.gg-stash-ref { flex: none; color: var(--subtle-foreground); font: var(--text-xs, 12px) var(--font-mono); }
+.gg-stash-main .gg-age { flex: none; font: var(--text-xs, 12px) var(--font-sans); font-variant-numeric: tabular-nums; color: var(--subtle-foreground); }
+/* Row actions cover the figures on hover or focus, in the highlighted row's own colour, inside its focus ring. */
+.gg-row-actions, .gg-stash-actions {
+  position: absolute; top: 2px; right: 2px; display: flex; gap: 2px; padding: 0 8px; opacity: 0; pointer-events: none;
+  background: linear-gradient(var(--state-hover), var(--state-hover)), var(--popover); transition: opacity .15s;
 }
-/* The strip's fade never takes clicks; only its buttons do, once shown. */
-.gg-stash-row:hover .gg-stash-actions, .gg-stash-row:focus-within .gg-stash-actions, .gg-stash[data-open] .gg-stash-actions { opacity: 1; }
-.gg-stash-row:hover .gg-stash-actions > *, .gg-stash-row:focus-within .gg-stash-actions > *, .gg-stash[data-open] .gg-stash-actions > * { pointer-events: auto; }
-.gg-stash-row:hover .gg-age, .gg-stash-row:focus-within .gg-age { visibility: hidden; }
-
-/* A change row's action, over its right edge on hover or keyboard focus. */
-.gg-change { position: relative; }
-.gg-row-actions {
-  position: absolute; top: 4px; right: 34px; display: flex; padding-left: 24px; opacity: 0; pointer-events: none;
-  background: linear-gradient(to right, transparent, var(--popover) 24px); transition: opacity .15s;
-}
-.gg-change:hover > .gg-row-actions, .gg-change:focus-within > .gg-row-actions { opacity: 1; }
-.gg-change:hover > .gg-row-actions > *, .gg-change:focus-within > .gg-row-actions > * { pointer-events: auto; }
+:is(.gg-change, .gg-stash-row):is(:hover, :focus-within) > :is(.gg-row-actions, .gg-stash-actions), .gg-stash[data-open] .gg-stash-actions { opacity: 1; pointer-events: auto; }
 .gg-change-row[aria-disabled] { cursor: default; }
 
-/* Hold to confirm: the fill grows for 2s while held and snaps back on release. */
+/* Hold to confirm: the bar grows for 2s while held and snaps back on release.
+   Red text waits for its own tint, because it is too faint on a highlighted row. */
 .gg-hold {
-  position: relative; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; overflow: hidden;
-  border: 0; border-radius: 6px; background: transparent; color: var(--destructive-text); font: inherit; cursor: pointer;
+  --gg-hold: color-mix(in oklab, var(--destructive) 12%, var(--popover));
+  position: relative; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; overflow: hidden;
+  border: 0; border-radius: 6px; background: transparent; color: var(--muted-foreground); font: inherit; cursor: pointer;
   user-select: none; touch-action: none; transition: background-color .15s, transform .16s var(--gg-ease);
 }
-.gg-hold:hover:not(:disabled) { background: color-mix(in oklch, var(--destructive) 12%, transparent); }
+.gg-hold:hover:not(:disabled), .gg-hold[data-holding], .gg-hold[data-armed] { background: var(--gg-hold); color: var(--destructive-text); }
 .gg-hold:active:not(:disabled) { transform: scale(0.96); }
 .gg-hold:disabled { opacity: .45; cursor: default; }
 .gg-hold:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.gg-hold > :not(.gg-hold-fill) { position: relative; }
 .gg-hold-fill {
-  position: absolute; inset: 0; background: color-mix(in oklch, var(--destructive) 32%, transparent);
+  position: absolute; inset: auto 0 0; height: 3px; background: var(--destructive-text);
   clip-path: inset(0 100% 0 0); transition: clip-path .2s ease-out;
 }
 .gg-hold[data-holding] .gg-hold-fill { clip-path: inset(0 0 0 0); transition: clip-path 2s linear; }
-.gg-hold[data-armed] { background: color-mix(in oklch, var(--destructive) 18%, transparent); }
 
 /* Expanded commit */
-.gg-commit .gg-row-chevron { flex: none; }
-.gg-commit:hover .gg-row-chevron, .gg-commit:focus-visible .gg-row-chevron, .gg-commit[aria-expanded="true"] .gg-row-chevron { opacity: 1; }
-.gg-commit[aria-expanded="true"] .gg-row-chevron { transform: rotate(180deg); }
 .gg-commit-list li[data-open] > .gg-commit { background: var(--state-hover); color: var(--foreground); }
 .gg-commit-list li[data-open] > .gg-commit .gg-subject { font-weight: 600; }
 .gg-commit-panel {
@@ -398,106 +371,134 @@
 .gg-rails { position: absolute; left: 12px; top: 0; height: 100%; overflow: visible; }
 .gg-rails line { stroke-width: 2; vector-effect: non-scaling-stroke; }
 .gg-commit-body {
-  display: grid; gap: 10px; padding: 12px; border-radius: 10px;
-  border: 1px solid var(--border); background: var(--surface-recessed, transparent);
+  display: grid; gap: 10px; padding: 4px 0;
 }
-.gg-message { margin: 0; text-wrap: pretty; max-height: 180px; overflow: auto; white-space: pre-wrap; color: var(--muted-foreground); font-size: 12.5px; line-height: 1.5; }
+.gg-message { margin: 0; text-wrap: pretty; max-height: 180px; overflow: auto; white-space: pre-wrap; color: var(--muted-foreground); font-size: var(--text-sm, 13px); line-height: 1.5; }
 .gg-commit-meta { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted-foreground); font-size: var(--text-xs, 12px); }
 .gg-commit-meta strong { color: var(--foreground); font-weight: 600; }
-.gg-avatar {
-  display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%;
-  background: color-mix(in oklch, var(--gg-lane-1) 22%, transparent); color: var(--gg-lane-1); font: 700 9.5px/1 var(--font-sans);
-}
 .gg-commit-summary { padding: 0; }
-.gg-commit-files { margin: 0 -12px; }
-.gg-commit-files .gg-change-row { padding-left: 12px; padding-right: 12px; }
-.gg-commit-files .gg-diff { margin: 2px 12px 8px; }
+.gg-commit-files .gg-change-row { padding-inline: 0; }
+.gg-commit-files .gg-diff { margin: 2px 0 8px; }
 
-/* Footer */
-.gg-footer {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px;
-  border-top: 1px solid var(--border-seam, var(--border)); background: var(--surface-recessed, transparent);
-  color: var(--subtle-foreground, var(--muted-foreground)); font-size: 11.5px;
-}
-.gg-keys { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-.gg-panel kbd {
-  display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; margin-left: 6px; border-radius: 4px;
-  border: 1px solid var(--border); border-bottom-width: 2px; background: var(--popover); color: var(--muted-foreground);
-  font: 500 10.5px/1 var(--font-sans);
-}
-.gg-keys > span { white-space: nowrap; }
-.gg-keys kbd + kbd { margin-left: 2px; }
-.gg-ghost kbd { margin-left: 2px; }
-.gg-live { display: inline-flex; align-items: center; gap: 6px; flex: none; font-variant-numeric: tabular-nums; }
-/* Pings once per update, so it moves only when something did. */
-.gg-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); animation: gg-pulse .9s ease-out; }
-.gg-live[data-state="loading"] .gg-live-dot { background: var(--gg-lane-0); }
-.gg-live[data-state="error"] .gg-live-dot { background: var(--destructive); animation: none; }
-@keyframes gg-pulse { from { box-shadow: 0 0 0 0 color-mix(in oklch, var(--success) 70%, transparent); } to { box-shadow: 0 0 0 7px transparent; } }
+/* Footer: only while the status cannot be trusted. */
+.gg-footer:not(:empty) { padding: 8px 14px; border-top: 1px solid var(--border-seam, var(--border)); color: var(--muted-foreground); font-size: var(--text-xs, 12px); overflow-wrap: anywhere; }
+.gg-footer[data-tone="danger"] { color: var(--destructive-text); }
 /* Reduced motion keeps opacity cues and drops movement and size changes. */
 @media (prefers-reduced-motion: reduce) {
   .gg-picker { animation: none; }
   .gg-stash-actions, .gg-row-actions { transition: none; }
   .gg-dialog[data-morph], .gg-dialog[data-morph] .gg-panel { transition: none; }
-  .gg-live-dot, .gg-spinner, .gg-diff-loading i, .gg-progress i { animation: none; }
-  .gg-diff, .gg-commit-panel, .gg-success { transition-property: opacity; }
-  .gg-ghost:active, .gg-sync:active, .gg-sha:active { transform: none; }
+  .gg-diff-loading i { animation: none; }
+  .gg-progress i, .gg-chevron, .gg-branch-chevron { transition: none; }
+  .gg-diff, .gg-commit-panel, .gg-success, .gg-swap > * { transition-property: opacity; }
+  :is(.gg-ghost, .gg-sync, .gg-sha, .gg-branch, .gg-hold):active:not(:disabled) { transform: none; }
+  /* Work still under way pulses, so it never looks stalled. */
+  .gg-spinner, .gg-progress[data-indeterminate] i { animation: gg-pulse 1s ease-in-out infinite alternate; }
+  .gg-progress[data-indeterminate] i { width: 100%; }
 }
-@media (max-width: 520px) { .gg-keys { display: none; } .gg-blocks { display: none; } }
+@keyframes gg-pulse { to { opacity: .35; } }
+@media (max-width: 520px) { .gg-blocks { display: none; } }
 
-.gg-folder-picker { padding: 16px; display: flex; flex-direction: column; gap: 10px; min-height: 0; flex: 1; }
-.gg-folder-jumps { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; }
+.gg-folder-picker > .bbp-head { margin: -12px -14px 0; }
+.gg-folder-picker { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; min-height: 0; flex: 1; }
+.gg-folder-jumps { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: var(--text-xs, 12px); }
 .gg-folder-jumps .gg-ghost { border: 1px solid var(--border); background: var(--surface-recessed, transparent); }
-.gg-folder-jumps .gg-ghost[data-active] { background: var(--state-active, var(--accent)); color: var(--foreground); border-color: var(--border-hairline, var(--border)); }
+.gg-folder-jumps .gg-ghost[data-active] { background: var(--state-hover); color: var(--foreground); }
 .gg-folder-jumps .gg-ghost:disabled { cursor: default; }
-.gg-breadcrumbs { display: flex; flex-wrap: wrap; gap: 4px; color: var(--muted-foreground); font-size: 12px; }
+.gg-breadcrumbs { display: flex; flex-wrap: wrap; gap: 4px; color: var(--muted-foreground); font-size: var(--text-xs, 12px); }
+.gg-breadcrumbs button { min-width: 24px; min-height: 24px; }
 .gg-breadcrumbs button:hover { color: var(--foreground); text-decoration: underline; }
-.gg-folder-search { width: 100%; border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; background: transparent; color: var(--foreground); font: inherit; }
-.gg-folder-search:focus { outline: 2px solid var(--primary); outline-offset: 2px; }
-.gg-folder-path { color: var(--muted-foreground); font-family: var(--font-mono); font-size: 11px; overflow-wrap: anywhere; margin: 0; }
+.gg-folder-search { width: 100%; border: 1px solid var(--border); border-radius: 6px; height: 28px; padding: 0 10px; box-sizing: border-box; background: transparent; color: var(--foreground); font: inherit; }
+.gg-folder-search:focus-visible { outline: 2px solid var(--ring); outline-offset: -1px; }
+.gg-folder-path { color: var(--muted-foreground); font-family: var(--font-mono); font-size: var(--text-xs, 12px); overflow-wrap: anywhere; margin: 0; }
 .gg-worktree-path { display: block; }
-.gg-folder-results { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-.gg-folder-parent { color: var(--muted-foreground); font-family: var(--font-mono); font-size: 11px; }
+.gg-folder-results { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+.gg-folder-parent { color: var(--muted-foreground); font-family: var(--font-mono); font-size: var(--text-xs, 12px); }
 .gg-folder-list { list-style: none; padding: 0; margin: 0; }
 .gg-folder-list li { display: flex; }
-.gg-folder-list button { display: flex; align-items: center; gap: 8px; padding: 10px 8px; border-radius: 5px; text-align: left; }
+.gg-folder-list button { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; text-align: left; }
 .gg-folder-list button:first-child { flex: 1; min-width: 0; }
-.gg-folder-list button:hover, .gg-folder-list button:focus-visible { background: var(--accent); }
+.gg-folder-list button:hover { background: var(--state-hover); }
 .gg-folder-list button span:not(.gg-spacer):not(.gg-tag) { overflow-wrap: anywhere; }
-.gg-folder-picker footer { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; border-top: 1px solid var(--border); padding-top: 12px; }
+.gg-folder-picker footer { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; border-top: 1px solid var(--border-seam, var(--border)); padding-top: 12px; }
 
-.gg-composer { padding: 8px 12px; border-bottom: 1px solid var(--border); }
-.gg-composer form { display: grid; gap: 8px; }
+/* The summary and the commit button share a row; the open form takes the next one. */
+.gg-composer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 14px; }
+.gg-composer form { display: grid; flex: 1 0 100%; min-width: 0; gap: 8px; padding-bottom: 4px; }
 .gg-composer form:focus { outline: none; }
-.gg-composer p { margin: 0; font-size: 12px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.gg-composer p { margin: 0; font-size: var(--text-xs, 12px); color: var(--muted-foreground); overflow-wrap: anywhere; }
 .gg-composer p[role="alert"] { color: var(--destructive-text); font-weight: 500; }
 .gg-composer p[role="status"] { color: var(--warning-text); font-weight: 500; }
-.gg-composer textarea { display: block; width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 5px; background: transparent; color: var(--foreground); resize: vertical; }
+.gg-composer textarea {
+  display: block; width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px;
+  background: transparent; color: var(--foreground); font: var(--text-sm, 13px)/1.45 var(--font-sans); resize: vertical; text-wrap-style: stable;
+}
+.gg-composer textarea:focus-visible { outline: 2px solid var(--ring); outline-offset: -1px; }
+.gg-composer textarea::placeholder { color: var(--subtle-foreground); }
 .gg-index-action { white-space: nowrap; }
 
 .gg-commit-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.gg-commit-submit { border: 1px solid var(--border); border-radius: 5px; padding: 5px 8px; color: var(--primary-foreground); background: var(--primary); font: inherit; }
-.gg-commit-submit:disabled { opacity: .45; cursor: not-allowed; }
+.gg-primary { height: 28px; padding: 0 12px; border: 0; border-radius: 6px; color: var(--primary-foreground); background: var(--primary); font: 500 var(--text-sm, 13px)/1 var(--font-sans); white-space: nowrap; cursor: pointer; }
+.gg-primary:hover:not(:disabled) { background: color-mix(in oklab, var(--primary) 88%, var(--popover)); }
+.gg-primary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.gg-primary:disabled { opacity: .5; cursor: default; }
 
 @container git-glance (max-width: 600px) {
-  .gg-sync-bar { width: 100%; }
-  .gg-fetched { flex-basis: 100%; overflow-wrap: anywhere; }
-  .gg-title { flex-wrap: wrap; }
-  .gg-upstream { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .gg-upstream { max-width: 100%; overflow-wrap: anywhere; }
   .gg-upstream-name { white-space: normal; }
-  /* The full name wraps beside its icon: touch has no tooltip to read a cut-off name. */
-  .gg-branch { max-width: calc(100% - 26px); text-align: left; }
-  .gg-title h2 { white-space: normal; overflow-wrap: anywhere; }
+  /* The full name wraps: touch has no tooltip to read a cut-off name. */
+  .gg-branch { text-align: left; }
+  .gg-branch-name { white-space: normal; overflow-wrap: anywhere; }
   /* The hover-only short sha has no hover on narrow touch panels; its room goes to subjects and refs. */
   .gg-meta > .gg-short { display: none; }
   .gg-meta { min-width: 0; }
   .gg-body[data-split] { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(120px, 40%) minmax(0, 1fr); }
-  .gg-body[data-split] > .gg-list { border-right: 0; border-bottom: 1px solid var(--border); }
+  .gg-body[data-split] > .gg-list { border-right: 0; border-bottom: 1px solid var(--border-seam, var(--border)); }
+}
+
+/* A phone, or the lists beside the detail pane: one ref a row and a count of the rest, so the subject and age always fit. */
+@container gg-list (max-width: 480px) {
+  .gg-commit .gg-subject { min-width: 5em; }
+  .gg-ref ~ .gg-ref:not(.gg-ref-more) { display: none; }
+  .gg-ref-more { display: inline-flex; }
+}
+
+/* On a phone the repository and buttons fill a line, so the branch takes the next one and stays readable. */
+@container git-glance (max-width: 480px) {
+  .gg-title { flex-wrap: wrap; }
+  .gg-repo { flex: 0 1 auto; max-width: calc(100% - 160px); }
+  .gg-branch-title { order: 1; max-width: 100%; margin-left: -6px; }
+  .gg-title::after { content: ''; flex-basis: 100%; }
 }
 
 .gg-images { display: flex; flex-wrap: wrap; gap: 16px; padding: 12px; overflow: auto; }
 .gg-images figure { flex: 1 1 240px; min-width: 0; margin: 0; }
-.gg-images figcaption { margin-bottom: 8px; color: var(--muted-foreground); font-size: 12px; }
+.gg-images figcaption { margin-bottom: 8px; color: var(--muted-foreground); font-size: var(--text-xs, 12px); }
 .gg-images img { display: block; max-width: 100%; max-height: 480px; object-fit: contain;
-  background: repeating-conic-gradient(#8882 0% 25%, transparent 0% 50%) 0 / 16px 16px; }
+  background: repeating-conic-gradient(color-mix(in oklch, var(--foreground) 12%, transparent) 0% 25%, transparent 0% 50%) 0 / 16px 16px; }
 .gg-images img[hidden] { display: none; }
+
+@media (pointer: coarse) {
+  .gg-ghost, .gg-hold, .gg-primary, .gg-sync, .gg-sha, .gg-branch, .gg-folder-search,
+  .gg-breadcrumbs button, .gg-folder-list button, .gg-picker-search input { min-height: 44px; }
+  .gg-ghost, .gg-hold, .gg-breadcrumbs button, .gg-folder-list button + button { min-width: 44px; justify-content: center; }
+  .gg-section-head, .gg-change-row, .gg-commit, .gg-stash-main, .gg-flash, .gg-picker-list button { height: 44px; }
+  .gg-failure-body summary { line-height: 44px; }
+  /* Graph lanes stretch to the taller rows; the nodes keep their shape. */
+  .gg-graph path { transform: scaleY(1.375); transform-origin: 0 16px; vector-effect: non-scaling-stroke; }
+  /* The box covers the stretch, so the last row's fade does too. */
+  .gg-graph { box-sizing: content-box; padding-block: 6px; }
+  /* Touch has no hover, so row actions take their own space instead of covering the figures. */
+  .gg-change { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .gg-change > .gg-diff { grid-column: 1 / -1; }
+  .gg-change-row { padding-right: 8px; }
+  .gg-row-actions, .gg-stash-actions { position: static; padding: 0 6px 0 0; opacity: 1; pointer-events: auto; background: none; }
+  .gg-row-actions .gg-hold:not([data-armed]) { width: 44px; justify-content: center; }
+  .gg-row-actions .gg-hold:not([data-armed]) > span:last-child { display: none; }
+  /* The question takes Stage's room, not the file name's, and stays under the finger. */
+  .gg-row-actions:has(.gg-hold[data-armed]) .gg-index-action { display: none; }
+}
+@media (pointer: coarse) and (max-width: 520px) {
+  .gg-stash-actions svg, .gg-stash-ref { display: none; }
+  .gg-stash-main { padding: 0 4px 0 22px; }
+}

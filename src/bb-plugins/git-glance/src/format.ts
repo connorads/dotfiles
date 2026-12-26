@@ -11,6 +11,13 @@ export function age(unixSeconds: number, now = Date.now()): string {
   return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: '2-digit' }) });
 }
 
+/** The same age as a phrase: "just now" for the first minute, "5m ago", then the date alone. */
+export function ago(unixSeconds: number, now = Date.now()): string {
+  if (now / 1000 - unixSeconds < 60) return 'just now';
+  const text = age(unixSeconds, now);
+  return /^\d+[mhd]$/.test(text) ? `${text} ago` : text;
+}
+
 export type Block = 'added' | 'removed' | 'neutral';
 /** GitHub-style five-block diffstat; any change shows at least one coloured block. */
 export function diffBlocks(added: number, removed: number, blocks = 5): Block[] {

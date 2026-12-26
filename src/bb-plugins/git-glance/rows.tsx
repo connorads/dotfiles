@@ -1,8 +1,8 @@
 import { useContext, useEffect, useState, type ReactNode } from 'react';
-import { experimental_Diff as Diff, experimental_Icon as Icon, useRpc } from '@get-bb/plugin-sdk/app';
+import { experimental_Diff as Diff, useRpc } from '@get-bb/plugin-sdk/app';
 import type { Change, DiffSource, rpcContract } from './contracts.ts';
 import { splitPath } from './src/format.ts';
-import { codeNames, DiffBar, message, Zoomed } from './ui.tsx';
+import { codeNames, LineCounts, message, Zoomed } from './ui.tsx';
 
 /** A changed file, from the working tree or from one commit. */
 export type FileRow = Pick<Change, 'path' | 'origPath' | 'code' | 'added' | 'removed'>;
@@ -18,7 +18,6 @@ export function ChangeRow({ file, source, threadId, open, onToggle, flash = null
 }) {
   const { dir, name } = splitPath(file.path);
   const directory = file.path.endsWith('/');
-  const counted = file.added !== null && file.removed !== null;
   const note = directory ? 'folder' : file.code === '?' ? 'new' : file.code === 'U' ? '' : 'binary';
   return <li className="gg-change" data-open={open || undefined}>
     {flash && <span className="gg-flash" key={flash} aria-hidden />}
@@ -42,11 +41,9 @@ export function ChangeRow({ file, source, threadId, open, onToggle, flash = null
         <span className="gg-name">{name}</span>
         {(dir || file.origPath) && <span className="gg-dir"><bdi>{file.origPath ? `from ${file.origPath}` : dir}</bdi></span>}
       </span>
-      {counted
-        ? <span className="gg-stat"><span className="gg-add">+{file.added}</span><span className="gg-del">−{file.removed}</span></span>
+      {file.added !== null && file.removed !== null
+        ? <LineCounts added={file.added} removed={file.removed} />
         : <span className="gg-stat gg-muted">{note}</span>}
-      {counted ? <DiffBar added={file.added} removed={file.removed} /> : <span />}
-      {!directory && <Icon name="ChevronDown" className="gg-row-chevron" />}
     </button>
     {action && <span className="gg-row-actions">{action}</span>}
     {open && inline && <DiffPane file={file} source={source} threadId={threadId} />}

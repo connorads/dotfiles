@@ -28,11 +28,14 @@ function HostRepoLabel({ item, home }: { item: HostCandidate; home: string }) {
  * Browses and searches folders on the thread's host for a repository. As the empty state
  * of a checkout without one, it replaces the pop-up body and has nothing to go back to.
  */
-export function FolderPicker({ threadId, embedded = false, onSelected, onClose, onBusy }: {
+export function FolderPicker({ threadId, embedded = false, onSelected, onBack, onClose, onBusy }: {
   threadId: string; embedded?: boolean;
   /** Resolves once the chosen repository shows; the picker stays busy until then. */
   onSelected: () => Promise<void>;
-  onClose?: () => void; onBusy?: (busy: boolean) => void;
+  /** Returns to the repository view, when there is one. */
+  onBack?: () => void;
+  /** Closes the whole pop-up. */
+  onClose: () => void; onBusy?: (busy: boolean) => void;
 }) {
   const rpc = useRpc<typeof rpcContract>();
   const [nav, setNav] = useState<{ path: string; keepQuery?: boolean; seq: number }>({ path: '.', seq: 0 });
@@ -158,6 +161,8 @@ export function FolderPicker({ threadId, embedded = false, onSelected, onClose, 
       : `Search ${count}${nested.truncated ? '+' : ''} ${count === 1 ? 'repository' : 'repositories'} or path…`;
 
   function keys(event: React.KeyboardEvent<HTMLElement>) {
+    // The pop-up handles Escape itself; its other keys must not fire while typing a path.
+    if (event.key === 'Escape') return;
     event.stopPropagation();
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const rows = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-row]') ?? []);
@@ -180,11 +185,10 @@ export function FolderPicker({ threadId, embedded = false, onSelected, onClose, 
   }
 
   return <section className="gg-folder-picker" aria-label="Choose repository" onKeyDown={keys}>
-    <header className="gg-eyebrow">
-      {embedded ? <><Icon name="FolderUnknown" className="size-4" /><strong>No repository here</strong><span>Choose a repository to inspect.</span></>
-        : <strong>Choose repository</strong>}
-      <span className="gg-spacer" />
-      {onClose && <button type="button" className="gg-ghost" disabled={busy} onClick={onClose}>Back to Git</button>}
+    <header className="bbp-head">
+      <h2 className="bbp-title">{embedded ? 'No repository here' : 'Choose repository'}</h2>
+      {onBack && <button type="button" className="gg-ghost" disabled={busy} title="Back to Git status (esc)" onClick={onBack}>Back to Git</button>}
+      <button type="button" className="bbp-icon-button" aria-label="Close" title={onBack ? 'Close' : 'Close (esc)'} onClick={onClose}><Icon name="X" className="size-3.5" /></button>
     </header>
     <div className="gg-folder-jumps" role="toolbar" aria-label="Quick locations">
       <button type="button" className="gg-ghost" disabled={busy || !listing?.parent} title="Up one folder (←)" onClick={up}>
@@ -212,7 +216,7 @@ export function FolderPicker({ threadId, embedded = false, onSelected, onClose, 
         <li>
           <button type="button" data-row disabled={busy} onClick={() => openPath(trimmed, true)}>
             <Icon name="Folder" className="size-4" /><span>Open folder <strong>{trimmed}</strong></span>
-            <span className="gg-spacer" /><kbd className="gg-tag">↵</kbd>
+            <span className="gg-spacer" /><kbd className="bbp-kbd">↵</kbd>
           </button>
         </li>
       </ul>}
@@ -226,9 +230,9 @@ export function FolderPicker({ threadId, embedded = false, onSelected, onClose, 
             return <li key={match}>
               <button type="button" data-row data-browse={abs} disabled={busy} onClick={() => void select(abs)}>
                 <Icon name="FolderGit" className="size-4" /><PathLabel path={match} />
-                <span className="gg-spacer" />{!directPath && index === 0 && <kbd className="gg-tag">↵</kbd>}
+                <span className="gg-spacer" />{!directPath && index === 0 && <kbd className="bbp-kbd">↵</kbd>}
               </button>
-              <button type="button" disabled={busy} aria-label={`Browse ${match} and worktrees`} title="Browse folders and worktrees" onClick={() => openPath(abs)}><Icon name="ChevronRight" className="size-3" /></button>
+              <button type="button" disabled={busy} aria-label={`Browse ${match} and worktrees`} title="Browse folders and worktrees (→)" onClick={() => openPath(abs)}><Icon name="ChevronRight" className="size-3" /></button>
             </li>;
           })}
         </ul>
@@ -246,9 +250,9 @@ export function FolderPicker({ threadId, embedded = false, onSelected, onClose, 
               <HostRepoLabel item={item} home={home} />
               <span className="gg-spacer" />
               {item.source === 'dotfiles' ? <span className="gg-tag">bare</span> : item.source === 'project' ? <span className="gg-tag">Project</span> : null}
-              {!directPath && matches.length === 0 && index === 0 && <kbd className="gg-tag">↵</kbd>}
+              {!directPath && matches.length === 0 && index === 0 && <kbd className="bbp-kbd">↵</kbd>}
             </button>
-            {item.source !== 'dotfiles' && <button type="button" disabled={busy} aria-label={`Browse ${item.label ?? item.path} and worktrees`} title="Browse folders and worktrees" onClick={() => openPath(item.path)}><Icon name="ChevronRight" className="size-3" /></button>}
+            {item.source !== 'dotfiles' && <button type="button" disabled={busy} aria-label={`Browse ${item.label ?? item.path} and worktrees`} title="Browse folders and worktrees (→)" onClick={() => openPath(item.path)}><Icon name="ChevronRight" className="size-3" /></button>}
           </li>)}
         </ul>
       </>}
@@ -263,7 +267,7 @@ export function FolderPicker({ threadId, embedded = false, onSelected, onClose, 
             return <li key={`${pick.path}\0${pick.worktree ?? ''}`}>
               <button type="button" data-row data-browse={pick.worktree === undefined ? abs : undefined} disabled={busy} title={pick.worktree ?? abs} onClick={() => void select(pick.path, pick.worktree)}>
                 <Icon name="Clock" className="size-4" /><PathLabel path={display} />
-                <span className="gg-spacer" />{index === 0 && <kbd className="gg-tag">↵</kbd>}
+                <span className="gg-spacer" />{index === 0 && <kbd className="bbp-kbd">↵</kbd>}
               </button>
             </li>;
           })}
@@ -288,7 +292,7 @@ export function FolderPicker({ threadId, embedded = false, onSelected, onClose, 
               <Icon name={folder.repository ? 'FolderGit' : 'Folder'} className="size-4" /><span>{folder.name}</span>
               <span className="gg-spacer" />{folder.repository ? <span className="gg-tag">Git</span> : <Icon name="ChevronRight" className="size-3" />}
             </button>
-            {folder.repository && <button type="button" disabled={busy} aria-label={`Browse ${folder.name} and worktrees`} title="Browse folders and worktrees" onClick={() => openPath(next)}><Icon name="ChevronRight" className="size-3" /></button>}
+            {folder.repository && <button type="button" disabled={busy} aria-label={`Browse ${folder.name} and worktrees`} title="Browse folders and worktrees (→)" onClick={() => openPath(next)}><Icon name="ChevronRight" className="size-3" /></button>}
           </li>;
         })}
       </ul>}
@@ -303,7 +307,7 @@ export function FolderPicker({ threadId, embedded = false, onSelected, onClose, 
               <span className="gg-spacer" />
               {item.source === 'dotfiles' ? <span className="gg-tag">bare</span> : item.source === 'project' ? <span className="gg-tag">Project</span> : null}
             </button>
-            {item.source !== 'dotfiles' && <button type="button" disabled={busy} aria-label={`Browse ${item.label ?? item.path} and worktrees`} title="Browse folders and worktrees" onClick={() => openPath(item.path)}><Icon name="ChevronRight" className="size-3" /></button>}
+            {item.source !== 'dotfiles' && <button type="button" disabled={busy} aria-label={`Browse ${item.label ?? item.path} and worktrees`} title="Browse folders and worktrees (→)" onClick={() => openPath(item.path)}><Icon name="ChevronRight" className="size-3" /></button>}
           </li>)}
         </ul>
       </>}
@@ -314,7 +318,6 @@ export function FolderPicker({ threadId, embedded = false, onSelected, onClose, 
             : 'No matching repositories, folders or worktrees.'
           : 'No subfolders or worktrees.'}</p>}
     </div> : !error && <p className="gg-note" role="status">Reading folders…</p>}
-    <footer>{!embedded && <button type="button" className="gg-ghost" disabled={busy} onClick={() => void select(null)}>Use thread checkout</button>}
-      <span className="gg-note"><kbd>↵</kbd> select · <kbd>→</kbd> open · <kbd>←</kbd> up. The thread folder stays unchanged.</span></footer>
+    {!embedded && <footer><button type="button" className="gg-ghost" disabled={busy} onClick={() => void select(null)}>Use thread checkout</button></footer>}
   </section>;
 }

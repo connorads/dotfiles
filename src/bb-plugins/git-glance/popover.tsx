@@ -130,7 +130,17 @@ export function GitPopover({ threadId, anchor, instant, onClose }: { threadId: s
   const shownError = actionError?.blocker && !(state.op?.id === actionError.blocker && state.op.status === 'running') ? null : actionError;
 
 
+  /** Leaves the innermost open part: folder browser, branch picker, then commit form. False when only the pop-up is left. */
+  function leavePart() {
+    if (folders) { if (!choosing) backToGit(); return true; }
+    if (picker !== 'closed') { setPicker('closed'); dialog.current?.querySelector<HTMLElement>('.gg-branch')?.focus({ preventScroll: true }); return true; }
+    const form = dialog.current?.querySelector<HTMLButtonElement>('.gg-composer > button[aria-expanded="true"]:not(:disabled)');
+    form?.click();
+    return Boolean(form);
+  }
   function keyboard(event: React.KeyboardEvent<HTMLDialogElement>) {
+    // Taken here rather than at the dialog's cancel event, which Chrome lets a page refuse only once per user action.
+    if (event.key === 'Escape') { if (leavePart()) event.preventDefault(); return; }
     if (folders || (event.target instanceof HTMLElement && event.target.closest('[contenteditable=true]')) || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const rows = Array.from(dialog.current?.querySelectorAll<HTMLElement>('[data-row]') ?? []);
@@ -151,8 +161,7 @@ export function GitPopover({ threadId, anchor, instant, onClose }: { threadId: s
     }
     else if (event.key === 'b' && repo) { event.preventDefault(); setPicker('keyboard'); }
     else if (event.key === 'q') { event.preventDefault(); onClose(); }
-    // The lazygit plugin listens; without it the key does nothing.
-    else if (event.key === 'l' && state.root && repo && !subjectProject(threadId)) { event.preventDefault(); onClose(); window.dispatchEvent(new CustomEvent('lazygit:open', { detail: { threadId, cwd: state.root } })); }
+    else if (event.key === 'l' && openLazygit) { event.preventDefault(); openLazygit(); }
     else if (repo && (event.key === 'P' || event.key === 'p' || event.key === 'f')) {
       const op = event.key === 'P' ? 'push' : event.key === 'p' ? 'pull' : 'fetch';
       event.preventDefault();
@@ -161,6 +170,10 @@ export function GitPopover({ threadId, anchor, instant, onClose }: { threadId: s
   }
 
   const repo = state.snapshot?.kind === 'none' ? null : state.snapshot;
+  const { root } = state;
+  /** The lazygit plugin listens; without it nothing opens. The New thread screen has no thread to open it in. */
+  const openLazygit = root && repo && !subjectProject(threadId)
+    ? () => { onClose(); window.dispatchEvent(new CustomEvent('lazygit:open', { detail: { threadId, cwd: root } })); } : null;
   /** Back to the repository view, with focus on the control that opened the folder browser. */
   const backToGit = () => {
     setFolders(false);
@@ -176,12 +189,12 @@ export function GitPopover({ threadId, anchor, instant, onClose }: { threadId: s
   };
   return <ChipPopover ref={dialog} className="gg-dialog" panelClassName="gg-panel" aria-label="Git status" onKeyDown={keyboard}
     trigger={() => chip(threadId)} anchor={anchor} width={640} instant={instant} place={zoomed ? placeZoomed : undefined}
-    data-zoomed={zoomed || undefined} data-morph={morph || undefined} onClose={onClose} onEscape={folders ? () => { if (!choosing) backToGit(); } : undefined}>
-    {folders ? <FolderPicker threadId={threadId} onClose={backToGit} onSelected={selected} onBusy={setChoosing} />
-      : state.snapshot?.kind === 'none' && !state.error ? <FolderPicker threadId={threadId} embedded={!state.selected} onSelected={selected} />
+    data-zoomed={zoomed || undefined} data-morph={morph || undefined} onClose={onClose} onEscape={() => { if (!leavePart()) onClose(); }}>
+    {folders ? <FolderPicker threadId={threadId} onBack={backToGit} onClose={onClose} onSelected={selected} onBusy={setChoosing} />
+      : state.snapshot?.kind === 'none' && !state.error ? <FolderPicker threadId={threadId} embedded={!state.selected} onClose={onClose} onSelected={selected} />
       : repo ? <Zoomed.Provider value={zoomed}><RepoView key={state.root} onFolders={() => setFolders(true)} repo={repo} threadId={threadId} state={state} actionError={shownError}
       dismissed={dismissed} onDismiss={setDismissed} onDismissAction={() => setActionError(null)} sending={sending} onRun={runOp} onCancel={cancelOp}
-      picker={picker} onPicker={setPicker} onZoom={() => zoom('pointer')} onClose={onClose} /></Zoomed.Provider>
+      picker={picker} onPicker={setPicker} onZoom={() => zoom('pointer')} onLazygit={openLazygit} onClose={onClose} /></Zoomed.Provider>
       : <div className="gg-blank">
         {state.error ? <><Icon name="AlertTriangle" className="gg-blank-icon gg-danger" /><strong>Could not read git status</strong><span>{state.error}</span><button type="button" className="gg-ghost" onClick={() => setFolders(true)}>Choose repository</button></>
           : <><span className="gg-spinner" /><span>Reading repository…</span></>}

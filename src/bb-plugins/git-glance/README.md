@@ -8,13 +8,15 @@ number of changed files. Click it or press `Alt+G` to open a pop-up with:
 - stashes, each openable for its files, with apply, pop and hold-to-drop
 - whole-file stage and unstage controls, with a staged-only commit composer
 - discard for unstaged edits and untracked paths, held, clicked twice or pressed twice
-- branch, upstream, stash count and any merge or rebase in progress
+- the repository and branch, an upstream of a different name, and any merge or rebase in progress
 - conflicted, staged, unstaged and untracked files with line counts
 - an inline diff for each file, in BB's diff viewer
 - Before and After previews for PNG, JPEG, GIF, WebP, AVIF, SVG, BMP and ICO images.
   Previews use the selected commit, index or working file, with a 2 MiB limit per side.
   Working-file previews reject symbolic links.
-- the last 30 commits with a lane graph; filled nodes are not on any remote.
+- the last 30 commits with a lane graph; filled nodes are not on any remote, and the
+  checked-out commit has a ring. Other branches and tags sit on their commits.
+  A narrow list shows one per commit and counts the rest, as in **+2**.
   Click a commit for its message, author and changed files, each with a diff.
 - diffs use BB's own viewer, which is built on Pierre diffs
 - **Open in Diff Viewer** in the header opens every uncommitted change in one
@@ -25,16 +27,17 @@ On the New thread screen, `Alt+G` opens the pop-up for the picked project's
 default checkout. That screen shows no chip.
 
 Keys in the pop-up: `↑`/`↓` or `j`/`k` move, `↵` opens a diff, `p` pulls,
-`⇧P` pushes, `f` fetches, `b` switches branch, `o` chooses a repository, `R` resynchronises, `l` opens
-lazygit, and `q` or `esc` closes. In the branch picker, commit form and folder browser, `esc` goes back to the repository view. On a file row `d` arms discard and a second `d` confirms; on a
+`⇧P` pushes, `f` fetches, `c` opens the commit form, `b` switches branch, `o` chooses a repository, `R` resynchronises, `l` opens
+lazygit, and `q` or `esc` closes. While the folder browser, branch picker or commit form is open, `esc` closes that first, wherever focus is. Clicking or tabbing elsewhere also closes the branch picker. On a file row `d` arms discard, which then reads **Discard?**, and a second `d` confirms; on a
 file row `Space` stages or unstages the complete file; on a
-stash row `a` applies and `g` pops.
+stash row `a` applies and `g` pops. The pop-up shows no key list: each control's tooltip names its key.
 
 `+` expands to a large two-pane view, `_` restores the pop-up, and the size is remembered. The lists sit
 on the left; the selected file's side-by-side diff, or a stash or commit with
 its files, fills the right, and the selection follows the arrow keys. Rebind `Alt+G`
 in Settings → Keyboard. Narrow panels stack the lists above the selected detail.
-Sync controls wrap, with remote-check status below them.
+Sync controls wrap. On touch screens, row actions stay visible and controls are 44 px high.
+With reduced motion, running work pulses instead of moving.
 For anything else, press `l` to open lazygit through its
 own plugin.
 
@@ -68,7 +71,7 @@ flowchart LR
 - A missing hash shows a hint to use a longer hash or choose a repository in
   **Git status**, then click the hash again.
 - Opening a match selects that checkout in Git Glance for the message thread.
-  The header shows its repository and path. The thread's working directory stays the same.
+  The header shows its repository, with the path in the tooltip. The thread's working directory stays the same.
 - Discovery uses existing BB project sources, up to 128 ready environments and
   the last 64 checkouts selected through Git Glance first.
 - A miss then calls BB's bounded repository discovery on the same host. Each miss
@@ -115,17 +118,20 @@ flowchart LR
 
 ## Pull, push and fetch
 
-- Pull is `git pull --ff-only`. Diverged branches disable it: rebase or merge in
-  lazygit instead.
+- Pull is `git pull --ff-only`. A diverged branch disables both Pull and Push,
+  because neither can succeed. **Open lazygit** beside them closes the pop-up and
+  opens lazygit to rebase or merge. Fetch stays available.
 - Push publishes a branch with no upstream to `origin`, or to the only remote.
 - Opening the pop-up fetches, unless a fetch or other operation ran in the last
   two minutes.
-- Counts use cached remote data. The pop-up shows when Git Glance last fetched
-  successfully in this server session. Before that, it shows **Remote not checked**.
-- Failed automatic and manual fetches warn in the header and beside the sync
-  controls, with **Retry fetch** and error details. The warning survives local
-  operations and clears after a successful fetch.
-- **Watching files** describes local file and ref updates, separately from remote checks.
+- Counts use cached remote data. The **Fetch** tooltip shows when Git Glance last fetched
+  successfully in this server session. Before that, the header shows **Remote not checked**.
+- Failed automatic and manual fetches warn on the chip and beside the sync
+  controls, with **Retry fetch** and error details in the pop-up. The warning survives
+  local operations and clears after a successful fetch. On the chip, conflicts and
+  operations in progress outrank it.
+- A footer appears only when the status cannot be trusted: **Out of date**, with the reason, after a failed
+  local read, and **Reconnecting…** while live updates are down.
 - One operation runs per checkout. Click the running button to cancel it.
   From a click until the server answers, the action shows as running and its
   controls are disabled, so a repeat click or key sends nothing.
@@ -138,7 +144,7 @@ flowchart LR
 ## Destructive actions
 
 Every mutating action is one typed operation: one runs per checkout at a time,
-with progress, a result line and cancel.
+with progress, a result line and cancel. The result line shows for six seconds.
 
 - Discard saves unstaged edits as a git blob first, named in the result, so
   `git cat-file -p <blob>` recovers them. Untracked paths move to the Trash.
@@ -150,7 +156,8 @@ with progress, a result line and cancel.
 
 When the checkout has no repository, the header chip offers **Choose repo**, and
 the pop-up opens straight to a folder browser starting at the thread checkout.
-The repository name in Git status opens the same browser.
+The repository name in Git status opens the same browser, where **Back to Git** or `esc` returns.
+**Close** in its header closes the pop-up.
 
 - Quick jumps return to **Thread folder**, open **Home**, step **Up** one folder,
   or select **Dotfiles** directly when `~/git/dotfiles` is present.
@@ -175,7 +182,7 @@ The repository name in Git status opens the same browser.
 - **Use thread checkout** restores the thread's default repository.
 - Selection is saved per thread and checkout. It changes Git Glance's reads,
   watches and actions; the thread's working directory stays the same.
-- The selected path appears above the branch. Selection waits for running Git
+- The repository button's tooltip shows the selected path. Selection waits for running Git
   operations to finish. Stale actions fail instead of targeting another repo.
 - Browsing stays on the thread's host and omits symlink directories and `.git`.
   Browsing and search show a hidden folder only when it is a repository, such as `.github`.
@@ -206,12 +213,13 @@ Run `pnpm test`, `pnpm typecheck`, and `pnpm build` from this directory.
 Use **Stage** or **Unstage** beside a file or in the expanded detail pane.
 The `Space` key applies the same action on a focused file row. Staging uses the
 complete working file, including edits outside any existing staged version.
-Unstaging preserves working files. Renames restore both index paths.
+Unstaging preserves working files. An open diff follows its file; a closed one stays closed. Renames restore both index paths.
 Unborn repositories support staging, unstaging and their first commit.
 Untracked files appear individually. Directory, conflict and submodule index
 actions are refused. Ignored files are never force-added.
 
-`c` or **Commit staged changes** opens an inline message field. Its first line must
+`c` or the commit button opens an inline message field. The button counts the staged files,
+as in **Commit 2 staged files**, and turns quiet when nothing is staged. Click it again to close the form. Its first line must
 contain a subject; further lines provide the body. The review shows the complete
 staged-file count, including files outside the 400-row display limit.
 The commit includes the complete index, including changes staged elsewhere.
@@ -233,9 +241,10 @@ flowchart LR
   Confirmed success clears the submitted draft.
 - Empty indexes, conflicts and active repository operations prevent commits.
   Continue merge or rebase operations and answer signing prompts in a terminal.
-- HEAD and index content must match the review before execution. Use
-  **Review index again** after external changes. External writers can still race
-  the preflight check; Git's native locks remain authoritative.
+- HEAD and index content must match the review before execution. **Review index again**
+  appears when the commit is blocked, staged files change under the open form, or a review
+  or generation fails. External writers can still race the preflight check; Git's native
+  locks remain authoritative.
 - Normal Git hooks, clean filters and signing run. Commit hooks have a ten-minute
   timeout. Failure output remains visible. No retries or hook bypass occur.
 - Cancellation reconciles HEAD before reporting failure. If HEAD changes, review
@@ -297,7 +306,7 @@ Write an exact checkout reference as inline code:
 `git-checkout://host_example/trees/example/review`
 
 Click it, or focus it and press Enter or Space, to select that checkout and open
-Git status. The path and branch appear in the panel. The action changes neither
+Git status. The repository and branch appear in the panel. The action changes neither
 the thread workspace nor the checkout's branch. Changes inside unapplied patch
 files remain separate from checkout status.
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ChipPopover } from '@bb-plugins/chip';
-import { useRpc } from '@get-bb/plugin-sdk/app';
+import { experimental_Icon as Icon, useRpc } from '@get-bb/plugin-sdk/app';
 import type { rpcContract } from './contracts.ts';
 import type { CheckoutLink } from './checkout-links.ts';
 import { chip } from './popover.tsx';
@@ -22,11 +22,13 @@ export function CheckoutPreview({ target, onOpened, onClose }: {
   }, [rpc, target]);
   return <ChipPopover className="gg-dialog" panelClassName="gg-panel" aria-label="Open Git checkout" anchor={null}
     trigger={() => chip(target.threadId)} width={600} instant onClose={onClose}>
-    <section className="gg-folder-picker">
-      <header className="gg-eyebrow"><strong>Open Git checkout</strong><span className="gg-spacer" />
-        <button type="button" className="gg-ghost" onClick={onClose}>Close</button></header>
-      <p className="gg-folder-path">{target.hostId} · {target.path}</p>
+    <header className="bbp-head">
+      <h2 className="bbp-title">Open Git checkout</h2>
+      <button type="button" className="bbp-icon-button" aria-label="Close" title="Close (esc)" onClick={onClose}><Icon name="X" className="size-3.5" /></button>
+    </header>
+    <div className="gg-body">
+      <p className="gg-note gg-folder-path">{target.hostId} · {target.path}</p>
       {error ? <p className="gg-note gg-danger" role="alert">{error}</p> : <p className="gg-note" role="status">Opening checkout…</p>}
-    </section>
+    </div>
   </ChipPopover>;
 }

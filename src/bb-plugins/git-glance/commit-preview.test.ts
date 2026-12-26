@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { act } from 'react';
 import { renderSlot, type RenderedSlot } from '@get-bb/plugin-sdk/testing/app';
 import { CommitPreview } from './commit-preview.tsx';
 import type { CommitLookup, rpcContract, Snapshot } from './contracts.ts';
@@ -7,6 +8,8 @@ import type { CommitLookup, rpcContract, Snapshot } from './contracts.ts';
 const sha = 'abcdef1234567890abcdef1234567890abcdef1234';
 let slot: RenderedSlot | undefined;
 beforeEach(() => {
+  // Lets act() flush updates without a warning for each one.
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('CSS', { escape: (value: string) => value });
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   HTMLDialogElement.prototype.close = function () { this.open = false; };
@@ -20,8 +23,9 @@ function preview(result: CommitLookup | Promise<CommitLookup>) {
   const open = vi.fn(({ path }: { path: string }) => { root = path; return {}; });
   const commit = vi.fn(() => ({ sha, parents: [], subject: 'Example commit', body: '', author: 'Test', authorEmail: 'test@example.com',
     authoredAt: 1, committer: 'Test', committedAt: 1, files: [], hidden: 0 }));
+  const onClose = vi.fn();
   slot = renderSlot<Parameters<typeof CommitPreview>[0], Pick<typeof rpcContract, 'watch' | 'unwatch' | 'findCommit' | 'openCheckout' | 'commit'>>({ component: CommitPreview }, {
-    threadId: crypto.randomUUID(), sha: sha.slice(0, 7), onClose: () => {}, onRepository: () => {},
+    threadId: crypto.randomUUID(), sha: sha.slice(0, 7), onClose, onRepository: () => {},
   }, { rpc: {
     watch: () => ({ root, selected: root !== '/selected', snapshot, op: null, fetch: { lastSucceededAt: null, failure: null } }),
     unwatch: () => ({}),
@@ -29,7 +33,7 @@ function preview(result: CommitLookup | Promise<CommitLookup>) {
     openCheckout: open,
     commit,
   } });
-  return { view: slot, open, commit };
+  return { view: slot, open, commit, onClose };
 }
 
 it('opens a unique match with its full hash and shows the resolved repository', async () => {
@@ -38,7 +42,8 @@ it('opens a unique match with its full hash and shows the resolved repository', 
   expect(open).toHaveBeenCalledOnce();
   expect(open.mock.calls[0]?.[0]).toMatchObject({ path: '/trees/example' });
   expect(commit.mock.calls[0]).toBeDefined();
-  expect(view.getByText('/trees/example')).toBeTruthy();
+  expect(view.getByRole('heading', { name: /^Example · / }).title).toBe('/trees/example');
+  expect(view.queryByText('/trees/example')).toBeNull();
   expect(view.inspection.rpcCalls.find(call => call.method === 'commit')?.input).toMatchObject({ sha });
 });
 
@@ -80,4 +85,31 @@ it('ignores a lookup that finishes after the preview closes', async () => {
   await result;
   await Promise.resolve();
   expect(open).not.toHaveBeenCalled();
+});
+
+it('says a hash was copied, then offers it again', async () => {
+  const { view } = preview({ matches: [{ root: '/selected', sha }], unchecked: 0 });
+  const copy = await view.findByRole('button', { name: sha.slice(0, 10) });
+  act(() => copy.click());
+  await vi.waitFor(() => expect(copy.textContent).toBe('Copied'));
+  await vi.waitFor(() => expect(copy.textContent).toBe(sha.slice(0, 10)), { timeout: 3000 });
+});
+
+it('closes on q, but not on a shortcut that contains it', async () => {
+  const { view, onClose } = preview({ matches: [{ root: '/selected', sha }], unchecked: 0 });
+  await view.findByText('Example commit');
+  const press = (init: KeyboardEventInit) => {
+    const event = new KeyboardEvent('keydown', { key: 'q', bubbles: true, cancelable: true, ...init });
+    act(() => { view.getByRole('dialog').dispatchEvent(event); });
+    return event;
+  };
+  for (const modifier of ['ctrlKey', 'metaKey', 'altKey']) expect(press({ [modifier]: true }).defaultPrevented).toBe(false);
+  expect(onClose).not.toHaveBeenCalled();
+  expect(press({}).defaultPrevented).toBe(true);
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it('dates an old commit without calling the date an age', async () => {
+  const { view } = preview({ matches: [{ root: '/selected', sha }], unchecked: 0 });
+  expect((await view.findByText('1 Jan 70')).textContent).toBe('1 Jan 70');
 });

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChipPopover } from '@bb-plugins/chip';
-import { experimental_copyToClipboard, experimental_Icon as Icon, useRpc } from '@get-bb/plugin-sdk/app';
+import { experimental_Icon as Icon, useRpc } from '@get-bb/plugin-sdk/app';
 import type { CommitLookup, rpcContract } from './contracts.ts';
 import type { CommitLink } from './chat-links.ts';
 import { CommitPanel } from './commits.tsx';
 import { chip } from './popover.tsx';
 import { renew, useRepo } from './repo-store.ts';
-import { message, useNow } from './ui.tsx';
+import { message, useCopy } from './ui.tsx';
 
 type Lookup = { kind: 'searching' | 'opening' } | { kind: 'error'; message: string }
   | { kind: 'choices'; hostId: string; result: CommitLookup }
@@ -18,8 +18,7 @@ export function CommitPreview({ threadId, sha, onClose, onRepository }: CommitLi
   const state = useRepo(threadId, rpc);
   const currentRoot = useRef(state.root);
   currentRoot.current = state.root;
-  const now = useNow(1000);
-  const [copied, setCopied] = useState<string | null>(null);
+  const [copied, copy] = useCopy();
   const [lookup, setLookup] = useState<Lookup>({ kind: 'searching' });
   const [choice, setChoice] = useState<{ hostId: string; root: string; sha: string } | null>(null);
   useEffect(() => {
@@ -49,20 +48,18 @@ export function CommitPreview({ threadId, sha, onClose, onRepository }: CommitLi
   const repo = state.snapshot?.kind === 'none' ? null : state.snapshot;
   return <ChipPopover className="gg-dialog" panelClassName="gg-panel" aria-label={`Commit ${sha}`} anchor={null}
     trigger={() => chip(threadId)} width={760} instant onClose={onClose}
-    onKeyDown={event => { if (event.key === 'q' && !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) onClose(); }}>
-    <header className="gg-header">
-      <div className="gg-eyebrow">
-        <Icon name="GitBranch" className="size-3.5" />
-        <span>{lookup.kind === 'ready' ? repo?.name ?? 'Git Glance' : 'Find commit'} · {sha}</span>
-        <span className="gg-spacer" />
-        <button type="button" className="gg-ghost" onClick={onRepository}>Git status</button>
-        <button type="button" className="gg-ghost gg-icon-button" aria-label="Close" onClick={onClose}><Icon name="X" className="size-3.5" /></button>
-      </div>
-      {lookup.kind === 'ready' && <span className="gg-note">{lookup.root}</span>}
+    onKeyDown={event => {
+      if (event.key !== 'q' || event.metaKey || event.ctrlKey || event.altKey || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+      event.preventDefault();
+      onClose();
+    }}>
+    <header className="bbp-head">
+      <h2 className="bbp-title" title={lookup.kind === 'ready' ? lookup.root : undefined}>{lookup.kind === 'ready' ? repo?.name ?? 'Git Glance' : 'Find commit'} · {sha}</h2>
+      <button type="button" className="gg-ghost" onClick={onRepository}>Git status</button>
+      <button type="button" className="bbp-icon-button" aria-label="Close" title="Close (q or esc)" onClick={onClose}><Icon name="X" className="size-3.5" /></button>
     </header>
     <div className="gg-body">
-      {lookup.kind === 'ready' && state.root === lookup.root && repo ? <CommitPanel key={`${lookup.root}:${lookup.sha}`} sha={lookup.sha} threadId={threadId} now={now} copied={copied} lanes={[]} width={0} preview
-        onCopy={value => { void experimental_copyToClipboard({ text: value }).then(ok => { if (ok) setCopied(value); }); }} />
+      {lookup.kind === 'ready' && state.root === lookup.root && repo ? <CommitPanel key={`${lookup.root}:${lookup.sha}`} sha={lookup.sha} threadId={threadId} copied={copied} onCopy={copy} lanes={[]} width={0} preview />
         : lookup.kind === 'choices' ? <section className="gg-folder-picker">
           <p className="gg-note" role="status">{lookup.result.matches.length
             ? 'Choose a repository containing this commit.' : 'Commit not found in known repositories. Try a longer hash or choose a repository in Git status.'}</p>
