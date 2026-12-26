@@ -137,10 +137,12 @@ def scan(set_dir: Path, checkouts: dict[str, Path]) -> list[tuple[str, ...]]:
     checkouts = {s.lower(): p for s, p in checkouts.items()}
     scope: dict[str, set[PurePosixPath]] = {}
     vendored: dict[str, set[str]] = {}
-    for entry in entries.values():
+    vendored_names: dict[str, set[str]] = {}
+    for name, entry in entries.items():
         source = entry["source"].lower()
         scope.setdefault(source, set()).add(parent_of(entry["skillPath"]))
         vendored.setdefault(source, set()).add(entry["skillPath"])
+        vendored_names.setdefault(source, set()).add(name)
 
     missing = sorted(set(scope) - set(checkouts))
     if missing:
@@ -161,7 +163,8 @@ def scan(set_dir: Path, checkouts: dict[str, Path]) -> list[tuple[str, ...]]:
             if rel.parent.parent not in scope[source]:
                 continue
             seen |= names
-            if str(rel) in vendored[source] or names & set(excluded):
+            # A set holds one skill per name, so a second copy is not a gap.
+            if str(rel) in vendored[source] or names & (set(excluded) | vendored_names[source]):
                 continue
             findings.append(("candidate", source, fm or rel.parent.name, str(rel)))
 
