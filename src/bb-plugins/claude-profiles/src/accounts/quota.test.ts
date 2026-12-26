@@ -65,6 +65,8 @@ test('lists reported fields it neither reads nor deliberately ignores', () => {
 });
 test('reports nothing unread when every field is read or known', () => {
   assert.deepEqual(parseUsage({ rate_limits_available: true, rate_limits: {
-    seven_day: { utilization: 1 }, limits: [{ kind: 'weekly_scoped', percent: 1, scope: { model: { display_name: 'Fable' } } }],
+    seven_day: { utilization: 1 },
+    meter: { show_from: 70, warning: 75, critical: 90 },
+    limits: [{ kind: 'weekly_scoped', percent: 1, scope: { model: { display_name: 'Fable' } } }],
   } }).unread, []);
 });

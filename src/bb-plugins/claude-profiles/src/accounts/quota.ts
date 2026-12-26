@@ -29,6 +29,7 @@ function label(id: string, credit: boolean): string {
 const IGNORED = new Set([
   'extra_usage', // Paid overage, not a subscription window.
   'spend', 'member_dashboard_available', // Billing and admin state.
+  'meter', // Display thresholds for Claude's own meter, not a separate limit.
   'model_scoped', 'weekly_scoped_shares', // Restate the scoped entries in `limits`.
   'seven_day_breakdown', // Splits `seven_day` by surface, not a separate limit.
 ]);
