@@ -1,7 +1,8 @@
 {{marker}}
 
 Bundled personas (`agents/<file>.md`), standards
-(`resources/document_standards/<name>.md`), and this file
+(`resources/document_standards/<name>.md`), format modules
+(`resources/formats/*.md`), and this file
 (`resources/execution_instructions.md`) sit in the active skill's
 `references/egm/` directory. That directory is `<plugin-root>`: resolve every
 `<plugin-root>/<path>` against it. Do not look for plugin-root copies under

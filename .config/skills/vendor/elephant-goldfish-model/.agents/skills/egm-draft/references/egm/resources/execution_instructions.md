@@ -9,7 +9,8 @@ apply the sections referenced by the active skill.
 <!-- LOCAL PATCH (connorads dotfiles): Resolve bundled execution resources under each catalogue skill's references/egm directory. -->
 
 Bundled personas (`agents/<file>.md`), standards
-(`resources/document_standards/<name>.md`), and this file
+(`resources/document_standards/<name>.md`), format modules
+(`resources/formats/*.md`), and this file
 (`resources/execution_instructions.md`) sit in the active skill's
 `references/egm/` directory. That directory is `<plugin-root>`: resolve every
 `<plugin-root>/<path>` against it. Do not look for plugin-root copies under
@@ -21,9 +22,10 @@ Pass spawned subagents the resolved absolute paths of their persona file and
 standard when `<plugin-root>` is known. A failed skill-relative lookup does not
 mean the file is absent from the plugin.
 Never substitute workspace files with similar names for bundled personas,
-standards, or execution instructions. If you cannot read a required plugin-root
-file after resolving `<plugin-root>`, say so instead of calling it missing; apply
-the active skill's inline fallback only when file tools are unavailable.
+standards, format modules, or execution instructions. If you cannot read a
+required plugin-root file after resolving `<plugin-root>`, say so instead of
+calling it missing; apply the active skill's inline fallback only when file
+tools are unavailable.
 
 ## Subagent Delegation (Goldfish Isolation)
 
@@ -82,6 +84,29 @@ Applies strictly to `egm-brainstorm`, `egm-draft`, and `egm-review` (not
     empty visible chat text. Ask open-ended text inputs (such as file paths or
     lists) in plain chat. For a harness that batches tool calls, see
     [Question Gates](https://github.com/google/elephant-goldfish-model/blob/main/docs/harnesses.md#question-gates).
+
+## Input Preflight & Verification
+
+Applies before starting long-running review runs (`egm-review` and `egm-review-loop`):
+
+Before dispatching subagents or beginning a review run, perform a preflight check
+on all required and declared inputs (`TargetFile`, `GoldfishContext`, and any
+referenced attachments, diagrams, or context files):
+
+1. **Inventory**: Confirm and record the count, type, and identity (path or filename)
+   of each input. Classify inputs into:
+   * **`text`**: Text files, specifications, markdown, code, and saved URL pages.
+   * **`image`**: Diagrams, screenshots, and visual mockups (.png, .jpg, .jpeg, .svg, .webp).
+   * **`attachment`**: Other referenced resources, binaries, or data files.
+2. **Readability Verification**: Confirm that the agent can read each inventoried
+   input before execution begins.
+3. **Early Halt on Missing or Unreadable Inputs**: If any required input is absent
+   (missing file) or unreadable (inaccessible format, permission failure, or
+   unsupported payload), **STOP the run immediately before execution**. Output an
+   actionable error specifying the input identity, type, and exact remediation
+   needed. Never proceed with a partial or missing evidence baseline.
+4. **Preflight Record**: Record the preflight results (counts by type, verified
+   items, and status) at the start of the execution record.
 
 ## Drafting-Only Execution Rules (`egm-draft` Only)
 
