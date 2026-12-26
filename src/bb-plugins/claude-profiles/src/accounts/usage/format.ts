@@ -103,7 +103,7 @@ export function viewWindow(window: UsageWindow, now: Date, reading: ReadingState
   })();
   const detail = value.kind === 'elapsed' ? status
     : value.kind === 'paced' && value.status === 'over' && value.runsOutAt ? `Out ${clock(value.runsOutAt, now)}`
-    : until ? `Resets in ${duration(until.getTime() - now.getTime())}` : null;
+    : until ? `in ${duration(until.getTime() - now.getTime())}` : null;
   return { pace: value, tone: tone(window.usedPercent, value), credit, reset, status, detail };
 }
 

@@ -30,7 +30,7 @@ test('expired credit allowances request a refresh instead of suggesting an activ
 
 test('the detail phrase gives the run-out, the time to reset or the credit balance', () => {
   assert.match(viewWindow(window, now).detail ?? '', /^Out \S/);
-  assert.equal(viewWindow({ ...window, usedPercent: 10 }, now).detail, 'Resets in 2h 0m');
+  assert.equal(viewWindow({ ...window, usedPercent: 10 }, now).detail, 'in 2h 0m');
   assert.equal(viewWindow({ ...window, period: null, resetsAt: '2026-11-04T12:00:00Z', cost: { usedUsdCents: 6, limitUsdCents: 25000 } }, now).detail,
     '$0.06 of $250');
   assert.equal(viewWindow({ ...window, period: null, resetsAt: '2026-10-11T12:00:00Z',

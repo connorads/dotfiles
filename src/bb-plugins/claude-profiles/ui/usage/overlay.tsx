@@ -45,7 +45,7 @@ function WindowRow({ window, now, reading, antigravity, named }: { window: Usage
   const { group, period } = windowName(window, antigravity);
   const runsOut = view.pace.kind === 'paced' && view.pace.runsOutAt !== null;
   const detail = named && runsOut && window.resetsAt !== null
-    ? `Resets in ${duration(new Date(window.resetsAt).getTime() - now.getTime())}` : view.detail;
+    ? `in ${duration(new Date(window.resetsAt).getTime() - now.getTime())}` : view.detail;
   return <div className="au-row" role="row" aria-label={`${window.label}: ${description}.${even ? ` ${even}.` : ''}`}>
     <span className="au-row-label" role="rowheader" title={window.label}>
       {period === null ? group : <><span>{group}</span><small>{period}</small></>}
@@ -105,27 +105,30 @@ function AccountBlock({ account, now, observedAt, unread, resetCredits, autoRese
     : reading !== 'fresh' ? <span className="au-status" data-tone={reading === 'stale' ? 'warning' : undefined}
       title={observedAt === null ? undefined : new Date(observedAt).toLocaleString()}>{readingAge(observedAt, now)}</span>
     : limit && <span className="au-status" data-tone={binding.view.tone}>{limit}</span>;
+  const hasExtras = Boolean(resetCredits || autoReset || claudeResets && usage?.status === 'ok');
   return <section className="au-account" aria-label={`${account.displayName} · ${name}`}>
-    <header className="au-line">
+    {(name !== account.displayName || plan || email || status) && <header className="au-line">
       {(name !== account.displayName || plan || email) && <div className="au-account-heading">
         <span className="au-account-name" title={name}>{name}</span>
         {plan && <span className="au-plan">{plan}</span>}
         {email && <span className="au-email" title={email}>{email}</span>}
       </div>}
       {status}
-    </header>
+    </header>}
     {message && !(canLogin && connected) && <p className="au-note">{message}</p>}
     {usage?.status === 'ok' && usage.windows.length > 0 && <div role="table" aria-label={`${name} limits`} className="au-rows">
       {usage.windows.map(window => <WindowRow key={window.label} window={window} now={now} reading={reading} antigravity={antigravity}
         named={Boolean(limit) && window === binding?.window} />)}
     </div>}
-    {resetCredits && <CreditResets reading={resetCredits} now={now} accountEmail={usage?.status === 'ok' ? usage.accountEmail : null}
-      signedOut={usage?.status === 'expired' || usage?.status === 'unauthenticated'} />}
-    {autoReset && <CodexReset hostId={hostId} connected={connected} />}
-    {claudeResets && usage?.status === 'ok' && <>
-      <ClaudeResetRows reading={claudeResets.reading} now={now} />
-      <ClaudeReset hostId={hostId} profileId={claudeResets.profileId} name={name} connected={connected} />
-    </>}
+    {hasExtras && <div className="au-extras">
+      {resetCredits && <CreditResets reading={resetCredits} now={now} accountEmail={usage?.status === 'ok' ? usage.accountEmail : null}
+        signedOut={usage?.status === 'expired' || usage?.status === 'unauthenticated'} />}
+      {autoReset && <CodexReset hostId={hostId} connected={connected} />}
+      {claudeResets && usage?.status === 'ok' && <>
+        <ClaudeResetRows reading={claudeResets.reading} now={now} />
+        <ClaudeReset hostId={hostId} profileId={claudeResets.profileId} name={name} connected={connected} />
+      </>}
+    </div>}
     {usage?.status === 'ok' && unread.length > 0 && <p className="au-note"
       title="The provider reported these fields with values this plugin does not read, so a limit may be missing above.">
       Unread usage fields: {unread.join(', ')}</p>}

@@ -846,7 +846,7 @@ test('a window that will run out is named once, beside the account, and its row 
   expect(status?.textContent).toMatch(/^5-hour out \d{1,2}:20( [AP]M)?$/);
   expect(status?.dataset.tone).toBe('critical');
   const row = slot.getByRole('row', { name: /^5-hour: 90% used\. At this pace, out/ });
-  expect(row.querySelector('.au-row-detail')?.textContent).toBe('Resets in 2h 0m');
+  expect(row.querySelector('.au-row-detail')?.textContent).toBe('in 2h 0m');
   expect(row.querySelector('.au-row-detail')?.hasAttribute('data-tone')).toBe(false);
 });
 
