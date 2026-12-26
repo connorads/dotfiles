@@ -1,62 +1,65 @@
 /* Chip anatomy from @bb-plugins/chip; the pop-up shell is its ChipPopover. */
 .ch-cold > i { background: none; box-shadow: inset 0 0 0 1.5px currentColor; }
-/* Figures kept after a failed refresh: a dashed warning border shows on compact chips too, and the tooltip
-   says when they arrived. The dot keeps full colour so its tone and miss count stay readable. */
+/* Figures kept after a failed refresh: a dashed border shows on compact chips too, and the tooltip
+   says when they arrived. Critical chips stay red so staleness never downgrades an urgent reading. */
 .cache-hits.bbp-chip[data-stale] { border-style: dashed; border-color: var(--warning-text); }
-.cache-hits.bbp-chip[data-stale] .bbp-chip-value { color: var(--warning-text); }
+.cache-hits.bbp-chip[data-stale]:not([data-tone="danger"]) .bbp-chip-value { color: var(--warning-text); }
+.cache-hits.bbp-chip[data-stale][data-tone="danger"] { border-color: var(--destructive-text); }
 
 .ch-panel {
-  --ch-read: var(--success);
+  --ch-read: var(--success-foreground);
   --ch-write: var(--primary);
   --ch-miss: var(--destructive-text);
   --ch-rest: var(--muted-foreground);
+  --ch-reset: var(--subtle-foreground);
 }
-.bbp-popover-panel.ch-panel { gap: 14px; overflow: auto; padding: 14px 16px 16px; }
-/* The panel scrolls when short; without this its flex column squeezes the stats box and clips its figures. */
+.bbp-popover-panel.ch-panel { gap: 8px; overflow: auto; padding: 14px; }
+.ch-panel:focus:not(:focus-visible) { outline: none; }
+.ch-panel:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+/* The panel scrolls when short; without this its flex column squeezes children and clips them. */
 .ch-panel > * { flex: none; }
-.ch-panel h3 { margin: 0 0 6px; font-size: var(--text-xs, 12px); font-weight: 500; color: var(--muted-foreground); }
+.ch-panel h3 { margin: 0 0 6px; font-size: var(--text-xs, 12px); font-weight: 600; color: var(--muted-foreground); }
+.ch-chunk { white-space: nowrap; }
 
 .ch-status { display: grid; gap: 8px; }
 .ch-status[data-level="ok"] { --ch-tone: var(--success-foreground); }
 .ch-status[data-level="warn"] { --ch-tone: var(--warning-text); }
 .ch-status[data-level="danger"] { --ch-tone: var(--destructive-text); }
-.ch-headline { display: flex; align-items: baseline; gap: 8px; color: var(--muted-foreground); }
+.ch-headline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; color: var(--subtle-foreground); }
 .ch-headline strong {
   color: var(--ch-tone); font-size: 22px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -.01em;
 }
-.ch-stale-note { margin: 0; padding: 6px 8px; border: 1px solid color-mix(in oklab, var(--warning) 45%, var(--border)); border-radius: 6px; color: var(--warning-text); font-size: var(--text-xs, 12px); }
-.ch-note { margin: 0; color: var(--muted-foreground); font-size: var(--text-xs, 12px); }
-.ch-note b { color: var(--foreground); font-weight: 500; }
-.ch-meter { display: block; height: 4px; border-radius: 2px; background: color-mix(in oklch, var(--foreground) 10%, transparent); overflow: hidden; }
-.ch-meter > i { display: block; height: 100%; border-radius: inherit; background: var(--ch-tone); transition: width 1s linear; }
+.ch-status[data-stale] .ch-headline strong { color: var(--subtle-foreground); }
+.ch-stale-note { margin: 0; padding: 6px 10px; border: 1px solid color-mix(in oklab, var(--warning) 45%, var(--border)); border-radius: 8px; color: var(--warning-text); font-size: var(--text-xs, 12px); }
+.ch-note { margin: 0; color: var(--muted-foreground); font-size: var(--text-sm, 13px); text-wrap: pretty; }
+.ch-note b { color: var(--foreground); font-weight: 500; font-variant-numeric: tabular-nums; }
+.ch-meter > i { transition: width 1s linear; }
+.ch-meter[data-stale] > i { background: repeating-linear-gradient(-45deg, var(--bbp-meter-fill) 0 3px, transparent 3px 6px); }
 
-.ch-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; margin: 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--border); }
-.ch-stat { display: grid; align-content: start; gap: 2px; padding: 8px 10px; background: var(--popover); }
-.ch-stat dt { color: var(--muted-foreground); font-size: 11px; }
-.ch-stat dd { margin: 0; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
-/* Proportional figures: tabular ones widen the hyphen in "re-sent". */
-.ch-stat dd.ch-sub { color: var(--muted-foreground); font-size: 11px; font-weight: 400; font-variant-numeric: normal; }
+.ch-summary { margin: 0; color: var(--subtle-foreground); font-size: var(--text-xs, 12px); text-wrap: pretty; }
+.ch-summary b { color: var(--foreground); font-weight: 500; font-variant-numeric: tabular-nums; }
 
-.ch-chart { display: grid; gap: 6px; margin: 0; }
-.ch-chart figcaption { display: flex; justify-content: space-between; color: var(--muted-foreground); font-size: var(--text-xs, 12px); }
-.ch-legend { display: flex; gap: 10px; font-size: 11px; }
+.ch-chart { display: grid; gap: 8px; margin: 4px 0 0; padding-top: 12px; border-top: 1px solid var(--border-seam, var(--border)); }
+.ch-chart figcaption { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; font-size: var(--text-xs, 12px); }
+.ch-chart figcaption > span:first-child { font-weight: 600; color: var(--muted-foreground); }
+.ch-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--subtle-foreground); font-size: var(--text-xs, 12px); }
 .ch-legend > span::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 2px; background: var(--ch-part); vertical-align: -1px; }
-[data-part="read"] { --ch-part: var(--ch-read); }
-[data-part="write"] { --ch-part: var(--ch-write); }
-[data-part="miss"] { --ch-part: var(--ch-miss); }
-[data-part="rest"] { --ch-part: var(--ch-rest); }
+.ch-legend > [data-part="reset"]::before { width: 2px; height: 9px; border-radius: 1px; background: var(--ch-reset); }
+.ch-panel [data-part="read"] { --ch-part: var(--ch-read); }
+.ch-panel [data-part="write"] { --ch-part: var(--ch-write); }
+.ch-panel [data-part="miss"] { --ch-part: var(--ch-miss); }
+.ch-panel [data-part="rest"] { --ch-part: var(--ch-rest); }
 
-/* Wide enough for both axis times when a short history keeps the bars narrow. */
-.ch-track { display: grid; gap: 6px; min-width: 96px; }
-.ch-plot { position: relative; padding-top: 14px; }
-.ch-axis-y { position: absolute; top: 0; left: 0; color: var(--muted-foreground); font-size: 11px; font-variant-numeric: tabular-nums; }
+.ch-track { display: grid; }
+.ch-plot { position: relative; padding-top: 16px; }
+.ch-axis-y { position: absolute; top: 0; left: 0; color: var(--subtle-foreground); font-size: var(--text-xs, 12px); line-height: 1; font-variant-numeric: tabular-nums; }
 .ch-bars {
   display: flex; align-items: flex-end; gap: 2px; height: 72px; margin: 0; padding: 0; list-style: none;
   border-top: 1px dashed color-mix(in oklch, var(--foreground) 14%, transparent);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-seam, var(--border));
 }
-.ch-bars > li { display: flex; flex: 1 1 0; flex-direction: column; justify-content: flex-end; min-width: 2px; max-width: 14px; height: 100%; border-radius: 2px 2px 0 0; overflow: hidden; cursor: default; }
-.ch-bars > li:hover { filter: brightness(1.25); }
+.ch-bars > li { display: flex; flex: 1 1 0; flex-direction: column; justify-content: flex-end; min-width: 2px; max-width: 14px; height: 100%; border-radius: 2px 2px 0 0; overflow: hidden; cursor: pointer; }
+.ch-bars > li:hover { filter: brightness(1.18); }
 .ch-bars > li[data-selected] { outline: 1.5px solid var(--foreground); outline-offset: 1px; }
 .ch-bars > li > i { display: block; flex: none; background: var(--ch-part); }
 /* Cached and uncached differ in lightness too, not only hue, so they stay apart in greyscale. Uncached is a
@@ -64,23 +67,37 @@
 .ch-bars > li > i[data-part="rest"], .ch-legend > [data-part="rest"]::before {
   background: color-mix(in oklab, var(--ch-rest) 30%, var(--popover)); box-shadow: inset 0 0 0 1px var(--ch-rest);
 }
-.ch-bars > li > i[data-part="read"], .ch-legend > [data-part="read"]::before { opacity: .9; }
-/* Hue alone does not tell parts apart (red and green match in lightness in dark), so a panel-coloured line
-   separates stacked parts and the re-sent part is striped. */
-.ch-bars > li > i:not(:last-child) { box-shadow: inset 0 -1px 0 var(--popover); }
-.ch-bars > li > i[data-part="rest"]:not(:last-child) { box-shadow: inset 0 -1px 0 var(--popover), inset 0 0 0 1px var(--ch-rest); }
+/* Hue alone does not tell parts apart (red and green match in lightness in dark), so a panel-coloured line on
+   each lower slice separates stacked parts without eating thin uncached slices at the top. */
+.ch-bars > li > i + i { box-shadow: inset 0 1px 0 var(--popover); }
 .ch-bars > li > i[data-part="miss"], .ch-legend > [data-part="miss"]::before {
   background: repeating-linear-gradient(135deg, var(--ch-part) 0 2px, color-mix(in oklch, var(--ch-part) 40%, var(--popover)) 2px 3.5px);
 }
 /* Compaction shrinks the prompt on purpose: a gap before the bar marks the new baseline. */
-.ch-bars > li[data-reset] { margin-left: 4px; box-shadow: -3px 0 0 -1px color-mix(in oklch, var(--foreground) 30%, transparent); }
-.ch-axis-x { display: flex; justify-content: space-between; gap: 8px; color: var(--muted-foreground); font-size: 11px; font-variant-numeric: tabular-nums; }
-.ch-empty { margin: 0; color: var(--muted-foreground); font-size: var(--text-xs, 12px); }
+.ch-bars > li[data-reset] { margin-left: 4px; box-shadow: -3px 0 0 -1px var(--ch-reset); }
+.ch-empty { margin: 4px 0 0; padding-top: 12px; border-top: 1px solid var(--border-seam, var(--border)); color: var(--subtle-foreground); font-size: var(--text-sm, 13px); }
 
-.ch-misses ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.ch-misses li { display: grid; grid-template-columns: 44px 44px 1fr; gap: 8px; font-size: var(--text-xs, 12px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
-.ch-misses b { color: var(--ch-miss); font-weight: 500; text-align: right; }
+.ch-request { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.ch-request-select {
+  flex: 0 0 auto; max-width: 100%; height: 28px; padding: 0 8px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--popover); color: var(--foreground);
+  font: 400 var(--text-sm, 13px)/1 var(--font-sans); font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.ch-request-select:hover { background: var(--state-hover); }
+.ch-request-select:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ch-request-detail { flex: 1 1 auto; min-width: 0; margin: 0; color: var(--subtle-foreground); font-size: var(--text-xs, 12px); line-height: 1.4; font-variant-numeric: tabular-nums; }
 
-.ch-request-picker { display: grid; gap: 4px; font-size: 12px; }
-.ch-request-picker select { min-height: 44px; width: 100%; color: var(--foreground); background: var(--popover); border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
-.ch-request-detail { margin: 0; white-space: pre-line; font-size: 12px; }
+.ch-misses { margin-top: 0; padding-top: 12px; border-top: 1px solid var(--border-seam, var(--border)); }
+.ch-misses ul { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); gap: 4px 8px; margin: 0; padding: 0; list-style: none; }
+.ch-misses li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; font-size: var(--text-sm, 13px); color: var(--muted-foreground); }
+.ch-misses .ch-time { color: var(--subtle-foreground); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ch-misses b { color: var(--ch-miss); font-weight: 500; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ch-misses li > span:last-child { min-width: 0; }
+
+@media (pointer: coarse) {
+  .ch-request-select { height: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ch-meter > i { transition: none; }
+}

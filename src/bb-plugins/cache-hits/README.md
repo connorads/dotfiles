@@ -6,10 +6,12 @@ Show each thread's prompt-cache state in the thread header.
 
 The header chip counts down to cache expiry in whole minutes, with seconds in
 the last two, then shows `cold`. Without a lifetime, as on Codex, it shows the
-share of the last request read from cache. A miss count sits beside the dot once
-the thread has one. The dot follows time left (green over 50%, yellow
-over 20%, then red). Without a lifetime, as on Codex, it follows the hit rate
-(green 80%+, yellow 50%+, then red).
+share of the last request read from cache. The dot follows time left (green over
+50%, yellow over 20%, then red). Without a lifetime, as on Codex, it follows the
+hit rate (green 80%+, yellow 50%+, then red). When time is nearly out (20% or
+less while warm) or a no-lifetime hit rate drops to 50% or below, the chip uses
+the danger tone so its value stays visible in narrow headers and compact
+viewports; cold threads keep a neutral chip with a hollow ring.
 
 Hover the chip for last read and write tokens, the thread-wide hit rate, and
 the size and idle gap of the last miss.
@@ -20,21 +22,23 @@ Click the chip for the detail popover:
 - The tokens the next request rewrites if the cache goes cold, and the write
   price: 1.25× input for the 5-minute lifetime, 2× for the 1-hour one. Read
   prices vary by model, so the popover does not quote them.
-- Thread, last-request and miss totals.
-- One bar per request for the last 48: cached, written, re-sent on a miss
-  (striped), and uncached input. The legend names only the parts the bars draw. Use Request
-  details to select a request's tokens and miss cause with touch or keyboard;
-  an outline marks its bar, and it stays on that request as new ones arrive. A
-  gap before a bar marks compaction.
+- A thread-wide summary of cached share and total misses.
+- One bar per request for the last 48 (shown from the second request onward):
+  cached, written, re-sent on a miss (striped), and visible uncached input. The
+  legend names only the parts the chart draws, including compaction when
+  present. Use the request picker (keyboard or touch) or click a bar to inspect
+  a request's cached share, tokens and miss cause; an outline marks any selected
+  bar other than the latest, and it stays on that request as new ones arrive. A
+  gap and vertical mark before a bar mark compaction.
 - The four most recent misses with their cause.
 
 Threads keep history from the first request after installation.
 
 If loading a thread's cache state fails, the chip keeps what it last showed
 and tries again after 2, 4, 8 and 16 seconds, then on the thread's next
-request or when you open the popover. Until a load succeeds, the chip has a
-dashed warning border and a warning-coloured value, and the tooltip and popover
-say when the figures on screen arrived.
+request or when you open the popover. Until a load succeeds, the chip has a dashed border (warning-coloured unless
+the reading is critical, which stays red), and the popover alerts with when the
+figures arrived, greys the lead, and stripes any remaining meter fill.
 
 ## How it reads usage
 

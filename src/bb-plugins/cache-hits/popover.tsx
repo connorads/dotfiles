@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { Fragment, memo, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { ChipPopover } from '@bb-plugins/chip';
 import type { DotTone } from '@bb-plugins/chip';
 import { expiresAt, hitRatio, type CacheState, type HistoryEntry } from './src/cache.ts';
@@ -12,6 +12,10 @@ export type Warmth = {
   level: DotTone;
 };
 
+/** True when the provider reports cache writes (Claude Code, Pi); Codex never does. */
+export const reportsWrites = (state: CacheState) =>
+  state.ttlMs !== null || (state.last?.write ?? 0) > 0 || state.history.some(entry => entry.write > 0);
+
 export function warmth(state: CacheState, now: number): Warmth | null {
   const ratio = state.last ? hitRatio(state.last.read, state.last.prompt) : null;
   if (ratio === null) return null;
@@ -23,92 +27,142 @@ export function warmth(state: CacheState, now: number): Warmth | null {
   return { left, ratio, level: fraction > ok ? 'ok' : fraction > warn ? 'warn' : 'danger' };
 }
 
-function Status({ state, now, view }: { state: CacheState; now: number; view: Warmth }) {
+function Status({ state, now, view, stale }: { state: CacheState; now: number; view: Warmth; stale: boolean }) {
   const expiry = expiresAt(state);
   const rebuild = state.last?.prompt ?? 0;
-  if (view.left === null || expiry === null || state.ttlMs === null) return <header className="ch-status" data-level={view.level}>
-    <div className="ch-headline"><strong>{percent(view.ratio)}</strong><span>of the last request came from cache</span></div>
-    <p className="ch-note">This provider reports no cache lifetime, so there is no countdown.</p>
+  if (view.left === null || expiry === null || state.ttlMs === null) return <header className="ch-status" data-level={view.level} data-stale={stale || undefined}>
+    <div className="ch-headline"><strong>{percent(view.ratio)}</strong>
+      <span>of the last request came from cache</span></div>
   </header>;
   const ttl = lifetime(state.ttlMs);
-  if (view.left <= 0) return <header className="ch-status" data-level="danger">
+  const multiplier = `${writeMultiplier(state.ttlMs)}×`;
+  if (view.left <= 0) return <header className="ch-status" data-level="danger" data-stale={stale || undefined}>
     <div className="ch-headline"><strong>Cold</strong>
       <span>{expiry === state.invalidatedAt ? 'Claude account switched' : `expired ${gap(now - expiry)} ago`}</span></div>
-    <Meter fraction={0} label="Cache lifetime left" />
-    <p className="ch-note">The next request rewrites <b>{tokens(rebuild)}</b> tokens at {writeMultiplier(state.ttlMs)}× the input price.</p>
+    <Meter fraction={0} tone="danger" stale={stale} label="Cache lifetime left" valueText="Cold" />
+    <p className="ch-note">The next request rewrites <span className="ch-chunk"><b>{tokens(rebuild)}</b> tokens</span> at <span className="ch-chunk">{multiplier} input.</span></p>
   </header>;
-  return <header className="ch-status" data-level={view.level}>
+  const remaining = clock(Math.min(expiry - now, state.ttlMs));
+  return <header className="ch-status" data-level={view.level} data-stale={stale || undefined}>
     {/* Time left never shows above the lifetime, as in `warmth`. */}
-    <div className="ch-headline"><strong>{clock(Math.min(expiry - now, state.ttlMs))}</strong><span>left of {ttl} · cold at {timeOfDay(expiry)}</span></div>
-    <Meter fraction={view.left} label="Cache lifetime left" />
-    <p className="ch-note">Each request resets the {ttl} clock. Going cold rewrites <b>{tokens(rebuild)}</b> at {writeMultiplier(state.ttlMs)}× the input price.</p>
+    <div className="ch-headline"><strong>{remaining}</strong>
+      <span>left of {ttl} · <span className="ch-chunk">cold at {timeOfDay(expiry)}</span></span></div>
+    <Meter fraction={view.left} tone={view.level} stale={stale} label="Cache lifetime left" valueText={`${remaining} left of ${ttl}`} />
+    <p className="ch-note">If it goes cold, <span className="ch-chunk"><b>{tokens(rebuild)}</b> tokens</span> rewrite at <span className="ch-chunk">{multiplier} input.</span></p>
   </header>;
 }
 
-function Meter({ fraction, label }: { fraction: number; label: string }) {
+function Meter({ fraction, tone, stale, label, valueText }: {
+  fraction: number; tone: DotTone; stale: boolean; label: string; valueText: string;
+}) {
   const pct = Math.round(fraction * 100);
-  return <span className="ch-meter" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={label}>
+  return <span className="bbp-meter ch-meter" data-size="sm" data-tone={tone} data-stale={stale || undefined}
+    role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-valuetext={valueText} aria-label={label}>
     <i style={{ width: `${pct}%` }} />
   </span>;
 }
 
-function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
-  return <div className="ch-stat"><dt>{label}</dt><dd>{value}</dd>{sub && <dd className="ch-sub">{sub}</dd>}</div>;
-}
-
-/** Keeps each figure on the line of the word it belongs to when a narrow stat cell wraps. */
-const NBSP = '\u00a0';
-
-function Stats({ state }: { state: CacheState }) {
+const Summary = memo(function Summary({ state }: { state: CacheState }) {
   const thread = hitRatio(state.read, state.prompt);
-  const last = state.last;
-  return <dl className="ch-stats">
-    <Stat label="Thread" value={thread === null ? '–' : percent(thread)} sub={`${tokens(state.read)} of ${tokens(state.prompt)}${NBSP}cached`} />
-    <Stat label="Last request" value={last ? percent(hitRatio(last.read, last.prompt) ?? 0) : '–'}
-      sub={last && `read${NBSP}${tokens(last.read)} · wrote${NBSP}${tokens(last.write)}`} />
-    <Stat label="Misses" value={state.misses} sub={state.misses ? `${tokens(state.missedTokens)}${NBSP}re-sent` : 'none yet'} />
-  </dl>;
-}
+  if (thread === null && state.misses === 0) return null;
+  return <p className="ch-summary">
+    {thread !== null && <><span className="ch-chunk"><b>{percent(thread)}</b> cached</span> across the thread</>}
+    {thread !== null && state.misses > 0 && ' · '}
+    {state.misses > 0 && <><span className="ch-chunk"><b>{state.misses}</b> miss{state.misses === 1 ? '' : 'es'},</span> <span className="ch-chunk">{tokens(state.missedTokens)} re-sent</span></>}
+  </p>;
+});
 
-function describeEntry(entry: HistoryEntry) {
-  const parts = [`${timeOfDay(entry.at)} · ${tokens(entry.prompt)} prompt`, `read ${tokens(entry.read)}`, `wrote ${tokens(entry.write)}`];
+function describeEntry(entry: HistoryEntry, showWrites: boolean) {
+  const parts = [`${timeOfDay(entry.at)} · ${tokens(entry.prompt)} prompt`, `read ${tokens(entry.read)}`];
+  if (showWrites) parts.push(`wrote ${tokens(entry.write)}`);
   if (entry.miss) parts.push(`miss: ${tokens(entry.miss.tokens)} re-sent, ${missReason(entry.miss)}`);
   if (entry.afterReset) parts.push('after compaction');
   return parts.join('\n');
 }
 
-/** Uncached input drawn grey: the prompt less its reads and its fresh or re-sent tokens. */
-function split(entry: HistoryEntry) {
-  // Codex and Pi report no writes, so a miss re-sends its lost tokens as uncached input.
-  const fresh = entry.miss ? Math.max(entry.write, entry.miss.tokens) : entry.write;
-  return { fresh, rest: Math.max(0, entry.prompt - entry.read - fresh) };
+function RequestDetail({ entry, showWrites }: { entry: HistoryEntry; showWrites: boolean }) {
+  const chunks = [
+    `${percent(hitRatio(entry.read, entry.prompt) ?? 0)} cached`,
+    `${tokens(entry.prompt)} prompt`,
+    `read ${tokens(entry.read)}`,
+  ];
+  if (showWrites) chunks.push(`wrote ${tokens(entry.write)}`);
+  const extras: string[] = [];
+  if (entry.miss) extras.push(`miss: ${tokens(entry.miss.tokens)} re-sent, ${missReason(entry.miss)}`);
+  if (entry.afterReset) extras.push('after compaction');
+  return <>
+    {chunks.map((chunk, index) => <Fragment key={chunk}>
+      {index > 0 && ' · '}
+      <span className="ch-chunk">{chunk}</span>
+    </Fragment>)}
+    {extras.map(extra => <Fragment key={extra}>{' · '}{extra}</Fragment>)}
+  </>;
 }
 
-/** One column per request: cached reads at the base, fresh writes above, red when the write re-sent a lost cache. */
-function Chart({ history }: { history: HistoryEntry[] }) {
+/** Matches `.ch-bars { height: 72px }`. */
+const BAR_HEIGHT_PX = 72;
+/** An uncached slice needs ~3 px to show its inner fill inside a 1 px inset border. */
+const MIN_REST_PX = 3;
+const isVisibleRest = (rest: number, max: number) => rest * BAR_HEIGHT_PX >= max * MIN_REST_PX;
+
+/** Splits a request into re-sent miss tokens, new cache writes above the miss, and uncached input. */
+function split(entry: HistoryEntry) {
+  const uncached = Math.max(0, entry.prompt - entry.read);
+  const miss = entry.miss ? Math.min(entry.miss.tokens, uncached) : 0;
+  const write = Math.max(0, entry.write - miss);
+  const rest = Math.max(0, uncached - miss - write);
+  return { miss, write, rest };
+}
+
+/** Stable key per entry across 48-request shifts, disambiguating identical timestamps. */
+function entryKeys(history: HistoryEntry[]) {
+  const seen = new Map<number, number>();
+  return history.map(entry => {
+    const count = seen.get(entry.at) ?? 0;
+    seen.set(entry.at, count + 1);
+    return `${entry.at}:${count}`;
+  });
+}
+
+/** One column per request: cached reads at the base, re-sent miss tokens, new writes, and visible uncached input above. */
+const Chart = memo(function Chart({ history, showWrites }: { history: HistoryEntry[]; showWrites: boolean }) {
   // The chosen request by its time, not its place: at the 48-request cap each new request shifts every index.
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
   if (history.length === 0) return <p className="ch-empty">The chart fills in as this thread sends requests.</p>;
-  const found = selected === null ? -1 : history.findIndex(entry => entry.at === selected);
+  if (history.length === 1) return null;
+  const keys = entryKeys(history);
+  const found = selected === null ? -1 : keys.indexOf(selected);
   const selectedIndex = found === -1 ? history.length - 1 : found;
   const selectedEntry = history[selectedIndex]!;
+  const showSelection = selectedIndex !== history.length - 1;
   const max = Math.max(1, ...history.map(entry => entry.prompt));
-  const first = history[0]!;
-  const last = history.at(-1)!;
-  // The legend names only the parts some bar draws: Codex and Pi never write, and a warm Claude thread has no grey.
+  // The legend names only the parts some bar draws: Codex never writes, and sub-3 px uncached slivers are omitted.
   const parts = history.map(entry => ({ entry, ...split(entry) }));
+  const resets = history.filter(entry => entry.afterReset).length;
+  const hasExtraDetail = history.some(entry => entry.miss !== null || entry.afterReset);
   const legend = [
     ['read', 'cached', parts.some(({ entry }) => entry.read > 0)],
-    ['write', 'written', parts.some(({ entry, fresh }) => !entry.miss && fresh > 0)],
-    ['miss', 're-sent', parts.some(({ entry }) => entry.miss)],
-    ['rest', 'uncached', parts.some(({ rest }) => rest > 0)],
+    ['write', 'written', parts.some(({ write }) => write > 0)],
+    ['miss', 're-sent', parts.some(({ miss }) => miss > 0)],
+    ['rest', 'uncached', parts.some(({ rest }) => isVisibleRest(rest, max))],
+    ['reset', 'compaction', resets > 0],
   ] as const;
-  // Bars stop growing at 14 px, so the time axis ends where the last bar ends.
-  const resets = history.filter(entry => entry.afterReset).length;
   const span = history.length * 16 - 2 + resets * 4;
+  const pickNearestBar = (event: MouseEvent<HTMLOListElement>) => {
+    const list = event.currentTarget;
+    if (event.target !== list) return;
+    let nearest = -1;
+    let best = Infinity;
+    for (let i = 0; i < list.children.length; i++) {
+      const rect = list.children[i]!.getBoundingClientRect();
+      const distance = Math.abs(event.clientX - (rect.left + rect.width / 2));
+      if (distance < best) { best = distance; nearest = i; }
+    }
+    if (nearest !== -1) setSelected(nearest === history.length - 1 ? null : keys[nearest] ?? null);
+  };
   return <figure className="ch-chart">
     <figcaption>
-      <span>Last {history.length} request{history.length === 1 ? '' : 's'}</span>
+      <span>Last {history.length} requests</span>
       <span className="ch-legend" aria-hidden="true">
         {legend.filter(([, , shown]) => shown).map(([part, label]) => <span key={part} data-part={part}>{label}</span>)}
       </span>
@@ -116,33 +170,45 @@ function Chart({ history }: { history: HistoryEntry[] }) {
     <div className="ch-track" style={{ maxWidth: span }}>
       <div className="ch-plot">
         <span className="ch-axis-y" aria-hidden="true">{tokens(max)}</span>
-        <ol className="ch-bars" aria-label="Prompt tokens per request">
-          {parts.map(({ entry, fresh, rest }, index) => {
+        <ol className="ch-bars" aria-label="Prompt tokens per request" onClick={pickNearestBar}>
+          {parts.map(({ entry, miss, write, rest }, index) => {
             const height = (value: number) => `${(value / max) * 100}%`;
-            return <li key={`${entry.at}-${index}`} title={describeEntry(entry)} aria-label={describeEntry(entry)}
+            const key = keys[index]!;
+            const description = describeEntry(entry, showWrites);
+            return <li key={key} title={description} aria-label={description}
               data-miss={entry.miss ? entry.miss.cause : undefined} data-reset={entry.afterReset || undefined}
-              data-selected={index === selectedIndex || undefined}>
-              <i data-part="rest" style={{ height: height(rest) }} />
-              <i data-part={entry.miss ? 'miss' : 'write'} style={{ height: height(fresh) }} />
-              <i data-part="read" style={{ height: height(entry.read) }} />
+              data-selected={(showSelection && index === selectedIndex) || undefined}
+              onClick={() => setSelected(index === history.length - 1 ? null : key)}>
+              {isVisibleRest(rest, max) && <i data-part="rest" style={{ height: height(rest) }} />}
+              {write > 0 && <i data-part="write" style={{ height: height(write) }} />}
+              {miss > 0 && <i data-part="miss" style={{ height: height(miss) }} />}
+              {entry.read > 0 && <i data-part="read" style={{ height: height(entry.read) }} />}
             </li>;
           })}
         </ol>
       </div>
-      <div className="ch-axis-x" aria-hidden="true"><span>{timeOfDay(first.at)}</span>{history.length > 1 && <span>{timeOfDay(last.at)}</span>}</div>
     </div>
-    <label className="ch-request-picker">Request details
-      <select value={selectedIndex} onChange={event => setSelected(history[Number(event.target.value)]?.at ?? null)}>
-        {history.map((entry, index) => <option key={`${entry.at}-${index}`} value={index}>
-          Request {index + 1} - {timeOfDay(entry.at)}
-        </option>)}
+    <div className="ch-request">
+      <select className="ch-request-select" aria-label="Request details" value={selectedIndex}
+        onChange={event => {
+          const index = Number(event.target.value);
+          setSelected(index === history.length - 1 ? null : keys[index] ?? null);
+        }}>
+        {history.map((entry, index) => {
+          const fromLatest = history.length - 1 - index;
+          return <option key={keys[index]!} value={index}>
+            {fromLatest === 0 ? 'Latest' : `${fromLatest} earlier`} · {timeOfDay(entry.at)}
+          </option>;
+        })}
       </select>
-    </label>
-    <p className="ch-request-detail" role="status">{describeEntry(selectedEntry)}</p>
+      <p className="ch-request-detail" role="status" data-multiline={hasExtraDetail || undefined}>
+        <RequestDetail entry={selectedEntry} showWrites={showWrites} />
+      </p>
+    </div>
   </figure>;
-}
+});
 
-function Misses({ history }: { history: HistoryEntry[] }) {
+const Misses = memo(function Misses({ history }: { history: HistoryEntry[] }) {
   const misses = history.filter(entry => entry.miss).reverse().slice(0, 4);
   if (misses.length === 0) return null;
   return <section className="ch-misses" aria-label="Recent misses">
@@ -153,16 +219,28 @@ function Misses({ history }: { history: HistoryEntry[] }) {
       <span>{missReason(entry.miss!)}</span>
     </li>)}</ul>
   </section>;
-}
+});
 
 export function CachePopover({ state, now, view, stale, trigger, onClose }: {
   state: CacheState; now: number; view: Warmth; stale: number | null; trigger: () => HTMLElement | null; onClose: () => void;
 }) {
-  return <ChipPopover aria-label="Prompt cache" panelClassName="ch-panel" trigger={trigger} anchor={null} width={380} onClose={onClose}>
-    {stale !== null && <p className="ch-stale-note">{staleNote(stale)}. These figures may be out of date.</p>}
-    <Status state={state} now={now} view={view} />
-    <Stats state={state} />
-    <Chart history={state.history} />
+  const dialog = useRef<HTMLDialogElement>(null);
+  // Focus the scrollable panel itself so keyboard users can scroll when the popover is taller than the window and start at the lead.
+  useLayoutEffect(() => {
+    const panel = dialog.current?.querySelector<HTMLElement>('.ch-panel');
+    if (panel) {
+      panel.tabIndex = 0;
+      panel.focus({ preventScroll: true });
+    } else {
+      dialog.current?.focus({ preventScroll: true });
+    }
+  }, []);
+  const showWrites = reportsWrites(state);
+  return <ChipPopover ref={dialog} aria-label="Prompt cache" panelClassName="ch-panel" trigger={trigger} anchor={null} width={380} onClose={onClose}>
+    {stale !== null && <p className="ch-stale-note" role="alert">{staleNote(stale)}</p>}
+    <Status state={state} now={now} view={view} stale={stale !== null} />
+    <Summary state={state} />
+    <Chart history={state.history} showWrites={showWrites} />
     <Misses history={state.history} />
   </ChipPopover>;
 }

@@ -1,24 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { definePluginApp, experimental_Icon as Icon, useRealtime, useRpc } from '@get-bb/plugin-sdk/app';
-import { Chip, ChipDot, ChipValue } from '@bb-plugins/chip';
+import { Chip, ChipDot, ChipValue, type ChipTone } from '@bb-plugins/chip';
 import type { PluginThreadHeaderActionProps } from '@get-bb/plugin-sdk';
 import type { rpcContract } from './contracts.ts';
 import { expiresAt, hitRatio, type CacheState } from './src/cache.ts';
 import { clock, countdown, gap, lifetime, missReason, percent, staleNote, tokens } from './src/format.ts';
-import { CachePopover, warmth } from './popover.tsx';
+import { CachePopover, reportsWrites, warmth } from './popover.tsx';
 import './app.css';
 
-function describe(state: CacheState, now: number, stale: number | null) {
+function describe(state: CacheState, now: number, stale: number | null, exact: boolean) {
   const lines: string[] = [];
   if (stale !== null) lines.push(staleNote(stale));
   const expiry = expiresAt(state);
   const rebuild = tokens(state.last?.prompt ?? 0);
   if (expiry !== null && state.ttlMs !== null) lines.push(expiry > now
-    ? `Cache expires in ${clock(Math.min(expiry - now, state.ttlMs))} (${lifetime(state.ttlMs)} lifetime)`
+    ? `Cache expires in ${(exact ? clock : countdown)(Math.min(expiry - now, state.ttlMs))} (${lifetime(state.ttlMs)} lifetime)`
     : expiry === state.invalidatedAt ? `Claude account switched; the next request rebuilds ${rebuild}`
     : `Cache expired ${gap(now - expiry)} ago; the next request rebuilds ${rebuild}`);
-  if (state.last) lines.push(`Last request: ${percent(hitRatio(state.last.read, state.last.prompt) ?? 0)} cached `
-    + `(read ${tokens(state.last.read)}, wrote ${tokens(state.last.write)} of ${tokens(state.last.prompt)})`);
+  if (state.last) {
+    const breakdown = reportsWrites(state)
+      ? `read ${tokens(state.last.read)}, wrote ${tokens(state.last.write)} of ${tokens(state.last.prompt)}`
+      : `read ${tokens(state.last.read)} of ${tokens(state.last.prompt)}`;
+    lines.push(`Last request: ${percent(hitRatio(state.last.read, state.last.prompt) ?? 0)} cached (${breakdown})`);
+  }
   const thread = hitRatio(state.read, state.prompt);
   if (thread !== null) lines.push(`Thread: ${percent(thread)} cached`);
   if (state.lastMiss) lines.push(`${state.misses} miss${state.misses === 1 ? '' : 'es'}, ${tokens(state.missedTokens)} re-sent; `
@@ -74,31 +78,38 @@ function CacheChip({ threadId, isCompactViewport }: PluginThreadHeaderActionProp
     if ((payload as { threadId?: unknown } | null)?.threadId === threadId) load();
   });
   const expiry = state ? expiresAt(state) : null;
+  // Once expired for at least a minute, the displayed age moves in whole minutes so 1 Hz ticking is unnecessary.
+  const coldOverMinute = expiry !== null && now - expiry >= 60_000;
   useEffect(() => {
     if (expiry === null) return;
     setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    const timer = setInterval(() => setNow(Date.now()), coldOverMinute ? 60_000 : 1000);
     return () => clearInterval(timer);
-  }, [expiry]);
+  }, [expiry, coldOverMinute]);
   const view = state && warmth(state, now);
   if (!state || !view) {
     // A chip hidden by compaction must not reopen its popover when the next request brings it back.
     if (open) setOpen(false);
     return null;
   }
-  const summary = describe(state, now, stale);
+  const summary = describe(state, now, stale, true);
+  const accessibleSummary = describe(state, now, stale, false);
   // Codex reports no lifetime, so its value is the hit rate; Claude's is the time left, never above the lifetime.
   const value = view.left === null ? percent(view.ratio) : view.left <= 0 ? 'cold' : countdown(Math.min(expiry! - now, state.ttlMs!));
+  // Keep the figure visible in collapsed headers when time is nearly out or hit rate is critical; cold keeps a neutral chip with its hollow ring.
+  const chipTone: ChipTone | undefined = view.level === 'danger' && (view.left === null || view.left > 0) ? 'danger'
+    : view.level === 'warn' ? 'warn'
+    : undefined;
   return <>
-    <Chip className="cache-hits" icon={<Icon name="cache-hits/timer" />} expanded={open} aria-label={`Prompt cache ${value}. ${summary}`} title={summary}
+    <Chip className="cache-hits" icon={<Icon name="cache-hits/timer" />} tone={chipTone} expanded={open} aria-label={`Prompt cache ${value}. ${accessibleSummary}`} title={summary}
       data-stale={stale !== null || undefined}
       onClick={event => {
         chip.current = event.currentTarget; setOpen(!open);
         // Retries stop after the last delay; opening the popover on stale figures tries once more.
         if (!open && stale !== null) load();
       }}>
-      {!isCompactViewport && <ChipValue>{value}</ChipValue>}
-      <ChipDot tone={view.level} className={view.left !== null && view.left <= 0 ? 'ch-cold' : undefined}>{state.misses > 0 ? state.misses : null}</ChipDot>
+      {(!isCompactViewport || chipTone === 'danger') && <ChipValue>{value}</ChipValue>}
+      <ChipDot tone={view.level} className={view.left !== null && view.left <= 0 ? 'ch-cold' : undefined} />
     </Chip>
     {open && <CachePopover state={state} now={now} view={view} stale={stale} trigger={() => chip.current} onClose={() => setOpen(false)} />}
   </>;

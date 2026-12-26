@@ -16,21 +16,22 @@ afterEach(() => { vi.useRealTimers(); });
 const props = { threadId: 'thread-test', projectId: 'project-test', isCompactViewport: false };
 const hour = 3_600_000;
 
-async function render(thread: PluginRpcTestHandlers<typeof rpcContract>['thread']) {
+async function render(thread: PluginRpcTestHandlers<typeof rpcContract>['thread'], overrides: Partial<PluginThreadHeaderActionProps> = {}) {
   const app = await loadPluginApp(() => import('./app.tsx'));
   const registration = app.threadHeaderActions[0];
   if (!registration) throw new Error('Missing cache action.');
-  return renderSlot<PluginThreadHeaderActionProps, typeof rpcContract>(registration, props, { rpc: { thread, invalidate: () => { throw new Error('The chip must not invalidate.'); } } });
+  return renderSlot<PluginThreadHeaderActionProps, typeof rpcContract>(registration, { ...props, ...overrides },
+    { rpc: { thread, invalidate: () => { throw new Error('The chip must not invalidate.'); } } });
 }
 
-test('Codex: shows the last request hit rate and miss count, without a countdown', async () => {
+test('Codex: shows the last request hit rate without a countdown, miss count, or fake zero writes', async () => {
   const state: CacheState = { ...initialState(), last: { at: 2, prompt: 100000, read: 92000, write: 0, ttlMs: null, model: null },
     prompt: 200000, read: 190000, misses: 2, missedTokens: 140000, lastMiss: { at: 2, tokens: 90000, idleMs: 420000, cause: 'idle' } };
   const slot = await render(() => state);
   try {
     const chip = await slot.findByRole('button');
-    expect(chip.textContent).toBe('92%2');
-    expect(chip.getAttribute('title')).toBe('Last request: 92% cached (read 92k, wrote 0 of 100k)\nThread: 95% cached\n2 misses, 140k re-sent; last 90k, after 7m idle');
+    expect(chip.textContent).toBe('92%');
+    expect(chip.getAttribute('title')).toBe('Last request: 92% cached (read 92k of 100k)\nThread: 95% cached\n2 misses, 140k re-sent; last 90k, after 7m idle');
   } finally { slot.lifecycle.unmount(); }
 });
 
@@ -63,7 +64,7 @@ test('Claude: an account switch shows cold at once and names the switch as the m
     lastMiss: { at: at - hour, tokens: 200000, idleMs: 5000, cause: 'account' } }));
   try {
     const chip = await slot.findByRole('button');
-    expect(chip.textContent).toBe('cold1');
+    expect(chip.textContent).toBe('cold');
     expect(chip.getAttribute('title')).toMatch(/^Claude account switched; the next request rebuilds 183k\n/);
     expect(chip.getAttribute('title')).toMatch(/last 200k, account switched$/);
   } finally { slot.lifecycle.unmount(); }
@@ -94,18 +95,31 @@ test('Claude: a click opens the countdown, rebuild cost, per-request chart and r
     const dialog = await slot.findByRole('dialog', { name: 'Prompt cache' });
     expect(chip.getAttribute('aria-expanded')).toBe('true');
     expect(dialog.querySelector('.ch-headline')?.textContent).toMatch(/^5[89]:\d\dleft of 1h/);
-    expect(dialog.querySelector('.ch-note')?.textContent).toBe('Each request resets the 1h clock. Going cold rewrites 183k at 2× the input price.');
+    expect(dialog.querySelector('.ch-note')?.textContent).toBe('If it goes cold, 183k tokens rewrite at 2× input.');
+    expect(dialog.querySelector('.ch-summary')?.textContent).toBe('46% cached across the thread · 1 miss, 90k re-sent');
     expect(dialog.querySelectorAll('.ch-bars > li')).toHaveLength(3);
-    expect(dialog.querySelector('.ch-bars > li[data-miss="expired"]')?.getAttribute('title')).toMatch(/miss: 90k re-sent, expired after 1h 5m idle$/);
+    expect(dialog.querySelectorAll('.ch-bars > li[data-selected]')).toHaveLength(0);
+    // Miss bar splits re-sent prefix (90k) from extra fresh writes (30k), and tiny 2-token uncached tail stays out of the legend.
+    const missBar = dialog.querySelector<HTMLElement>('.ch-bars > li[data-miss="expired"]')!;
+    expect(missBar.getAttribute('title')).toMatch(/miss: 90k re-sent, expired after 1h 5m idle$/);
+    expect(missBar.querySelector<HTMLElement>('[data-part="miss"]')?.style.height).toBe(`${(90000 / 182593) * 100}%`);
+    expect(missBar.querySelector<HTMLElement>('[data-part="write"]')?.style.height).toBe(`${(30000 / 182593) * 100}%`);
+    expect(dialog.querySelector('.ch-legend')?.textContent).toBe('cachedwrittenre-sent');
     expect(dialog.querySelector('.ch-misses li')?.textContent).toMatch(/90kexpired after 1h 5m idle$/);
     const picker = slot.getByRole('combobox', { name: 'Request details' });
     expect(picker.querySelectorAll('option')).toHaveLength(3);
-    expect(slot.getByRole('status').textContent).toContain('read 181k');
+    expect(picker.querySelectorAll('option')[2]?.textContent).toMatch(/^Latest · /);
+    expect(picker.querySelectorAll('option')[1]?.textContent).toMatch(/^1 earlier · /);
+    expect(picker.querySelectorAll('option')[0]?.textContent).toMatch(/^2 earlier · /);
+    expect(slot.getByRole('status').textContent).toBe('99% cached · 183k prompt · read 181k · wrote 1.7k');
     fireEvent.change(picker, { target: { value: '1' } });
-    expect(slot.getByRole('status').textContent).toContain('miss: 90k re-sent, expired after 1h 5m idle');
+    expect(dialog.querySelectorAll('.ch-bars > li[data-selected]')).toHaveLength(1);
+    expect(slot.getByRole('status').textContent).toBe('0% cached · 120k prompt · read 0 · wrote 120k · miss: 90k re-sent, expired after 1h 5m idle');
     fireEvent.change(picker, { target: { value: '0' } });
-    expect(slot.getByRole('status').textContent).toContain('90k prompt');
+    expect(slot.getByRole('status').textContent).toBe('0% cached · 90k prompt · read 0 · wrote 90k');
     expect(slot.getByRole('status').textContent).not.toContain('miss:');
+    fireEvent.change(picker, { target: { value: '2' } });
+    expect(dialog.querySelectorAll('.ch-bars > li[data-selected]')).toHaveLength(0);
     fireEvent.click(chip);
     expect(slot.queryByRole('dialog')).toBe(null);
   } finally { slot.lifecycle.unmount(); }
@@ -179,9 +193,9 @@ test('after compaction hides an open popover, the next request brings back the c
 
 test('Codex: a miss bar draws its re-sent tokens in red, though Codex reports no writes', async () => {
   const at = Date.now() - 60_000;
-  const slot = await render(() => ({ ...initialState(), prompt: 220000, read: 130000, misses: 1, missedTokens: 60000,
+  const slot = await render(() => ({ ...initialState(), prompt: 220000, read: 130000, misses: 1, missedTokens: 40000,
     last: { at, prompt: 120000, read: 60000, write: 0, ttlMs: null, model: null },
-    lastMiss: { at, tokens: 60000, idleMs: 600_000, cause: 'idle' },
+    lastMiss: { at, tokens: 40000, idleMs: 600_000, cause: 'idle' },
     history: [
       { at: at - 600_000, prompt: 100000, read: 70000, write: 0, miss: null, afterReset: false },
       { at, prompt: 120000, read: 60000, write: 0, miss: { tokens: 40000, idleMs: 600_000, cause: 'idle' }, afterReset: false },
@@ -333,11 +347,18 @@ test('while the newest refresh has failed, the chip and popover say the figures 
     expect(chip.hasAttribute('data-stale')).toBe(true);
     expect(chip.getAttribute('title')).toMatch(/^Not updated since .+: the last refresh failed\n/);
     expect(chip.getAttribute('aria-label')).toMatch(/^Prompt cache 5[89]m\. Not updated since/);
-    expect(slot.getByRole('dialog').querySelector('.ch-stale-note')?.textContent).toMatch(/the last refresh failed\. These figures may be out of date\.$/);
+    expect(slot.getByRole('dialog').querySelector('.ch-stale-note')?.textContent).toMatch(/^Not updated since .+: the last refresh failed$/);
+    expect(slot.getByRole('alert').textContent).toMatch(/^Not updated since .+: the last refresh failed$/);
+    expect(slot.getByRole('dialog').querySelector('.ch-status')?.hasAttribute('data-stale')).toBe(true);
+    expect(slot.getByRole('dialog').querySelector('[role="meter"]')?.hasAttribute('data-stale')).toBe(true);
+    expect(slot.getByRole('dialog').querySelector('.ch-headline')?.textContent).toContain('left of 1h');
+    expect(slot.getByRole('dialog').querySelector('.ch-note')?.textContent).toBe('If it goes cold, 183k tokens rewrite at 2× input.');
     await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
     expect(chip.textContent).toBe('cold');
     expect(chip.hasAttribute('data-stale')).toBe(false);
     expect(slot.getByRole('dialog').querySelector('.ch-stale-note')).toBe(null);
+    expect(slot.getByRole('dialog').querySelector('.ch-status')?.hasAttribute('data-stale')).toBe(false);
+    expect(slot.getByRole('dialog').querySelector('[role="meter"]')?.getAttribute('aria-valuetext')).toBe('Cold');
   } finally { slot.lifecycle.unmount(); }
 });
 
@@ -443,4 +464,232 @@ test('figures that arrive while the newest refresh is still pending are not call
     expect(chip.textContent).toBe('cold');
     expect(chip.hasAttribute('data-stale')).toBe(false);
   } finally { slot.lifecycle.unmount(); }
+});
+
+test('popover summary omits the miss count when there are no misses', async () => {
+  const slot = await render(() => claudeState(Date.now() - 60_000));
+  try {
+    fireEvent.click(await slot.findByRole('button'));
+    const dialog = await slot.findByRole('dialog', { name: 'Prompt cache' });
+    expect(dialog.querySelector('.ch-summary')?.textContent).toBe('99% cached across the thread');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('clicking a chart bar selects that request and clicking the latest clears the outline', async () => {
+  const at = Date.now() - 60_000;
+  const history = [
+    { at: at - 2 * hour, prompt: 90000, read: 0, write: 90000, miss: null, afterReset: false },
+    { at, prompt: 182593, read: 180933, write: 1658, miss: null, afterReset: false },
+  ];
+  const slot = await render(() => claudeState(at, { history }));
+  try {
+    fireEvent.click(await slot.findByRole('button'));
+    const dialog = await slot.findByRole('dialog', { name: 'Prompt cache' });
+    const bars = dialog.querySelectorAll<HTMLElement>('.ch-bars > li');
+    expect(dialog.querySelectorAll('.ch-bars > li[data-selected]')).toHaveLength(0);
+    fireEvent.click(bars[0]!);
+    expect(bars[0]!.hasAttribute('data-selected')).toBe(true);
+    expect(slot.getByRole('status').textContent).toBe('0% cached · 90k prompt · read 0 · wrote 90k');
+    fireEvent.click(bars[1]!);
+    expect(dialog.querySelectorAll('.ch-bars > li[data-selected]')).toHaveLength(0);
+    expect(slot.getByRole('status').textContent).toBe('99% cached · 183k prompt · read 181k · wrote 1.7k');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('chip tone keeps critical values visible in collapsed headers while leaving healthy and cold chips neutral', async () => {
+  const now = Date.now();
+  const warmLow = await render(() => claudeState(now - 55 * 60_000));
+  try {
+    expect((await warmLow.findByRole('button')).getAttribute('data-tone')).toBe('danger');
+  } finally { warmLow.lifecycle.unmount(); }
+
+  const warmWarn = await render(() => claudeState(now - 40 * 60_000));
+  try {
+    expect((await warmWarn.findByRole('button')).getAttribute('data-tone')).toBe('warn');
+  } finally { warmWarn.lifecycle.unmount(); }
+
+  const warmOk = await render(() => claudeState(now - 5 * 60_000));
+  try {
+    expect((await warmOk.findByRole('button')).getAttribute('data-tone')).toBe(null);
+  } finally { warmOk.lifecycle.unmount(); }
+
+  const cold = await render(() => claudeState(now - 2 * hour));
+  try {
+    expect((await cold.findByRole('button')).getAttribute('data-tone')).toBe(null);
+  } finally { cold.lifecycle.unmount(); }
+
+  const codexLow = await render(() => ({ ...initialState(), prompt: 100000, read: 40000,
+    last: { at: now - 60_000, prompt: 100000, read: 40000, write: 0, ttlMs: null, model: null } }));
+  try {
+    expect((await codexLow.findByRole('button')).getAttribute('data-tone')).toBe('danger');
+  } finally { codexLow.lifecycle.unmount(); }
+});
+
+test('popover for a provider with no lifetime shows hit rate without explanatory prose and omits zero writes', async () => {
+  const at = Date.now() - 60_000;
+  const slot = await render(() => ({ ...initialState(), prompt: 100000, read: 92000,
+    last: { at, prompt: 100000, read: 92000, write: 0, ttlMs: null, model: null }, history: [] }));
+  try {
+    fireEvent.click(await slot.findByRole('button'));
+    const dialog = await slot.findByRole('dialog', { name: 'Prompt cache' });
+    expect(dialog.querySelector('.ch-headline')?.textContent).toBe('92%of the last request came from cache');
+    expect(dialog.querySelector('.ch-note')).toBe(null);
+    expect(dialog.querySelector('[role="meter"]')).toBe(null);
+    expect(dialog.querySelector('.ch-empty')?.textContent).toBe('The chart fills in as this thread sends requests.');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('single-request thread hides the chart and picker until a second request arrives', async () => {
+  const slot = await render(() => claudeState(Date.now() - 60_000));
+  try {
+    fireEvent.click(await slot.findByRole('button'));
+    const dialog = await slot.findByRole('dialog', { name: 'Prompt cache' });
+    expect(dialog.querySelector('.ch-chart')).toBe(null);
+    expect(slot.queryByRole('combobox', { name: 'Request details' })).toBe(null);
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('compaction shows in the legend and request readout, and popover opens with focus on the scrollable panel', async () => {
+  const at = Date.now() - 60_000;
+  const history = [
+    { at: at - 120_000, prompt: 120000, read: 100000, write: 20000, miss: null, afterReset: false },
+    { at, prompt: 45000, read: 0, write: 45000, miss: null, afterReset: true },
+  ];
+  const slot = await render(() => claudeState(at, { history }));
+  try {
+    const chip = await slot.findByRole('button');
+    fireEvent.click(chip);
+    const dialog = await slot.findByRole('dialog', { name: 'Prompt cache' });
+    const panel = dialog.querySelector<HTMLElement>('.ch-panel')!;
+    expect(panel.tabIndex).toBe(0);
+    expect(document.activeElement).toBe(panel);
+    expect(dialog.querySelector('.ch-legend')?.textContent).toContain('compaction');
+    expect(slot.getByRole('status').textContent).toContain('after compaction');
+    fireEvent.click(chip);
+    expect(document.activeElement).toBe(chip);
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('stale cold popover alerts, keeps the 0% meter empty, and uses normal non-repetitive copy', async () => {
+  const at = Date.now() - 2 * hour;
+  let calls = 0;
+  const slot = await render(() => {
+    if (calls++ === 0) return claudeState(at);
+    throw new Error('Sync store unavailable');
+  });
+  try {
+    fireEvent.click(await slot.findByRole('button'));
+    await slot.emitRealtime('cache-changed', { threadId: 'thread-test' });
+    await tick();
+    const dialog = slot.getByRole('dialog', { name: 'Prompt cache' });
+    expect(dialog.querySelector('.ch-headline')?.textContent).toBe('Coldexpired 1h 0m ago');
+    expect(dialog.querySelector('.ch-note')?.textContent).toBe('The next request rewrites 183k tokens at 2× input.');
+    const meter = dialog.querySelector<HTMLElement>('[role="meter"]')!;
+    expect(meter.hasAttribute('data-stale')).toBe(true);
+    expect(meter.hasAttribute('data-empty')).toBe(false);
+    expect(meter.querySelector<HTMLElement>('i')?.style.width).toBe('0%');
+    expect(meter.getAttribute('aria-valuetext')).toBe('Cold');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('compact viewports omit healthy, warn and cold values but keep critical values visible', async () => {
+  const now = Date.now();
+  const warmOk = await render(() => claudeState(now - 5 * 60_000), { isCompactViewport: true });
+  try {
+    expect((await warmOk.findByRole('button')).textContent).toBe('');
+  } finally { warmOk.lifecycle.unmount(); }
+
+  const warmWarn = await render(() => claudeState(now - 40 * 60_000), { isCompactViewport: true });
+  try {
+    expect((await warmWarn.findByRole('button')).textContent).toBe('');
+  } finally { warmWarn.lifecycle.unmount(); }
+
+  const cold = await render(() => claudeState(now - 2 * hour), { isCompactViewport: true });
+  try {
+    expect((await cold.findByRole('button')).textContent).toBe('');
+  } finally { cold.lifecycle.unmount(); }
+
+  const warmDanger = await render(() => claudeState(now - 55 * 60_000), { isCompactViewport: true });
+  try {
+    expect((await warmDanger.findByRole('button')).textContent).toMatch(/^[45]m$/);
+  } finally { warmDanger.lifecycle.unmount(); }
+
+  const codexDanger = await render(() => ({ ...initialState(), prompt: 100000, read: 40000,
+    last: { at: now - 60_000, prompt: 100000, read: 40000, write: 0, ttlMs: null, model: null } }), { isCompactViewport: true });
+  try {
+    expect((await codexDanger.findByRole('button')).textContent).toBe('40%');
+  } finally { codexDanger.lifecycle.unmount(); }
+});
+
+test('Codex request readout omits wrote 0 when the provider does not report writes', async () => {
+  const at = Date.now() - 60_000;
+  const slot = await render(() => ({ ...initialState(), prompt: 220000, read: 130000,
+    last: { at, prompt: 120000, read: 60000, write: 0, ttlMs: null, model: null },
+    history: [
+      { at: at - 600_000, prompt: 100000, read: 70000, write: 0, miss: null, afterReset: false },
+      { at, prompt: 120000, read: 60000, write: 0, miss: null, afterReset: false },
+    ] }));
+  try {
+    fireEvent.click(await slot.findByRole('button'));
+    await slot.findByRole('dialog');
+    expect(slot.getByRole('status').textContent).toBe('50% cached · 120k prompt · read 60k');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('Claude legend omits uncached for sub-3px slivers and shows it once a slice is visible', async () => {
+  const at = Date.now() - 60_000;
+  // 2k uncached out of 113k is ~1.27 px on a 72 px chart: omitted from bars and legend.
+  const tiny = await render(() => claudeState(at, { history: [
+    { at: at - 120_000, prompt: 113000, read: 101000, write: 10000, miss: null, afterReset: false },
+    { at, prompt: 113000, read: 101000, write: 10000, miss: null, afterReset: false },
+  ] }));
+  try {
+    fireEvent.click(await tiny.findByRole('button'));
+    const dialog = await tiny.findByRole('dialog');
+    expect(dialog.querySelector('.ch-legend')?.textContent).toBe('cachedwritten');
+    expect(dialog.querySelector('[data-part="rest"]')).toBe(null);
+  } finally { tiny.lifecycle.unmount(); }
+
+  // 10k uncached out of 100k is 7.2 px: drawn on the bar and listed in the legend.
+  const visible = await render(() => claudeState(at, { history: [
+    { at: at - 120_000, prompt: 100000, read: 80000, write: 10000, miss: null, afterReset: false },
+    { at, prompt: 100000, read: 80000, write: 10000, miss: null, afterReset: false },
+  ] }));
+  try {
+    fireEvent.click(await visible.findByRole('button'));
+    const dialog = await visible.findByRole('dialog');
+    expect(dialog.querySelector('.ch-legend')?.textContent).toBe('cachedwrittenuncached');
+    expect(dialog.querySelectorAll('.ch-bars [data-part="rest"]')).toHaveLength(2);
+  } finally { visible.lifecycle.unmount(); }
+});
+
+test('chip accessible name uses the coarse countdown instead of mutating every second', async () => {
+  vi.useFakeTimers({ now: 1_700_000_000_000 });
+  const slot = await render(() => claudeState(Date.now() - 10 * 60_000 - 10_000));
+  try {
+    await act(async () => { await Promise.resolve(); });
+    const chip = slot.getByRole('button');
+    const before = chip.getAttribute('aria-label');
+    expect(before).toMatch(/^Prompt cache 49m\. Cache expires in 49m \(1h lifetime\)/);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(chip.getAttribute('aria-label')).toBe(before);
+    expect(chip.getAttribute('title')).toMatch(/^Cache expires in 49:49 \(1h lifetime\)/);
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('cold timer slows from 1 second to 60 seconds once expired for over a minute', async () => {
+  vi.useFakeTimers({ now: 1_700_000_000_000 });
+  const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+  // Expired 59 seconds ago: starts on 1s timer, then switches to 60s once 60s past expiry.
+  const slot = await render(() => claudeState(Date.now() - hour - 59_000));
+  try {
+    await act(async () => { await Promise.resolve(); });
+    expect(setIntervalSpy.mock.calls.some(([, ms]) => ms === 1000)).toBe(true);
+    expect(setIntervalSpy.mock.calls.some(([, ms]) => ms === 60_000)).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(setIntervalSpy.mock.calls.some(([, ms]) => ms === 60_000)).toBe(true);
+  } finally {
+    setIntervalSpy.mockRestore();
+    slot.lifecycle.unmount();
+  }
 });
