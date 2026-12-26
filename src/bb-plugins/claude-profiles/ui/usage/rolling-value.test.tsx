@@ -15,3 +15,8 @@ test('exposes only the confirmed value when figures increase, reset, or change p
     expect(number.querySelector('.au-number-current')?.textContent).toBe(value);
   }
 });
+
+test('announces the figure as one image, since a plain span ignores its label', () => {
+  const view = render(<RollingValue value="42%" />);
+  expect(view.getByRole('img', { name: '42%' })).toBeTruthy();
+});

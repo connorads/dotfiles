@@ -2,6 +2,7 @@ import type { KeyedProfile } from '../../contracts.ts';
 import type { Usage } from '../../src/accounts/quota.ts';
 import type { Effort, Favourite, Setup } from '../../src/models/contract.ts';
 import { availability, matches } from '../../src/models/favourites.ts';
+import { groupLabel } from '../../src/accounts/usage/format.ts';
 import { antigravityAccountId } from '../../src/accounts/antigravity-account.ts';
 
 export type CatalogModel = {
@@ -58,6 +59,8 @@ export function displayName(catalog: readonly ProviderCatalog[], setup: Setup): 
 export type Row = {
   id: string; setup: Setup; slot: number | null; name: string; providerId: string; provider: string;
   levels: Effort[]; effort: Effort | null; selected: boolean; reason: string | null; pending: boolean;
+  /** The saved speed that picking this row applies, or null when it applies the default or the row is already current. */
+  tier: string | null;
 };
 
 // Favourites in slot order; the current model leads when it is not a favourite, so ⌘S can keep it.
@@ -69,9 +72,12 @@ export function quickRows(favourites: readonly Favourite[], catalog: readonly Pr
     const selected = matches(favourite, selection as never, current.daybreak);
     const provider = catalog.find(p => p.providerId === favourite.providerId);
     const pending = provider !== undefined && awaitingModels(provider);
+    const model = modelOf(catalog, favourite.providerId, favourite.model);
+    const tier = selected ? undefined : model?.supportedServiceTiers?.find(option => option.id !== 'default' && option.id === favourite.serviceTier);
     return { id: favourite.id, setup: favourite, slot: favourite.slot, name: displayName(catalog, favourite),
       providerId: favourite.providerId, provider: providerLabel(catalog, favourite.providerId, favourite.model),
       levels: levelsOf(favourite), effort: selected ? current.reasoningLevel ?? null : favourite.reasoningLevel ?? null, selected, pending,
+      tier: tier ? tierLabel(tier.id, model) : null,
       reason: !provider ? 'Provider unavailable on this machine'
         : scopeReason(favourite) ?? (pending ? null : availability(favourite, { available: true, error: provider.error, models: provider.models })) };
   });
@@ -79,7 +85,7 @@ export function quickRows(favourites: readonly Favourite[], catalog: readonly Pr
     const setup: Setup = { ...selection, ...(current.daybreak ? { daybreak: true } : {}) };
     rows.unshift({ id: 'current', setup, slot: null, name: displayName(catalog, setup), providerId: selection.providerId,
       provider: providerLabel(catalog, selection.providerId, selection.model), levels: levelsOf(setup),
-      effort: current.reasoningLevel ?? null, selected: true, reason: null, pending: false });
+      effort: current.reasoningLevel ?? null, selected: true, reason: null, pending: false, tier: null });
   }
   return rows;
 }
@@ -135,12 +141,43 @@ export function placement(anchor: { top: number; bottom: number; left: number } 
     : { left, top: anchor.bottom + gap, maxHeight: cap(viewport.height - anchor.bottom - gap) };
 }
 
+type QuotaWindow = Usage['windows'][number];
+function shortWindow(window: QuotaWindow): string {
+  if (window.id === 'five_hour') return '5h';
+  if (window.id === 'seven_day') return 'week';
+  if (window.id.startsWith('seven_day_')) {
+    const model = window.id.slice('seven_day_'.length).replaceAll('_', ' ');
+    return model.charAt(0).toUpperCase() + model.slice(1);
+  }
+  const { group, period } = groupLabel(window.label);
+  return period === null ? group : `${group} ${period}`;
+}
+const PERIODS: Record<string, string> = { '5-hour': '5h', Weekly: 'week' };
+const elapsed = (window: QuotaWindow, now: Date) => window.resetsAt !== null && new Date(window.resetsAt) <= now;
+/** The windows that can stop work now: not paid credit, and not a reading from before its own reset. */
+function liveWindows(usage: Usage, now: Date): QuotaWindow[] {
+  return usage.windows.filter(window => !elapsed(window, now)
+    && (window.cost === null || window.id === 'five_hour' || window.id.startsWith('seven_day')));
+}
+/** The fullest window, which the ring's fill shows without a figure. */
+export function tightest(usage: Usage | undefined, now = new Date()): { label: string; figure: string } | null {
+  const windows = usage?.status === 'ok' ? liveWindows(usage, now) : [];
+  if (!windows.length) return null;
+  const window = windows.reduce((fullest, next) => next.usedPercent > fullest.usedPercent ? next : fullest);
+  // Several accounts share the row, so a model group is left to the tooltip and its period stays readable.
+  const { period } = groupLabel(window.label);
+  return { label: period === null ? shortWindow(window) : PERIODS[period] ?? period, figure: `${Math.round(window.usedPercent)}%` };
+}
+
 export type Tone = 'normal' | 'warning' | 'critical' | 'unknown';
-export function ring(usage: Usage | undefined): { percent: number | null; tone: Tone; label: string } {
+export function ring(usage: Usage | undefined, now = new Date()): { percent: number | null; tone: Tone; label: string } {
   if (!usage || usage.status !== 'ok' || !usage.windows.length) return { percent: null, tone: 'unknown', label: usage?.message ?? 'Usage unavailable' };
-  const percent = Math.max(...usage.windows.map(w => w.usedPercent));
+  const windows = liveWindows(usage, now);
+  if (!windows.length) return { percent: null, tone: 'unknown',
+    label: usage.windows.some(window => elapsed(window, now)) ? 'Reset since last check' : 'No limits reported' };
+  const percent = Math.max(...windows.map(w => w.usedPercent));
   const tone = percent >= 90 ? 'critical' : percent >= 70 ? 'warning' : 'normal';
-  const label = usage.windows.map(w => `${w.id === 'five_hour' ? '5h' : w.id.startsWith('seven_day') ? 'week' : w.label} ${Math.round(w.usedPercent)}%`).join(' · ');
+  const label = windows.map(w => `${shortWindow(w)} ${Math.round(w.usedPercent)}%`).join(' · ');
   return { percent, tone, label };
 }
 

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { accountChips, failureText, missingAccount, placement, quickRows, ring, searchGroups, stepEffort, type ProviderCatalog } from './view.ts';
+import { accountChips, failureText, missingAccount, placement, quickRows, ring, searchGroups, stepEffort, tightest, type ProviderCatalog } from './view.ts';
 
 const efforts = (...levels: string[]) => levels.map(reasoningEffort => ({ reasoningEffort }));
 const catalog: ProviderCatalog[] = [
@@ -81,6 +81,45 @@ test('the usage ring shows the fullest window and its tone', () => {
   expect(ring(usage(75, 10)).tone).toBe('warning');
   expect(ring(usage(91, 10)).tone).toBe('critical');
   expect(ring(undefined).tone).toBe('unknown');
+});
+
+test('the tightest window is the fullest one, under a short name', () => {
+  const window = (id: string, label: string, usedPercent: number) => ({ id, label, usedPercent, resetsAt: null, cost: null });
+  const usage = (...windows: ReturnType<typeof window>[]) => ({ status: 'ok' as const, message: null, observedAt: 0, windows });
+  expect(tightest(usage(window('five_hour', 'Five hours', 12), window('seven_day', 'Seven days', 40)))).toEqual({ label: 'week', figure: '40%' });
+  expect(tightest(usage(window('gemini', 'Gemini Models · Weekly', 14)))).toEqual({ label: 'week', figure: '14%' });
+  expect(tightest(undefined)).toBeNull();
+  expect(tightest(usage())).toBeNull();
+});
+
+test('the ring and its figure skip paid credits and windows that have already reset', () => {
+  const now = new Date('2026-10-12T12:00:00Z');
+  const window = (
+    id: string,
+    label: string,
+    usedPercent: number,
+    extra: { resetsAt?: string | null; cost?: { usedUsdCents: number; limitUsdCents: number } | null } = {},
+  ) => ({ id, label, usedPercent, resetsAt: extra.resetsAt ?? null, cost: extra.cost ?? null });
+  const usage = (...windows: ReturnType<typeof window>[]) => ({ status: 'ok' as const, message: null, observedAt: 0, windows });
+  const cost = { usedUsdCents: 9900, limitUsdCents: 10000 };
+  const elapsed = window('five_hour', 'Five hours', 95, { resetsAt: '2026-10-12T11:59:00Z' });
+  const week = window('seven_day', 'Seven days', 20, { resetsAt: '2026-10-14T12:00:00Z' });
+  const credits = window('amber_ladder', 'Credits', 99, { cost });
+  expect(tightest(usage(elapsed, week, credits), now)).toEqual({ label: 'week', figure: '20%' });
+  expect(ring(usage(elapsed, week, credits), now)).toEqual({ percent: 20, tone: 'normal', label: 'week 20%' });
+  // A subscription window that also reports dollars is still a limit.
+  expect(tightest(usage(window('five_hour', 'Five hours', 60, { cost })), now)).toEqual({ label: '5h', figure: '60%' });
+  expect(tightest(usage(elapsed), now)).toBeNull();
+  expect(ring(usage(elapsed), now)).toEqual({ percent: null, tone: 'unknown', label: 'Reset since last check' });
+  expect(ring(usage(credits), now)).toEqual({ percent: null, tone: 'unknown', label: 'No limits reported' });
+});
+
+test('a weekly limit for one model carries that model’s name', () => {
+  const window = (id: string, label: string, usedPercent: number) => ({ id, label, usedPercent, resetsAt: null, cost: null });
+  const usage = { status: 'ok' as const, message: null, observedAt: 0, windows: [window('seven_day', 'Seven days', 20),
+    window('seven_day_sonnet', 'seven day sonnet', 92), window('seven_day_fable', 'Fable', 9)] };
+  expect(ring(usage).label).toBe('week 20% · Sonnet 92% · Fable 9%');
+  expect(tightest(usage)).toEqual({ label: 'Sonnet', figure: '92%' });
 });
 
 test('the account row appears only for Claude with more than one account, or when the current account is missing', () => {

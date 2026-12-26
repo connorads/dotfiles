@@ -28,12 +28,12 @@ the chip; they hide nothing else. Disabling the plugin removes the rules.
 ```text
  [low|medium|high]  Fast
  ────────────────────────────────────────────
- 1  ◎ Sol            ●○○        ★
- 2  ✳ Opus           ●●○   ✓    ★
- 3  O DeepSeek Flash ●○○        ★
-    + Add model…
+ 1  ◎ Sol            Fast ●○○
+ 2  ✳ Opus                    ★   current row
+ 3  O DeepSeek Flash      ●○○
  ────────────────────────
   (S) Summit  (T) Trove  ...   account row
+     5h 30%     5h 92%
  ────────────────────────
   ⌕ All models            /
 ```
@@ -53,7 +53,9 @@ switcher and names itself, such as **Switching to Trove…**. Reopening the
 switcher while it runs shows the same change and accepts no second one.
 
 Each row shows its slot, provider, name and effort as dots, one per level the
-model supports. **auto** means the model's default effort. A model supplied
+model supports. **auto** means the model's default effort. A favourite names its
+saved speed tier, such as **Fast**, when picking it would apply one. The current
+row is highlighted; the top strip shows its effort and speed. A model supplied
 by an unavailable provider is dimmed; hover over it or press it for the reason.
 
 Each provider loads its models on its own, so a slow provider holds back only
@@ -66,8 +68,9 @@ A provider that fails shows a notice under the favourites with the cause and
 Antigravity sign-in failure also offers **Sign in**, which opens Agent Usage.
 
 The current model leads the list when it is not a favourite. Its **☆ Keep**
-button, or **⌘S**, saves it as a favourite. Each favourite's **★** removes it.
-**Add model…** opens search. Pressing the current row closes the switcher and
+button, or **⌘S**, saves it as a favourite. Each favourite's **★** removes it. The
+star appears on hover or focus, and always on touch screens. **All models** opens
+search. With no favourites, **Add model…** opens it too. Pressing the current row closes the switcher and
 leaves its effort as it is.
 
 The top strip shows one effort segment per supported level and the speed tiers
@@ -83,7 +86,10 @@ dimmed backdrop closes it.
 
 The account row shows when the current provider has more than one account.
 Each account shows its letter inside a ring. The ring fills with the fullest
-allowance window. It turns amber at 70% and red at 90%. Hover for each window.
+allowance window. It turns amber at 70% and red at 90%. That window's figure sits
+under the name, such as **5h 92%**. A weekly limit for one model shows that model's
+name, such as **Sonnet 92%**. Paid credits and windows that have already reset do
+not count. Hover for each window.
 
 #### Search
 
@@ -227,7 +233,7 @@ Favourites persist in plugin storage and update across open views.
 Search **Daybreak** to find the models that advertise the programme. Each result
 names the model and **Daybreak**. Selecting it sets the model and programme for
 the next turn. Models that require Daybreak off have no Daybreak result. In a
-thread, the **Daybreak** toggle on the current row switches the programme.
+thread, the **Daybreak** toggle in the top strip switches the programme.
 
 A favourite saves its Daybreak setting with the model. Standard and Daybreak
 choices for the same model can occupy separate slots. Selecting a favourite
@@ -359,16 +365,29 @@ account's quota.
 Click the badge or press `⌘⇧A` to open the usage overlay. It groups every
 account by provider, and by machine when more than one reports. Each window is
 one row: its bar, use and time to reset, or its run-out time when use will
-outlast it. Hover over that text for the full reset time. **Refresh** requests
+outlast it. Hover over that text for the full reset time.
+
+Each account shows at most one status beside its name:
+
+| Status | Meaning |
+| --- | --- |
+| Session expired, Not signed in | Sign in with the button beside it |
+| Read 19m ago | The reading is stale, so nothing is projected from it |
+| 5-hour limit · back 14:42 | That window is full until then |
+| 5-hour out 14:18 | At this pace, that window runs out then; its row shows the reset |
+
+An account with no status needs no action. **Refresh** requests
 fresh readings. A light sweep marks pending requests. Changed figures roll into
 place with their bar fills when readings arrive. Reduced motion disables these
 animations. Saved resets show beneath their account's quota rows. Claude groups
 them by reset type and expiry; Codex groups its reset credits by expiry. Deadlines
 within three days show in amber. Hover over an expiry for its date and local time.
-Held Claude resets stay visible when they are paused or cannot be used yet.
+Held Claude resets stay visible when they are paused or cannot be used yet. The
+reason comes before the time left, such as **Paused · 9d 4h**.
 
-Open **Auto-reset** beneath Codex's saved credits. Choose a usage threshold or
-**Codex blocks usage**, then choose **Arm once** or **Always**. The percentage
+The **Auto-reset** row beneath Codex's saved credits shows its state, such as **Off**
+or **Armed once**, and its trigger. Press the state to change it. Choose **5-hour or
+weekly at** with a percentage, or **Codex blocks usage**, then choose **Arm once** or **Always**. The percentage
 trigger applies to either the five-hour or weekly window. **Arm once** disarms
 after one confirmed redemption. **Always** waits for the trigger to clear
 before spending another credit. Choose **Off** to disarm.
@@ -388,7 +407,7 @@ with the checkout path if needed.
 ~/src/bb-plugins/claude-profiles/bin/codex-reset off
 ```
 
-Open **Auto-reset** beneath a Claude account's saved resets and choose **Turn on**.
+Press the **Auto-reset** state beneath a Claude account's saved resets and choose **Turn on**.
 It is off by default and applies to that account on that machine. BB then uses
 each saved reset from 30 minutes before it expires. It skips a reset with nothing to
 clear. Hitting a limit does not trigger it; Claude Code offers a saved reset there.
@@ -487,7 +506,9 @@ amounts, with a link to credit settings. Plain text and Markdown balance labels
 are supported. Recognised billing help is omitted; warnings and unrecognised
 provider text stay visible.
 The overlay requests Amp and quotas in parallel. It shows fresh quotas while
-Codex and Claude reset details finish loading. Amp stays below the quotas.
+Codex and Claude reset details finish loading. During a refresh, earlier reset
+details stay in place until the new ones arrive. Amp stays below the quotas, and
+names its machine when the overlay groups accounts by machine.
 The refresh indicator stays active until all readings finish.
 Collection waits for every source older than two minutes, which can take
 several seconds. The plugin saves the last collected quotas, so the first open

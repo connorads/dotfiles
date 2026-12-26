@@ -196,7 +196,8 @@ test('Claude reset types sit under their own account with expiry warnings and he
   expect(table.closest('section')?.getAttribute('aria-label')).toBe('Claude · Work');
   expect(slot.getByRole('row', { name: /^Weekly reset: 1 saved\. Expires in 2d 0h/ }).querySelector('[data-tone="warning"]')).toBeTruthy();
   expect(slot.getByRole('row', { name: /^Fable reset: 3 saved/ }).textContent).toContain('0 usable now');
-  expect(table.querySelectorAll('.au-pips > span')).toHaveLength(4);
+  expect(slot.getByRole('row', { name: /^Weekly reset: 1 saved/ }).textContent).toContain('1 saved');
+  expect(slot.getByRole('row', { name: /^Fable reset: 3 saved/ }).textContent).toContain('3 saved');
   expect(table.querySelector('[title*="Returns weekly Fable usage"]')).toBeTruthy();
   expect(slot.getAllByRole('table', { name: 'Claude saved resets' })).toHaveLength(1);
 });
@@ -228,11 +229,11 @@ test('a signed-out Codex login shows one heading, a warning and a quiet stale no
   const region = await slot.findByRole('region', { name: 'Codex · Codex' });
   expect(region.querySelector('.au-account-heading')).toBeNull();
   expect(slot.getByText('Session expired').dataset.tone).toBe('warning');
-  const table = slot.getByRole('table', { name: 'Codex reset credits' });
-  expect(table.textContent).toContain('51m ago · updates after sign-in');
-  expect(table.textContent).not.toContain('CLI login');
-  expect(table.textContent).not.toContain('Collector');
-  expect(table.querySelector('[data-stale]')).toBeNull();
+  expect(slot.getByRole('table', { name: 'Codex reset credits' })).toBeTruthy();
+  expect(region.textContent).toContain('51m ago · updates after sign-in');
+  expect(region.textContent).not.toContain('CLI login');
+  expect(region.textContent).not.toContain('Collector');
+  expect(region.querySelector('[data-stale]')).toBeNull();
 });
 
 test('closing after a responsive header remount returns focus to the same thread\'s replacement badge', async () => {
@@ -340,7 +341,7 @@ test('Amp presents a clear account, remaining balance and credit settings link',
   expect(amp.textContent).not.toContain('Self-hosted orbs');
   expect(amp.textContent).not.toContain('amp usage --details');
   expect(amp.textContent).toContain('Billing is suspended.');
-  expect(amp.querySelector('.au-meter')).toBeNull();
+  expect(amp.querySelector('.bbp-meter')).toBeNull();
   expect(slot.getByRole('link', { name: 'Manage credits' }).getAttribute('href')).toBe('https://ampcode.com/settings');
 });
 
@@ -393,6 +394,39 @@ test('fresh quotas appear before reset details finish', async () => {
   expect(slot.getByRole('button', { name: 'Refresh' }).hasAttribute('disabled')).toBe(true);
   await act(async () => finish(full));
   expect(slot.getByRole('button', { name: 'Refresh' }).hasAttribute('disabled')).toBe(false);
+});
+
+test('a refresh keeps saved resets and their open list while fresh quotas arrive first', async () => {
+  const app = await load();
+  let finish = (_value: Inspection) => {};
+  let requestId = '';
+  const full: Inspection = { ...inspect(), claudeResets: [{ accountId: 'Claude:Work', profileId: 'work', reading: { status: 'ok',
+    observedAt: NOW.getTime(), groups: [{ label: 'Weekly reset', count: 1, usable: 1, expiresAt: hoursFromNow(200), paused: false }] } }] };
+  const fresh = { snapshot: { machines: [{ ...snapshot.machines[0]!, providers: snapshot.machines[0]!.providers.map(provider =>
+    provider.accountLabel === 'Personal' ? account('Codex', 'Personal', [{ ...header.windows[0]!, usedPercent: 44 }]) : provider) }] }, readings: full.readings };
+  const slot = renderSlot(overview(app), {}, { rpc: {
+    'usage.inspection': input => {
+      const first = requestId === '';
+      requestId = usageQuotasEventSchema.parse(input).requestId;
+      if (first) return full;
+      return new Promise<Inspection>(resolve => { finish = resolve; });
+    },
+    'usage.quotas': async () => fresh,
+    'usage.amp': async () => ({ machines: [] }),
+  } });
+  await act(async () => openUsage());
+  fireEvent.click(await slot.findByRole('button', { name: /^Expires in/ }));
+  await waitFor(() => expect(slot.getByRole('button', { name: 'Refresh' }).hasAttribute('disabled')).toBe(false));
+  await act(async () => { fireEvent.click(slot.getByRole('button', { name: 'Refresh' })); });
+  await slot.behavior.emitRealtime('usage.quotas', { requestId });
+  expect(await slot.findByRole('row', { name: /^Weekly: 44% used/ })).toBeTruthy();
+  expect(slot.getByRole('button', { name: 'Refresh' }).hasAttribute('disabled')).toBe(true);
+  expect(slot.getByRole('row', { name: /^Weekly reset: 1 saved/ })).toBeTruthy();
+  expect(slot.getByRole('button', { name: /^Expires in/ }).getAttribute('aria-expanded')).toBe('true');
+  // The finished inspection is what may remove them.
+  await act(async () => finish({ ...full, ...fresh, claudeResets: [], resetCredits: [] }));
+  expect(slot.queryByRole('row', { name: /^Weekly reset: 1 saved/ })).toBeNull();
+  expect(slot.queryByRole('button', { name: /^Expires in/ })).toBeNull();
 });
 
 test('saved figures show while the live reading collects, then give way to it', async () => {
@@ -486,8 +520,7 @@ test.each(['expired', 'unauthenticated'] as const)('%s OpenCode account opens si
     machines: [{ ...snapshot.machines[0]!, providers: [account] }],
   }) } });
   act(() => openUsage());
-  const connect = await slot.findByRole('button', { name: 'Sign in again to OpenCode' });
-  expect(connect.textContent).toBe('Connect Go');
+  const connect = await slot.findByRole('button', { name: 'Connect Go' });
   expect(connect.closest('.au-account')?.textContent).toContain('Go usage unavailable');
   fireEvent.click(connect);
   expect(slot.inspection.navigateCalls).toContainEqual({ method: 'toPluginPanel', path: 'claude-login',
@@ -793,5 +826,205 @@ test('Claude auto-reset shows why it could not be switched on, and stays off', a
   fireEvent.click(await slot.findByRole('button', { name: 'Auto-reset for Work · Off' }));
   fireEvent.click(slot.getByRole('button', { name: 'Turn on' }));
   expect((await slot.findByRole('alert')).textContent).toContain('Sign in again');
+  expect(slot.getByRole('alert').dataset.tone).toBe('critical');
   expect(slot.getByRole('button', { name: 'Auto-reset for Work · Off' })).toBeTruthy();
+});
+
+// Two of five hours remain, so 90% used runs out at 12:20. Half the week remains, so 64% used runs out in two days.
+const running = [
+  { label: '5-hour', period: 'five-hour' as const, usedPercent: 90, resetsAt: hoursFromNow(2), cost: null },
+  { label: 'Weekly', period: 'week' as const, usedPercent: 64, resetsAt: hoursFromNow(84), cost: null },
+];
+const one = (windows: Header['windows']) => inspect({ machines: [{ ...snapshot.machines[0]!, providers: [account('Codex', 'Personal', windows)] }] });
+
+test('a window that will run out is named once, beside the account, and its row shows the reset', async () => {
+  const app = await load();
+  const slot = renderSlot(overview(app), {}, { rpc: { 'usage.inspection': async () => one(running) } });
+  act(() => openUsage());
+  const region = await slot.findByRole('region', { name: 'Codex · Personal' });
+  const status = region.querySelector<HTMLElement>('.au-status');
+  expect(status?.textContent).toMatch(/^5-hour out \d{1,2}:20( [AP]M)?$/);
+  expect(status?.dataset.tone).toBe('critical');
+  const row = slot.getByRole('row', { name: /^5-hour: 90% used\. At this pace, out/ });
+  expect(row.querySelector('.au-row-detail')?.textContent).toBe('Resets in 2h 0m');
+  expect(row.querySelector('.au-row-detail')?.hasAttribute('data-tone')).toBe(false);
+});
+
+test('a second window that will run out keeps its run-out time in its own row', async () => {
+  const app = await load();
+  const slot = renderSlot(overview(app), {}, { rpc: { 'usage.inspection': async () => one(running) } });
+  act(() => openUsage());
+  const detail = (await slot.findByRole('row', { name: /^Weekly: 64% used/ })).querySelector<HTMLElement>('.au-row-detail');
+  expect(detail?.textContent).toMatch(/^Out \w+/);
+  expect(detail?.dataset.tone).toBe('warning');
+});
+
+test('a full window says when its account is back', async () => {
+  const app = await load();
+  const slot = renderSlot(overview(app), {}, { rpc: { 'usage.inspection': async () => inspect() } });
+  act(() => openUsage());
+  const status = (await slot.findByRole('region', { name: 'Claude · Work' })).querySelector<HTMLElement>('.au-status');
+  expect(status?.textContent).toMatch(/^Weekly limit · back \w+/);
+  expect(status?.dataset.tone).toBe('critical');
+  expect(slot.getByRole('region', { name: 'Claude · Spare' }).querySelector('.au-status')).toBeNull();
+});
+
+test('a stale full reading shows its age and keeps its tone without claiming a limit', async () => {
+  const app = await load();
+  const value = one([{ label: '5-hour', period: 'five-hour', usedPercent: 100, resetsAt: hoursFromNow(0.4), cost: null }]);
+  value.readings[0]!.observedAt = NOW.getTime() - 42 * 60_000;
+  const slot = renderSlot(overview(app), {}, { rpc: { 'usage.inspection': async () => value } });
+  act(() => openUsage());
+  const region = await slot.findByRole('region', { name: 'Codex · Personal' });
+  const status = region.querySelector<HTMLElement>('.au-status');
+  expect(status?.textContent).toBe('Read 42m ago');
+  expect(status?.dataset.tone).toBe('warning');
+  expect(status?.title).toBe(new Date(NOW.getTime() - 42 * 60_000).toLocaleString());
+  expect(region.textContent).not.toMatch(/limit|\bout\b/i);
+  const meter = region.querySelector<HTMLElement>('.bbp-meter');
+  expect(meter?.dataset.tone).toBe('danger');
+  expect(meter?.dataset.stale).toBe('true');
+});
+
+test('accounts of one provider share one heading', async () => {
+  const app = await load();
+  const slot = renderSlot(overview(app), {}, { rpc: { 'usage.inspection': async () => inspect() } });
+  act(() => openUsage());
+  const provider = await slot.findByRole('region', { name: 'Claude' });
+  expect(provider.querySelectorAll('h3')).toHaveLength(1);
+  expect(provider.querySelectorAll('section.au-account')).toHaveLength(2);
+});
+
+test('an offline machine says why auto-reset cannot change and offers no button', async () => {
+  const app = await load();
+  const value = structuredClone(inspect());
+  value.snapshot.machines[0]!.status = 'disconnected';
+  value.claudeResets = [{ accountId: 'Claude:Work', profileId: 'work', reading: { status: 'ok', observedAt: NOW.getTime(), groups: [] } }];
+  const slot = renderSlot(overview(app), {}, { rpc: { 'usage.inspection': async () => value } });
+  act(() => openUsage());
+  await slot.findByRole('region', { name: 'Codex · Personal' });
+  expect(slot.queryByRole('button', { name: /^Auto-reset/ })).toBeNull();
+  expect(slot.getAllByText('Connect this machine to change auto-reset.')).toHaveLength(2);
+});
+
+test('a paused reset says so before its expiry', async () => {
+  const app = await load();
+  const value = structuredClone(inspect());
+  value.claudeResets = [{ accountId: 'Claude:Work', profileId: 'work', reading: { status: 'ok', observedAt: NOW.getTime(), groups: [
+    { label: 'Weekly reset', count: 1, usable: 0, expiresAt: hoursFromNow(220), paused: true },
+    { label: 'Full reset', count: 1, usable: 0, expiresAt: null, paused: true },
+  ] } }];
+  const slot = renderSlot(overview(app), {}, { rpc: { 'usage.inspection': async () => value } });
+  act(() => openUsage());
+  const row = await slot.findByRole('row', { name: 'Weekly reset: 1 saved. Expires in 9d 4h. Paused.' });
+  expect(row.querySelector('.au-row-detail')?.textContent).toBe('Paused · 9d 4h');
+  expect(slot.getByRole('row', { name: /^Full reset/ }).querySelector('.au-row-detail')?.textContent).toBe('Paused · Expiry unavailable');
+});
+
+test('the description shows while checking and stays for screen readers afterwards', async () => {
+  const app = await load();
+  let finish!: (value: Inspection) => void;
+  const slot = renderSlot(overview(app), {}, { rpc: {
+    'usage.inspection': () => new Promise<Inspection>(resolve => { finish = resolve; }), 'usage.amp': async () => ({ machines: [] }),
+  } });
+  await act(async () => openUsage());
+  expect(slot.getByText('Checking providers…').className).not.toContain('sr-only');
+  await act(async () => finish(inspect()));
+  expect(slot.getByText('Quotas, resets and credits. Times are local.').className).toContain('sr-only');
+  expect(slot.getByRole('button', { name: 'Close' }).title).toBe('Close (Esc or Q)');
+});
+
+test('an armed Codex reset shows its trigger in the row, and a failed check opens to its error', async () => {
+  const app = await load();
+  const status = vi.fn(async () => ({ mode: 'always', trigger: 'blocked', message: 'Armed.', review: false }));
+  const slot = renderSlot(overview(app), {}, { rpc: { 'usage.inspection': async () => inspect(), 'codexReset.status': status } });
+  act(() => openUsage());
+  const value = await slot.findByRole('button', { name: 'Auto-reset · Always armed' });
+  expect(value.closest('.au-auto-reset')?.querySelector('.au-row-detail')?.textContent).toBe('when blocked');
+  fireEvent.click(value);
+  expect(Array.from(slot.getByRole('combobox', { name: 'Trigger' }).querySelectorAll('option'), option => option.textContent))
+    .toEqual(['5-hour or weekly at', 'Codex blocks usage']);
+  expect(slot.getByText('Applies to this machine’s Codex CLI login.')).toBeTruthy();
+  slot.lifecycle.unmount();
+  act(() => closeUsage());
+  const failed = renderSlot(overview(app), {}, { rpc: { 'usage.inspection': async () => inspect(),
+    'codexReset.status': async () => { throw new Error('Offline'); } } });
+  act(() => openUsage());
+  fireEvent.click(await failed.findByRole('button', { name: 'Auto-reset · Unavailable' }));
+  expect(failed.getByRole('alert').textContent).toBe('Could not read auto-reset on this machine.');
+  expect(failed.getByRole('alert').dataset.tone).toBe('critical');
+});
+
+test.each(['click', 'timer'] as const)('a %s refresh keeps focus in the dialog, so Q still closes it', async cause => {
+  const app = await load();
+  let finish: (() => void) | undefined;
+  let reads = 0;
+  if (cause === 'timer') vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  const slot = renderSlot(overview(app), {}, { rpc: { 'usage.amp': async () => ({ machines: [] }),
+    'usage.inspection': () => ++reads === 1 ? Promise.resolve(inspect()) : new Promise<Inspection>(resolve => { finish = () => resolve(inspect()); }) } });
+  await act(async () => openUsage());
+  const refresh = slot.getByRole('button', { name: 'Refresh' });
+  refresh.focus();
+  await act(async () => { if (cause === 'click') fireEvent.click(refresh); else vi.advanceTimersByTime(300_000); });
+  expect(refresh.hasAttribute('disabled')).toBe(true);
+  expect(document.activeElement).toBe(slot.getByRole('region', { name: 'Usage details' }));
+  await act(async () => finish?.());
+  fireEvent.keyDown(document.activeElement!, { key: 'q' });
+  await waitFor(() => expect(slot.queryByRole('dialog')).toBeNull());
+});
+
+test('Q closes the overlay after a pressed control is disabled and the browser drops its focus', async () => {
+  const app = await load();
+  const slot = renderSlot(overview(app), {}, { rpc: { 'usage.inspection': async () => inspect() } });
+  act(() => openUsage());
+  await slot.findByRole('region', { name: 'Codex · Personal' });
+  fireEvent.keyDown(document.body, { key: 'q' });
+  await waitFor(() => expect(slot.queryByRole('dialog')).toBeNull());
+});
+
+test('Amp names its machine at the machines’ heading level when the overlay names machines', async () => {
+  const app = await load();
+  const amp = { machines: [{ hostId: 'host-one', hostName: 'Laptop', message: null,
+    reading: { status: 'ok' as const, text: 'Individual credits: $8.40 remaining', observedAt: NOW.getTime() } }] };
+  const first = snapshot.machines[0]!;
+  const two: Snapshot = { machines: [first, { ...first, id: 'host-two', displayName: 'Server', status: 'disconnected',
+    providers: [{ ...first.providers[0]!, id: 'Codex:Server', accountLabel: 'Server' }] }] };
+  const slot = renderSlot(overview(app), {}, { rpc: { 'usage.inspection': async () => inspect(two), 'usage.amp': async () => amp } });
+  await act(async () => openUsage());
+  expect((await slot.findByRole('region', { name: 'Amp usage' })).querySelector('.au-account-name')?.textContent).toBe('Laptop');
+  expect(slot.getByRole('heading', { name: 'Amp', level: 2 })).toBeTruthy();
+  slot.lifecycle.unmount();
+  act(() => closeUsage());
+  const single = renderSlot(overview(app), {}, { rpc: { 'usage.inspection': async () => inspect(), 'usage.amp': async () => amp } });
+  await act(async () => openUsage());
+  expect((await single.findByRole('region', { name: 'Amp usage' })).querySelector('.au-account-name')).toBeNull();
+  expect(single.getByRole('heading', { name: 'Amp', level: 3 })).toBeTruthy();
+});
+
+test('saved-reset notes sit outside their tables, announce collector messages and carry the reading time', async () => {
+  const app = await load();
+  const value = structuredClone(inspect());
+  const observedAt = NOW.getTime() - 51 * 60_000;
+  const credits = value.resetCredits[0]!.reading;
+  if (credits.status === 'ok') { credits.observedAt = observedAt; credits.message = 'Codex kept the cached reading.'; }
+  value.claudeResets = [
+    { accountId: 'Claude:Work', profileId: 'work', reading: { status: 'ok', observedAt, message: 'Claude kept the cached reading.',
+      groups: [{ label: 'Weekly reset', count: 1, usable: 1, expiresAt: hoursFromNow(200), paused: false }] } },
+    { accountId: 'Claude:Spare', profileId: 'spare', reading: { status: 'ok', observedAt: NOW.getTime(), message: 'Nothing read yet.', groups: [] } },
+  ];
+  const slot = renderSlot(overview(app), {}, { rpc: { 'usage.inspection': async () => value } });
+  act(() => openUsage());
+  for (const name of ['Codex', 'Claude']) {
+    const note = await slot.findByText(`Read 51m ago · ${name} kept the cached reading.`);
+    expect(note.getAttribute('role')).toBe('status');
+    expect(note.title).toBe(new Date(observedAt).toLocaleString());
+    expect(note.closest('[role="table"]')).toBeNull();
+  }
+  expect(slot.getByText('Nothing read yet.').getAttribute('role')).toBe('status');
+  expect(slot.getAllByRole('table', { name: 'Claude saved resets' })).toHaveLength(1);
+  fireEvent.click(slot.getByRole('button', { name: /^Expires in/ }));
+  const rows = slot.getByRole('table', { name: 'Codex reset credits' }).querySelectorAll('[role="row"]');
+  // Every row fills the table's four columns, whether by separate cells or a spanning one.
+  expect(Array.from(rows, row => Array.from(row.children).reduce((columns, cell) => columns + Number(cell.getAttribute('aria-colspan') ?? 1), 0)))
+    .toEqual([4, 4, 4, 4]);
 });

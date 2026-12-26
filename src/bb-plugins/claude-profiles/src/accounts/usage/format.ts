@@ -30,6 +30,15 @@ export function percent(value: number): string {
 
 export const SHORT: Record<Period, string> = { 'five-hour': '5h', day: '24h', week: '7d', month: 'Mo' };
 
+const GROUPS: Record<string, string> = { 'Gemini Models': 'Gemini', 'Claude and GPT models': 'Claude / GPT', 'Gemini 4 Argon': 'Argon' };
+
+/** Antigravity labels join a model group to its period; the group takes a short name that fits a row. */
+export function groupLabel(label: string): { group: string; period: string | null } {
+  const split = label.lastIndexOf(' · ');
+  const group = split < 0 ? label : label.slice(0, split);
+  return { group: GROUPS[group] ?? group, period: split < 0 ? null : label.slice(split + 3) };
+}
+
 export type ReadingState = 'fresh' | 'stale' | 'unknown';
 
 /** Tmux distrusts a reading after 4% of its shortest window, with a 15-minute floor. */

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useComposer, useRealtime, useRpc } from '@get-bb/plugin-sdk/app';
 import type { KeyedProfile, rpcContract } from '../../contracts.ts';
 import type { ConnectorState } from '../../src/accounts/connectors-contract.ts';
@@ -8,7 +8,9 @@ import { tierLabel, type CatalogModel } from './view.ts';
 import './switcher.css';
 import { antigravityAccountId } from '../../src/accounts/antigravity-account.ts';
 
-type Accounts = { profiles: KeyedProfile[]; currentId: string; pendingId: string | null };
+type Accounts = { family: string; profiles: KeyedProfile[]; currentId: string; pendingId: string | null };
+/** Providers that share one set of accounts. */
+const familyOf = (providerId: string) => antigravityAccountId(providerId) !== null ? 'antigravity' : providerId;
 
 /** The one composer control: what the next turn runs on. It opens the switcher. */
 export function Chip() {
@@ -17,7 +19,7 @@ export function Chip() {
   const controller = useController(composer);
   const [models, setModels] = useState<CatalogModel[]>([]);
   const [daybreak, setDaybreak] = useState<boolean | undefined>();
-  const [accounts, setAccounts] = useState<Accounts | null>(null);
+  const [loadedAccounts, setAccounts] = useState<Accounts | null>(null);
   const [connectors, setConnectors] = useState<Pick<ConnectorState, 'enabled' | 'launch'> | null>(null);
   const providerId = composer.selection?.providerId;
   const model = composer.selection?.model;
@@ -33,16 +35,20 @@ export function Chip() {
   useEffect(() => subscribeSelection(key => {
     if (key === composer.key) void controller.daybreak().then(setDaybreak, () => setDaybreak(undefined));
   }), [composer.key, controller]);
+  const accountRequest = useRef(0);
   const loadAccounts = useCallback(() => {
+    // A slow reply for the provider just left must not label the one chosen since.
+    const request = ++accountRequest.current;
+    const current = <T,>(set: (value: T) => void) => (value: T) => { if (request === accountRequest.current) set(value); };
     if (providerId && antigravityAccountId(providerId) !== null) {
       setConnectors(null);
       controller.hostId().then(hostId => rpc.call('antigravityAccounts', { hostId }))
-        .then(profiles => setAccounts({ profiles, currentId: providerId, pendingId: null }), () => setAccounts(null));
+        .then(current(profiles => setAccounts({ family: familyOf(providerId), profiles, currentId: providerId, pendingId: null })), current(() => setAccounts(null)));
       return;
     }
     if (providerId !== 'claude-code' || (composer.scope.kind !== 'thread' && composer.scope.kind !== 'new-thread')) { setAccounts(null); setConnectors(null); return; }
-    rpc.call('accounts', { threadId }).then(value => setAccounts(value.supported ? value : null), () => setAccounts(null));
-    rpc.call('connectors.get', { threadId }).then(setConnectors, () => setConnectors(null));
+    rpc.call('accounts', { threadId }).then(current(value => setAccounts(value.supported ? { ...value, family: providerId } : null)), current(() => setAccounts(null)));
+    rpc.call('connectors.get', { threadId }).then(current(setConnectors), current(() => setConnectors(null)));
   }, [rpc, threadId, providerId, composer.scope.kind, controller]);
   // A thread gains its environment during the first turn, so reload when a turn ends.
   useEffect(loadAccounts, [loadAccounts, composer.isRunning]);
@@ -53,11 +59,12 @@ export function Chip() {
   const effort = composer.selection?.reasoningLevel;
   const tier = composer.selection?.serviceTier;
   const speed = tier && tier !== 'default' ? tierLabel(tier, currentModel) : null;
+  const accounts = loadedAccounts?.family === familyOf(providerId) ? loadedAccounts : null;
   const shownId = accounts?.pendingId ?? accounts?.currentId;
   const account = accounts && accounts.profiles.length > 1 ? accounts.profiles.find(profile => profile.id === shownId) : undefined;
   const missingId = accounts && shownId && shownId !== 'default' && !accounts.profiles.some(profile => profile.id === shownId) ? shownId : null;
   const pending = Boolean(accounts?.pendingId);
-  const stillOn = connectors && !connectors.enabled && connectors.launch === 'on';
+  const stillOn = providerId === 'claude-code' && connectors && !connectors.enabled && connectors.launch === 'on';
   const redundantAntigravityMode =
     antigravityAccountId(providerId) !== null && composer.selection?.permissionMode === 'full';
   return <button type="button" className="sw-chip" ref={element => registerAnchor(composer.key, element)} onClick={() => open(composer)}

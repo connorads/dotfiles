@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, test } from 'vitest';
-import { cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { loadPluginApp, renderSlot } from '@get-bb/plugin-sdk/testing/app';
 import type { PluginRpcTestHandlers, RenderSlotOptions } from '@get-bb/plugin-sdk/testing/app';
 import { useComposer } from '@get-bb/plugin-sdk/app';
+import type { ComposerSelection, PluginComposerApi } from '@get-bb/plugin-sdk/app';
 import type { rpcContract } from './contracts.ts';
 import { close, openedState } from './ui/switcher/store.ts';
 
@@ -32,8 +33,10 @@ async function render(composer: Composer, rpc: Partial<PluginRpcTestHandlers<typ
   const commands = (app as unknown as { commandPaletteActions: { id: string; title: string; defaultShortcut: unknown;
     run: (context: { composer: ReturnType<typeof useComposer> }) => void }[] }).commandPaletteActions;
   const switcher = commands.find(command => command.id === 'open-switcher');
+  let handle: PluginComposerApi | null = null;
   function Surface() {
     const api = useComposer();
+    handle = api;
     return <>
       {actions.map(action => <action.component key={action.id} />)}
       <button type="button" data-testid="run-switcher" onClick={() => switcher?.run({ composer: api })} />
@@ -50,7 +53,8 @@ async function render(composer: Composer, rpc: Partial<PluginRpcTestHandlers<typ
     usage: () => ({ status: 'unavailable', windows: [], message: null, observedAt: null }),
     ...rpc,
   } as PluginRpcTestHandlers<typeof rpcContract> });
-  return { slot, app, switcher };
+  const select = (selection: ComposerSelection) => act(async () => { await handle?.setSelection(selection); });
+  return { slot, app, switcher, select };
 }
 
 test('the chip shows the model, effort and the remembered account in a new-thread Claude composer', async () => {
@@ -180,4 +184,24 @@ test('the chip marks Antigravity composers in Full Access so the redundant ACP M
     { ...thread, selection: { providerId: 'acp-opencode', model: 'openai/gpt-6', reasoningLevel: 'high', permissionMode: 'full' } },
   );
   expect((await opencode.slot.findByRole('button', { name: /^Switch model:/ })).hasAttribute('data-antigravity-mode-redundant')).toBe(false);
+});
+
+test('a slow Claude reply does not label the provider chosen since', async () => {
+  let finish = () => {};
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  const { slot, select } = await render(thread, {
+    accounts: async () => { await gate; return { supported: true, target: 'thread', profiles, currentId: 'work', pendingId: null }; },
+    'connectors.get': async () => { await gate; return { enabled: false, launch: 'on', mode: 'account', accounts: {}, profileId: 'work', restartPending: false }; },
+  });
+  await slot.findByRole('button', { name: /^Switch model: opus/ });
+  await select({ providerId: 'codex', model: 'sol' });
+  await act(async () => { finish(); await gate; });
+  expect((await slot.findByRole('button', { name: /^Switch model:/ })).getAttribute('aria-label')).toBe('Switch model: sol, high');
+});
+
+test('the chip drops the Claude account while Antigravity accounts load', async () => {
+  const { slot, select } = await render(newThread, { antigravityAccounts: () => new Promise<never>(() => {}) });
+  await slot.findByRole('button', { name: /^Switch model: opus, high, Default account/ });
+  await select({ providerId: 'acp-antigravity', model: 'argon' });
+  expect(slot.getByRole('button', { name: /^Switch model:/ }).getAttribute('aria-label')).toBe('Switch model: argon, high');
 });

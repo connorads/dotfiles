@@ -7,9 +7,11 @@ import type { Usage } from '../../src/accounts/quota.ts';
 import type { Effort, Favourite, Setup } from '../../src/models/contract.ts';
 import { createController, type Controller } from './controller.ts';
 import { close, open, openedState, reanchor, subscribe, type Anchor } from './store.ts';
-import { accountChips, awaitingModels, failureText, missingAccount, modelOf, placement, quickRows, ring, searchGroups, stepEffort, tierLabel, type AccountChip, type ProviderCatalog, type Result, type Row } from './view.ts';
+import { accountChips, awaitingModels, failureText, missingAccount, modelOf, placement, quickRows, ring, searchGroups, stepEffort, tierLabel, tightest, type AccountChip, type ProviderCatalog, type Result, type Row } from './view.ts';
+import '@bb-plugins/chip'; // Loads the shared .bbp-* styles.
 import './switcher.css';
 import { antigravityAccountId } from '../../src/accounts/antigravity-account.ts';
+import { Icon } from '../components/ui/icon.tsx';
 import { BrandIcon } from '../usage/brand-icon.tsx';
 import { openUsage } from '../usage/overlay-store.ts';
 
@@ -18,6 +20,7 @@ const controllers = new Map<string, Controller>();
 // One change at a time per composer, across switcher instances: closing and reopening must not start a second change.
 type Work = { done: Promise<void>; status: string; accountId: string | null };
 const running = new Map<string, Work>();
+const selectionKey = (composer: PluginComposerApi) => JSON.stringify([composer.selection?.providerId, composer.selection?.model]);
 const message = (error: unknown) => error instanceof Error ? error.message : 'Could not update the selection.';
 const isTyping = (target: EventTarget | null) => target instanceof HTMLElement && Boolean(target.closest('input, textarea, select'));
 const isButton = (target: EventTarget | null) => target instanceof HTMLElement && Boolean(target.closest('button'));
@@ -97,6 +100,11 @@ function Dots({ id, levels, effort }: { id: string; levels: readonly Effort[]; e
   const filled = levels.indexOf(effort) + 1;
   return <span id={id} className="sw-dots" title={effort} aria-label={`Effort ${effort}`}>{levels.map((level, index) => <i key={level} data-on={index < filled || undefined} />)}</span>;
 }
+function Quota({ usage }: { usage: Usage | undefined }) {
+  const window = tightest(usage);
+  // The empty line keeps its height, so a reading that arrives does not move the row.
+  return <span className="sw-account-quota">{window && <><span>{window.label}</span> <b>{window.figure}</b></>}</span>;
+}
 export function AccountBadge({ chip, usage }: { chip: Pick<AccountChip, 'profile'>; usage?: Usage }) {
   const view = ring(usage);
   const r = 13, length = 2 * Math.PI * r;
@@ -148,19 +156,28 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
   const ids = useId();
   const sheet = useSyncExternalStore(sheetChanges, () => window.matchMedia?.(SHEET).matches ?? false);
 
-  const loadModels = useCallback(async () => {
+  // The newest load and the selection it reads for, so one model change does not load twice.
+  const newest = useRef<{ controller: Controller; key: string; done: Promise<void> } | null>(null);
+  const loadFor = useCallback((key: string) => newest.current?.controller === controller && newest.current.key === key ? newest.current.done : null, [controller]);
+  const loadModels = useCallback(() => {
     const request = ++generation.current;
-    try {
-      const [saved, programme] = await Promise.all([rpc.call('favourites.list', {}), controller.daybreak()]);
-      if (request !== generation.current) return;
-      await controller.catalog(saved.map(favourite => favourite.providerId), next => {
+    const load = async () => {
+      try {
+        const [saved, programme] = await Promise.all([rpc.call('favourites.list', {}), controller.daybreak()]);
         if (request !== generation.current) return;
-        setFavourites(saved); setDaybreak(programme); setCatalog(next); setLoading(false);
-      });
-    } catch (cause) { if (request === generation.current) setError(message(cause)); }
-    finally { if (request === generation.current) setLoading(false); }
-  }, [rpc, controller]);
-  useEffect(() => { void loadModels(); }, [loadModels, providerId, composer.selection?.model]);
+        await controller.catalog(saved.map(favourite => favourite.providerId), next => {
+          if (request !== generation.current) return;
+          setFavourites(saved); setDaybreak(programme); setCatalog(next); setLoading(false);
+        });
+      } catch (cause) { if (request === generation.current) setError(message(cause)); }
+      finally { if (request === generation.current) setLoading(false); }
+    };
+    const done = load();
+    newest.current = { controller, key: selectionKey(composer), done };
+    return done;
+  }, [rpc, controller, composer]);
+  const selected = selectionKey(composer);
+  useEffect(() => { if (!loadFor(selected)) void loadModels(); }, [loadModels, loadFor, selected]);
   useRealtime('favourites-changed', () => { void loadModels(); });
 
   const accountGeneration = useRef(0);
@@ -252,17 +269,23 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
   const activeTier = current.serviceTier ?? 'default';
   const daybreakOption = currentModel?.sessionOptions?.find(option => option.id === 'daybreak' && option.type === 'boolean');
 
-  // Daybreak can change without a model change, so every apply re-reads it.
-  const apply = (setup: Setup) => run(async () => { await controller.apply(setup); await loadModels(); });
+  // A model change also reloads through the effect above, so this joins that load when it started first.
+  // Daybreak can change without a model change, and only a new load reads it.
+  const applyAndReload = async (setup: Setup) => {
+    const before = selectionKey(composer);
+    await controller.apply(setup);
+    const after = selectionKey(composer);
+    await ((before !== after && loadFor(after)) || loadModels());
+  };
+  const apply = (setup: Setup) => run(() => applyAndReload(setup));
   const chooseAccount = (profile: KeyedProfile, replace = false) => run(async () => {
     setConflict(null);
     if (providerId && antigravityAccountId(providerId) !== null) {
       if (composer.isRunning) throw new Error('Finish or stop the turn before changing Antigravity accounts.');
       const model = composer.selection?.model;
       if (!model) throw new Error('Choose a model before changing accounts.');
-      await controller.apply({ providerId: profile.id, model,
+      await applyAndReload({ providerId: profile.id, model,
         ...(composer.selection?.reasoningLevel ? { reasoningLevel: composer.selection.reasoningLevel } : {}) });
-      await loadModels();
       return;
     }
     const result = await rpc.call('choose', { threadId, profileId: profile.id, replace });
@@ -308,7 +331,7 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
     if (!currentModel || !providerId || !daybreakOption || daybreakOption.fixed) return;
     // The programme change keeps the effort and tier already chosen.
     const kept = { ...(current.reasoningLevel ? { reasoningLevel: current.reasoningLevel } : {}), ...(current.serviceTier ? { serviceTier: current.serviceTier } : {}) };
-    void run(async () => { await controller.apply({ providerId, model: currentModel.model, daybreak: !daybreak, ...kept }); await loadModels(); });
+    void run(() => applyAndReload({ providerId, model: currentModel.model, daybreak: !daybreak, ...kept }));
   };
   // Agent Usage owns Antigravity sign-in, so the switcher hands over to it.
   const signIn = () => { onClose(); openUsage(); };
@@ -359,7 +382,7 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
       } else if (key === 'Enter' && !isButton(event.target)) {
         event.preventDefault();
         const result = results[highlight];
-        if (result) void run(async () => { await controller.apply(result.setup); await loadModels(); closeSearch(); });
+        if (result) void run(async () => { await applyAndReload(result.setup); closeSearch(); });
       }
       return;
     }
@@ -387,18 +410,22 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
 
   function quickRow(row: Row) {
     const saved = favourites.find(f => f.id === row.id);
+    const effortId = `${ids}-effort-${row.id}`, tierId = `${ids}-tier-${row.id}`;
     return <li key={row.id} className="sw-row" data-selected={row.selected || undefined} data-unavailable={row.reason ? true : undefined} aria-busy={row.pending || undefined}>
       {/* The current row is already applied, so pressing it closes instead of re-applying its saved effort. */}
       <button type="button" className="sw-select" aria-current={row.selected || undefined} aria-disabled={Boolean(row.reason) || undefined}
-        aria-label={`${row.slot ? `${row.slot}. ` : ''}${row.name}`} aria-describedby={row.levels.length ? `${ids}-effort-${row.id}` : undefined} title={row.reason ?? (row.pending ? `Loading ${row.provider} models…` : row.provider)}
+        aria-label={`${row.slot ? `${row.slot}. ` : ''}${row.name}`} aria-describedby={[row.levels.length && effortId, row.tier && tierId].filter(Boolean).join(' ') || undefined} title={row.reason ?? (row.pending ? `Loading ${row.provider} models…` : row.provider)}
         onClick={() => { if (row.selected && !row.reason) onClose(); else pick(row); }}>
-        <kbd className="sw-slot" aria-hidden="true">{row.slot ?? ''}</kbd>
+        <span className="sw-slot" aria-hidden="true">{row.slot ?? ''}</span>
         <Glyph providerId={row.providerId} />
         <span className="sw-name">{row.name}</span>
       </button>
-      {row.pending ? <span className="sw-pending" aria-hidden="true" /> : <Dots id={`${ids}-effort-${row.id}`} levels={row.levels} effort={row.effort} />}
-      <span className="sw-check" aria-hidden="true">{row.selected ? '✓' : ''}</span>
-      {saved ? <button type="button" className="sw-star" aria-pressed="true" aria-label={`Unfavourite ${row.name}`} title="Remove from favourites"
+      {row.tier && <span id={tierId} className="sw-tier">{row.tier}</span>}
+      {/* The strip above shows the current model's effort, so its row only describes it. */}
+      {row.pending ? <span className="sw-pending" aria-hidden="true" />
+        : row.selected && row.effort && row.levels.length ? <span id={effortId} hidden>Effort {row.effort}</span>
+        : <Dots id={effortId} levels={row.levels} effort={row.effort} />}
+      {saved ? <button type="button" className="sw-star" aria-pressed="true" aria-label={`Unfavourite ${row.name}`} title={`Remove from favourites${row.selected ? ' (⌘S)' : ''}`}
         onClick={() => { void star(row.setup, saved); }}>★</button>
         : row.slot === null && <button type="button" className="sw-keep" aria-label={`Keep ${row.name} as a favourite`} aria-keyshortcuts="Meta+S"
           title="Keep as a favourite (⌘S)" onClick={() => { void star(row.setup, undefined); }}>☆ Keep</button>}
@@ -408,12 +435,12 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
     const saved = favourites.find(f => f.slot === result.slot);
     return <li key={result.id} className="sw-row" data-highlight={index === highlight || undefined}>
       <button type="button" id={`${ids}-${index}`} className="sw-select" aria-label={result.name} onMouseEnter={() => setHighlightId(result.id)}
-        onClick={() => { void run(async () => { await controller.apply(result.setup); await loadModels(); closeSearch(); }); }}>
+        onClick={() => { void run(async () => { await applyAndReload(result.setup); closeSearch(); }); }}>
         <span className="sw-slot" aria-hidden="true" /><Glyph providerId={result.setup.providerId} />
         <span className="sw-name">{result.name}</span>
       </button>
-      {result.slot !== null && <kbd className="sw-slot" aria-hidden="true">{result.slot}</kbd>}
-      <button type="button" className="sw-star" aria-pressed={Boolean(saved)} aria-label={`${saved ? 'Unfavourite' : 'Favourite'} ${result.name}`}
+      {result.slot !== null && <span className="sw-slot" aria-hidden="true">{result.slot}</span>}
+      <button type="button" className="sw-star" aria-pressed={Boolean(saved)} aria-label={`${saved ? 'Unfavourite' : 'Favourite'} ${result.name}`} title={saved ? 'Remove from favourites (⌘S)' : 'Add to favourites (⌘S)'}
         onClick={() => { void star(result.setup, saved); }}>{saved ? '★' : '☆'}</button>
     </li>;
   }
@@ -450,7 +477,7 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
         {daybreakToggle && <button type="button" className="sw-pill" aria-pressed={Boolean(daybreak)} onClick={toggleDaybreak}>Daybreak</button>}
       </div>}
       {loading ? <p role="status" className="sw-empty">Loading…</p> : <ul className="sw-list" aria-label="Favourites">{rows.map(quickRow)}
-        {favourites.length < 9 && <li className="sw-row sw-add"><button type="button" className="sw-select" onClick={openSearch}>
+        {favourites.length === 0 && <li className="sw-row sw-add"><button type="button" className="sw-select" onClick={openSearch}>
           <span className="sw-slot" aria-hidden="true" /><span className="sw-glyph" aria-hidden="true">+</span><span className="sw-name">Add model…</span></button></li>}
       </ul>}
       {notices.map(provider => <Notice key={provider.providerId} provider={provider} onRetry={() => { void loadModels(); }} onSignIn={signIn} />)}
@@ -463,6 +490,7 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
           <AccountBadge chip={chip} usage={quotas[chip.profile.id]} />
           <span id={`${ids}-quota-${chip.profile.id}`} hidden>{quotas[chip.profile.id] ? ring(quotas[chip.profile.id]).label : 'Checking usage…'}</span>
           <span className="sw-account-name">{chip.profile.label}</span>
+          <Quota usage={quotas[chip.profile.id]} />
           {chip.pending && <span className="sw-next">next turn</span>}
         </button>)}
       </div>}
@@ -474,7 +502,7 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
       {providerId === 'claude-code' && accounts && !accounts.supported && <p className="sw-empty" role="status">
         Account choice opens after the first message. New Claude threads start on your remembered account.</p>}
       <button type="button" className="sw-search-row" aria-label="All models" aria-keyshortcuts="/" onClick={openSearch}>
-        <span aria-hidden="true">⌕</span><span>All models</span><kbd>/</kbd></button>
+        <Icon name="Search" className="size-4" aria-hidden="true" /><span>All models</span><kbd className="bbp-kbd">/</kbd></button>
     </> : <>
       <div className="sw-search">
         <button type="button" className="sw-back" aria-label="Back to favourites" title="Back (esc)" onClick={closeSearch}>‹</button>
@@ -492,7 +520,6 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
         {!groups.length && <p role="status" className="sw-empty">{catalog.some(awaitingModels) ? 'Loading models…'
           : query.trim() ? `No models match “${query.trim()}”.` : 'No models available.'}</p>}
       </div>
-      <div className="sw-foot" aria-hidden="true">{results.length > 0 && <><span><kbd>↵</kbd> use</span><span><kbd>⌘S</kbd> favourite</span></>}<span><kbd>esc</kbd> back</span></div>
     </>}
     {conflict && <ConflictNotice conflict={conflict.conflict} onCancel={() => setConflict(null)}
       onReplace={() => void chooseAccount(conflict.profile, true)} />}

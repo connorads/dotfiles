@@ -827,7 +827,7 @@ export function PersistentResponsiveDrawerShell({
         aria-hidden="true"
         data-persistent-drawer-backdrop=""
         data-state={open ? "open" : "closed"}
-        className="fixed inset-0 z-50 bg-black/40"
+        className="fixed inset-0 z-50 bg-background/45"
         style={{
           opacity: open ? 1 : 0,
           pointerEvents: open ? "auto" : "none",

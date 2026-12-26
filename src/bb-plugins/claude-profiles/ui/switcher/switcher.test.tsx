@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { beforeAll, expect, test, vi } from 'vitest';
-import { fireEvent, waitFor } from '@testing-library/react';
+import { act, fireEvent, waitFor } from '@testing-library/react';
 import { makeThreadResponse } from '@get-bb/plugin-sdk/testing';
 import { renderSlot } from '@get-bb/plugin-sdk/testing/app';
 import type { PluginRpcTestHandlers } from '@get-bb/plugin-sdk/testing/app';
 import { toast } from 'sonner';
 import { useComposer } from '@get-bb/plugin-sdk/app';
-import type { ComposerSelection } from '@get-bb/plugin-sdk/app';
+import type { ComposerSelection, PluginComposerApi } from '@get-bb/plugin-sdk/app';
 import { Switcher } from './switcher.tsx';
 import type { HistoryConflict, rpcContract } from '../../contracts.ts';
 import type { Favourite } from '../../src/models/contract.ts';
@@ -19,8 +19,10 @@ beforeAll(() => {
   HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
 });
 let closed = 0;
+let current: PluginComposerApi | null = null;
 function TestSwitcher() {
   const composer = useComposer();
+  current = composer;
   return <Switcher composer={composer} onClose={() => { closed++; composer.focus(); }} />;
 }
 
@@ -212,6 +214,32 @@ test('slash opens search across providers; Enter uses the highlighted model and 
     fireEvent.keyDown(dialog(slot), { key: '/' });
     fireEvent.keyDown(await slot.findByRole('combobox', { name: 'Search models' }), { key: 'Escape' });
     await slot.findByRole('button', { name: 'All models' });
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('using a favourite refreshes the catalogue once', async () => {
+  const slot = render({ favourites: [sol, opus, { ...opus, id: 'h', slot: 3, model: 'haiku' }] });
+  try {
+    await slot.findByRole('button', { name: '2. Opus' });
+    await waitFor(() => expect(dialog(slot).getAttribute('aria-busy')).toBe('false'));
+    for (const [key, model] of [['ArrowDown', 'haiku'], ['ArrowDown', 'sol'], ['2', 'opus']] as const) {
+      const before = calls(slot, 'favourites.list').length;
+      fireEvent.keyDown(dialog(slot), { key });
+      await waitFor(() => expect(slot.inspection.composer.selection?.model).toBe(model));
+      await waitFor(() => expect(dialog(slot).getAttribute('aria-busy')).toBe('false'));
+      expect(calls(slot, 'favourites.list')).toHaveLength(before + 1);
+    }
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('a model change made elsewhere refreshes the open switcher', async () => {
+  const slot = render();
+  try {
+    await slot.findByRole('button', { name: '2. Opus' });
+    await waitFor(() => expect(dialog(slot).getAttribute('aria-busy')).toBe('false'));
+    await act(async () => { await current?.setSelection({ providerId: 'claude-code', model: 'haiku' }); });
+    await slot.findByRole('button', { name: 'Keep Haiku as a favourite' });
+    await waitFor(() => expect(calls(slot, 'favourites.list')).toHaveLength(2));
   } finally { slot.lifecycle.unmount(); }
 });
 
@@ -426,14 +454,51 @@ test('Keep adds the current model as a favourite and its star removes it again',
   } finally { slot.lifecycle.unmount(); }
 });
 
-test('Add model opens search and Back returns to the favourites', async () => {
-  const slot = render();
+test('Add model opens search only while there are no favourites, and Back returns', async () => {
+  const slot = render({ favourites: [] });
   try {
     fireEvent.click(await slot.findByRole('button', { name: 'Add model…' }));
     await slot.findByRole('combobox', { name: 'Search models' });
     fireEvent.click(slot.getByRole('button', { name: 'Back to favourites' }));
-    await slot.findByRole('button', { name: '2. Opus' });
+    await slot.findByRole('button', { name: 'Add model…' });
     expect(slot.queryByRole('combobox', { name: 'Search models' })).toBeNull();
+  } finally { slot.lifecycle.unmount(); }
+  const saved = render();
+  try {
+    await saved.findByRole('button', { name: '2. Opus' });
+    expect(saved.queryByRole('button', { name: 'Add model…' })).toBeNull();
+    expect(saved.getByRole('button', { name: 'All models' })).toBeTruthy();
+  } finally { saved.lifecycle.unmount(); }
+});
+
+test('the selected row leaves its effort to the strip above and still describes it', async () => {
+  const slot = render();
+  try {
+    const selected = await slot.findByRole('button', { name: '2. Opus' });
+    expect(selected.closest('li')?.querySelector('.sw-dots')).toBeNull();
+    expect(selected.closest('li')?.textContent).not.toContain('✓');
+    expect(document.getElementById(selected.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Effort low');
+    expect(slot.getByRole('button', { name: '1. Sol' }).closest('li')?.querySelector('.sw-dots')).not.toBeNull();
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('a favourite names the saved speed that picking it would apply', async () => {
+  const slot = render({ favourites: [{ ...sol, serviceTier: 'fast' }, opus, { ...sol, id: 'l', slot: 3, model: 'luna', serviceTier: 'retired' }] });
+  try {
+    const row = await slot.findByRole('button', { name: '1. Sol' });
+    const label = row.closest('li')?.querySelector('.sw-tier');
+    expect(label?.textContent).toBe('Fast');
+    expect(row.getAttribute('aria-describedby')?.split(' ')).toContain(label?.id);
+    expect(slot.getByRole('button', { name: '3. Luna' }).closest('li')?.querySelector('.sw-tier')).toBeNull();
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('each account prints its tightest window under its name', async () => {
+  const slot = render();
+  try {
+    const trove = await slot.findByRole('button', { name: 'Trove' });
+    await waitFor(() => expect(trove.querySelector('.sw-account-quota')?.textContent).toBe('5h 92%'));
+    expect(slot.getByRole('button', { name: 'Summit' }).querySelector('.sw-account-quota')?.textContent).toBe('5h 30%');
   } finally { slot.lifecycle.unmount(); }
 });
 
