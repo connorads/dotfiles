@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, expect, test } from 'vitest';
+import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import { useState } from 'react';
 import { cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { loadPluginApp, renderSlot } from '@get-bb/plugin-sdk/testing/app';
@@ -7,6 +7,8 @@ import type { PluginBrowserBbSdk, PluginCommandRegistration } from '@get-bb/plug
 import { ShortcutPopover } from './popover.tsx';
 
 beforeAll(() => {
+  // Node 26 defines its own localStorage, undefined without a flag, which hides jsdom's.
+  vi.stubGlobal('localStorage', (globalThis as unknown as { jsdom: { window: Window } }).jsdom.window.localStorage);
   HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
   HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
 });
