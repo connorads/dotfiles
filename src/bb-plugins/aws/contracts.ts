@@ -1,5 +1,6 @@
 import { defineRpcContract } from '@get-bb/plugin-sdk';
 import { z } from 'zod';
+export { SSO_EXPIRING_SOON_MS } from './src/profiles.ts';
 
 export const choice = z.object({ profile: z.string().nullable(), region: z.string().nullable() });
 
@@ -39,9 +40,6 @@ export const stateView = z.object({
   error: z.string().nullable(),
 });
 export type StateView = z.infer<typeof stateView>;
-
-/** Warn in the UI when an SSO session has this much time or less remaining. */
-export const SSO_EXPIRING_SOON_MS = 30 * 60_000;
 
 export const threadView = z.object({
   choice,

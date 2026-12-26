@@ -466,3 +466,165 @@ test('keepWarm notifies when an idle profile loses valid STS credentials', async
   assert.equal(service.isVerified('dev'), false);
   assert.equal(changes, before + 1);
 });
+
+test('passes custom AWS config file to Granted for minting, sign-in and SSO expiry', async () => {
+  const calls: string[][] = [];
+  const startUrl = 'https://acme.awsapps.com/start';
+  const profiles = [
+    { name: 'sso-dev', region: 'eu-west-1', ssoStartUrl: startUrl, ssoRegion: 'eu-west-1', ssoScopes: [] },
+    { name: 'role-dev', region: 'eu-west-2', ssoStartUrl: null, ssoRegion: null, ssoScopes: [] },
+  ];
+  const run: RunGranted = async args => {
+    calls.push(args);
+    const subcommandIndex = args[0] === '--aws-config-file' ? 2 : 0;
+    const subcommand = args[subcommandIndex];
+    if (subcommand === 'sso-tokens') {
+      return {
+        code: 0,
+        stderr: '',
+        stdout: JSON.stringify([{
+          start_urls: startUrl,
+          expires_at: new Date(NOW + 4 * 60 * 60_000).toISOString(),
+          is_expired: false,
+        }]),
+      };
+    }
+    if (subcommand === 'sso') {
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    const profile = args[args.indexOf('--profile') + 1]!;
+    return {
+      code: 0,
+      stderr: '',
+      stdout: JSON.stringify({
+        Version: 1,
+        AccessKeyId: `ASIA${profile.toUpperCase()}`,
+        SecretAccessKey: 'secret',
+        SessionToken: 'session',
+        Expiration: new Date(NOW + 60 * 60_000).toISOString(),
+      }),
+    };
+  };
+  const service = new AwsService({
+    kv: memoryKv(),
+    broker: new Broker(run, () => NOW),
+    profiles: async () => profiles,
+    awsConfigPath: async () => '/custom/aws/config',
+    writeRegion: async () => {},
+    now: () => NOW,
+  });
+
+  await service.setChoice('t1', { profile: 'sso-dev', region: null });
+  await service.signIn('sso-dev');
+  await service.signIn('role-dev');
+
+  assert.ok(calls.length >= 4);
+  for (const args of calls) {
+    assert.deepEqual(args.slice(0, 2), ['--aws-config-file', '/custom/aws/config']);
+  }
+  assert.ok(calls.some(args => args.includes('credential-process') && args.includes('sso-dev')));
+  assert.ok(calls.some(args => args.includes('sso') && args.includes('login')));
+  assert.ok(calls.some(args => args.includes('--auto-login') && args.includes('role-dev')));
+  assert.ok(calls.some(args => args.includes('sso-tokens')));
+});
+
+test('does not commit the thread choice when writing the region file fails', async () => {
+  const granted = fakeGranted();
+  let failWrite = true;
+  const service = new AwsService({
+    kv: memoryKv(),
+    broker: new Broker(granted.run, () => NOW),
+    profiles: async () => [{ name: 'dev', region: 'eu-west-1' }],
+    writeRegion: async () => {
+      if (failWrite) throw new Error('ENOSPC');
+    },
+    now: () => NOW,
+  });
+
+  await assert.rejects(service.setChoice('t1', { profile: 'dev', region: null }), /ENOSPC/);
+  assert.deepEqual(await service.choice('t1'), { profile: null, region: null });
+  const token = await service.token('t1');
+  assert.equal((await service.serve('t1', token)).status, 404);
+
+  failWrite = false;
+  assert.equal((await service.setChoice('t1', { profile: 'dev', region: null })).status, 'ok');
+  assert.deepEqual(await service.choice('t1'), { profile: 'dev', region: null });
+});
+
+test('does not serve credentials to an in-flight mint after the person chooses Off', async () => {
+  let finishMint!: () => void;
+  const run: RunGranted = async args => {
+    const profile = args[args.indexOf('--profile') + 1]!;
+    await new Promise<void>(resolve => { finishMint = resolve; });
+    return {
+      code: 0,
+      stderr: '',
+      stdout: JSON.stringify({
+        Version: 1,
+        AccessKeyId: `ASIA${profile.toUpperCase()}`,
+        SecretAccessKey: 'secret',
+        SessionToken: 'session',
+        Expiration: new Date(NOW + 60 * 60_000).toISOString(),
+      }),
+    };
+  };
+  const service = new AwsService({
+    kv: memoryKv(),
+    broker: new Broker(run, () => NOW),
+    profiles: async () => [{ name: 'dev', region: 'eu-west-1' }],
+    writeRegion: async () => {},
+    now: () => NOW,
+  });
+  const token = await service.token('t1');
+  // Put dev in KV and start serving while mint is in flight.
+  const picking = service.setChoice('t1', { profile: 'dev', region: null });
+  await new Promise(resolve => setImmediate(resolve));
+  const serving = service.serve('t1', token);
+  await new Promise(resolve => setImmediate(resolve));
+  // Person switches to Off before the mint resolves.
+  assert.equal((await service.setChoice('t1', { profile: null, region: null })).status, 'ok');
+  finishMint();
+  await picking;
+  const served = await serving;
+  assert.equal(served.status, 404);
+  assert.equal(service.lastFetch.has('t1'), false);
+});
+
+test('retrying an errored profile via setChoice bypasses the 30s failure cache while agent serve keeps caching', async () => {
+  let fail = true;
+  let calls = 0;
+  const run: RunGranted = async () => {
+    calls++;
+    if (fail) return { code: 1, stdout: '', stderr: 'transient STS error' };
+    return {
+      code: 0,
+      stderr: '',
+      stdout: JSON.stringify({
+        Version: 1,
+        AccessKeyId: 'ASIADEV',
+        SecretAccessKey: 'secret',
+        SessionToken: 'session',
+        Expiration: new Date(NOW + 60 * 60_000).toISOString(),
+      }),
+    };
+  };
+  const service = new AwsService({
+    kv: memoryKv(),
+    broker: new Broker(run, () => NOW),
+    profiles: async () => [{ name: 'dev', region: 'eu-west-1' }],
+    writeRegion: async () => {},
+    now: () => NOW,
+  });
+  const token = await service.token('t1');
+
+  assert.equal((await service.setChoice('t1', { profile: 'dev', region: null })).status, 'failed');
+  assert.equal(calls, 1);
+  // Agent serve still hits the 30s failure cache without running Granted again.
+  assert.equal((await service.serve('t1', token)).status, 502);
+  assert.equal(calls, 1);
+  // Explicit human retry via setChoice clears the cached failure and succeeds immediately.
+  fail = false;
+  assert.equal((await service.setChoice('t1', { profile: 'dev', region: null })).status, 'ok');
+  assert.equal(calls, 2);
+  assert.equal(service.lastError.has('dev'), false);
+});

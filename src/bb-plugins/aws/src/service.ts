@@ -1,9 +1,9 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import {
-  containerBody, SSO_EXPIRING_SOON_MS,
+  containerBody,
   type Broker, type ContainerCredentials, type MintResult, type SignInPrompt,
 } from './broker.ts';
-import { normalizeStartUrl, REGION_PATTERN, type AwsProfile } from './profiles.ts';
+import { normalizeStartUrl, REGION_PATTERN, SSO_EXPIRING_SOON_MS, type AwsProfile } from './profiles.ts';
 
 /** A thread's AWS selection. `region` overrides the profile's own region. */
 export interface Choice {
@@ -92,6 +92,8 @@ export class AwsService {
   readonly #inUse = new Map<string, number>();
   readonly #verifiedNotified = new Set<string>();
   readonly #pendingSignIns = new Map<string, Promise<{ ok: true } | { ok: false; message: string }>>();
+  /** Per-thread sequence number so an earlier slow save cannot overwrite a newer Off/profile choice. */
+  readonly #choiceSeq = new Map<string, number>();
   /** Last loaded profile metadata so synchronous callers like `signIn` avoid an unnecessary tick. */
   #lastProfiles: AwsProfile[] | null = null;
   /** True after at least one successful `granted sso-tokens expiry --json` poll. */
@@ -108,6 +110,11 @@ export class AwsService {
     this.#now = deps.now ?? Date.now;
   }
 
+  #customConfig(): Promise<string | undefined> | undefined {
+    if (!this.#deps.awsConfigPath) return undefined;
+    return this.#deps.awsConfigPath().then(raw => raw?.trim() || undefined, () => undefined);
+  }
+
   async #loadProfiles(): Promise<AwsProfile[]> {
     const list = await this.#deps.profiles();
     this.#lastProfiles = list;
@@ -120,18 +127,25 @@ export class AwsService {
 
   async setChoice(threadId: string, choice: Choice): Promise<ChoiceOutcome> {
     if (choice.region !== null && !REGION_PATTERN.test(choice.region)) throw new Error(`${choice.region} is not an AWS region name.`);
+    const seq = (this.#choiceSeq.get(threadId) ?? 0) + 1;
+    this.#choiceSeq.set(threadId, seq);
     const allProfiles = await this.#loadProfiles();
     const matched = choice.profile !== null ? allProfiles.find(p => p.name === choice.profile) : undefined;
     if (choice.profile !== null && !matched) {
       throw new Error(`No AWS profile named ${choice.profile}.`);
     }
+    if (this.#choiceSeq.get(threadId) !== seq) return { status: 'ok' };
+    const resolvedRegion = choice.region ?? matched?.region ?? null;
+    // Write the region file before committing KV so a write error never reports failure after a choice took effect.
+    await this.#deps.writeRegion(threadId, resolvedRegion);
+    if (this.#choiceSeq.get(threadId) !== seq) return { status: 'ok' };
     await this.#deps.kv.set(`choice:${threadId}`, choice);
-    await this.#deps.writeRegion(threadId, await this.region(choice));
     this.#deps.onChange?.();
     if (!choice.profile || !matched) return { status: 'ok' };
     if (this.#activeSignInFor(matched)) return { status: 'signing-in' };
     if (matched.ssoStartUrl) {
       await this.refreshSsoExpiry();
+      if (this.#choiceSeq.get(threadId) !== seq) return { status: 'ok' };
       if (this.#ssoStatusFor(matched).expired) {
         const message = `AWS SSO session for ${choice.profile} has expired. Sign in with Granted to renew.`;
         this.signInNeeded.set(choice.profile, message);
@@ -139,6 +153,8 @@ export class AwsService {
         return { status: 'sign-in', message };
       }
     }
+    // An explicit pick or retry on an errored profile bypasses the 30s failure cache.
+    if (this.lastError.has(choice.profile)) this.#deps.broker.clearFailure(choice.profile);
     const result = await this.check(choice.profile);
     if (result.ok) return { status: 'ok' };
     return result.reason === 'sign-in'
@@ -166,8 +182,8 @@ export class AwsService {
     if (this.#pendingSsoRefresh) return this.#pendingSsoRefresh;
 
     const run = (async (): Promise<boolean> => {
-      const customConfig = await this.#deps.awsConfigPath?.().catch(() => '') ?? '';
-      const result = await this.#deps.broker.ssoTokenExpiries(customConfig || undefined);
+      const customConfig = await this.#customConfig();
+      const result = await this.#deps.broker.ssoTokenExpiries(customConfig);
       if (!result.ok) {
         if (this.#ssoPollLoggedError !== result.message) {
           this.#ssoPollLoggedError = result.message;
@@ -252,7 +268,7 @@ export class AwsService {
       if (matched && (this.#activeSignInFor(matched) || this.#ssoStatusFor(matched).expired)) continue;
       if (!this.signingIn.has(profile)) {
         warming.add(profile);
-        void this.check(profile);
+        void this.check(profile, { markUsed: false });
       }
     }
     // Profiles no longer being warmed still drop their green dot once their cached STS token expires.
@@ -272,9 +288,10 @@ export class AwsService {
   }
 
   /** Mints or checks a profile without opening a browser, updating `signInNeeded` and `lastError`. */
-  async check(profile: string): Promise<MintResult> {
-    this.#inUse.set(profile, this.#now());
-    const result = await this.#deps.broker.get(profile);
+  async check(profile: string, options: { markUsed?: boolean } = {}): Promise<MintResult> {
+    if (options.markUsed !== false) this.#inUse.set(profile, this.#now());
+    const customConfig = await this.#customConfig();
+    const result = await this.#deps.broker.get(profile, customConfig);
     this.#record(profile, result);
     return result;
   }
@@ -356,23 +373,33 @@ export class AwsService {
     if (!threadId || !authorization) return { status: 401, body: { message: 'Missing thread or authorization.' } };
     const expected = await this.#deps.kv.get<string>(`token:${threadId}`);
     if (!expected || !sameSecret(expected, authorization)) return { status: 403, body: { message: 'Wrong token for this thread.' } };
-    const { profile } = await this.choice(threadId);
-    if (!profile) {
-      return { status: 404, body: { message: 'No AWS profile is selected for this thread. Ask the person to choose one in BB (Alt+W). Do not sign in to AWS yourself.' } };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { profile } = await this.choice(threadId);
+      if (!profile) {
+        return { status: 404, body: { message: 'No AWS profile is selected for this thread. Ask the person to choose one in BB (Alt+W). Do not sign in to AWS yourself.' } };
+      }
+      this.#inUse.set(profile, this.#now());
+      const customConfig = await this.#customConfig();
+      const result = await this.#deps.broker.get(profile, customConfig);
+      this.#record(profile, result);
+      // Re-check the thread's choice after minting so switching to Off or another profile stops stale credentials being served.
+      const latest = await this.choice(threadId);
+      if (!latest.profile) {
+        return { status: 404, body: { message: 'No AWS profile is selected for this thread. Ask the person to choose one in BB (Alt+W). Do not sign in to AWS yourself.' } };
+      }
+      if (latest.profile !== profile) continue;
+      if (!result.ok) {
+        this.#deps.log?.(`credentials for ${profile} failed: ${result.message}`);
+        return result.reason === 'sign-in'
+          ? { status: 503, body: { message: `AWS sign-in needed for ${profile}. Ask the person to sign in from BB (Alt+W). Do not sign in to AWS yourself.` } }
+          : { status: 502, body: { message: `Could not get credentials for ${profile}: ${result.message}` } };
+      }
+      const at = this.#now();
+      this.lastFetch.set(threadId, { threadId, profile, at });
+      this.#deps.log?.(`served ${profile} credentials to ${threadId}`);
+      return { status: 200, body: containerBody(result.credentials, at) };
     }
-    this.#inUse.set(profile, this.#now());
-    const result = await this.#deps.broker.get(profile);
-    this.#record(profile, result);
-    if (!result.ok) {
-      this.#deps.log?.(`credentials for ${profile} failed: ${result.message}`);
-      return result.reason === 'sign-in'
-        ? { status: 503, body: { message: `AWS sign-in needed for ${profile}. Ask the person to sign in from BB (Alt+W). Do not sign in to AWS yourself.` } }
-        : { status: 502, body: { message: `Could not get credentials for ${profile}: ${result.message}` } };
-    }
-    const at = this.#now();
-    this.lastFetch.set(threadId, { threadId, profile, at });
-    this.#deps.log?.(`served ${profile} credentials to ${threadId}`);
-    return { status: 200, body: containerBody(result.credentials, at) };
+    return { status: 503, body: { message: 'AWS profile changed while fetching credentials. Retry the request.' } };
   }
 
   /** Runs Granted's interactive sign-in. Only the person starts this, from BB. */
@@ -399,20 +426,22 @@ export class AwsService {
 
       const execute = (async (): Promise<{ ok: true } | { ok: false; message: string }> => {
         try {
+          const customConfigPending = this.#customConfig();
+          const customConfig = customConfigPending ? await customConfigPending : undefined;
           if (matched?.ssoStartUrl && matched.ssoRegion) {
             const login = await this.#deps.broker.ssoLogin({
               startUrl: matched.ssoStartUrl,
               region: matched.ssoRegion,
               scopes: matched.ssoScopes,
-            }, onPrompt);
+            }, onPrompt, customConfig);
             if (!login.ok) return { ok: false, message: login.message };
             await this.refreshSsoExpiry(true);
-            const minted = await this.#deps.broker.mintFresh(profile);
+            const minted = await this.#deps.broker.mintFresh(profile, customConfig);
             this.#record(profile, minted);
             if (!minted.ok) return { ok: false, message: minted.message };
             return { ok: true };
           }
-          const result = await this.#deps.broker.signIn(profile, onPrompt);
+          const result = await this.#deps.broker.signIn(profile, onPrompt, customConfig);
           if (!result.ok) return { ok: false, message: result.message };
           this.signInNeeded.delete(profile);
           this.lastError.delete(profile);

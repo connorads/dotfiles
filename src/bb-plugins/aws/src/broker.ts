@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from 'node:util';
+export { SSO_EXPIRING_SOON_MS } from './profiles.ts';
 
 /** Output of `granted credential-process`, the AWS `credential_process` format. */
 interface ProcessCredentials {
@@ -74,8 +75,6 @@ const GRANTED_WINDOW = '30m';
  * long-running process keeps an account after the person switches.
  */
 export const MAX_REPORTED_LIFETIME_MS = 30 * 60_000;
-/** Warn in the UI when an SSO session has this much time or less remaining. */
-export const SSO_EXPIRING_SOON_MS = 30 * 60_000;
 const MINT_TIMEOUT_MS = 20_000;
 const SSO_EXPIRY_TIMEOUT_MS = 15_000;
 /**
@@ -96,10 +95,26 @@ export class Broker {
   readonly #cache = new Map<string, Credentials>();
   readonly #pending = new Map<string, Promise<MintResult>>();
   readonly #failures = new Map<string, { result: MintResult; at: number }>();
+  #lastConfigPath = '';
 
   constructor(run: RunGranted, now: () => number = Date.now) {
     this.#run = run;
     this.#now = now;
+  }
+
+  #syncConfigPath(awsConfigPath?: string) {
+    const normalized = awsConfigPath?.trim() ?? '';
+    if (normalized !== this.#lastConfigPath) {
+      this.#lastConfigPath = normalized;
+      this.#cache.clear();
+      this.#failures.clear();
+    }
+    return normalized || undefined;
+  }
+
+  /** Clears any cached failure for a profile so an explicit retry runs Granted immediately. */
+  clearFailure(profile: string) {
+    this.#failures.delete(profile);
   }
 
   /** True when cached credentials exist and remain outside the refresh margin. */
@@ -127,37 +142,47 @@ export class Broker {
     }
   }
 
-  async get(profile: string): Promise<MintResult> {
+  async get(profile: string, awsConfigPath?: string): Promise<MintResult> {
+    const configPath = this.#syncConfigPath(awsConfigPath);
     const cached = this.#cache.get(profile);
     if (cached && cached.expiresAt - REFRESH_MARGIN_MS > this.#now()) return { ok: true, credentials: cached };
     const failed = this.#failures.get(profile);
     if (failed && this.#now() - failed.at < FAILURE_TTL_MS) return failed.result;
-    const pending = this.#pending.get(profile);
+    const pendingKey = `${configPath ?? ''}\0${profile}`;
+    const pending = this.#pending.get(pendingKey);
     if (pending) return pending;
-    const mint = this.#mint(profile, { autoLogin: false, noCache: false }).finally(() => this.#pending.delete(profile));
-    this.#pending.set(profile, mint);
+    const mint = this.#mint(profile, { autoLogin: false, noCache: false }, undefined, configPath)
+      .finally(() => this.#pending.delete(pendingKey));
+    this.#pending.set(pendingKey, mint);
     return mint;
   }
 
   /** Mints fresh STS credentials bypassing both in-memory and Granted's session cache, without opening a browser. */
-  mintFresh(profile: string): Promise<MintResult> {
+  mintFresh(profile: string, awsConfigPath?: string): Promise<MintResult> {
+    const configPath = this.#syncConfigPath(awsConfigPath);
     this.#cache.delete(profile);
     this.#failures.delete(profile);
-    return this.#mint(profile, { autoLogin: false, noCache: true });
+    return this.#mint(profile, { autoLogin: false, noCache: true }, undefined, configPath);
   }
 
-  signIn(profile: string, onPrompt?: (prompt: SignInPrompt) => void): Promise<MintResult> {
+  signIn(profile: string, onPrompt?: (prompt: SignInPrompt) => void, awsConfigPath?: string): Promise<MintResult> {
+    const configPath = this.#syncConfigPath(awsConfigPath);
     this.#cache.delete(profile);
     this.#failures.delete(profile);
-    return this.#mint(profile, { autoLogin: true, noCache: true }, onPrompt);
+    return this.#mint(profile, { autoLogin: true, noCache: true }, onPrompt, configPath);
   }
 
   /** Runs `granted sso login` directly so proactive renewal works even while STS cache is warm. */
   async ssoLogin(
     target: SsoLoginTarget,
     onPrompt?: (prompt: SignInPrompt) => void,
+    awsConfigPath?: string,
   ): Promise<{ ok: true } | { ok: false; message: string }> {
-    const args = ['sso', 'login', '--sso-start-url', target.startUrl, '--sso-region', target.region];
+    const configPath = this.#syncConfigPath(awsConfigPath);
+    const args = [
+      ...(configPath ? ['--aws-config-file', configPath] : []),
+      'sso', 'login', '--sso-start-url', target.startUrl, '--sso-region', target.region,
+    ];
     for (const scope of target.scopes ?? []) {
       args.push('--sso-scope', scope);
     }
@@ -200,8 +225,10 @@ export class Broker {
     profile: string,
     opts: { autoLogin: boolean; noCache: boolean },
     onPrompt?: (prompt: SignInPrompt) => void,
+    awsConfigPath?: string,
   ): Promise<MintResult> {
     const args = [
+      ...(awsConfigPath ? ['--aws-config-file', awsConfigPath] : []),
       'credential-process', '--profile', profile, '--window', GRANTED_WINDOW,
       ...(opts.noCache ? ['--no-cache'] : []),
       ...(opts.autoLogin ? ['--auto-login'] : []),

@@ -22,7 +22,7 @@ export default async function load(bb: BbPluginApi) {
     awsConfig: {
       type: 'string',
       label: 'AWS config file',
-      description: 'Where profiles are listed from. Empty means ~/.aws/config.',
+      description: 'AWS config file for listing profiles and minting credentials. Empty means ~/.aws/config.',
       default: '',
     },
   });

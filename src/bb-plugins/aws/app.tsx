@@ -37,7 +37,7 @@ function Overlay() {
 
   if (!open) return null;
   const thread = threads.get(open.threadId) ?? null;
-  const loadError = stateError ?? threadErrors.get(open.threadId) ?? null;
+  const threadError = threadErrors.get(open.threadId) ?? null;
   return (
     <AwsPicker
       key={open.id}
@@ -45,7 +45,8 @@ function Overlay() {
       threadId={open.threadId}
       state={state}
       thread={thread}
-      loadError={loadError}
+      loadError={stateError}
+      threadError={threadError}
       anchor={open.anchor}
       instant={open.instant}
       fromChip={open.fromChip}

@@ -12,21 +12,27 @@ Agents never sign in to AWS and never read `~/.aws`.
    code. Threads set to **Off** hide the pill. Click the pill to reopen the
    picker anchored below it.
 2. Type to filter the profiles in `~/.aws/config`. Press Enter or click to choose.
-   **Off** removes AWS access for the thread.
-3. Optionally type a region. It overrides the profile's region for this thread.
+   **Off** removes AWS access for the thread. New threads and subthreads start **Off**
+   and do not inherit a parent thread's profile.
+3. Optionally type a region in the region field. It overrides the profile's
+   region for this thread. Pressing Enter in the region field saves the current
+   profile with that region, or focuses the filter when the thread is **Off**.
+   Switching to a different profile drops an untouched override unless you typed
+   a new region.
 4. The plugin polls `granted sso-tokens expiry --json` in the background and
-   maps each profile's SSO start URL server-side. When an SSO session has 30
-   minutes or less left, the chip and picker warn with the remaining time and
-   offer **Renew sign-in**. When an SSO session expires or is missing from the
-   keyring, every profile sharing that SSO start URL turns amber and offers
-   **Sign in with Granted**.
-5. For any active SSO profile, the picker also shows remaining SSO lifetime and
-   a **Re-authenticate** button, or you can run **Sign in to AWS profile** from
-   the command palette. SSO sign-in runs `granted sso login` directly so
-   proactive renewal works even while cached STS credentials are still warm,
-   displays the AWS SSO verification code and link while waiting, and refreshes
-   every sibling profile sharing that SSO session. Agents get a 503 asking them
-   to have you sign in once temporary credentials expire.
+   maps each profile's SSO start URL server-side. For an active SSO profile, the
+   picker header shows remaining SSO lifetime and a **Re-authenticate** icon
+   button (or the button alone when expiry is unknown). When an SSO session has
+   30 minutes or less left, the chip and picker header warn with the remaining
+   time and offer **Renew sign-in**. When an SSO session expires or is missing
+   from the keyring, every profile sharing that SSO start URL turns amber and
+   offers **Sign in with Granted** below the profile list.
+5. You can also run **Sign in to AWS profile** from the command palette. SSO
+   sign-in runs `granted sso login` directly so proactive renewal works even
+   while cached STS credentials are still warm, displays the AWS SSO
+   verification code and link while waiting, and refreshes every sibling profile
+   sharing that SSO session. Agents get a 503 asking them to have you sign in
+   once temporary credentials expire.
 
 A choice applies to the thread's next AWS call. A mid-thread switch needs no restart.
 
@@ -75,7 +81,7 @@ flowchart LR
 ## Settings
 
 - **Granted executable**: default `granted`. Set a full path if BB's `PATH` lacks it.
-- **AWS config file**: default `~/.aws/config`.
+- **AWS config file**: default `~/.aws/config`. Used both to list profiles and to mint credentials through Granted (`--aws-config-file`).
 
 ## Checks
 

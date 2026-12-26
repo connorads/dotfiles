@@ -138,3 +138,6 @@ export function regionConfig(region: string | null): string {
 
 /** AWS region names: letters, digits and hyphens, for example eu-west-1. */
 export const REGION_PATTERN = /^[a-z]{2}(-[a-z0-9]+)+-\d+$/;
+
+/** Warn in the UI when an SSO session has this much time or less remaining. */
+export const SSO_EXPIRING_SOON_MS = 30 * 60_000;
