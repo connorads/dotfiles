@@ -58,10 +58,13 @@ test('Space is never remapped, so it activates the focused row', () => {
   }
 });
 
-test('q and Esc close everywhere else; unsupported takes nothing more', () => {
-  for (const screen of [off, onTimed, { kind: 'agents', stuck: false }, { kind: 'unsupported' }] as Screen[]) {
+test('q and Esc close everywhere else; unknown takes r to retry and unsupported takes nothing more', () => {
+  for (const screen of [off, onTimed, { kind: 'agents', stuck: false }, { kind: 'unknown' }, { kind: 'unsupported' }] as Screen[]) {
     assert.deepEqual(keyAction(screen, 'q'), { kind: 'close' });
     assert.deepEqual(keyAction(screen, 'Escape'), { kind: 'close' });
   }
+  assert.deepEqual(keyAction({ kind: 'unknown' }, 'r'), { kind: 'retry' });
+  assert.equal(keyAction({ kind: 'unknown' }, 'i'), null);
   assert.equal(keyAction({ kind: 'unsupported' }, 'i'), null);
+  assert.equal(keyAction({ kind: 'unsupported' }, 'r'), null);
 });

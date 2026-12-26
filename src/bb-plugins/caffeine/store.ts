@@ -44,7 +44,7 @@ export async function refresh() {
   if (state.readError) set({ readError: null });
   try { set({ view: await rpc().call('state', {}), readError: null }); } catch (cause) { set({ readError: message(cause) }); }
 }
-export function receiveView(payload: unknown) { set({ view: payload as CaffeineView }); }
+export function receiveView(payload: unknown) { set({ view: payload as CaffeineView, readError: null }); }
 
 const chipSelector = '[data-caffeine-chip]';
 /** The chip the user can see: split panes each mount one. */
@@ -110,5 +110,18 @@ export function useNow(intervalMs: number, active = true) {
     const id = setInterval(() => setNow(Date.now()), intervalMs);
     return () => clearInterval(id);
   }, [intervalMs, active]);
+  return now;
+}
+
+/** Adaptive clock: sleeps until the next display change so idle screens do not re-render every second. */
+export function useClock(nextDelay: (now: number) => number | null, refreshKey?: unknown) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { setNow(Date.now()); }, [refreshKey]);
+  const delay = nextDelay(now);
+  useEffect(() => {
+    if (delay === null) return;
+    const id = setTimeout(() => setNow(Date.now()), delay);
+    return () => clearTimeout(id);
+  }, [delay, now]);
   return now;
 }

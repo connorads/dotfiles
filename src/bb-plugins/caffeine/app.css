@@ -2,8 +2,8 @@
    caffeine-lib.sh's CAFFEINE_COLOUR and CAFFEINE_LID_COLOUR, so the chip
    speaks the lib's colour language. Mocha's pastels are about 2:1 on a light
    popover, so light mode takes the Latte pair for fills and a darker ink of
-   each for text and glyphs, which clears 4.5:1. Everything else uses BB theme
-   tokens. */
+   each for text, glyphs and meters, which clears 4.5:1 on text and 4:1 on tracks.
+   Everything else uses BB theme tokens. */
 .cf-root {
   --cf-on: #fab387;
   --cf-lid: #eba0ac;
@@ -17,7 +17,7 @@
   --cf-on-ink: #c2410c;
   --cf-lid-ink: #c03a4b;
 }
-/* --cf-tone fills (tints, meter); --cf-ink draws text and glyphs. */
+/* --cf-tone tints subtle surfaces; --cf-ink draws text, glyphs and meter fills. */
 [data-tone="on"] { --cf-tone: var(--cf-on); --cf-ink: var(--cf-on-ink); }
 [data-tone="lid"] { --cf-tone: var(--cf-lid); --cf-ink: var(--cf-lid-ink); }
 [data-tone="off"] { --cf-tone: var(--muted-foreground); --cf-ink: var(--muted-foreground); }
@@ -26,97 +26,106 @@
 .cf-glyph { font-family: var(--font-mono); line-height: 14px; color: var(--cf-ink); }
 .bbp-chip-icon > .cf-glyph { display: grid; place-items: center; font-size: 14px; }
 
-/* Pop-up shell from @bb-plugins/chip; this panel scrolls as a whole. */
-.bbp-popover-panel.cf-panel { overflow: auto; }
-.cf-dialog[aria-busy] .cf-row { cursor: progress; }
+/* Pop-up shell from @bb-plugins/chip. */
+.cf-dialog[aria-busy] :is(.cf-row, .cf-clear) { cursor: progress; }
 
-/* Header: a radial tint in the state's colour; OFF stays untinted. */
+/* Header: untinted popover surface, separated by a single seam hairline. */
 .cf-header {
-  display: grid; gap: 6px; padding: 12px 14px;
+  display: grid; flex: none; gap: 8px; padding: 12px 14px;
   border-bottom: 1px solid var(--border-seam, var(--border));
-  background: radial-gradient(120% 140% at 0% 0%, color-mix(in oklch, var(--cf-tone) 13%, transparent), transparent 62%);
 }
-.cf-header[data-tone="off"] { background: none; }
 .cf-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cf-back { margin-left: -6px; }
 .cf-title-glyph { width: 18px; font-size: 16px; line-height: 18px; text-align: center; }
-.cf-title h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 14px/1.2 var(--font-sans); color: var(--foreground); }
 .cf-tag {
-  flex: none; padding: 2px 7px; border-radius: 999px; font: 600 10px/1.2 var(--font-sans); letter-spacing: .06em;
+  flex: none; padding: 2px 7px; border-radius: 999px; font: 600 11px/1.2 var(--font-sans); letter-spacing: .04em;
   color: var(--cf-ink); background: color-mix(in oklch, var(--cf-tone) 10%, transparent);
 }
 .cf-header[data-tone="off"] .cf-tag { color: var(--muted-foreground); background: var(--muted); }
 .cf-line { margin: 0; text-wrap: pretty; }
-/* The answer the popover opens for (time left), so it outweighs the muted line under it. */
-.cf-strong { color: var(--foreground); font-weight: 600; font-variant-numeric: tabular-nums; }
-.cf-muted { color: var(--muted-foreground); font-size: var(--text-xs, 12px); }
-.cf-alert { color: var(--cf-lid-ink); font-size: var(--text-xs, 12px); font-weight: 600; }
+/* Reserve two lines so the ON supporting copy never shifts rows when details resolve in Inter. */
+.cf-on-note { line-height: 1.4; min-height: 2.8em; }
+.cf-lead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 0; }
+.cf-lead-value { color: var(--foreground); font: 600 22px/1.2 var(--font-sans); font-variant-numeric: tabular-nums; }
+.cf-lead-until { color: var(--subtle-foreground, var(--muted-foreground)); font: 400 var(--text-xs, 12px)/1.3 var(--font-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cf-muted { color: var(--subtle-foreground, var(--muted-foreground)); font-size: var(--text-xs, 12px); }
 
-.cf-meter { position: relative; display: block; height: 4px; overflow: hidden; border-radius: 2px; background: var(--muted, rgb(127 127 127 / .2)); }
-.cf-meter i { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--cf-tone); transition: width .4s var(--cf-ease); }
+/* Shared 4 px meter with Caffeine's documented peach/maroon hue. */
+.bbp-meter.cf-meter { --bbp-meter-fill: var(--cf-ink); }
+.bbp-meter.cf-meter > i { transition: width .4s var(--cf-ease); }
 
-/* Rows: key cap, label, and the answer to "until when" on the right. */
-.cf-section { display: grid; padding: 4px; }
-.cf-section + .cf-section { border-top: 1px solid var(--border-seam, var(--border)); }
-.cf-row {
-  display: grid; grid-template-columns: 20px 1fr auto; align-items: center; gap: 10px; width: 100%; min-height: 30px; padding: 4px 8px;
-  border: 0; border-radius: 7px; background: transparent; color: var(--foreground); font: inherit; text-align: left; cursor: pointer;
+/* Single merged stuck-flag block directly under the header. */
+.cf-recovery {
+  display: grid; flex: none; gap: 6px; padding: 10px 14px;
+  border-bottom: 1px solid var(--border-seam, var(--border));
+  background: color-mix(in oklch, var(--cf-lid) 6%, transparent);
+}
+.cf-recovery-title { margin: 0; color: var(--cf-lid-ink); font: 600 var(--text-sm, 13px)/1.35 var(--font-sans); text-wrap: pretty; }
+.cf-recovery-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cf-recovery-note { flex: 1; min-width: 0; text-wrap: pretty; }
+.cf-warn-glyph { font-family: var(--font-mono); }
+.cf-clear {
+  display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 28px; margin-left: auto; padding: 0 8px 0 6px; white-space: nowrap;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--popover); color: var(--foreground);
+  font: 500 var(--text-xs, 12px)/1 var(--font-sans); cursor: pointer;
   transition: background-color .12s, transform .16s var(--cf-ease);
 }
-.cf-row:hover:not([aria-disabled]), .cf-row:focus { background: var(--state-hover); outline: none; }
+.cf-clear:hover:not([aria-disabled]), .cf-clear:focus-visible { background: var(--state-hover); }
+.cf-clear:focus { outline: none; }
+.cf-clear:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.cf-clear:active:not([aria-disabled]) { transform: scale(.985); }
+.cf-clear[aria-disabled] { opacity: .55; cursor: default; }
+
+/* Rows: 6 px section + 8 px row inline padding aligns to the 14 px header rhythm. */
+.cf-section { display: grid; flex: none; padding: 6px; }
+.cf-section + .cf-section { border-top: 1px solid var(--border-seam, var(--border)); }
+.cf-row {
+  display: grid; grid-template-columns: 18px minmax(0, 1fr) max-content; align-items: center; column-gap: 8px; row-gap: 2px; width: 100%; min-height: 30px; padding: 4px 8px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--foreground); font: inherit; text-align: left; cursor: pointer;
+  transition: background-color .12s, transform .16s var(--cf-ease);
+}
+.cf-row:hover:not([aria-disabled]), .cf-row:focus-visible { background: var(--state-hover); }
+.cf-row:focus { outline: none; }
 .cf-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .cf-row:active:not([aria-disabled]) { transform: scale(.985); }
 .cf-row[aria-disabled] { opacity: .55; cursor: default; }
-.cf-row kbd, .cf-keys kbd {
-  display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 4px;
-  border: 1px solid var(--border); border-bottom-width: 2px; background: var(--popover); color: var(--muted-foreground);
-  font: 500 10.5px/1 var(--font-mono);
-}
-.cf-row-main { display: grid; min-width: 0; }
 .cf-row-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The subtitle explains a row only once it has focus, so the list stays compact. */
-.cf-row-sub { display: none; color: var(--muted-foreground); font-size: var(--text-xs, 12px); white-space: normal; text-wrap: pretty; }
-.cf-row:focus .cf-row-sub, .cf-recovery .cf-row-sub { display: block; }
-.cf-row-aside { display: inline-flex; align-items: center; gap: 6px; color: var(--muted-foreground); font: 12px var(--font-mono); font-variant-numeric: tabular-nums; }
-.cf-row[data-tone="lid"] .cf-row-label { color: var(--cf-lid-ink); }
-.cf-chevron { font-family: var(--font-sans); font-size: 14px; }
-.cf-battery { color: var(--warning-text, var(--warning)); }
-/* Armed for a second press: the row says what the next press does. */
-.cf-row[data-armed] { background: color-mix(in oklch, var(--warning) 12%, transparent); }
-/* It wraps rather than clip, as the instruction is the point of the row. */
-.cf-row[data-armed] .cf-row-label { color: var(--warning-text, var(--warning)); white-space: normal; text-wrap: pretty; }
-
-.cf-recovery .cf-row { align-items: start; }
-.cf-recovery .cf-row-label { color: var(--cf-lid-ink); font-weight: 600; }
-.cf-warn-glyph { font-family: var(--font-mono); }
-
-.cf-banner {
-  margin: 8px 12px 0; padding: 7px 10px; border-radius: 8px; font-size: var(--text-xs, 12px); text-wrap: pretty;
-  color: var(--warning-text, var(--warning)); background: color-mix(in oklch, var(--warning) 12%, transparent);
-  border: 1px solid color-mix(in oklch, var(--warning) 35%, transparent);
+.cf-row-sub { grid-column: 2 / -1; color: var(--subtle-foreground, var(--muted-foreground)); font-size: var(--text-xs, 12px); line-height: 1.3; white-space: normal; text-wrap: pretty; }
+.cf-row-aside {
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  color: var(--subtle-foreground, var(--muted-foreground));
+  font: 400 var(--text-xs, 12px)/1.3 var(--font-sans); font-variant-numeric: tabular-nums;
 }
-.cf-banner code { font-family: var(--font-mono); }
-.cf-error, .cf-pending, .cf-notice { margin: 0; padding: 8px 14px; font-size: var(--text-xs, 12px); text-wrap: pretty; border-top: 1px solid var(--border-seam, var(--border)); }
+.cf-chevron { font-size: 14px; line-height: 1; }
+.cf-battery { color: var(--warning-text); }
+/* Armed for a second press: the row says what the next press does, and keeps its tint under hover/focus. */
+.cf-row[data-armed] { background: color-mix(in oklch, var(--warning) 10%, transparent); }
+.cf-row[data-armed]:hover:not([aria-disabled]),
+.cf-row[data-armed]:focus-visible { background: color-mix(in oklch, var(--warning) 12%, transparent); }
+/* It wraps rather than clip, as the instruction is the point of the row. */
+.cf-row[data-armed] .cf-row-label { color: var(--warning-text); white-space: normal; text-wrap: pretty; }
+
+/* Flat band matching .cf-recovery: no bordered card inside an overlay. */
+.cf-banner {
+  margin: 0; padding: 8px 14px; font-size: var(--text-xs, 12px); text-wrap: pretty;
+  color: var(--warning-text); background: color-mix(in oklch, var(--warning) 8%, transparent);
+  border-bottom: 1px solid var(--border-seam, var(--border));
+}
+.cf-banner code, .cf-error code { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.cf-status { flex: none; }
+.cf-error, .cf-pending, .cf-notice { margin: 0; padding: 8px 14px; font-size: var(--text-xs, 12px); text-wrap: pretty; }
+.cf-status:not(:last-child) > :is(.cf-error, .cf-pending, .cf-notice) { border-bottom: 1px solid var(--border-seam, var(--border)); }
+.cf-checking { border-top: 1px solid var(--border-seam, var(--border)); }
 .cf-error { color: var(--destructive-text); }
-.cf-pending, .cf-notice { color: var(--muted-foreground); }
+.cf-pending, .cf-notice { color: var(--subtle-foreground, var(--muted-foreground)); }
 .cf-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-.cf-footer {
-  display: grid; gap: 2px; padding: 8px 14px;
-  border-top: 1px solid var(--border-seam, var(--border)); background: var(--surface-recessed, transparent);
-  color: var(--subtle-foreground, var(--muted-foreground)); font-size: var(--text-xs, 12px);
-}
-/* Keycaps as in git-glance's footer. */
-.cf-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 11px; }
-/* Wider before a key than after it, so each label reads with the key before it. */
-.cf-pair { display: inline-flex; gap: 2px; }
-.cf-keys > kbd:not(:first-child) { margin-left: 4px; }
-
-/* Touch: rows at the 44 px target the chip itself uses under a coarse pointer. */
+/* Touch: rows and actions at the 44 px target the chip itself uses under a coarse pointer. */
 @media (pointer: coarse) {
-  .cf-row { min-height: 44px; }
+  .cf-row, .cf-clear { min-height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cf-row, .cf-meter i { transition: none; }
-  .cf-row:active:not([aria-disabled]) { transform: none; }
+  .cf-row, .cf-clear, .bbp-meter.cf-meter > i { transition: none; }
+  .cf-row:active:not([aria-disabled]), .cf-clear:active:not([aria-disabled]) { transform: none; }
 }

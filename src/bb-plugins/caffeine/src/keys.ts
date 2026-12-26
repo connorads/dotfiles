@@ -7,6 +7,7 @@ export type Screen =
   | { kind: 'on'; timed: boolean; stuck: boolean }
   | { kind: 'lid' }
   | { kind: 'agents'; stuck: boolean }
+  | { kind: 'unknown' }
   | { kind: 'unsupported' };
 
 export type Action =
@@ -20,6 +21,7 @@ export type Action =
   | { kind: 'lidPicker' }
   | { kind: 'focus'; row: string }
   | { kind: 'back' }
+  | { kind: 'retry' }
   | { kind: 'close' };
 
 /** The `data-row` value of the row an action belongs to, so a key and a click land on one element. */
@@ -45,6 +47,8 @@ export function keyAction(screen: Screen, key: string): Action | null {
   switch (screen.kind) {
     case 'unsupported':
       return null;
+    case 'unknown':
+      return key === 'r' ? { kind: 'retry' } : null;
     case 'off': {
       if (key === 'i') return { kind: 'start', secs: 0 };
       if (key === 't') return { kind: 'focus', row: rowId({ kind: 'start', secs: START_OPTIONS[0] }) };

@@ -1,7 +1,7 @@
 import { afterEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ActionResult } from './domain.ts';
-import { act, ACTION_TIMEOUT_MS, close, refresh, setClient, snapshot, toggle, type Rpc } from '../store.ts';
+import { act, ACTION_TIMEOUT_MS, close, receiveView, refresh, setClient, snapshot, toggle, type Rpc } from '../store.ts';
 
 // The store reads state on every open; these tests only care about actions.
 setClient({ call: async () => ({ kind: 'off' }) } as unknown as Rpc);
@@ -134,14 +134,22 @@ test('a refused or rejected action does not read the state again', async () => {
   }
 });
 
-test('a failed state read shows until the next read, and a successful read clears it', async () => {
-  const reads: Array<() => Promise<unknown>> = [async () => { throw new Error('host went away'); }, async () => ({ kind: 'off' })];
+test('a failed state read shows until the next read or realtime view clears it', async () => {
+  const reads: Array<() => Promise<unknown>> = [
+    async () => { throw new Error('host went away'); },
+    async () => ({ kind: 'off' }),
+    async () => { throw new Error('network down'); },
+  ];
   setClient({ call: () => reads.shift()!() } as unknown as Rpc);
   await refresh();
   assert.equal(snapshot().readError, 'host went away');
   await refresh();
   assert.equal(snapshot().readError, null);
   assert.deepEqual(snapshot().view, { kind: 'off' });
+  await refresh();
+  assert.equal(snapshot().readError, 'network down');
+  receiveView({ kind: 'off' });
+  assert.equal(snapshot().readError, null);
   setClient({ call: async () => ({ kind: 'off' }) } as unknown as Rpc);
 });
 

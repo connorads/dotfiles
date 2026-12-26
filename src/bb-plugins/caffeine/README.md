@@ -13,9 +13,10 @@ this way returns focus to where it was, such as the composer.
 | Screen | Keys |
 | --- | --- |
 | Off | `i` indefinitely · `1`-`5` for 30m, 1h, 2h, 4h or 8h · `t` jump to the timed rows · `a` while agents run · `l` lid closed · `c` clear a stuck flag |
-| Lid closed | `1`-`5` start, press twice unless BB knows the Mac is on mains (a double-click, a held key or a second press within 0.4 s is one press) · `Esc` disarms, then goes back |
+| Lid closed | `1`-`5` start, press twice unless BB knows the Mac is on mains (a double-click, a held key or a second press within 0.4 s is one press; stays armed until `Esc`, focus leaves or another action) · `Esc` disarms, then goes back (or use the header Back button) |
 | On | `1`-`4` add 30m, 1h, 2h or 4h to what is left · `+` jump to them · `o` off · `c` clear a stuck flag |
 | While agents run | `o` off · `c` clear a stuck flag |
+| Unknown | `r` try again |
 | Everywhere | `↑` `↓` `j` `k` move · `Enter` or `Space` choose · `q` or `Esc` close |
 
 Every timed row shows the time it ends, with the weekday when that is not
@@ -26,12 +27,12 @@ action with no answer after 90 s fails as unknown, frees the popover and reads
 the state again. A popover opened meanwhile stays open when that action succeeds. An error stays
 on screen and names the action that failed. If no popover was open when the
 action failed, the next popover opens with what failed and at what time. If BB cannot read the Mac's state and
-has no earlier reading, the popover says so; reopening it reads again. With an
-earlier reading, it shows that one. When a lid session left the kernel flag
-set, the header says this Mac cannot sleep. `c` clears the flag, keeps the
-popover open and says so. Until the flag is read, the header does not claim the
-Mac sleeps. A session that starts or ends while the popover is open makes it
-read the flag again.
+has no earlier reading, the popover says so and offers `r` to try again. With an
+earlier reading, it keeps that reading and notes that state may be out of date. When a lid session left the kernel flag
+set, an alert block directly under the header says this Mac cannot sleep. `c`
+clears the flag, keeps the popover open and says so. Until the flag is read, the
+popover does not claim closing the lid sleeps the Mac. A session that starts or
+ends while the popover is open makes it read the flag again.
 
 The chip hides while keep-awake is off:
 

@@ -8,17 +8,17 @@ test('exit 0 is success for every op', () => {
   for (const op of ['start', 'startLid', 'extend', 'stop', 'clear'] as const) assert.deepEqual(outcome(op, run(0)), { ok: true });
 });
 
-test('lid starts explain why the flag did not take', () => {
+test('lid starts lead with the outcome and explain why the flag did not take', () => {
   assert.match((outcome('startLid', run(3)) as { reason: string }).reason, /no pmset/);
   const failed = outcome('startLid', run(4));
   assert.equal(failed.ok, false);
-  assert.match((failed as { reason: string }).reason, /SleepDisabled flag did not take.*Nothing was started/);
+  assert.match((failed as { reason: string }).reason, /^Nothing was started\. The SleepDisabled flag did not take\. Check `sudo -n \/usr\/bin\/pmset -a disablesleep 1`/);
   assert.equal((failed as { stoppedPrevious: boolean }).stoppedPrevious, false);
 });
 
-test('a failed lid extension says the session it extended has stopped', () => {
+test('a failed lid extension leads with the stopped session', () => {
   const failed = outcome('extend', run(4)) as { reason: string; stoppedPrevious: boolean };
-  assert.match(failed.reason, /no longer kept awake/);
+  assert.match(failed.reason, /^The session stopped and this Mac is no longer kept awake\..*SleepDisabled flag did not take/);
   assert.equal(failed.stoppedPrevious, true);
 });
 
