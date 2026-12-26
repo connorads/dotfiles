@@ -123,10 +123,10 @@
       }
     },
     "skyfall": {
-      "version": "0.3.1",
-      "url": "https://github.com/PycKamil/skyfall/releases/download/v0.3.1/Skyfall-0.3.1.dmg",
-      "hash": "sha256-XHC+uwSXZ5GNB6kyfdGbaH9uKyi0lzGtUDsEkOvQnLs=",
-      "publishedAt": "2026-12-24T00:18:55Z",
+      "version": "0.4.0",
+      "url": "https://github.com/PycKamil/skyfall/releases/download/v0.4.0/Skyfall-0.4.0.dmg",
+      "hash": "sha256-hscRNR5JUIHQppid834e7VtZ3ik3EHsrcuEfCpOiHcA=",
+      "publishedAt": "2026-12-25T22:18:31Z",
       "source": {
         "kind": "github-release",
         "repo": "PycKamil/skyfall",
