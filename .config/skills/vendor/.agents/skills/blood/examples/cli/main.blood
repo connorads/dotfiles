@@ -1,3 +1,4 @@
+/// Command-line parsing with `@derive(cli.Command)`, defaults, usage reporting, and exit codes.
 namespace app
 
 /// `greet [-n N] NAME...`: greet each name `n` times (default once).
@@ -10,34 +11,37 @@ pub struct Greet {
 }
 
 /// Greets every name in `g`.
-pub fn greet(g: app.Greet) needs { std.os.Libc } fails { std.os.Errno } {
+pub fn greet(g: Greet) needs { std.sys.Stdio } fails { std.sys.IoError } {
     for name in g.names {
-        for i in 0..g.count {
-            std.os.print("hello, $name\n")?
+        for _ in 0..g.count {
+            std.sys.Stdio.write_out("hello, $name\n")?
         }
     }
 }
 
-/// The program entry: parse argv, greet, or report the usage.
-pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio } {
+/// The program entry: parse argv, greet, or report usage.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     try {
-        let g = cli.parse<app.Greet>(std.os.args())?
-        app.greet(g)?
+        let g = cli.parse<Greet>(std.os.args())?
+        greet(g)?
         0
     } catch {
-        std.os.Errno { code: _ } => 1,
+        std.sys.IoError { .. } => 1,
         u => cli.report(u),
     }
 }
 
 test "parses count and names" {
-    let parsed = try {
-        cli.parse<app.Greet>(["-n", "2", "ana", "bob"])?
-    } catch {
-        cli.Usage { .. } => app.Greet { count: 0, names: [] }
-    }
+    let parsed = cli.parse<Greet>(["-n", "2", "ana", "bob"])?
     assert parsed.count == 2
     assert parsed.names.len() == 2
     assert parsed.names[0] == "ana"
     assert parsed.names[1] == "bob"
+}
+
+test "greets each name" {
+    provide { std.sys.Stdio.Capture } {
+        greet(Greet { count: 2, names: ["ana"] })?
+        assert std.sys.Stdio.Capture.stdout_text()? == "hello, ana\nhello, ana\n"
+    }
 }

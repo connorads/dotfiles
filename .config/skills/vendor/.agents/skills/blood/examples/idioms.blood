@@ -78,13 +78,13 @@ pub enum Event {
     Stop
 }
 
-/// Owned-struct `Vec.sort_by` and generic multi-`fn`-param callbacks.
+/// Owned-struct `Vec.sort_by` and generic multi-callback parameters.
 pub struct ScoreRow {
     name: str
     score: u64
 }
 
-pub fn fold_two<T>(xs: Vec<T>, init: u64, score: fn(T) -> u64, combine: fn(u64, u64) -> u64) -> u64 {
+pub fn fold_two<T>(xs: Vec<T>, init: u64, score: T -> u64, combine: (u64, u64) -> u64) -> u64 {
     let acc = init
     for x in xs {
         acc = combine(acc, score(x))

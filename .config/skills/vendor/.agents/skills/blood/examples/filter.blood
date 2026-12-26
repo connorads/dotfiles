@@ -1,6 +1,7 @@
 /// A stdin -> stdout filter: number each non-empty line. `std.os.filter` reads stdin, owns the
 /// buffers and writes stdout once (`number` scans with `find_byte`, while `shout_main` uses `std.bytes.each_line`);
-/// the tests run the same body through `std.bytes.filter_str`, with no I/O.
+/// the tests run the same body through `std.bytes.filter_str`, with no I/O. As a package's program,
+/// this needs `ffi: Ffi {}` in `package.blood`, because `std.os.Libc` is raw C access.
 namespace filter_demo
 
 /// `src` with each non-empty line prefixed by its 1-based number and a tab. Bytes pass through
@@ -41,10 +42,8 @@ pub fn main() -> u8 needs { std.os.Libc } fails { std.os.Errno } {
 
 /// A per-line filter: `each_line` inside the body.
 pub fn shout_main() -> u8 needs { std.os.Libc } fails { std.os.Errno } {
-    provide { std.os.Libc } {
-        std.os.filter { s, mut o => std.bytes.each_line(s, mut o) { ln, mut out => shout_line(ln, mut out) } }?
-        0
-    }
+    std.os.filter { s, mut o => std.bytes.each_line(s, mut o) { ln, mut out => shout_line(ln, mut out) } }?
+    0
 }
 
 test "numbers non empty lines" {

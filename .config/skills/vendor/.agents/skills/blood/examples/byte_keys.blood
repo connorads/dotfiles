@@ -41,6 +41,8 @@ pub fn print_counts() -> u8 needs { std.os.Libc } {
     if ok { 0 } else { 1 }
 }
 
+/// As a package's program, this needs `ffi: Ffi {}` in `package.blood`, because `std.os.Libc` is raw
+/// C access.
 pub fn main() -> u8 needs { std.os.Libc } {
     print_counts()
 }

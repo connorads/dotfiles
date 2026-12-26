@@ -1,13 +1,14 @@
+/// Parsing `name,score` lines, summing in a `Map`, sorting, and handling typed failures.
 namespace top3
 
 pub struct Entry { name: str, total: i64 }
 
-/// Sum scores per name from "name,score" lines; blank lines skipped.
+/// Sum scores per name from `name,score` lines; blank lines are skipped.
 pub fn totals(text: str) -> Map<str, i64> fails { std.Malformed, std.Overflow, std.NotFound } {
     let m = Map.new()
-    for line in text.split("\n") {
+    for line in text.lines() {
         let l = line.trim()
-        if l.len() > 0 {
+        if !l.is_empty() {
             let kv = l.split_once(",")?
             let score = std.num.parse_i64(kv.after.trim())?
             let name = kv.before.trim()
@@ -19,11 +20,8 @@ pub fn totals(text: str) -> Map<str, i64> fails { std.Malformed, std.Overflow, s
 }
 
 pub fn ranked(m: Map<str, i64>) -> Vec<Entry> {
-    let v = []
-    for name in move m.keys() {
-        let total = m.lookup(name) ?? 0
-        v.push(Entry { name: name.clone(), total })
-    }
+    let v: Vec<Entry> = []
+    m.for_each { name, total => v.push(Entry { name: name.clone(), total }) }
     v.sort_by { a, b =>
         match b.total.cmp(a.total) {
             .Equal => a.name.cmp(b.name),
@@ -35,15 +33,8 @@ pub fn ranked(m: Map<str, i64>) -> Vec<Entry> {
 
 pub fn report(v: Vec<Entry>, n: u64) -> str {
     let out = ""
-    let i = 0
-    for e in v {
-        if i < n {
-            out.push(e.name)
-            out.push(" ")
-            out.push_i64(e.total)
-            out.push("\n")
-        }
-        i += 1
+    for i in 0..std.num.min(v.len(), n) {
+        out.push("${v[i].name} ${v[i].total}\n")
     }
     out
 }
@@ -52,29 +43,43 @@ pub fn top3(text: str) -> str fails { std.Malformed, std.Overflow, std.NotFound 
     report(ranked(totals(text)?), 3)
 }
 
-pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Fs } {
-    let path = try { std.os.env("SCORES")? } catch { std.NotFound {} => "scores.csv" }
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let path = std.sys.Env.var("SCORES") ?? "scores.csv"
     try {
         let text = std.sys.Fs.read_text(path)?
-        std.os.print(top3(text)?)?
+        std.sys.Stdio.write_out(top3(text)?)?
         0
     } catch {
-        std.sys.IoError { kind: _, path: p } => {
-            try { std.os.eprint("cannot read file\n")?; () } catch { std.os.Errno { code: _ } => () }
+        std.sys.IoError { path: p, .. } => {
+            std.sys.Stdio.eprintln("I/O error: $p")
             1
         },
-        std.Malformed { at: _ } => 2,
+        std.Malformed { .. } => 2,
         std.Overflow {} => 2,
         std.NotFound {} => 2,
-        std.os.Errno { code: _ } => 1,
     }
 }
 
 test "top3 sums and sorts" {
-    let got = try { top3("ann,5\nbob,3\nann,4\ncy,10\ndee,1\n")? } catch { std.Malformed { .. } => "error", std.Overflow {} => "error", std.NotFound {} => "error" }
-    assert got == "cy 10\nann 9\nbob 3\n"
+    assert top3("ann,5\nbob,3\nann,4\ncy,10\ndee,1\n")? == "cy 10\nann 9\nbob 3\n"
 }
 
 test "bad line is malformed" {
-    assert try { top3("ann,x\n")?; false } catch { std.Malformed { at: _ } => true, _ => false }
+    assert (try {
+        let _ = top3("ann,x\n")?
+        false
+    } catch {
+        std.Malformed { .. } => true,
+        std.Overflow {} => false,
+        std.NotFound {} => false,
+    })
+}
+
+test "main reads scores from env path" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("SCORES", "/scores.csv")
+        std.sys.write_text("/scores.csv", "ann,5\nbob,9\n")?
+        assert main() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "bob 9\nann 5\n"
+    }
 }

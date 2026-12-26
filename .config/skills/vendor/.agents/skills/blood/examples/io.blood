@@ -1,15 +1,18 @@
+/// Reading stdin, counting words in a `Map`, and serving TCP requests with host services.
 namespace io_demo
 
-/// Read all of stdin as text.
-pub fn stdin_text() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    std.sys.Fs.read_text("/dev/stdin")?
+/// Read all of stdin as UTF-8 text.
+pub fn stdin_text() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let buf = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut buf)? > 0 {}
+    buf.to_str()?
 }
 
 pub fn count_words(text: str) -> Map<str, u64> {
     let m = Map.new()
     for w in text.split(" ") {
-        if w.len() > 0 {
-            let n = m.lookup_str(w) ?? 0
+        if !w.is_empty() {
+            let n = m.lookup(w) ?? 0
             m.insert_str_view(w, n + 1)
         }
     }
@@ -17,101 +20,65 @@ pub fn count_words(text: str) -> Map<str, u64> {
 }
 
 pub fn http_response(body: str) -> str {
-    let r = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: "
-    r.push_u64(body.len())
-    r.push("\r\nConnection: close\r\n\r\n")
-    r.push(body)
-    r
+    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body"
 }
 
-/// One request per connection: read what arrives, answer, close.
-pub fn serve(port: u16, max: u64) needs { std.os.Libc } fails { std.os.Errno } {
-    let listener = std.os.tcp_listen(0, port, 128)?
-    let served: Option<i32> = try {
-        for i in 0..max {
-            let client = std.os.accept(listener)?
-            let rx = std.bytes.Bytes.with_capacity(4096)
-            let got: Option<i32> = try {
-                rx.read_from_fd(client, 4096)?
-                let resp = http_response("hello from blood\n")
-                std.os.write_all(client, resp)?
-                .None
-            } catch {
-                std.os.Errno { code } => .Some(code),
-            }
-            std.os.close_quiet(move client)
-        }
-        .None
+/// Answer one connection, always closing `client` on exit.
+pub fn answer(move client: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    defer std.sys.Net.close_quiet(move client)
+    let rx = std.bytes.Bytes.with_capacity(4096)
+    let _ = std.sys.Net.recv_upto(client, mut rx, 4096)?
+    std.sys.Net.send(client, http_response("hello from blood\n"))?
+}
+
+/// One request per connection on localhost; errors on one client drop only that connection.
+pub fn serve(port: u16, max: u64) needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    for _ in 0..max {
+        let client = std.sys.Net.accept(listener)?
+        let _ = try answer(move client)
+    }
+}
+
+/// Default host layers wire automatically on `main`; helpers keep `needs` so tests can swap them.
+pub fn server_main() -> u8 needs { std.sys.Net } {
+    try {
+        serve(8099, 3)?
+        0
     } catch {
-        std.os.Errno { code } => .Some(code),
-    }
-    std.os.close_quiet(move listener)
-    if served is .Some(code) { fail std.os.Errno { code } }
-}
-
-/// A `provide` names a capability the function itself lists in `needs`; only `main` and a test
-/// are roots and may hold the platform without naming it.
-pub fn server_main() -> u8 needs { std.os.Libc } {
-    provide { std.os.Libc } {
-        try { serve(8099, 3)?; 0 } catch { std.os.Errno { code: _ } => 1 }
+        std.sys.IoError { .. } => 1,
     }
 }
 
-pub fn wc_main() -> u8 needs { std.os.Libc, std.sys.Fs } {
-    provide { std.os.Libc, std.sys.SystemFs } {
-        try {
-            let m = count_words(stdin_text()?.trim())
-            let out = ""
-            for w in m.keys() {
-                let n = m.lookup(w) ?? 0
-                out.push(w)
-                out.push("=")
-                out.push_u64(n)
-                out.push("\n")
-            }
-            std.os.print(out)?
-            0
-        } catch {
-            std.sys.IoError { kind: _, path: _ } => 1,
-            std.Malformed { at: _ } => 1,
-            std.os.Errno { code: _ } => 1,
-        }
+pub fn wc_main() -> u8 needs { std.sys.Stdio } {
+    try {
+        let m = count_words(stdin_text()?.trim())
+        let out = ""
+        m.for_each { w, n => out.push("$w=$n\n") }
+        std.sys.Stdio.write_out(out)?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+        std.Malformed { .. } => 1,
     }
 }
 
 test "words counted" {
     let m = count_words("a b a")
-    assert try { m.get("a")? == 2 } catch { std.NotFound {} => false }
+    assert m.lookup("a") == .Some(2)
+    assert m.lookup("b") == .Some(1)
+}
+
+test "wc_main reads stdin and writes counts" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("a b a\n")
+        assert wc_main() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "a=2\nb=1\n"
+    }
 }
 
 test "response has length" {
     assert http_response("hi").starts_with("HTTP/1.1 200 OK")
     assert http_response("hi").contains("Content-Length: 2\r\n")
-}
-
-/// The short server from SKILL.md: errors on one connection drop that connection only.
-pub fn answer(move client: std.os.Fd) needs { std.os.Libc } {
-    let rx = std.bytes.Bytes.with_capacity(4096)
-    try {
-        rx.read_from_fd(client, 4096)?
-        let resp = http_response("hi\n")
-        std.os.write_all(client, resp)?
-        true
-    } catch {
-        std.os.Errno { code: _ } => false,
-    }
-    std.os.close_quiet(move client)
-}
-
-pub fn serve_simple(port: u16, max: u64) needs { std.os.Libc } fails { std.os.Errno } {
-    let listener = std.os.tcp_listen(0, port, 128)?
-    defer std.os.close_quiet(move listener)
-    for i in 0..max {
-        let client = std.os.accept(listener)?
-        answer(move client)
-    }
-}
-
-pub fn simple_main() -> u8 needs { std.os.Libc } fails { std.os.Errno } {
-    provide { std.os.Libc } { serve_simple(8098, 2)?; 0 }
 }

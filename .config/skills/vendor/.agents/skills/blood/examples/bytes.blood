@@ -1,6 +1,7 @@
 /// Counts stdin's lines by their first space-separated field, working on raw bytes: scan the
 /// `[u8]` view `std.os.filter` hands `report`, key groups by a hash of the field's bytes, and
-/// write the report into a `Bytes` buffer. No `str` per line.
+/// write the report into a `Bytes` buffer. No `str` per line. As a package's program, this needs
+/// `ffi: Ffi {}` in `package.blood`, because `std.os.Libc` is raw C access.
 namespace bytes_demo
 
 pub const NONE: u64 = 18446744073709551615

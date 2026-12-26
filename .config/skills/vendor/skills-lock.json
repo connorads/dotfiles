@@ -15,10 +15,10 @@
     },
     "blood": {
       "source": "anomalyco/blood",
-      "ref": "v0.0.19",
+      "ref": "v0.0.23",
       "sourceType": "github",
       "skillPath": "skills/blood/SKILL.md",
-      "computedHash": "2ed4a8f37775fb8cd41d46389866e93ab109fe7710bcfeb4ab19f8212b458d4e"
+      "computedHash": "2867664f502bbe22501e91018661ba9e1e962c2b502c35568d5aa30fb0888988"
     },
     "caveman": {
       "source": "JuliusBrussee/caveman",
