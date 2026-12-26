@@ -14,8 +14,9 @@ project, or turn it off.
 3. Ask the agent to use Slack or Claude Code Artifacts. It calls `claude_connectors_list`
    and then `claude_connectors_call`.
 4. Write tools default to `ask` and open an inline approval card in the composer with
-   **Allow once**, **This thread**, **Always: `<tool>`**, **Always: all `<connector>`**,
-   and **Deny**. You can also pre-configure a connector or tool from **Tools** (`t`) or
+   **Allow once**, **This thread**, **Always this tool**, **Always all `<connector>`**
+   and **Deny**. Keys `1` to `4` and Esc answer it, unless you are typing, another dialog or
+   a menu is open, or a key is held down. With several cards on screen, focus one first. You can also pre-configure a connector or tool from **Tools** (`t`) or
    the CLI:
    `bb claude-connectors mode "Claude Code Artifacts" allow-all`
    `bb claude-connectors allow Slack slack_send_message [--ask|--off]`
@@ -61,8 +62,14 @@ The popover of a thread narrows what it holds and passes on:
 
 | Control | Effect |
 | --- | --- |
-| Connector tags | Click a tag to turn that connector off for the thread. A new profile pick turns every connector on. |
-| Workers toggle, `w` | On by default. Off passes nothing to the threads this one starts. |
+| Connectors in this thread | Click a connector to turn it off for the thread. A new profile pick turns every connector on. |
+| Share with subthreads, read-only, `w` | On by default. Off passes nothing to the threads this one starts. |
+
+A connector also names its profile policy when that differs from the default: "read-only",
+"allow all" or "off in Tools". One that is off in Tools exposes nothing, so it has no ✓
+and the count on the chip and in the popover leaves it out.
+Change the policy in **Tools** (`t`), where it applies to every thread using the profile.
+An inherited thread shows only "off in Tools", because its writes stay blocked anyway.
 
 A worker takes its owner's connector list. A new-thread draft has neither control
 until its first message.
@@ -154,7 +161,7 @@ image blocks pass through to the agent intact rather than as truncated text.
 
 ## Organisation skills
 
-When a thread uses a Claude profile and **Profile org skills** is on, the plugin
+When a thread uses a Claude profile and **Org skills** is on, the plugin
 syncs that profile's enabled organisation marketplace plugins and custom claude.ai
 skills into `~/.cache/bb-claude-connectors/skills/<profile>/`, keeping only small
 sync metadata in `bb.storage.database()`. Generic Anthropic built-in skills
@@ -163,7 +170,7 @@ sync metadata in `bb.storage.database()`. Generic Anthropic built-in skills
 - **Global default (On):** Settings → Claude Connectors includes an **Include profile
   org skills** toggle (`bb claude-connectors skills-default on|off`). When connectors
   are off, profile skills are always off.
-- **Per-thread and draft toggle (`s`):** Flip **Profile org skills** in the popover
+- **Per-thread and draft toggle (`s`):** Flip **Org skills** in the popover
   or with `bb claude-connectors skills-toggle <on|off|inherit>`. Subthreads and BB
   workflow workers inherit the thread's skills state when sharing (`w`) is on.
 - **Discovery and reads:** When enabled at session start, `bb.agents.configure`
@@ -176,7 +183,7 @@ sync metadata in `bb.storage.database()`. Generic Anthropic built-in skills
   (for example `$pr-`) for an org-skills-only menu, or `@` alongside files and `skl`.
   Picking a skill inserts a pill that resolves `SKILL.md` plus its on-disk directory
   and bundled reference paths as agent-only context at send time. Shows nothing when
-  connectors or profile org skills are off.
+  connectors or org skills are off.
 - **Versioned sync:** Sync reuses the profile's Keychain OAuth token (`user:plugins`
   scope), extracts bundles atomically with zip-slip checks, and only re-downloads
   archives whose version or timestamp changed (or if `~/.cache` is cleared). Cached

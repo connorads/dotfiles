@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MutableRefObject } from 'react';
 import type { ToolRow } from './contracts.ts';
 import { Retry } from './retry.tsx';
-import { connectorPolicyKey, DEFAULT_CONNECTOR_MODE, type Access, type ConnectorMode } from './src/policy.ts';
+import { DEFAULT_CONNECTOR_MODE, type Access, type ConnectorMode } from './src/policy.ts';
 import {
-  CONNECTOR_MODES, connectorModeShortLabel, filterConnectors, filterTools,
-  pickDefaultProfile, summarizeTools, type ToolFilter,
+  CONNECTOR_MODES, connectorModeShortLabel, filterConnectors, filterTools, modeIn, modesFor,
+  nextConnector, pickDefaultProfile, summarizeTools, type ToolFilter,
 } from './src/tools-view.ts';
 import {
   loadConnectors, message, rpc, setConnectorModeLocal, setToolError, toolErrorKey, useConnectors,
@@ -13,6 +13,26 @@ import {
 /** One profile's connector, so saves and errors stay with the list they were made in. */
 const sourceKey = (profile: string, connector: string) => JSON.stringify([profile, connector]);
 const toolKey = (source: string, tool: string) => JSON.stringify([source, tool]);
+
+/** Focuses a search box only when nothing else holds focus, and never on touch, where it would open the keyboard. */
+function focusSearch(input: HTMLInputElement | null) {
+  if (window.matchMedia?.('(pointer: coarse)').matches) return;
+  const active = document.activeElement;
+  const neutral = !active || active === document.body || active.tagName === 'DIALOG'
+    || active.getAttribute('aria-label') === 'Back to profiles';
+  if (neutral) input?.focus({ preventScroll: true });
+}
+
+/**
+ * Escape clears a filled search box and stops there. Unhandled, the browser clears it and the same press also
+ * reaches the dialog, which finds nothing left to clear and leaves Tools.
+ */
+const clearOnEscape = (clear: () => void) => (event: KeyboardEvent<HTMLInputElement>) => {
+  if (event.key !== 'Escape' || event.nativeEvent.isComposing || !event.currentTarget.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  clear();
+};
 
 export type ReadOnlyNotice = {
   profile: string;
@@ -66,7 +86,7 @@ export function ToolsPanel({
 
   const connectorSearchRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const tabRefs = useRef(new Map<string, HTMLButtonElement>());
+  const connectorRefs = useRef(new Map<string, HTMLButtonElement>());
   const hadReadOnlyNotice = useRef(Boolean(readOnlyNotice));
   const idPrefix = useId();
 
@@ -104,9 +124,7 @@ export function ToolsPanel({
 
   const list = chosen ? connectors.get(chosen) : undefined;
   const connectorNames = list && list !== 'loading' && !list.error ? list.list : [];
-  const connectorModes = (chosen ? view?.modes?.[chosen] : undefined)
-    ?? (list && list !== 'loading' && !list.error ? list.modes : undefined)
-    ?? {};
+  const connectorModes = modesFor(chosen || null, view?.modes, list);
   const visibleConnectors = filterConnectors(connectorNames, connectorQuery);
 
   useEffect(() => {
@@ -124,7 +142,7 @@ export function ToolsPanel({
   const tools = loaded?.source === source ? loaded.rows : null;
   const activeMode: ConnectorMode = loaded?.source === source
     ? loaded.mode
-    : (activeConnector ? (connectorModes[connectorPolicyKey(activeConnector)] ?? DEFAULT_CONNECTOR_MODE) : DEFAULT_CONNECTOR_MODE);
+    : (activeConnector ? modeIn(connectorModes, activeConnector) : DEFAULT_CONNECTOR_MODE);
 
   const useConnectorPills = connectorNames.length > 0 && connectorNames.length <= 8;
 
@@ -134,28 +152,17 @@ export function ToolsPanel({
     if (!autoFocusSearch || didAutoFocus.current) return;
     if (!useConnectorPills && connectorNames.length > 8) {
       didAutoFocus.current = true;
-      const active = document.activeElement;
-      const neutral = !active || active === document.body || active.tagName === 'DIALOG'
-        || active.getAttribute('aria-label') === 'Back to profiles';
-      if (neutral) connectorSearchRef.current?.focus({ preventScroll: true });
+      focusSearch(connectorSearchRef.current);
       return;
     }
     if (!tools || tools.length === 0) return;
     didAutoFocus.current = true;
-    const active = document.activeElement;
-    const neutral = !active || active === document.body || active.tagName === 'DIALOG'
-      || active.getAttribute('aria-label') === 'Back to profiles';
-    if (neutral) searchRef.current?.focus({ preventScroll: true });
+    focusSearch(searchRef.current);
   }, [autoFocusSearch, tools, useConnectorPills, connectorNames.length]);
 
   useEffect(() => {
     const nowHas = Boolean(readOnlyNotice);
-    if (hadReadOnlyNotice.current && !nowHas) {
-      const active = document.activeElement;
-      const lost = !active || active === document.body || active.tagName === 'DIALOG'
-        || active.getAttribute('aria-label') === 'Back to profiles';
-      if (lost) searchRef.current?.focus({ preventScroll: true });
-    }
+    if (hadReadOnlyNotice.current && !nowHas) focusSearch(searchRef.current);
     hadReadOnlyNotice.current = nowHas;
   }, [readOnlyNotice]);
 
@@ -201,8 +208,8 @@ export function ToolsPanel({
   /** Optimistic: the toggle moves at once and moves back if the save fails. */
   async function setAccess(tool: string, access: Access) {
     const key = toolKey(source, tool);
-    const before = tools?.find(row => row.name === tool)?.access;
-    if (!before || before === access || inFlight.current.has(key) || !activeConnector) return;
+    const beforeRow = tools?.find(row => row.name === tool);
+    if (!beforeRow || beforeRow.access === access || inFlight.current.has(key) || !activeConnector) return;
     inFlight.current.add(key);
     const targetProfile = chosen;
     const targetConnector = activeConnector;
@@ -211,7 +218,7 @@ export function ToolsPanel({
       : {
         ...current,
         rows: current.rows.map(row => row.name === tool
-          ? { ...row, access: value, ...(overridden !== undefined ? { overridden } : {}) }
+          ? { ...row, access: value, overridden }
           : row),
       });
     const drop = <T,>(map: ReadonlyMap<string, T>) => { const next = new Map(map); next.delete(key); return next; };
@@ -223,7 +230,7 @@ export function ToolsPanel({
       confirmed.current.set(key, { access, seq: ++mutationSeq.current });
       put(access, true);
     } catch (cause) {
-      put(before);
+      put(beforeRow.access, beforeRow.overridden);
       setToolError(targetProfile, targetConnector, tool, message(cause));
     } finally {
       inFlight.current.delete(key);
@@ -273,21 +280,20 @@ export function ToolsPanel({
     setMode('all');
   }
 
-  function onTabKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (connectorNames.length <= 1) return;
-    const idx = connectorNames.indexOf(activeConnector);
-    if (idx < 0) return;
-    let nextIdx = -1;
-    if (event.key === 'ArrowRight') nextIdx = (idx + 1) % connectorNames.length;
-    else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + connectorNames.length) % connectorNames.length;
-    else if (event.key === 'Home') nextIdx = 0;
-    else if (event.key === 'End') nextIdx = connectorNames.length - 1;
-    if (nextIdx < 0) return;
+  function onConnectorKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const next = useConnectorPills ? nextConnector(connectorNames, activeConnector, event.key, 'horizontal')
+      : nextConnector(visibleConnectors, activeConnector, event.key, 'vertical');
+    if (!next) return;
     event.preventDefault();
-    const nextName = connectorNames[nextIdx]!;
-    selectConnector(nextName);
-    tabRefs.current.get(nextName)?.focus({ preventScroll: true });
+    selectConnector(next);
+    const button = connectorRefs.current.get(next);
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: 'nearest' });
   }
+
+  const connectorRef = (name: string) => (el: HTMLButtonElement | null) => {
+    if (el) connectorRefs.current.set(name, el); else connectorRefs.current.delete(name);
+  };
 
   if (!fixedProfile && view && profiles.length === 0) {
     return <p className="cc-muted">No Claude profiles found. Sign in to Claude Code in a profile to list its connectors.</p>;
@@ -295,41 +301,44 @@ export function ToolsPanel({
 
   const summary = tools ? summarizeTools(tools) : null;
   const shown = tools ? filterTools(tools, filter, mode) : [];
+  const filtered = filter.trim() !== '' || mode !== 'all';
   const panelId = `${idPrefix}-tabpanel`;
   const activeTabId = `${idPrefix}-tab-${connectorNames.indexOf(activeConnector)}`;
   const isExcluded = Boolean(activeConnector && excludedConnectors?.has(activeConnector.toLowerCase()));
   const otherConnectorErrors = [...toolErrors.values()].filter(
     item => item.profile === chosen && item.connector !== activeConnector,
   );
-  const modeOf = (name: string): ConnectorMode => connectorModes[connectorPolicyKey(name)] ?? DEFAULT_CONNECTOR_MODE;
+  const modeOf = (name: string): ConnectorMode => modeIn(connectorModes, name);
 
   const connectorPicker = !useConnectorPills && connectorNames.length > 0 ? <div className="cc-conn-picker">
     <div className="cc-search-wrap">
       <input ref={connectorSearchRef} className="cc-input cc-search-input" type="search" aria-label="Filter connectors"
         placeholder={`Search ${connectorNames.length} connectors…`} value={connectorQuery}
+        onKeyDown={clearOnEscape(() => setConnectorQuery(''))}
         onChange={e => {
           const next = e.target.value;
           setConnectorQuery(next);
           const matches = filterConnectors(connectorNames, next);
           if (matches.length > 0 && !matches.includes(activeConnector)) selectConnector(matches[0]!);
         }} />
-      {connectorQuery && <button type="button" className="cc-search-clear" aria-label="Clear connector filter"
+      {connectorQuery && <button type="button" className="bbp-icon-button cc-search-clear" aria-label="Clear connector filter"
         onClick={() => { setConnectorQuery(''); connectorSearchRef.current?.focus({ preventScroll: true }); }}>×</button>}
     </div>
-    <div className={compact ? 'cc-conn-list cc-conn-list-compact' : 'cc-conn-list'} role="listbox" aria-label="Connectors">
+    <div className={compact ? 'cc-conn-list cc-conn-list-compact' : 'cc-conn-list'} role="listbox" aria-label="Connectors"
+      onKeyDown={onConnectorKeyDown}>
       {visibleConnectors.length === 0
         ? <span className="cc-muted cc-conn-empty">No matching connectors.</span>
         : visibleConnectors.map(name => {
           const selected = name === activeConnector;
           const m = modeOf(name);
           const excluded = Boolean(excludedConnectors?.has(name.toLowerCase()));
-          return <button key={name} type="button" role="option" className="cc-conn-option"
-            aria-selected={selected} data-excluded={excluded ? '' : undefined}
+          return <button key={name} ref={connectorRef(name)} type="button" role="option" className="cc-conn-option"
+            aria-selected={selected} tabIndex={selected ? 0 : -1} data-excluded={excluded ? '' : undefined}
             onClick={() => selectConnector(name)}>
             <span className="cc-conn-option-name">{name}</span>
             {excluded
               ? <span className="cc-conn-mode-tag">scope off</span>
-              : m !== DEFAULT_CONNECTOR_MODE && <span className="cc-conn-mode-tag" data-mode={m}>{connectorModeShortLabel(m)}</span>}
+              : m !== DEFAULT_CONNECTOR_MODE && <span className="cc-conn-mode-tag">{connectorModeShortLabel(m)}</span>}
           </button>;
         })}
     </div>
@@ -338,24 +347,20 @@ export function ToolsPanel({
   const detail = <div id={panelId} role={useConnectorPills ? 'tabpanel' : undefined}
     aria-labelledby={useConnectorPills && activeConnector ? activeTabId : undefined}
     className="cc-tools-body">
-    {isExcluded && <div className="cc-callout cc-callout-info" role="note">
+    {isExcluded && <div className="cc-callout" role="note">
       <p><strong>{activeConnector}</strong> is turned off in this thread's scope.</p>
-      {onEnableConnector && <button type="button" className="cc-btn-inline"
+      {onEnableConnector && <button type="button" className="cc-btn"
         aria-disabled={enableConnectorBusy || undefined} aria-busy={enableConnectorBusy || undefined}
-        onClick={() => onEnableConnector(activeConnector)}>
+        onClick={() => { if (!enableConnectorBusy) onEnableConnector(activeConnector); }}>
         {enableConnectorBusy ? 'Enabling…' : `Enable ${activeConnector} for this thread`}
       </button>}
     </div>}
 
-    {activeConnector && <div className="cc-mode-bar">
-      <div className="cc-mode-head">
-        <strong className="cc-mode-title">{activeConnector}</strong>
-        <span className="cc-muted">connector policy</span>
-      </div>
-      <div className="cc-seg cc-mode-seg" role="group" aria-label={`${activeConnector} write policy`} aria-busy={savingMode || undefined}>
+    {activeConnector && <div className="cc-mode">
+      <span className="cc-muted">Applies to every thread using {chosen}</span>
+      <div className="cc-seg" role="group" aria-label={`${activeConnector} write policy`} aria-busy={savingMode || undefined}>
         {CONNECTOR_MODES.map(item => <button key={item.value} type="button"
-          data-kind={item.value === 'allow-all' ? 'allow' : item.value === 'ask-writes' ? 'ask' : 'off'}
-          data-tone={item.value === 'allow-all' ? 'write' : 'read'}
+          data-allows-writes={item.value === 'allow-all' ? '' : undefined}
           aria-pressed={activeMode === item.value} aria-disabled={savingMode || undefined}
           onClick={() => void setConnectorMode(item.value)}>
           {item.label}
@@ -363,10 +368,10 @@ export function ToolsPanel({
       </div>
     </div>}
 
-    {error && <p className="cc-error cc-inline-alert" role="alert">
-      <span>{error}</span>
-      <button type="button" className="cc-link cc-link-inline" onClick={() => { setError(null); setRetryTick(n => n + 1); }}>
-        <span className="cc-link-label">Retry</span>
+    {error && <p className="cc-error" role="alert">
+      {error}{' '}
+      <button type="button" className="cc-link" onClick={() => { setError(null); setRetryTick(n => n + 1); }}>
+        Retry
       </button>
     </p>}
     {activeConnector && !tools && !error && <p className={compact ? 'cc-muted' : 'cc-muted cc-tools-loading'} role="status">Loading {activeConnector} tools…</p>}
@@ -376,8 +381,9 @@ export function ToolsPanel({
       <div className="cc-tools-controls">
         <div className="cc-search-wrap">
           <input ref={searchRef} className="cc-input cc-search-input" type="search" aria-label="Filter tools"
-            placeholder="Filter tools…" value={filter} onChange={e => setFilter(e.target.value)} />
-          {filter && <button type="button" className="cc-search-clear" aria-label="Clear filter"
+            placeholder="Filter tools…" value={filter}
+            onKeyDown={clearOnEscape(() => setFilter(''))} onChange={e => setFilter(e.target.value)} />
+          {filter && <button type="button" className="bbp-icon-button cc-search-clear" aria-label="Clear filter"
             onClick={() => { setFilter(''); searchRef.current?.focus({ preventScroll: true }); }}>×</button>}
         </div>
         <div className="cc-filter-tabs" role="group" aria-label="Filter tools by type">
@@ -393,75 +399,71 @@ export function ToolsPanel({
         </div>
       </div>
 
-      <div className="cc-tools-meta" role="status" aria-live="polite">
-        <span className="cc-muted">
-          {filter.trim() || mode !== 'all'
-            ? `Showing ${shown.length} of ${summary.total}`
-            : `${summary.allowed} allow · ${summary.ask} ask · ${summary.off} off`}
-          {readOnlyNotice && summary.writes > 0 ? ' · writes blocked here' : ''}
-        </span>
-        {summary.overridden > 0 && <button type="button" className="cc-link cc-link-inline cc-reset-link"
-          aria-disabled={resetting || undefined} onClick={() => void resetOverrides()}>
-          <span className="cc-link-label">{resetting ? 'Resetting…' : 'Reset overrides'}</span>
-        </button>}
-      </div>
-
-      {shown.length === 0 ? <p className="cc-muted cc-tools-empty">
+      {shown.length === 0 ? <p className="cc-muted">
         No tools match{filter.trim() ? ` “${filter.trim()}”` : ''}{mode !== 'all' ? ` in ${mode}` : ''}.
       </p> : <ul className={compact ? 'cc-tools cc-tools-scroll' : 'cc-tools cc-tools-settings-scroll'}>
         {shown.map(t => {
           const key = toolKey(source, t.name);
           const busy = saving.has(key) || undefined;
           const failure = toolErrors.get(toolErrorKey(chosen, activeConnector, t.name))?.error;
-          const writeAllowed = !t.readOnly && t.access === 'allow';
-          return <li key={t.name} className="cc-tool" data-write-allowed={writeAllowed ? '' : undefined}>
+          return <li key={t.name} className="cc-tool">
             <div className="cc-tool-text">
               <div className="cc-tool-head">
                 <code>{t.name}</code>
-                {!t.readOnly && <span className="cc-badge cc-badge-write">writes</span>}
-                {!t.readOnly && readOnlyNotice && <span className="cc-badge cc-badge-blocked">blocked here</span>}
+                {!t.readOnly && <span className="cc-writes">writes</span>}
               </div>
               {t.description && <span className="cc-tool-desc" title={t.description}>{t.description.split('\n')[0]}</span>}
-              {failure && <span className="cc-error cc-tool-error" role="alert">Could not change access. {failure}</span>}
+              {failure && <span className="cc-error" role="alert">Could not change access. {failure}</span>}
             </div>
             <span className="cc-seg" role="group" aria-label={`${t.name} access`} aria-busy={busy}>
-              <button type="button" data-kind="allow" data-tone={!t.readOnly ? 'write' : 'read'}
+              <button type="button" data-allows-writes={t.readOnly ? undefined : ''}
                 aria-pressed={t.access === 'allow'} aria-disabled={busy}
                 onClick={() => void setAccess(t.name, 'allow')}>Allow</button>
-              <button type="button" data-kind="ask"
+              <button type="button"
                 aria-pressed={t.access === 'ask'} aria-disabled={busy}
                 onClick={() => void setAccess(t.name, 'ask')}>Ask</button>
-              <button type="button" data-kind="off"
+              <button type="button"
                 aria-pressed={t.access === 'off'} aria-disabled={busy}
                 onClick={() => void setAccess(t.name, 'off')}>Off</button>
             </span>
           </li>;
         })}
       </ul>}
+
+      {/* Below the list, so a filter or a first override never moves the rows. */}
+      <div className="cc-tools-meta">
+        <span role="status" aria-live="polite" className={filtered ? 'cc-muted' : 'cc-sr-only'}>
+          {filtered && `Showing ${shown.length} of ${summary.total}`}
+        </span>
+        {summary.overridden > 0 && <button type="button" className="cc-link"
+          aria-disabled={resetting || undefined} onClick={() => void resetOverrides()}>
+          {resetting ? 'Resetting…' : 'Reset overrides'}
+        </button>}
+      </div>
     </>}
   </div>;
 
   return <div className={compact ? 'cc-tools-panel cc-tools-panel-compact' : 'cc-tools-panel'}>
     {statusAnnouncement && <p className="cc-sr-only" role="status" aria-live="polite">{statusAnnouncement}</p>}
 
-    {readOnlyNotice && <div className="cc-callout" role="note">
+    {readOnlyNotice && <div className="cc-callout cc-callout-warn" role="note">
       <p>
         This thread inherited read-only access from its parent thread, so write tools stay blocked here even when allowed on <strong>{readOnlyNotice.profile}</strong>.
       </p>
-      {readOnlyNotice.onUseDirectly && <button type="button" className="cc-btn-inline"
+      {readOnlyNotice.onUseDirectly && <button type="button" className="cc-btn"
         aria-disabled={readOnlyNotice.busy || undefined} aria-busy={readOnlyNotice.busy || undefined}
-        onClick={readOnlyNotice.onUseDirectly}>
+        onClick={() => { if (!readOnlyNotice.busy) readOnlyNotice.onUseDirectly?.(); }}>
         {readOnlyNotice.busy ? 'Switching…' : `Use ${readOnlyNotice.profile} directly for this thread`}
       </button>}
-      {readOnlyNotice.error && <p className="cc-error cc-callout-error" role="alert">{readOnlyNotice.error}</p>}
     </div>}
+    {readOnlyNotice?.error && <p className="cc-error" role="alert">{readOnlyNotice.error}</p>}
 
-    {otherConnectorErrors.length > 0 && <div className="cc-alert-inline" role="alert">
+    {otherConnectorErrors.length > 0 && <div className="cc-error" role="alert">
       {otherConnectorErrors.map(item => <div key={toolErrorKey(item.profile, item.connector, item.tool)} className="cc-alert-row">
         <span>Could not change {item.connector}/{item.tool}. {item.error}</span>
-        <button type="button" className="cc-link cc-link-inline"
+        <button type="button" className="cc-link"
           onClick={() => setToolError(item.profile, item.connector, item.tool, null)}>
-          <span className="cc-link-label">Dismiss</span>
+          Dismiss
         </button>
       </div>)}
     </div>}
@@ -480,20 +482,20 @@ export function ToolsPanel({
     {fixedProfile && list && list !== 'loading' && !list.error && connectorNames.length === 0 && <p className="cc-muted">No connectors found on {fixedProfile}.</p>}
     {list && list !== 'loading' && list.error && <p className="cc-error" role="alert">{list.error} <Retry /></p>}
 
-    {useConnectorPills && <div className="cc-connector-pills" role="tablist" aria-label="Connectors" onKeyDown={onTabKeyDown}>
+    {useConnectorPills && <div className="cc-connector-pills" role="tablist" aria-label="Connectors" onKeyDown={onConnectorKeyDown}>
       {connectorNames.map((name, idx) => {
         const selected = name === activeConnector;
         const excluded = Boolean(excludedConnectors?.has(name.toLowerCase()));
         const m = modeOf(name);
-        return <button key={name} ref={el => { if (el) tabRefs.current.set(name, el); else tabRefs.current.delete(name); }}
+        return <button key={name} ref={connectorRef(name)}
           id={`${idPrefix}-tab-${idx}`} type="button" role="tab" className="cc-conn-pill"
           data-excluded={excluded ? '' : undefined}
           aria-selected={selected} aria-controls={panelId} tabIndex={selected ? 0 : -1}
           onClick={() => selectConnector(name)}>
           {name}
           {excluded
-            ? <span className="cc-pill-off">off</span>
-            : m !== DEFAULT_CONNECTOR_MODE && <span className="cc-conn-mode-tag" data-mode={m}>{connectorModeShortLabel(m)}</span>}
+            ? <span className="cc-conn-mode-tag">scope off</span>
+            : m !== DEFAULT_CONNECTOR_MODE && <span className="cc-conn-mode-tag">{connectorModeShortLabel(m)}</span>}
         </button>;
       })}
     </div>}

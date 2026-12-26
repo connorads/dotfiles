@@ -86,15 +86,6 @@ export function setToolError(profile: string, connector: string, tool: string, e
   set({ toolErrors: next });
 }
 
-export function clearToolErrorsForProfile(profile: string) {
-  let changed = false;
-  const next = new Map(state.toolErrors);
-  for (const [key, item] of next) {
-    if (item.profile === profile) { next.delete(key); changed = true; }
-  }
-  if (changed) set({ toolErrors: next });
-}
-
 export function setConnectorModeLocal(profile: string, connector: string, mode: ConnectorMode) {
   const key = connectorPolicyKey(connector);
   const current = state.connectors.get(profile);

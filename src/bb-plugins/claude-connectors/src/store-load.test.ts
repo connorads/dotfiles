@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import {
-  clearToolErrorsForProfile, loadConnectors, loadSkills, loadThread, refresh, registerTarget, reloadChoices,
+  loadConnectors, loadSkills, loadThread, refresh, registerTarget, reloadChoices,
   resetStore, setClient, setProjectDefault, setSkillsDefault, setToolError, snapshot, targetFor, type Rpc,
 } from '../store.ts';
 
@@ -159,12 +159,21 @@ test('refresh queues a trailing reload when called mid-flight and bumps revision
   unregister();
 });
 
-test('toolErrors persist across views and clear by tool or profile', () => {
+test('toolErrors persist across views and clear only for their own profile', () => {
   setToolError('studio', 'Slack', 'slack_send_message_draft', 'disk full');
   assert.equal(snapshot().toolErrors.size, 1);
-  clearToolErrorsForProfile('personal');
+  setToolError('personal', 'Slack', 'slack_send_message_draft', null);
   assert.equal(snapshot().toolErrors.size, 1);
-  clearToolErrorsForProfile('studio');
+  setToolError('studio', 'Slack', 'slack_send_message_draft', null);
+  assert.equal(snapshot().toolErrors.size, 0);
+});
+
+test('dismissing one tool error keeps the others of the same profile', () => {
+  setToolError('studio', 'Slack', 'slack_send_message', 'disk full');
+  setToolError('studio', 'Linear', 'create_issue', 'timed out');
+  setToolError('studio', 'Slack', 'slack_send_message', null);
+  assert.deepEqual([...snapshot().toolErrors.values()].map(item => item.tool), ['create_issue']);
+  setToolError('studio', 'Linear', 'create_issue', null);
   assert.equal(snapshot().toolErrors.size, 0);
 });
 

@@ -3,7 +3,7 @@ import { experimental_ProviderIcon as ProviderIcon, experimental_useProviders as
 import type { ThreadHeaderChipProps } from '@bb-plugins/chip/header';
 import { Chip, ChipDot, ChipValue } from '@bb-plugins/chip';
 import type { ResolvedView, rpcContract } from './contracts.ts';
-import { inScope } from './src/choice.ts';
+import { chipDot, connectorTally, modesFor } from './src/tools-view.ts';
 import {
   loadConnectors, loadDraft, loadKey, loadThread, registerTarget, setClient,
   setDraftProject, sourceLabel, toggle, useConnectors, type Target,
@@ -46,16 +46,14 @@ function ConnectorsChip({ target, resolved, compact }: { target: Target; resolve
   const profileToolError = profile
     ? [...toolErrors.values()].find(item => item.profile === profile)
     : undefined;
-  const scopeInfo = (() => {
-    if (!resolved?.profile || resolved.only === null || !list || list === 'loading' || list.error || list.list.length === 0) return null;
-    const enabled = list.list.filter(name => inScope(resolved.only, name)).length;
-    return enabled < list.list.length ? { enabled, total: list.list.length, text: `${enabled}/${list.list.length}` } : null;
-  })();
+  const names = list && list !== 'loading' && !list.error ? list.list : null;
+  const tally = resolved && names ? connectorTally(names, resolved.only, modesFor(profile, view?.modes, list)) : null;
+  const scope = tally?.reduced ? `${tally.usable}/${tally.total}` : null;
   const described = describe(resolved, error, target.kind);
   const label = [
     described.label,
     resolved?.profile && !resolved.skills && 'Profile skills off',
-    scopeInfo && `${scopeInfo.text} connectors enabled`,
+    scope && `${scope} connectors enabled`,
     noProfiles && 'No Claude profiles found',
     unavailable && `Its connectors are not available. ${unavailable}`,
     stateError && `Could not refresh profiles. ${stateError}`,
@@ -64,21 +62,16 @@ function ConnectorsChip({ target, resolved, compact }: { target: Target; resolve
     profileToolError && `Could not update ${profileToolError.tool}. ${profileToolError.error}`,
   ].filter(Boolean).join('. ');
   const warn = Boolean(error || saveError || unavailable || noProfiles || stateError || profileToolError);
-  const compactDotTone: 'warn' | 'ok' | null = warn
-    ? 'warn'
-    : !compact || !resolved?.profile
-      ? null
-      : (scopeInfo?.enabled === 0 || resolved.readOnly) ? 'warn' : 'ok';
+  const dot = chipDot({ fault: warn, compact, profile, exposed: tally?.usable ?? null });
   const isOpen = open !== null && loadKey(open.target) === key;
-  const suffix = suffixFor(resolved, scopeInfo?.text ?? null);
-  // The dot keeps status visible when a narrow header hides the value.
+  const suffix = suffixFor(resolved, scope);
   return <Chip data-cc-chip={key} expanded={isOpen} aria-label={label} title={`${label} (⌥⇧E)`} tone={warn ? 'warn' : undefined}
     onClick={event => toggle(target, event.detail === 0 ? 'keyboard' : 'pointer', event.currentTarget)}
     icon={<ClaudeMark />}>
     {!compact && <ChipValue className={resolved && !resolved.profile ? 'cc-off' : undefined}>
       {suffix ? <>{described.value}<span className="cc-inherited"> · {suffix}</span></> : described.value}
     </ChipValue>}
-    {compactDotTone && <ChipDot tone={compactDotTone} />}
+    {dot && <ChipDot tone={dot.tone} className={dot.collapsedOnly ? 'cc-dot-collapsed' : undefined} />}
   </Chip>;
 }
 

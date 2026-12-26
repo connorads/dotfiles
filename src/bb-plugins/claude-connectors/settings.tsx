@@ -28,10 +28,7 @@ export function ConnectorsSettings() {
 
   // Probe all profiles so unavailable logins are annotated in Global/Project default selects.
   const profilesKey = view?.profiles.join('|') ?? '';
-  useEffect(() => {
-    if (!view) return;
-    view.profiles.forEach(p => void loadConnectors(p));
-  }, [profilesKey, view]);
+  useEffect(() => { view?.profiles.forEach(p => void loadConnectors(p)); }, [profilesKey]);
 
   async function run(where: string, value: string, task: () => Promise<unknown>) {
     if (busy.current.has(where)) return;
@@ -46,7 +43,7 @@ export function ConnectorsSettings() {
   }
 
   const errorAt = (where: string, what: string) => errors.has(where)
-    ? <p className="cc-error cc-field-error" role="alert">Could not change {what}. {errors.get(where)}</p> : null;
+    ? <p className="cc-error" role="alert">Could not change {what}. {errors.get(where)}</p> : null;
 
   if (!view) return stateError
     ? <p className="cc-error" role="alert">Could not load Claude connectors. {stateError} <Retry /></p>
@@ -55,26 +52,15 @@ export function ConnectorsSettings() {
   const projects = [...view.projects].sort((a, b) => a.name.localeCompare(b.name));
   const customProjects = projects.filter(p => p.choice !== null).length;
   const globalVal = saving.get('global') ?? view.defaultChoice;
+  const skillsOn = saving.has('skillsDefault') ? saving.get('skillsDefault') === 'on' : view.skillsDefault;
   const globalConn = globalVal !== 'off' ? connectors.get(globalVal) : undefined;
   const globalError = globalConn && globalConn !== 'loading' ? globalConn.error : null;
 
   return <div className="cc-settings">
-    {stateError && <div className="cc-alert-inline" role="alert">
-      <span>Could not refresh settings. {stateError}</span> <Retry />
-    </div>}
+    {stateError && <p className="cc-error" role="alert">Could not refresh settings. {stateError} <Retry /></p>}
 
     <section className="cc-card">
-      <div className="cc-card-head">
-        <h2>Tool permissions</h2>
-      </div>
-      <p className="cc-muted">Read-only tools run automatically. Write tools ask for inline approval by default, or you can set a connector to Allow all, Read-only, or Off.</p>
-      <ToolsPanel />
-    </section>
-
-    <section className="cc-card">
-      <div className="cc-card-head">
-        <h2>Default profile</h2>
-      </div>
+      <h2>Default profile</h2>
       <p className="cc-muted">Threads use their own pick first, then their parent thread, then their project default, then this.</p>
       <div className="cc-toolbar">
         <label className="cc-field-inline">
@@ -82,23 +68,23 @@ export function ConnectorsSettings() {
           <ProfileSelect label="Global default" value={globalVal} busy={saving.has('global')}
             onChange={value => void run('global', value, async () => { await rpc().call('setDefault', { value }); await reloadChoices(); })} />
         </label>
-        <span className="cc-muted">{view.profiles.length ? `Profiles: ${view.profiles.join(', ')}` : 'No profiles found'}</span>
+        {view.profiles.length === 0 && <span className="cc-muted">No profiles found</span>}
       </div>
-      {globalError && <p className="cc-warn-note" role="status">Profile "{globalVal}" is not available: {globalError}</p>}
+      {globalError && <p className="cc-error" role="status">Profile "{globalVal}" is not available: {globalError}</p>}
       {errorAt('global', 'the global default')}
       <div className="cc-toolbar">
         <span className="cc-field-label">Include profile org skills</span>
         <div className="cc-seg" role="group" aria-label="Include profile org skills by default" aria-busy={saving.has('skillsDefault') || undefined}>
-          <button type="button" data-kind="allow" data-tone="read" aria-pressed={view.skillsDefault}
-            onClick={() => { if (!view.skillsDefault) void run('skillsDefault', 'on', () => setSkillsDefault(true)); }}>
+          <button type="button" aria-pressed={skillsOn} aria-disabled={saving.has('skillsDefault') || undefined}
+            onClick={() => { if (!skillsOn) void run('skillsDefault', 'on', () => setSkillsDefault(true)); }}>
             On
           </button>
-          <button type="button" data-kind="off" aria-pressed={!view.skillsDefault}
-            onClick={() => { if (view.skillsDefault) void run('skillsDefault', 'off', () => setSkillsDefault(false)); }}>
+          <button type="button" aria-pressed={!skillsOn} aria-disabled={saving.has('skillsDefault') || undefined}
+            onClick={() => { if (skillsOn) void run('skillsDefault', 'off', () => setSkillsDefault(false)); }}>
             Off
           </button>
         </div>
-        <span className="cc-muted">Applies when a profile is active. Toggle per thread with <kbd>s</kbd>.</span>
+        <span className="cc-muted">Applies when a profile is active.</span>
       </div>
       {errorAt('skillsDefault', 'the profile skills default')}
     </section>
@@ -119,7 +105,7 @@ export function ConnectorsSettings() {
           return <tr key={p.id}>
             <td>
               {p.name}
-              {warn && <p className="cc-warn-note" role="status">Not available: {warn}</p>}
+              {warn && <p className="cc-error" role="status">Not available: {warn}</p>}
               {errorAt(p.id, `the default for ${p.name}`)}
             </td>
             <td><ProfileSelect label={`${p.name} default`} value={val} busy={saving.has(p.id)}
@@ -128,6 +114,12 @@ export function ConnectorsSettings() {
           </tr>;
         })}</tbody>
       </table>}
+    </section>
+
+    <section className="cc-card">
+      <h2>Tool permissions</h2>
+      <p className="cc-muted">Read-only tools run automatically. Write tools ask for inline approval by default, or you can set a connector to Allow all, Read-only, or Off.</p>
+      <ToolsPanel />
     </section>
   </div>;
 }

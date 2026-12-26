@@ -1,5 +1,6 @@
 import type { ToolRow } from '../contracts.ts';
-import type { ConnectorMode } from './policy.ts';
+import { inScope } from './choice.ts';
+import { connectorPolicyKey, DEFAULT_CONNECTOR_MODE, type ConnectorMode, type ConnectorModes } from './policy.ts';
 
 export type ToolFilter = 'all' | 'writes' | 'allowed';
 
@@ -72,7 +73,72 @@ export function summarizeTools(tools: readonly ToolRow[]): ToolSummary {
   return { total: tools.length, allowed, ask, off, writes, writesAllowed, overridden };
 }
 
-type ConnectorStatus = { list: string[]; error: string | null } | 'loading' | undefined;
+type ConnectorStatus = { list: string[]; modes?: ConnectorModes; error: string | null } | 'loading' | undefined;
+
+/**
+ * A profile's connector modes. The shared state leaves out a profile whose connectors all use the default,
+ * so the list loaded with the connectors counts only when the state carries no modes at all.
+ */
+export function modesFor(
+  profile: string | null,
+  modes: Record<string, ConnectorModes> | undefined,
+  connectors: ConnectorStatus,
+): ConnectorModes {
+  if (!profile) return {};
+  if (modes) return modes[profile] ?? {};
+  return connectors && connectors !== 'loading' && connectors.error === null ? connectors.modes ?? {} : {};
+}
+
+export function modeIn(modes: ConnectorModes, connector: string): ConnectorMode {
+  return modes[connectorPolicyKey(connector)] ?? DEFAULT_CONNECTOR_MODE;
+}
+
+/** What a connector's policy changes for this thread, or null when the default applies. */
+export function connectorPolicyTag(mode: ConnectorMode, inheritedReadOnly: boolean): 'off in Tools' | 'read-only' | 'allow all' | null {
+  if (mode === 'off') return 'off in Tools';
+  // Writes stay blocked in an inherited thread whatever the profile allows.
+  if (inheritedReadOnly || mode === DEFAULT_CONNECTOR_MODE) return null;
+  return mode === 'read-only' ? 'read-only' : 'allow all';
+}
+
+/** The connectors a thread can call: in its scope, and not off in Tools. */
+export function usableConnectors(names: readonly string[], only: string[] | null, modes: ConnectorModes): string[] {
+  return names.filter(name => inScope(only, name) && modeIn(modes, name) !== 'off');
+}
+
+/** How many of a profile's connectors a thread can call. `reduced` is when that is not all of them. */
+export function connectorTally(
+  names: readonly string[], only: string[] | null, modes: ConnectorModes,
+): { usable: number; total: number; reduced: boolean } {
+  const usable = usableConnectors(names, only, modes).length;
+  return { usable, total: names.length, reduced: usable < names.length };
+}
+
+/**
+ * The chip's dot. `exposed` counts the connectors the thread can use, or is null until they load.
+ * A healthy dot is `collapsedOnly` while the chip has a value, because a narrow pane can hide that value on any screen.
+ */
+export function chipDot({ fault, compact, profile, exposed }: {
+  fault: boolean; compact: boolean; profile: string | null; exposed: number | null;
+}): { tone: 'warn' | 'ok'; collapsedOnly: boolean } | null {
+  if (fault) return { tone: 'warn', collapsedOnly: false };
+  return profile !== null && exposed !== 0 ? { tone: 'ok', collapsedOnly: !compact } : null;
+}
+
+/** Where an arrow, Home or End key moves the active connector, or null when the key does not apply. */
+export function nextConnector(
+  names: readonly string[], active: string, key: string, axis: 'horizontal' | 'vertical',
+): string | null {
+  const index = names.indexOf(active);
+  if (index < 0) return null;
+  const [back, forward] = axis === 'vertical' ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight'];
+  const next = key === forward ? (index + 1) % names.length
+    : key === back ? (index - 1 + names.length) % names.length
+      : key === 'Home' ? 0
+        : key === 'End' ? names.length - 1
+          : -1;
+  return names[next] ?? null;
+}
 
 /**
  * Picks the most useful starting profile for Settings: global default, then an active project

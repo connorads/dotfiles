@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { experimental_Icon as Icon } from '@get-bb/plugin-sdk/app';
 import { ChipPopover } from '@bb-plugins/chip';
 import { Retry } from './retry.tsx';
 import { inScope } from './src/choice.ts';
+import { connectorPolicyTag, connectorTally, modeIn, modesFor } from './src/tools-view.ts';
 import {
-  choose, clearToolErrorsForProfile, close, loadConnectors, loadKey, loadSkills, save, setOnly,
-  setProjectDefault, setShare, setSkillsEnabled, snapshot, useConnectors, visibleChip, type Open,
+  choose, close, loadConnectors, loadKey, loadSkills, save, setOnly,
+  setProjectDefault, setShare, setSkillsEnabled, setToolError, snapshot, useConnectors, visibleChip, type Open,
 } from './store.ts';
 import { ToolsPanel } from './tools-panel.tsx';
 
-type Row = { id: string; keycap: string; value: string; label: string; aside: string; warn?: boolean; dividerBefore?: boolean };
+type Row = { id: string; keycap: string; value: string; label: string; aside: string; gloss?: string; broken?: boolean; dividerBefore?: boolean };
 const PREVIEW = 14;
-const HOVER_REST = 150;
 const DEFAULT_SET = 'default:set:';
 const DEFAULT_CLEAR = 'default:clear:';
 const ONLY_ROW = 'only';
@@ -25,6 +26,22 @@ function failedChange(row: string, inheritedFrom: string) {
   if (row.startsWith(DEFAULT_SET) || row.startsWith(DEFAULT_CLEAR)) return `Could not update this project's default.`;
   if (row.startsWith('p:')) return `Could not switch to ${row.slice(2)}.`;
   return row === 'inherit' ? `Could not switch to the ${inheritedFrom}.` : 'Could not turn connectors off.';
+}
+
+/** A choice below the rows: its keycap, its state in words, and any failure right under it. */
+function ActionRow({ keycap, label, state, pressed, title, busy, waiting, onClick }: {
+  keycap: string; label: string; state?: string; pressed?: boolean; title?: string; busy: boolean; waiting: boolean; onClick: () => void;
+}) {
+  return <button type="button" className="cc-row" aria-pressed={pressed} title={title}
+    aria-disabled={waiting || undefined} aria-busy={busy || undefined} onClick={onClick}>
+    <kbd className="bbp-kbd" aria-hidden="true">{keycap}</kbd>
+    <span className="cc-row-label">{label}</span>
+    {state && <span className="cc-row-aside">{state}</span>}
+  </button>;
+}
+
+function Failure({ children }: { children: ReactNode }) {
+  return <div className="cc-notice cc-error" role="alert">{children}</div>;
 }
 
 /** Left-aligned placement above the composer chip so the popover aligns cleanly with the composer box. */
@@ -49,8 +66,7 @@ export function ConnectorsPopover({ open }: { open: NonNullable<Open> }) {
   const toolsBtnRef = useRef<HTMLButtonElement>(null);
   const clearFilterRef = useRef<(() => boolean) | null>(null);
   const mounted = useRef(true);
-  const hover = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; clearTimeout(hover.current); }; }, []);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const { target } = open;
   const pending = saves.get(loadKey(target));
@@ -71,50 +87,56 @@ export function ConnectorsPopover({ open }: { open: NonNullable<Open> }) {
   const profiles = view?.profiles ?? [];
 
   const [focusedRow, setFocusedRow] = useState<string | null>(null);
-  const [hoveredProfile, setHoveredProfile] = useState<string | null>(null);
   const [toolsView, setToolsView] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const inToolsRef = useRef(false);
   inToolsRef.current = toolsView !== null;
 
   const profileOf = (id: string) => id.startsWith('p:') ? id.slice(2) : id === 'inherit' && inherited !== 'off' ? inherited : null;
+  /** The focused row, else the current one. The preview and `p` follow it; hovering changes nothing. */
   const focused = focusedRow === null ? resolved?.profile ?? null : profileOf(focusedRow);
-  const previewProfile = hoveredProfile ?? focused;
-  const rowsBox = useRef<HTMLElement>(null);
 
   useEffect(() => { profiles.forEach(p => { void loadConnectors(p); void loadSkills(p); }); }, [profiles.join('|')]);
 
   const connectorInfo = (profile: string | null) => profile ? connectors.get(profile) : undefined;
-  const hasConnectorError = (profile: string | null) => {
+  const connectorError = (profile: string | null) => {
     const c = connectorInfo(profile);
-    return Boolean(c && c !== 'loading' && c.error);
+    return c && c !== 'loading' ? c.error : null;
   };
 
-  const count = (profile: string): { text: string; warn?: boolean } => {
+  const count = (profile: string): { text: string; broken?: boolean } => {
     const c = connectors.get(profile);
     if (!c || c === 'loading') return { text: '…' };
-    if (c.error) return { text: 'not available', warn: true };
-    return { text: `${c.list.length} connector${c.list.length === 1 ? '' : 's'}` };
+    if (c.error) return { text: 'not available', broken: true };
+    const { usable } = connectorTally(c.list, null, modesFor(profile, view?.modes, c));
+    return { text: `${usable} connector${usable === 1 ? '' : 's'}` };
   };
 
-  const inheritAside = hasOwner
-    ? (ownerProfile ? `${ownerProfile} · read-only` : 'off · read-only')
-    : (inherited === 'off' ? 'off' : inherited);
+  /** Lets the pointer peek at a profile's connectors, or at why it has none, without changing the selection. */
+  const rowTitle = (id: string) => {
+    const profile = profileOf(id);
+    const c = connectorInfo(profile);
+    if (!c || c === 'loading') return undefined;
+    const modes = modesFor(profile, view?.modes, c);
+    return c.error ?? (c.list.map(name => modeIn(modes, name) === 'off' ? `${name} (off in Tools)` : name).join(', ') || undefined);
+  };
+
+  const inheritAside = hasOwner ? (ownerProfile ? `${ownerProfile} · read-only` : 'off') : inherited;
 
   const rows: Row[] = [
     ...profiles.map((p, i) => {
       const info = count(p);
-      return { id: `p:${p}`, keycap: i < 9 ? String(i + 1) : '', value: p, label: p, aside: info.text, warn: info.warn };
+      return { id: `p:${p}`, keycap: i < 9 ? String(i + 1) : '', value: p, label: p, aside: info.text, broken: info.broken };
     }),
     {
       id: 'inherit',
       keycap: 'i',
       value: 'inherit',
-      label: hasOwner ? 'Inherit from parent' : `Use ${inheritedFrom}`,
+      label: `${inheritedFrom[0]!.toUpperCase()}${inheritedFrom.slice(1)}`,
       aside: inheritAside,
       dividerBefore: profiles.length > 0,
     },
-    { id: 'off', keycap: 'o', value: 'off', label: 'Off', aside: 'no connector tools' },
+    { id: 'off', keycap: 'o', value: 'off', label: 'Off', aside: '', gloss: 'no connector tools' },
   ];
   const pressed = !current ? null : own === null ? 'inherit' : own === 'off' ? 'off' : `p:${own}`;
   const validPressed = pressed && rows.some(r => r.id === pressed) ? pressed : null;
@@ -128,8 +150,9 @@ export function ConnectorsPopover({ open }: { open: NonNullable<Open> }) {
   const wasInTools = useRef(false);
   useEffect(() => {
     if (toolsView) {
+      // Only on entry, and only when Tools has not focused its own search. A later refresh must not move focus.
+      if (!wasInTools.current && !document.activeElement?.closest('.cc-popover-tools')) backBtnRef.current?.focus({ preventScroll: true });
       wasInTools.current = true;
-      backBtnRef.current?.focus({ preventScroll: true });
       return;
     }
     if (wasInTools.current) {
@@ -144,8 +167,9 @@ export function ConnectorsPopover({ open }: { open: NonNullable<Open> }) {
   }, [view, current, loadError, activeRowId, focusRow, toolsView]);
 
   async function pick(row: Row) {
+    if (saving) return;
     // Re-selecting the already-active row closes cleanly without resetting narrowed `onlys` (unless retrying this exact row).
-    if (row.id === pressed && !saving && pending?.row !== row.id) {
+    if (row.id === pressed && pending?.row !== row.id) {
       close();
       return;
     }
@@ -161,22 +185,18 @@ export function ConnectorsPopover({ open }: { open: NonNullable<Open> }) {
     const liveConnectorState = rowProfile ? snapshot().connectors.get(rowProfile) : undefined;
     const erroredProfile = Boolean(liveConnectorState && liveConnectorState !== 'loading' && liveConnectorState.error);
     if (!inToolsRef.current && !erroredProfile) close();
-    else if (erroredProfile) setFocusedRow(row.id);
   }
 
   const thread = target.kind === 'thread' && shown ? { target, share: shown.share } : null;
   const only = resolved?.only ?? null;
-  const editable = thread !== null && previewProfile !== null && previewProfile === resolved?.profile && resolved.source !== 'owner';
+  const inOwnScope = focused !== null && focused === resolved?.profile;
+  const editable = thread !== null && inOwnScope && !isOwnerInherited;
 
-  const preview = connectorInfo(previewProfile);
-  // Keep `t Tools` anchored to the active profile so hovering past another row never retargets it.
+  const preview = connectorInfo(focused);
+  // Keep `t Tools` anchored to the active profile so focusing another row never retargets it.
   const toolsTarget = resolved?.profile ?? focused ?? null;
-  const canOpenTools = Boolean(view && toolsTarget && profiles.includes(toolsTarget) && !hasConnectorError(toolsTarget));
-  const activeConnectorsInfo = connectorInfo(toolsTarget);
-  const activeModes = (toolsTarget ? view?.modes?.[toolsTarget] : undefined)
-    ?? (activeConnectorsInfo && activeConnectorsInfo !== 'loading' && !activeConnectorsInfo.error ? activeConnectorsInfo.modes : undefined)
-    ?? {};
-  const autoAllowedCount = Object.values(activeModes).filter(m => m === 'allow-all').length;
+  const canOpenTools = Boolean(view && toolsTarget && profiles.includes(toolsTarget) && !connectorError(toolsTarget));
+  const selectedError = connectorError(resolved?.profile ?? null);
 
   const savingDefaultRow = saving?.startsWith(DEFAULT_SET) || saving?.startsWith(DEFAULT_CLEAR) ? saving : null;
   const savingDefaultAction = savingDefaultRow?.startsWith(DEFAULT_CLEAR) ? 'clear' : savingDefaultRow ? 'set' : null;
@@ -184,25 +204,25 @@ export function ConnectorsPopover({ open }: { open: NonNullable<Open> }) {
   const rawDefaultTarget = profiles.length === 0 ? null : savingDefaultProfile ?? focused ?? resolved?.profile ?? null;
   // Allow clearing an existing broken project default, while preventing setting a new default to an errored profile.
   const isClearingExisting = Boolean(rawDefaultTarget && project?.choice === rawDefaultTarget);
-  const projectDefaultTarget = rawDefaultTarget && (!hasConnectorError(rawDefaultTarget) || isClearingExisting) ? rawDefaultTarget : null;
+  const projectDefaultTarget = rawDefaultTarget && (!connectorError(rawDefaultTarget) || isClearingExisting) ? rawDefaultTarget : null;
   const isCurrentProjectDefault = Boolean(projectDefaultTarget && project?.choice === projectDefaultTarget);
 
   function toggleProjectDefault() {
     const profile = projectDefaultTarget;
-    if (!profile || profiles.length === 0) return;
+    if (saving || !profile || profiles.length === 0) return;
     const clearing = project?.choice === profile;
     const rowKey = (clearing ? DEFAULT_CLEAR : DEFAULT_SET) + profile;
     void save(target, rowKey, () => setProjectDefault(target.projectId, clearing ? 'inherit' : profile));
   }
 
   function toggleConnector(name: string, all: string[]) {
-    if (!thread) return;
+    if (saving || !thread) return;
     const next = all.filter(n => (n === name) !== inScope(only, n));
     void save(target, ONLY_ROW, () => setOnly(thread.target, next.length === all.length ? null : next));
   }
 
   function enableConnectorForThread(name: string) {
-    if (!thread || !toolsView) return;
+    if (saving || !thread || !toolsView) return;
     const list = connectors.get(toolsView);
     if (!list || list === 'loading' || list.error) return;
     const next = list.list.filter(n => n.toLowerCase() === name.toLowerCase() || inScope(only, n));
@@ -210,12 +230,12 @@ export function ConnectorsPopover({ open }: { open: NonNullable<Open> }) {
   }
 
   function toggleShare() {
-    if (thread) void save(target, SHARE_ROW, () => setShare(thread.target, !thread.share));
+    if (thread && !saving) void save(target, SHARE_ROW, () => setShare(thread.target, !thread.share));
   }
 
   const canToggleSkills = Boolean(resolved?.profile && resolved.source !== 'owner');
   function toggleSkills() {
-    if (!canToggleSkills || !resolved) return;
+    if (saving || !canToggleSkills || !resolved) return;
     const next = !resolved.skills;
     const globalDefault = view?.skillsDefault ?? true;
     void save(target, SKILLS_ROW, () => setSkillsEnabled(target, next === globalDefault ? 'inherit' : next ? 'on' : 'off'));
@@ -226,7 +246,7 @@ export function ConnectorsPopover({ open }: { open: NonNullable<Open> }) {
     ? null
     : activeSkillsInfo.error
       ? 'unavailable'
-      : `${activeSkillsInfo.list.length} skill${activeSkillsInfo.list.length === 1 ? '' : 's'}`;
+      : String(activeSkillsInfo.list.length);
 
   const hasProfiles = Boolean(view && profiles.length > 0);
 
@@ -234,9 +254,6 @@ export function ConnectorsPopover({ open }: { open: NonNullable<Open> }) {
     if (toolsView || event.metaKey || event.ctrlKey || event.altKey) return;
     if ((event.target as HTMLElement).closest('input, select, textarea')) return;
     if (!hasProfiles) return;
-    clearTimeout(hover.current);
-    setHoveredProfile(null);
-    rowsBox.current?.setAttribute('data-keys', '');
     const index = rows.findIndex(r => r.id === (event.target as HTMLElement).dataset['row']);
     const move = (step: number) => {
       const next = index < 0 ? rows[step > 0 ? 0 : rows.length - 1] : rows[(index + step + rows.length) % rows.length];
@@ -251,28 +268,28 @@ export function ConnectorsPopover({ open }: { open: NonNullable<Open> }) {
     if (event.key === 's' && canToggleSkills) { event.preventDefault(); toggleSkills(); return; }
     if (event.key === 'w' && thread) { event.preventDefault(); toggleShare(); return; }
     const byKey = rows.find(r => r.keycap === event.key);
-    if (byKey) { event.preventDefault(); void pick(byKey); }
+    if (byKey) { event.preventDefault(); focusRow(byKey.id); void pick(byKey); }
   }
 
-  const linkText = savingDefaultProfile
+  const defaultText = savingDefaultProfile
     ? (savingDefaultAction === 'clear' ? `Clearing ${savingDefaultProfile} project default…` : `Making ${savingDefaultProfile} project default…`)
     : isCurrentProjectDefault
       ? `Clear ${projectDefaultTarget} as project default`
       : `Make ${projectDefaultTarget} this project's default`;
 
-  const visiblePreviewConnectors = preview && preview !== 'loading' && !preview.error
-    ? (isOwnerInherited && previewProfile === resolved?.profile && resolved?.only !== null
-      ? preview.list.filter(name => inScope(resolved.only, name))
-      : preview.list)
-    : [];
+  const listed = preview && preview !== 'loading' && !preview.error ? preview.list : [];
+  const enabled = inOwnScope ? listed.filter(name => inScope(only, name)) : listed;
+  const shownConnectors = editable ? listed : enabled;
+  const previewModes = modesFor(focused, view?.modes, preview);
+  // Another profile's connectors are not narrowed by this thread's own list.
+  const tally = connectorTally(listed, inOwnScope ? only : null, previewModes);
+  const tagFor = (name: string) => connectorPolicyTag(modeIn(previewModes, name), isOwnerInherited && inOwnScope);
 
-  const enabledCount = editable && preview && preview !== 'loading' && !preview.error
-    ? preview.list.filter(name => inScope(only, name)).length
-    : null;
-
-  const profileToolErrors = [...toolErrors.values()].filter(
-    item => item.profile === (toolsTarget ?? focused),
-  );
+  const failedRow = error !== null && pending ? pending.row : null;
+  const failure = failedRow === null ? null : <Failure>{failedChange(failedRow, inheritedFrom)} {error}</Failure>;
+  const defaultFailed = failedRow !== null && (failedRow.startsWith(DEFAULT_SET) || failedRow.startsWith(DEFAULT_CLEAR));
+  const choiceFailed = failedRow !== null && !defaultFailed && ![ONLY_ROW, SHARE_ROW, SKILLS_ROW].includes(failedRow);
+  const profileToolErrors = [...toolErrors.values()].filter(item => item.profile === toolsTarget);
 
   const excludedInTools = (() => {
     if (!toolsView || target.kind !== 'thread' || resolved?.profile !== toolsView || resolved.only === null) return undefined;
@@ -284,7 +301,7 @@ export function ConnectorsPopover({ open }: { open: NonNullable<Open> }) {
 
   const dialogLabel = toolsView ? `${toolsView} tool permissions` : 'Claude Connectors';
   const chipTrigger = useCallback(() => visibleChip(target, open.from), [target, open.from]);
-  const width = toolsView ? 460 : 390;
+  const width = toolsView ? 460 : 400;
 
   function handleEscape() {
     if (!toolsView) { close(); return; }
@@ -294,24 +311,21 @@ export function ConnectorsPopover({ open }: { open: NonNullable<Open> }) {
 
   return <ChipPopover ref={dialog} aria-label={dialogLabel} trigger={chipTrigger} anchor={open.anchor}
     width={width} place={target.kind === 'draft' ? () => placeDraftPopover(chipTrigger, open.anchor, width) : undefined}
-    instant={open.instant} panelClassName={toolsView ? 'cc-panel cc-panel-tools' : 'cc-panel'} className="cc-dialog"
+    instant={open.instant} className="cc-dialog"
     onKeyDown={onKeyDown} onClose={close} onEscape={toolsView ? handleEscape : undefined}>
-    <header className="cc-header">
+    <header className="bbp-head">
       {toolsView ? <>
-        <button ref={backBtnRef} type="button" className="cc-header-btn" aria-label="Back to profiles"
+        <button ref={backBtnRef} type="button" className="bbp-icon-button" aria-label="Back to profiles" title="Back to profiles (Esc)"
           onClick={() => setToolsView(null)}>
-          ← Back <kbd aria-hidden="true">esc</kbd>
+          <Icon name="ArrowLeft" className="size-4" />
         </button>
-        <h2>{toolsView} tools</h2>
-        <span className="cc-muted cc-header-cap">profile policy</span>
+        <h2 className="bbp-title">{toolsView} tools</h2>
       </> : <>
-        <h2>Claude Connectors</h2>
-        <div className="cc-header-right">
-          {canOpenTools && toolsTarget ? <button ref={toolsBtnRef} type="button" className="cc-header-btn" data-cc-tools-trigger
-            onClick={() => setToolsView(toolsTarget)} title={`Manage tool permissions for ${toolsTarget} (t)`}>
-            <kbd aria-hidden="true">t</kbd> {toolsTarget} tools
-          </button> : <span className="cc-muted cc-header-cap">{target.kind === 'thread' ? 'for this thread' : 'for the new thread'}</span>}
-        </div>
+        <h2 className="bbp-title">Claude Connectors</h2>
+        {canOpenTools && toolsTarget && <button ref={toolsBtnRef} type="button" className="cc-btn" data-cc-tools-trigger
+          aria-label={`Tools for ${toolsTarget}`} title={`Tools for ${toolsTarget} (t)`} onClick={() => setToolsView(toolsTarget)}>
+          Tools
+        </button>}
       </>}
     </header>
 
@@ -337,130 +351,107 @@ export function ConnectorsPopover({ open }: { open: NonNullable<Open> }) {
         } : undefined}
       />
     </div> : <>
-      {view && stateError && <div className="cc-alert-bar" role="alert">
-        <span>Could not refresh profiles. {stateError}</span> <Retry />
-      </div>}
+      {view && (stateError || (hasProfiles && loadError)) && <Failure>
+        {stateError && <span>Could not refresh profiles. {stateError} </span>}
+        {hasProfiles && loadError && <span>Could not load {target.kind === 'thread' ? "this thread's" : "the new thread's"} choice. {loadError} </span>}
+        <Retry />
+      </Failure>}
       {!view ? stateError ? <p className="cc-empty cc-error" role="alert">Could not load profiles. {stateError} <Retry /></p>
           : <p className="cc-empty" role="status">Loading…</p>
-        : profiles.length === 0 ? <div className="cc-empty-wrap">
-          <p className="cc-empty">No Claude profiles found. Sign in to Claude Code in a profile, or check Claude profile root in Settings → Claude Connectors.</p>
+        : profiles.length === 0 ? <div className="cc-empty cc-empty-wrap">
+          <p>No Claude profiles found. Sign in to Claude Code in a profile, or check Claude profile root in Settings → Claude Connectors.</p>
           {loadError && <p className="cc-error" role="alert">Could not load choice. {loadError}</p>}
-          {error && pending && <p className="cc-error" role="alert">{failedChange(pending.row, inheritedFrom)} {error}</p>}
-          {resolved?.profile && <button type="button" className="cc-btn-inline"
+          {failedRow !== null && <p className="cc-error" role="alert">{failedChange(failedRow, inheritedFrom)} {error}</p>}
+          {resolved?.profile && <button type="button" className="cc-btn"
             aria-disabled={saving !== null || undefined} aria-busy={saving === 'off' || undefined}
-            onClick={() => void save(target, 'off', () => choose(target, 'off'))}>
+            onClick={() => { if (!saving) void save(target, 'off', () => choose(target, 'off')); }}>
             {saving === 'off' ? 'Turning off…' : target.kind === 'draft' ? 'Turn off for new thread' : 'Turn off for this thread'}
           </button>}
         </div>
-        : <section ref={rowsBox} className="cc-rows" role="radiogroup" aria-label="Profiles"
-          onMouseMove={() => rowsBox.current?.removeAttribute('data-keys')}
-          onMouseLeave={() => { clearTimeout(hover.current); setHoveredProfile(null); }}>
-          {loadError && <p className="cc-error cc-pad" role="alert">Could not load {target.kind === 'thread' ? "this thread's" : "the new thread's"} choice. {loadError}</p>}
+        : <section className="cc-rows" role="radiogroup" aria-label="Profiles">
           {rows.map(row => <div key={row.id} className={row.dividerBefore ? 'cc-row-break' : undefined}>
-            <button type="button" className="cc-row" data-row={row.id} role="radio"
+            <button type="button" className="cc-row" data-row={row.id} role="radio" title={rowTitle(row.id)}
               tabIndex={row.id === activeRowId ? 0 : -1}
               aria-checked={row.id === pressed}
               aria-disabled={saving !== null || undefined} aria-busy={saving === row.id || undefined}
               onFocus={() => setFocusedRow(row.id)}
-              onMouseEnter={() => {
-                clearTimeout(hover.current);
-                if (row.id.startsWith('p:')) {
-                  const name = row.id.slice(2);
-                  hover.current = setTimeout(() => setHoveredProfile(name), HOVER_REST);
-                } else {
-                  setHoveredProfile(null);
-                }
-              }}
-              onClick={() => void pick(row)}>
-              {row.keycap ? <kbd aria-hidden="true">{row.keycap}</kbd> : <span className="cc-keycap-spacer" aria-hidden="true" />}
+              // Focus on click, not on press: focus resizes the preview, which can move the rows of a popover that opens upwards.
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => { focusRow(row.id); void pick(row); }}>
+              {row.keycap ? <kbd className="bbp-kbd" aria-hidden="true">{row.keycap}</kbd> : <span className="cc-keycap-spacer" aria-hidden="true" />}
               <span className="cc-row-label">{row.label}</span>
-              <span className="cc-row-aside" data-warn={row.warn ? '' : undefined}>
+              <span className="cc-row-aside" data-broken={row.broken && saving !== row.id ? '' : undefined}>
                 {saving === row.id ? 'Saving…' : row.aside}
+                {row.gloss && <>{' '}<span className="cc-sr-only">{row.gloss}</span></>}
                 {row.id === pressed && <span className="cc-check" aria-hidden="true"> ✓</span>}
               </span>
             </button>
           </div>)}
         </section>}
 
-      {hasProfiles && (error && pending || profileToolErrors.length > 0) && <div className="cc-alert-bar" role="alert">
-        {error && pending && <div>{failedChange(pending.row, inheritedFrom)} {error}</div>}
-        {profileToolErrors.map(item => <div key={`${item.connector}/${item.tool}`} className="cc-alert-row">
-          <span>Could not change {item.connector}/{item.tool}. {item.error}</span>
-          <button type="button" className="cc-link cc-link-inline"
-            onClick={() => clearToolErrorsForProfile(item.profile)}>
-            <span className="cc-link-label">Dismiss</span>
-          </button>
-        </div>)}
-      </div>}
+      {hasProfiles && <>
+        {choiceFailed && failure}
+        {selectedError && <Failure>{resolved?.profile} is not available. {selectedError} <Retry /></Failure>}
+        {isOwnerInherited && resolved.profile && <p className="cc-notice">Read-only from parent thread. Pick a profile above to allow writes here.</p>}
 
-      {hasProfiles && <section className="cc-preview" aria-label={previewProfile ? `${previewProfile} connectors` : 'Connectors'}>
-        {!previewProfile ? <span className="cc-muted">No connector tools.</span>
-          : preview === undefined || preview === 'loading' ? <span className="cc-muted">Loading {previewProfile}'s connectors…</span>
-          : preview.error ? <span className="cc-error">{preview.error} <Retry /></span>
-          : <>
-            <div className="cc-preview-head">
-              <span className="cc-muted">
-                {editable
-                  ? `Thread scope · ${enabledCount}/${preview.list.length} on · toggle`
-                  : isOwnerInherited && previewProfile === resolved?.profile
-                    ? `${previewProfile} connectors · inherited read-only`
-                    : `${previewProfile} connectors`}
-              </span>
-            </div>
-            <div className="cc-tags">
-              {editable ? preview.list.map(name => {
+        {focused && !(inOwnScope && selectedError) && <section className="cc-preview" aria-label={`${focused} connectors`}>
+          <h3 className="cc-section-title">
+            {inOwnScope && target.kind === 'thread' ? 'Connectors in this thread' : `${focused} connectors`}
+            {tally.reduced && <span>{tally.usable} of {tally.total}</span>}
+          </h3>
+          {!preview || preview === 'loading' ? <span className="cc-muted">Loading…</span>
+            : preview.error ? <span className="cc-error">{preview.error}{!selectedError && <> <Retry /></>}</span>
+            : shownConnectors.length === 0 ? <span className="cc-muted">No connectors enabled.</span>
+            : <div className="cc-tags">
+              {editable ? shownConnectors.map(name => {
                 const active = inScope(only, name);
-                return <button key={name} type="button" className="cc-tag cc-tag-toggle" aria-pressed={active}
+                const policy = tagFor(name);
+                const mark = !active ? '×' : modeIn(previewModes, name) === 'off' ? null : '✓';
+                return <button key={name} type="button" className="cc-tag" aria-pressed={active}
                   aria-disabled={saving !== null || undefined}
                   title={`${active ? 'Turn off' : 'Turn on'} ${name} for this thread`}
                   onClick={() => toggleConnector(name, preview.list)}>
-                  <span className="cc-tag-mark" aria-hidden="true">{active ? '✓' : '×'}</span>{name}
+                  {mark && <span className="cc-tag-mark" aria-hidden="true">{mark}</span>}
+                  <span className="cc-tag-name">{name}</span>
+                  {policy && <span className="cc-tag-policy">· {policy}</span>}
                 </button>;
-              }) : visiblePreviewConnectors.length === 0 ? <span className="cc-muted">No connectors enabled.</span> : <>
-                {visiblePreviewConnectors.slice(0, PREVIEW).map(name => <span key={name} className="cc-tag cc-tag-static">{name}</span>)}
-                {visiblePreviewConnectors.length > PREVIEW && <span className="cc-muted">+{visiblePreviewConnectors.length - PREVIEW} more</span>}
+              }) : <>
+                {shownConnectors.slice(0, PREVIEW).map(name => {
+                  const policy = tagFor(name);
+                  return <span key={name} className="cc-tag cc-tag-static">
+                    <span className="cc-tag-name">{name}</span>
+                    {policy && <span className="cc-tag-policy">· {policy}</span>}
+                  </span>;
+                })}
+                {shownConnectors.length > PREVIEW && <span className="cc-muted">+{shownConnectors.length - PREVIEW} more</span>}
               </>}
-            </div>
-          </>}
-      </section>}
+            </div>}
+        </section>}
+        {failedRow === ONLY_ROW && failure}
+        {profileToolErrors.length > 0 && <Failure>
+          {profileToolErrors.map(item => <div key={`${item.connector}/${item.tool}`} className="cc-alert-row">
+            <span>Could not change {item.connector}/{item.tool}. {item.error}</span>
+            <button type="button" className="cc-link"
+              onClick={() => setToolError(item.profile, item.connector, item.tool, null)}>Dismiss</button>
+          </div>)}
+        </Failure>}
 
-      {hasProfiles && <footer className="cc-footer">
-        <div className="cc-keys" aria-hidden="true">
-          <span className="cc-key-pair"><kbd>↑</kbd><kbd>↓</kbd> move</span>
-          <span className="cc-key-pair"><kbd>↵</kbd> choose</span>
-          {canOpenTools && <span className="cc-key-pair"><kbd>t</kbd> tools</span>}
-          <span className="cc-key-pair"><kbd>esc</kbd> close</span>
+        <div className="cc-actions">
+          {projectDefaultTarget && <ActionRow keycap="p" label={defaultText} title={defaultText}
+            busy={savingDefaultProfile !== null} waiting={saving !== null} onClick={toggleProjectDefault} />}
+          {defaultFailed && failure}
+          {canToggleSkills && resolved && <ActionRow keycap="s" label={`Org skills${skillsCountText ? ` · ${skillsCountText}` : ''}`}
+            state={resolved.skills ? 'On' : 'Off'} pressed={resolved.skills}
+            title={activeSkillsInfo && activeSkillsInfo !== 'loading' && activeSkillsInfo.error
+              ? activeSkillsInfo.error : `Organisation skills synced from ${resolved.profile}`}
+            busy={saving === SKILLS_ROW} waiting={saving !== null} onClick={toggleSkills} />}
+          {failedRow === SKILLS_ROW && failure}
+          {thread && <ActionRow keycap="w" label="Share with subthreads, read-only"
+            state={thread.share ? 'On' : 'Off'} pressed={thread.share}
+            busy={saving === SHARE_ROW} waiting={saving !== null} onClick={toggleShare} />}
+          {failedRow === SHARE_ROW && failure}
         </div>
-        {projectDefaultTarget ? <button type="button" className="cc-footer-action" onClick={toggleProjectDefault}
-          aria-disabled={saving !== null || undefined} aria-busy={savingDefaultProfile !== null || undefined} title={linkText}>
-          <kbd aria-hidden="true">p</kbd>
-          <span className="cc-footer-action-label">{linkText}</span>
-        </button> : <span className="cc-footer-action cc-link-idle" aria-hidden="true"><kbd>p</kbd></span>}
-        {canToggleSkills && resolved && <button type="button" className="cc-footer-action" aria-pressed={resolved.skills} onClick={toggleSkills}
-          aria-disabled={saving !== null || undefined} aria-busy={saving === SKILLS_ROW || undefined}
-          title={activeSkillsInfo && activeSkillsInfo !== 'loading' && activeSkillsInfo.error ? activeSkillsInfo.error : 'Toggle synced organisation skills for this thread (s)'}>
-          <kbd aria-hidden="true">s</kbd>
-          <span className="cc-footer-action-label">
-            Profile org skills{skillsCountText ? ` · ${skillsCountText}` : ''}
-          </span>
-          <span className="cc-footer-pill" data-on={resolved.skills ? '' : undefined}>{resolved.skills ? 'On' : 'Off'}</span>
-        </button>}
-        {thread && <button type="button" className="cc-footer-action" aria-pressed={thread.share} onClick={toggleShare}
-          aria-disabled={saving !== null || undefined} aria-busy={saving === SHARE_ROW || undefined}>
-          <kbd aria-hidden="true">w</kbd>
-          <span className="cc-footer-action-label">Subthreads inherit connectors (read-only)</span>
-          <span className="cc-footer-pill" data-on={thread.share ? '' : undefined}>{thread.share ? 'On' : 'Off'}</span>
-        </button>}
-        {isOwnerInherited ? <span className="cc-footer-note">
-          Read-only from parent thread. Pick a profile above to allow writes here.
-        </span> : canOpenTools && toolsTarget ? <button type="button" className="cc-footer-note cc-footer-note-btn"
-          onClick={() => setToolsView(toolsTarget)}>
-          {target.kind === 'draft' ? 'Applies on the first message. ' : ''}
-          Writes ask on call{autoAllowedCount > 0 ? ` · ${autoAllowedCount} auto-allowed` : ''}. Manage in Tools →
-        </button> : <span className="cc-footer-note">
-          {target.kind === 'draft' ? 'Applies on the first message. Writes ask on call by default.' : 'Writes ask on call by default.'}
-        </span>}
-      </footer>}
+      </>}
     </>}
   </ChipPopover>;
 }
