@@ -140,55 +140,59 @@ let
   # ---------------------------------------------------------------------------
   # Tier 3 extras: Workstation — desktop, media, heavy-dev
   # ---------------------------------------------------------------------------
-  workstationExtras = with pkgs; [
-    # Dev tools
-    miller
-    usql
-    duckdb
-    ollama
-    postgresql
-    lazysql
-    witr
-    elan
-    z3
-    alloy6
+  workstationExtras =
+    with pkgs;
+    [
+      # Dev tools
+      miller
+      usql
+      duckdb
+      ollama
+      postgresql
+      lazysql
+      witr
+      elan
+      z3
+      alloy6
 
-    # PHP & WordPress
-    php84
-    php84Packages.composer
+      # PHP & WordPress
+      php84
+      php84Packages.composer
 
-    # System utilities
-    parallel-disk-usage
+      # System utilities
+      parallel-disk-usage
 
-    # Web browsing
-    w3m
-    monolith
+      # Web browsing
+      w3m
+      monolith
 
-    # Networking & security
-    rustscan
-    wgcf
-    wireproxy
-    tor
+      # Networking & security
+      rustscan
+      wgcf
+      wireproxy
+      tor
 
-    # Media & presentation
-    android-tools # adb — needed by scrcpy
-    android-file-transfer # aft-mtp-cli
-    scrcpy
-    qrencode
-    yt-dlp
-    ffmpeg
-    imagemagick
-    libwebp
-    poppler-utils
-    presenterm
-    charm-freeze
-    vhs
+      # Media & presentation
+      android-tools # adb — needed by scrcpy
+      android-file-transfer # aft-mtp-cli
+      scrcpy
+      qrencode
+      yt-dlp
+      ffmpeg
+      imagemagick
+      libwebp
+      poppler-utils
+      presenterm
+      charm-freeze
+      vhs
 
-    # Sync & backup
-    rclone
-    unison
-
-  ];
+      # Sync & backup
+      rclone
+      unison
+    ]
+    ++ pkgs.lib.optionals (pkgs.lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.bloodshot) [
+      pkgs.bloodshot
+    ];
 in
 {
   inherit corePackages;

@@ -45,6 +45,7 @@
           config.allowUnfree = true;
           overlays = [
             (_final: prev: {
+              bloodshot = prev.callPackage ./packages/bloodshot.nix { };
               gh-pr-artifact = prev.callPackage ./packages/gh-pr-artifact.nix { };
               redress = prev.callPackage ./packages/redress.nix { };
               footswitch = prev.callPackage ./packages/footswitch.nix { };
@@ -174,6 +175,11 @@
         aarch64-darwin.fframes = (mkPkgs "aarch64-darwin").callPackage ./packages/fframes-shell.nix { };
         x86_64-linux.bloodshot = (mkPkgs "x86_64-linux").callPackage ./packages/bloodshot-shell.nix { };
         aarch64-linux.bloodshot = (mkPkgs "aarch64-linux").callPackage ./packages/bloodshot-shell.nix { };
+      };
+
+      packages = {
+        aarch64-darwin.bloodshot = (mkPkgs "aarch64-darwin").bloodshot;
+        x86_64-linux.bloodshot = (mkPkgs "x86_64-linux").bloodshot;
       };
 
       # Force-evaluate every configuration to catch typos and broken imports
