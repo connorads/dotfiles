@@ -1,0 +1,6 @@
+{
+  "reason": "expo-overview is not vendored; link its launch guide at a reviewed revision",
+  "files": [
+    "expo/.agents/skills/eas-simulator/references/run-your-app.md"
+  ]
+}
