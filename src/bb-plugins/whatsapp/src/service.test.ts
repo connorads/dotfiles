@@ -18,8 +18,8 @@ import type {
   UnlockChatsResultView,
 } from "../contracts.ts";
 import { createPlugin } from "../server.ts";
-import type { FetchLike } from "./gateway-client.ts";
-import { parseLoopbackUrl } from "./types.ts";
+import { HttpGatewayClient, type FetchLike } from "./gateway-client.ts";
+import { DEFAULT_GATEWAY_URL, parseLoopbackUrl } from "./types.ts";
 
 interface FakeChat {
   readonly jid: string;
@@ -1234,4 +1234,35 @@ test("Touch ID denial on mintGrant surfaces touch_id_denied without mutating sta
   assert.equal((await t.configured("thr_denied")).instructions, null);
 
   await t.harness.lifecycle.dispose();
+});
+
+test("Touch ID timeout on mintGrant returns touch_id_denied instead of offline", async () => {
+  const hangingFetch: FetchLike = (_input, init) =>
+    new Promise((_resolve, reject) => {
+      const signal = init?.signal;
+      if (signal?.aborted) {
+        reject(signal.reason ?? new DOMException("Timed out", "TimeoutError"));
+        return;
+      }
+      signal?.addEventListener("abort", () => {
+        reject(signal.reason ?? new DOMException("Timed out", "TimeoutError"));
+      });
+    });
+
+  const client = new HttpGatewayClient({
+    getBaseUrl: () => DEFAULT_GATEWAY_URL,
+    fetch: hangingFetch,
+    touchIdTimeoutMs: 25,
+  });
+
+  const res = await client.mintGrant({
+    chatJids: ["447700900123@s.whatsapp.net"],
+    tier: "read-only",
+    allowMedia: false,
+    windowDays: 30,
+    ttlMinutes: 60,
+  });
+
+  assert.equal(res.ok, false);
+  assert.equal(res.error.kind, "touch_id_denied");
 });

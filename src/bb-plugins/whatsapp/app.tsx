@@ -13,8 +13,8 @@ import {
   loadAllGrants,
   loadDrafts,
   loadThreadState,
-  pendingBucketKey,
   refreshHealth,
+  resolvePendingGrant,
   setClient,
   toggle,
   useWhatsApp,
@@ -42,6 +42,10 @@ function useSync() {
     }
   });
 
+  useRealtime(GRANTS_CHANGED, () => {
+    void loadAllGrants();
+  });
+
   const connection = useRealtimeConnectionState();
   const previous = useRef(connection);
   useEffect(() => {
@@ -65,14 +69,16 @@ function Overlay() {
   useSync();
   const { grants, pendingGrants, gateway, open } = useWhatsApp();
   if (!open) return null;
+  const resolvedPending = open.threadId === null ? resolvePendingGrant(pendingGrants, open.projectId) : null;
   const grant =
     open.threadId !== null
       ? (grants.get(open.threadId) ?? null)
-      : (pendingGrants.get(pendingBucketKey(open.projectId)) ?? null);
+      : (resolvedPending?.grant ?? null);
   return (
     <WhatsAppPopover
       threadId={open.threadId}
       projectId={open.projectId}
+      pendingProjectId={resolvedPending ? resolvedPending.bucketProjectId : open.projectId}
       grant={grant}
       gateway={gateway}
       anchor={open.anchor}
@@ -84,9 +90,6 @@ function Overlay() {
 
 function Settings() {
   useSync();
-  useRealtime(GRANTS_CHANGED, () => {
-    void loadAllGrants();
-  });
   return <WhatsAppSettings />;
 }
 

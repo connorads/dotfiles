@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { PluginRpcClient } from '@get-bb/plugin-sdk/app';
 import type {
   ActiveGrantRowView,
+  AdminChatView,
   DraftView,
   GatewayHealthView,
   GrantSummaryView,
@@ -32,13 +33,51 @@ export function pendingBucketKey(projectId: string | null | undefined): string {
   return trimmed && trimmed.length > 0 ? trimmed : DEFAULT_PENDING_BUCKET;
 }
 
+export interface ResolvedPendingGrant {
+  readonly grant: GrantSummaryView;
+  readonly bucketProjectId: string | null;
+}
+
+export function resolvePendingGrant(
+  pendingGrants: ReadonlyMap<string, GrantSummaryView | null>,
+  projectId: string | null | undefined,
+): ResolvedPendingGrant | null {
+  const trimmed = projectId?.trim() || null;
+  if (trimmed !== null) {
+    const exact = pendingGrants.get(trimmed) ?? null;
+    if (exact) return { grant: exact, bucketProjectId: trimmed };
+  }
+  const fallback = pendingGrants.get(DEFAULT_PENDING_BUCKET) ?? null;
+  if (fallback) return { grant: fallback, bucketProjectId: null };
+  return null;
+}
+
+export interface ConflictedDraftState {
+  readonly localText: string;
+  readonly conflictDraft: DraftView;
+}
+
+export interface UnsavedDraftState {
+  readonly localText: string;
+  readonly error: string;
+}
+
+function draftConflictKey(threadId: string, draftId: string): string {
+  return `${threadId}\0${draftId}`;
+}
+
 interface State {
   gateway: GatewayHealthView | null;
   grants: ReadonlyMap<string, GrantSummaryView | null>;
+  threadLoadErrors: ReadonlyMap<string, string>;
   pendingGrants: ReadonlyMap<string, GrantSummaryView | null>;
   allGrants: readonly ActiveGrantRowView[] | null;
   allGrantsError: string | null;
   drafts: ReadonlyMap<string, readonly DraftView[]>;
+  draftConflicts: ReadonlyMap<string, ConflictedDraftState>;
+  unsavedDrafts: ReadonlyMap<string, UnsavedDraftState>;
+  minting: boolean;
+  mintingRequest: MintGrantInput | null;
   open: Open;
 }
 
@@ -46,15 +85,21 @@ function initialState(): State {
   return {
     gateway: null,
     grants: new Map(),
+    threadLoadErrors: new Map(),
     pendingGrants: new Map(),
     allGrants: null,
     allGrantsError: null,
     drafts: new Map(),
+    draftConflicts: new Map(),
+    unsavedDrafts: new Map(),
+    minting: false,
+    mintingRequest: null,
     open: null,
   };
 }
 
 let state: State = initialState();
+let mintingInFlight = false;
 const listeners = new Set<() => void>();
 
 function set(patch: Partial<State>): void {
@@ -116,9 +161,14 @@ export async function loadThreadState(threadId: string): Promise<void> {
     const result = await client.call('threadState', { threadId });
     const grants = new Map(state.grants);
     grants.set(threadId, result.grant);
-    set({ grants, gateway: result.gateway });
+    const threadLoadErrors = new Map(state.threadLoadErrors);
+    threadLoadErrors.delete(threadId);
+    set({ grants, threadLoadErrors, gateway: result.gateway });
   } catch (cause) {
-    set({ gateway: { online: false, error: describeCause(cause) } });
+    const error = describeCause(cause);
+    const threadLoadErrors = new Map(state.threadLoadErrors);
+    threadLoadErrors.set(threadId, error);
+    set({ threadLoadErrors, gateway: { online: false, error } });
   }
 }
 
@@ -126,10 +176,23 @@ export async function loadAllGrants(): Promise<ListAllGrantsResultView | null> {
   if (!client) return null;
   try {
     const result = await client.call('listAllGrants', null);
+    const pendingGrants = new Map<string, GrantSummaryView | null>();
+    for (const row of result.grants) {
+      if (!row.pending) continue;
+      pendingGrants.set(pendingBucketKey(row.projectId), {
+        grantId: row.grantId,
+        tier: row.tier,
+        allowMedia: row.allowMedia,
+        windowDays: row.windowDays,
+        expiresAt: row.expiresAt,
+        chats: row.chats,
+      });
+    }
     set({
       allGrants: result.grants,
       allGrantsError: result.gatewayError,
       gateway: result.gateway,
+      pendingGrants,
     });
     return result;
   } catch (cause) {
@@ -163,18 +226,29 @@ export async function unlockChats(): Promise<UnlockChatsResultView> {
     }
     return result;
   } catch (cause) {
-    return { ok: false, code: 'offline', error: describeCause(cause) };
+    return { ok: false, code: 'gateway_error', error: describeCause(cause) };
   }
 }
 
 export async function mintGrant(input: MintGrantInput): Promise<MintGrantResultView> {
+  if (mintingInFlight) {
+    return {
+      ok: false,
+      code: 'bad_request',
+      error: 'Touch ID approval is already in progress.',
+    };
+  }
+  mintingInFlight = true;
+  set({ minting: true, mintingRequest: { ...input, chatJids: [...input.chatJids] } });
   try {
     const result = await rpc().call('mintGrant', input);
     if (result.ok) {
       if (input.threadId !== null) {
         const grants = new Map(state.grants);
         grants.set(input.threadId, result.grant);
-        set({ grants });
+        const threadLoadErrors = new Map(state.threadLoadErrors);
+        threadLoadErrors.delete(input.threadId);
+        set({ grants, threadLoadErrors });
       } else {
         const pendingGrants = new Map(state.pendingGrants);
         pendingGrants.set(pendingBucketKey(input.projectId), result.grant);
@@ -185,7 +259,10 @@ export async function mintGrant(input: MintGrantInput): Promise<MintGrantResultV
     }
     return result;
   } catch (cause) {
-    return { ok: false, code: 'offline', error: describeCause(cause) };
+    return { ok: false, code: 'gateway_error', error: describeCause(cause) };
+  } finally {
+    mintingInFlight = false;
+    set({ minting: false, mintingRequest: null });
   }
 }
 
@@ -207,12 +284,21 @@ export async function revokeGrant(
     if (threadId !== null) {
       const grants = new Map(state.grants);
       grants.set(threadId, null);
+      const threadLoadErrors = new Map(state.threadLoadErrors);
+      threadLoadErrors.delete(threadId);
       const drafts = new Map(state.drafts);
       drafts.set(threadId, []);
-      set({ grants, drafts });
+      const draftConflicts = deleteThreadDraftConflicts(state.draftConflicts, threadId);
+      const unsavedDrafts = deleteThreadDraftConflicts(state.unsavedDrafts, threadId);
+      set({ grants, threadLoadErrors, drafts, draftConflicts, unsavedDrafts });
     } else {
       const pendingGrants = new Map(state.pendingGrants);
       pendingGrants.delete(bucket);
+      for (const [key, item] of pendingGrants) {
+        if (targetId && item?.grantId === targetId) {
+          pendingGrants.delete(key);
+        }
+      }
       set({ pendingGrants });
     }
     if (state.allGrants !== null && targetId) {
@@ -232,12 +318,22 @@ export async function revokeGrantById(grantId: string, threadId?: string | null)
     });
     if (result.revoked) {
       const grants = new Map(state.grants);
+      const threadLoadErrors = new Map(state.threadLoadErrors);
       const drafts = new Map(state.drafts);
+      let draftConflicts = state.draftConflicts;
+      let unsavedDrafts = state.unsavedDrafts;
       for (const [tid, grant] of grants) {
         if (grant?.grantId === grantId || (threadId && tid === threadId)) {
           grants.set(tid, null);
+          threadLoadErrors.delete(tid);
           drafts.set(tid, []);
+          draftConflicts = deleteThreadDraftConflicts(draftConflicts, tid);
+          unsavedDrafts = deleteThreadDraftConflicts(unsavedDrafts, tid);
         }
+      }
+      if (threadId) {
+        draftConflicts = deleteThreadDraftConflicts(draftConflicts, threadId);
+        unsavedDrafts = deleteThreadDraftConflicts(unsavedDrafts, threadId);
       }
       const pendingGrants = new Map(state.pendingGrants);
       for (const [bucket, grant] of pendingGrants) {
@@ -247,7 +343,10 @@ export async function revokeGrantById(grantId: string, threadId?: string | null)
       }
       set({
         grants,
+        threadLoadErrors,
         drafts,
+        draftConflicts,
+        unsavedDrafts,
         pendingGrants,
         ...(state.allGrants !== null
           ? { allGrants: state.allGrants.filter((item) => item.grantId !== grantId) }
@@ -285,6 +384,62 @@ export async function openDraft(threadId: string, draftId: string): Promise<Open
   } catch (cause) {
     return { ok: false, error: describeCause(cause) };
   }
+}
+
+function deleteThreadDraftConflicts<T>(
+  conflicts: ReadonlyMap<string, T>,
+  threadId: string,
+): ReadonlyMap<string, T> {
+  const prefix = `${threadId}\0`;
+  let next: Map<string, T> | null = null;
+  for (const key of conflicts.keys()) {
+    if (key.startsWith(prefix)) {
+      if (!next) next = new Map(conflicts);
+      next.delete(key);
+    }
+  }
+  return next ?? conflicts;
+}
+
+export function getDraftConflict(threadId: string, draftId: string): ConflictedDraftState | null {
+  return state.draftConflicts.get(draftConflictKey(threadId, draftId)) ?? null;
+}
+
+export function setDraftConflict(
+  threadId: string,
+  draftId: string,
+  localText: string,
+  conflictDraft: DraftView,
+): void {
+  const draftConflicts = new Map(state.draftConflicts);
+  draftConflicts.set(draftConflictKey(threadId, draftId), { localText, conflictDraft });
+  set({ draftConflicts });
+}
+
+export function clearDraftConflict(threadId: string, draftId: string): void {
+  const key = draftConflictKey(threadId, draftId);
+  if (!state.draftConflicts.has(key)) return;
+  const draftConflicts = new Map(state.draftConflicts);
+  draftConflicts.delete(key);
+  set({ draftConflicts });
+}
+
+export function getUnsavedDraft(threadId: string, draftId: string): UnsavedDraftState | null {
+  return state.unsavedDrafts.get(draftConflictKey(threadId, draftId)) ?? null;
+}
+
+export function setUnsavedDraft(threadId: string, draftId: string, localText: string, error: string): void {
+  const unsavedDrafts = new Map(state.unsavedDrafts);
+  unsavedDrafts.set(draftConflictKey(threadId, draftId), { localText, error });
+  set({ unsavedDrafts });
+}
+
+export function clearUnsavedDraft(threadId: string, draftId: string): void {
+  const key = draftConflictKey(threadId, draftId);
+  if (!state.unsavedDrafts.has(key)) return;
+  const unsavedDrafts = new Map(state.unsavedDrafts);
+  unsavedDrafts.delete(key);
+  set({ unsavedDrafts });
 }
 
 function upsertDraft(threadId: string, updated: DraftView): void {
@@ -338,7 +493,7 @@ export function toggle(
   if (threadId !== null) {
     void loadThreadState(threadId);
   } else {
-    void refreshHealth();
+    void loadAllGrants();
   }
 }
 
@@ -347,6 +502,7 @@ export function close(): void {
 }
 
 export function resetStoreForTests(): void {
+  mintingInFlight = false;
   state = initialState();
   listeners.forEach((listener) => listener());
 }
@@ -388,4 +544,84 @@ export function summarizeGrantChats(grant: Pick<GrantSummaryView, 'chats'>): str
   if (grant.chats.length === 0) return 'No chats';
   if (grant.chats.length === 1) return grant.chats[0]!.name;
   return `${grant.chats.length} chats`;
+}
+
+export interface ChipState {
+  chipTone: 'warn' | 'danger' | undefined;
+  dotTone: 'ok' | 'warn' | 'danger' | null;
+  expiringSoonText: string | null;
+  offline: boolean;
+  desktopStopped: boolean;
+}
+
+export function deriveChipState(
+  grant: GrantSummaryView | null,
+  gateway: GatewayHealthView | null,
+  nowMs: number,
+): ChipState {
+  const offline = gateway !== null && !gateway.online;
+  const desktopStopped = gateway !== null && gateway.online && !gateway.whatsappDesktopRunning;
+  const remainingMs =
+    grant !== null && grant.expiresAt !== null ? Date.parse(grant.expiresAt) - nowMs : null;
+  const expiringSoon =
+    remainingMs !== null && !Number.isNaN(remainingMs) && remainingMs > 0 && remainingMs < 5 * 60_000;
+  const expiringSoonText = expiringSoon ? `${Math.max(1, Math.ceil(remainingMs / 60_000))}m` : null;
+
+  let chipTone: 'warn' | 'danger' | undefined;
+  let dotTone: 'ok' | 'warn' | 'danger' | null = null;
+  if (grant && offline) {
+    chipTone = 'danger';
+    dotTone = 'danger';
+  } else if (grant && (desktopStopped || expiringSoon)) {
+    chipTone = 'warn';
+    dotTone = 'warn';
+  } else if (grant) {
+    dotTone = 'ok';
+  }
+
+  return { chipTone, dotTone, expiringSoonText, offline, desktopStopped };
+}
+
+export function formatChatTime(iso: string, nowMs: number): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '';
+  const date = new Date(ts);
+  const now = new Date(nowMs);
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) {
+    return new Intl.DateTimeFormat(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+    }).format(date);
+  }
+  const sameYear = date.getFullYear() === now.getFullYear();
+  return new Intl.DateTimeFormat(undefined, {
+    day: 'numeric',
+    month: 'short',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  }).format(date);
+}
+
+export interface SelectedChatsSummary {
+  names: string;
+  extra: number;
+  fullTitle: string;
+}
+
+export function formatSelectedChats(
+  chats: readonly Pick<AdminChatView, 'jid' | 'name'>[],
+  selected: ReadonlySet<string>,
+): SelectedChatsSummary | null {
+  if (selected.size === 0) return null;
+  const chosen = chats.filter((chat) => selected.has(chat.jid));
+  if (chosen.length === 0) return null;
+  const shown = chosen.slice(0, 2);
+  return {
+    names: shown.map((chat) => chat.name).join(', '),
+    extra: Math.max(0, chosen.length - shown.length),
+    fullTitle: chosen.map((chat) => chat.name).join(', '),
+  };
 }

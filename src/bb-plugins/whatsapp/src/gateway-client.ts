@@ -158,15 +158,18 @@ export class HttpGatewayClient implements GatewayPort {
   readonly #getBaseUrl: () => LoopbackUrl;
   readonly #getAdminToken?: () => string | null;
   readonly #fetch: FetchLike;
+  readonly #touchIdTimeoutMs: number;
 
   constructor(options: {
     readonly getBaseUrl: () => LoopbackUrl;
     readonly getAdminToken?: () => string | null;
     readonly fetch?: FetchLike;
+    readonly touchIdTimeoutMs?: number;
   }) {
     this.#getBaseUrl = options.getBaseUrl;
     this.#getAdminToken = options.getAdminToken;
     this.#fetch = options.fetch ?? fetch;
+    this.#touchIdTimeoutMs = options.touchIdTimeoutMs ?? TOUCH_ID_TIMEOUT_MS;
   }
 
   health(signal?: AbortSignal): Promise<Result<GatewayHealth, GatewayError>> {
@@ -214,7 +217,7 @@ export class HttpGatewayClient implements GatewayPort {
         ...(request.label !== undefined ? { label: request.label } : {}),
       },
       schema: MintedGrantResponseSchema,
-      timeoutMs: TOUCH_ID_TIMEOUT_MS,
+      timeoutMs: this.#touchIdTimeoutMs,
       touchIdBoundary: true,
       signal,
     });
@@ -437,6 +440,7 @@ export class HttpGatewayClient implements GatewayPort {
       token: options.token,
       body: options.body,
       timeoutMs: options.timeoutMs,
+      touchIdBoundary: options.touchIdBoundary,
       signal: options.signal,
     });
     if (!sent.ok) return sent;
@@ -469,6 +473,7 @@ export class HttpGatewayClient implements GatewayPort {
       readonly token?: GrantToken;
       readonly body?: unknown;
       readonly timeoutMs: number;
+      readonly touchIdBoundary?: boolean;
       readonly signal?: AbortSignal;
     },
   ): Promise<Result<Response, GatewayError>> {
@@ -501,6 +506,12 @@ export class HttpGatewayClient implements GatewayPort {
       });
       return ok(response);
     } catch (cause) {
+      if (options.touchIdBoundary && timeoutSignal.aborted && !options.signal?.aborted) {
+        return err({
+          kind: "touch_id_denied",
+          message: "Touch ID confirmation timed out. Try again.",
+        });
+      }
       const detail = cause instanceof Error ? cause.message : String(cause);
       return err({
         kind: "offline",

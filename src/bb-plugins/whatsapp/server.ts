@@ -173,7 +173,7 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
     return { action: "proceed" };
   });
 
-  // Expose WhatsApp tools ONLY when this exact thread holds a live, non-expired grant.
+  // Attach the WhatsApp skill and instructions only when this thread holds a live grant; tool calls fail closed server-side.
   bb.agents.configure((ctx) => service.configureForThread(ctx.thread.id));
 
   registerAgentTools(bb, service);
