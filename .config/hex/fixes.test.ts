@@ -31,6 +31,8 @@ test("public tool names get their official spelling", () => {
     .toBe("install Fnox.app, use Fnox.app, read global AGENTS.md")
   expect(fixMishearings("use Tmux, PsychoScript, backblaze, Openclaw, PassKey, co-pilot, Py and Claude chat"))
     .toBe("use tmux, Psychoscript, Backblaze, OpenClaw, Passkey, Copilot, Pi and Claude Chat")
+  expect(fixMishearings("run PNPM and ask deep mind"))
+    .toBe("run pnpm and ask DeepMind")
 })
 
 test("file names, packages and paths keep their spelling", () => {
@@ -38,6 +40,6 @@ test("file names, packages and paths keep their spelling", () => {
     .toBe("edit openapi.yaml, add @tanstack/query, run sqlite3, supabase-js, agy-swarm and dependabot.yml")
   expect(fixMishearings("open foo/agents.md, run hk-test, check ty.toml and agentsXmd"))
     .toBe("open foo/agents.md, run hk-test, check ty.toml and agentsXmd")
-  expect(fixMishearings("edit script.py, tmux.conf, py-test and passkey.json"))
-    .toBe("edit script.py, tmux.conf, py-test and passkey.json")
+  expect(fixMishearings("edit script.py, tmux.conf, py-test, pnpm-workspace.yaml and passkey.json"))
+    .toBe("edit script.py, tmux.conf, py-test, pnpm-workspace.yaml and passkey.json")
 })
