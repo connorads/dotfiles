@@ -1,0 +1,13 @@
+#!/usr/bin/env zsh
+# codex-config-apply: overlay portable ~/.config/codex/base.toml onto ~/.codex/config.toml
+# Wrapper around ~/src/codex-config/codex_config.py (stdlib-only Python).
+emulate -L zsh
+
+local impl=~/src/codex-config/codex_config.py
+
+if ! command -v python3 &>/dev/null; then
+  print -u2 "codex-config-apply: python3 absent"
+  return 1
+fi
+
+python3 "$impl" "$@"

@@ -1,0 +1,7 @@
+# Typecheck gate for the Codex config overlay tool (hk py-typecheck-codex-config).
+project-includes = ["codex_config.py"]
+project-excludes = ["test_*.py"]
+preset = "strict"
+
+[errors]
+unused-type-ignore = true

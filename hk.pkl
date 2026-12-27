@@ -89,6 +89,7 @@ local fast_steps = new Mapping<String, Step> {
             ".hk-hooks/adr-unique-number.sh",
             ".hk-hooks/no-gitlinks.sh",
             ".hk-hooks/no-home-fnox-toml.sh",
+            ".hk-hooks/codex-config-guard.sh",
             ".hk-hooks/private-terms.py",
             ".hk-hooks/bb-plugins-scope.sh",
             ".hk-hooks/ts-tests.sh"
@@ -713,9 +714,40 @@ local fast_steps = new Mapping<String, Step> {
         check = "python3 .config/skills/personal/update-vendored-skills/scripts/skill-gaps.py check .config/skills/vendor"
     }
 
+    // ~/.codex/config.toml is untracked local state overlaid from
+    // .config/codex/base.toml. Block staging the live file even via `add -f`,
+    // and keep machine-local [projects.*] or [desktop*] tables out of base.toml.
     ["codex-config-trust"] {
-        glob = List(".codex/config.toml")
-        check = "git show :{{files}} | rg -q '^\\[projects\\.' && { echo '.codex/config.toml contains staged machine-local [projects.*] trust state' >&2; exit 1; } || exit 0"
+        check = "bash .hk-hooks/codex-config-guard.sh"
+
+        local setup = "mkdir -p .hk-hooks && cp '{{root}}/.hk-hooks/codex-config-guard.sh' .hk-hooks/ && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git init -q ."
+
+        tests {
+            ["staging .codex/config.toml fails"] {
+                tmpdir = true
+                write { [".codex/config.toml"] = "model = \"gpt-5.5\"\n" }
+                before = setup + " && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git add -f .codex/config.toml"
+                expect {
+                    code = 1
+                    stderr = "untracked local state"
+                }
+            }
+            ["desktop table in base.toml fails"] {
+                tmpdir = true
+                write { [".config/codex/base.toml"] = "[desktop.daybreak-enabled]\naccountId = \"x\"\n" }
+                before = setup + " && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git add -f .config/codex/base.toml"
+                expect {
+                    code = 1
+                    stderr = "machine-local"
+                }
+            }
+            ["clean base.toml passes"] {
+                tmpdir = true
+                write { [".config/codex/base.toml"] = "model_verbosity = \"low\"\n" }
+                before = setup + " && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git add -f .config/codex/base.toml"
+                expect { code = 0 }
+            }
+        }
     }
 
     // Block local Claude profile aliases/state and auth override variables that
@@ -1469,6 +1501,10 @@ local fast_steps = new Mapping<String, Step> {
         glob = List("src/nix-pins/nix_pins.py", "src/nix-pins/pyrefly.toml")
         check = "bash .hk-hooks/py-typecheck.sh src/nix-pins"
     }
+    ["py-typecheck-codex-config"] {
+        glob = List("src/codex-config/codex_config.py", "src/codex-config/pyrefly.toml")
+        check = "bash .hk-hooks/py-typecheck.sh src/codex-config"
+    }
 
     // Each flat script dir's pytest suite runs by naming the dir. Missing uv
     // warns and passes.
@@ -1479,6 +1515,10 @@ local fast_steps = new Mapping<String, Step> {
     ["py-tests-nix-pins"] {
         glob = List("src/nix-pins/*.py", "src/nix-pins/pytest.ini")
         check = "bash .hk-hooks/py-tests-dir.sh src/nix-pins"
+    }
+    ["py-tests-codex-config"] {
+        glob = List("src/codex-config/*.py", "src/codex-config/pytest.ini")
+        check = "bash .hk-hooks/py-tests-dir.sh src/codex-config"
     }
 
     // The checkers' own pytest suites (.hk-hooks/test_*.py), so a checker

@@ -6,7 +6,7 @@ emulate -L zsh
 # Since Claude Code v2.1.153 the /model picker persists the selection by writing
 # a "model" key into user settings.json (Enter or `/model <name>` saves; only
 # `s` in the picker is session-only). There is no opt-out, so treat the key as
-# machine-local state and drop it here, mirroring codex-config-clean.
+# machine-local state and drop it here, mirroring pi-agent-settings-clean.
 #
 # Auth/provider selectors are also machine-local: committing them can leak token
 # helper paths or make another machine silently prefer API/cloud-provider auth

@@ -26,6 +26,7 @@ mise run skill-checks  # colocated skill-script tests, all tiers
 mise run zsh-tests     # the whole bats suite
 prose [path...]        # lint markdown and code comments against the house rules, in any repo
 telemetry-bb-sync      # apply Nix telemetry defaults to BB's global environment
+codex-config-apply     # overlay ~/.config/codex/base.toml onto untracked ~/.codex/config.toml
 bb-deploy <sub>         # Mini BB deployment: prepare, adopt, activate, status
 ccp [-y] [<name>]      # launch Claude Code on an account (bare = picker)
 ccp ls | ccp --new <n> # list accounts | create an account (unknown names fail)

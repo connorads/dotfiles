@@ -4,6 +4,7 @@
 # Common settings for all users across macOS and Linux
 {
   pkgs,
+  lib,
   config,
   ...
 }:
@@ -59,9 +60,6 @@
       # script below.
       hook.identity-guard.command = "${config.xdg.configHome}/git/hooks/identity-guard";
       hook.identity-guard.event = "pre-commit";
-      filter.codex-config.clean = "codex-config-clean";
-      filter.codex-config.smudge = "cat";
-      filter.codex-config.required = true;
       filter.claude-settings.clean = "claude-settings-clean";
       filter.claude-settings.smudge = "cat";
       filter.claude-settings.required = true;
@@ -191,4 +189,10 @@
     # The skill set is vendored and reviewed in ~/.config/skills/vendor.
     HYPERFRAMES_SKIP_SKILLS = "1";
   };
+
+  home.activation.codexConfig = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    if [ -f "$HOME/src/codex-config/codex_config.py" ] && [ -f "$HOME/.config/codex/base.toml" ]; then
+      run ${pkgs.python3}/bin/python3 "$HOME/src/codex-config/codex_config.py"
+    fi
+  '';
 }

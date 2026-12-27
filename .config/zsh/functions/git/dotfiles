@@ -10,7 +10,7 @@ _dotfiles_refresh_clean_filtered() {
   local line file_path stage
   local -a files changed index_lines
   local -A changed_paths
-  files=(.codex/config.toml .claude/settings.json .pi/agent/settings.json)
+  files=(.claude/settings.json .pi/agent/settings.json)
 
   # One filtered comparison finds real worktree changes. Clean-only churn is
   # absent, so its existing index entry can be reinserted to invalidate stat
@@ -28,13 +28,13 @@ _dotfiles_refresh_clean_filtered() {
     index_lines+=("$line")
   done < <(_dotfiles_git ls-files -s -- "${files[@]}")
 
-  (( ${#index_lines} )) || return 0
+  ((${#index_lines})) || return 0
   printf '%s\n' "${index_lines[@]}" | _dotfiles_git update-index --index-info 2>/dev/null
 }
 
 case ${1:-} in
-  status|diff|stash)
-    _dotfiles_refresh_clean_filtered
-    ;;
+status | diff | stash)
+  _dotfiles_refresh_clean_filtered
+  ;;
 esac
 _dotfiles_git "$@"

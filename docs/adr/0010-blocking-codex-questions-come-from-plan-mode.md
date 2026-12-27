@@ -1,7 +1,7 @@
 # Blocking Codex questions come from Plan mode
 
 `features.default_mode_request_user_input` is off in
-[`.codex/config.toml`](../../.codex/config.toml). Structured question cards exist
+[`.config/codex/base.toml`](../../.config/codex/base.toml) (applied to `~/.codex/config.toml`). Structured question cards exist
 in Plan mode, where they block; Default mode has no question tool and Codex asks
 a plain-text question that ends the turn.
 

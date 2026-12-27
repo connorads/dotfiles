@@ -68,7 +68,6 @@
 
 !/.codex/
 /.codex/**
-!/.codex/config.toml
 !/.codex/hooks.json
 !/.codex/rules/
 !/.codex/rules/safety.rules
@@ -107,6 +106,10 @@
 # skl config only; the implementation lives in /src/skl (docs/adr/0006)
 !/.config/skl/
 !/.config/skl/config.json
+
+# Portable Codex base config overlaid onto untracked ~/.codex/config.toml
+!/.config/codex/
+!/.config/codex/base.toml
 
 
 # public skills home (authoring root; symlinked from .config/skills/public).
@@ -212,6 +215,12 @@
 !/src/nix-pins/**
 /src/nix-pins/__pycache__/
 /src/nix-pins/.pytest_cache/
+
+# codex-config: overlay portable ~/.config/codex/base.toml onto ~/.codex/config.toml
+!/src/codex-config/
+!/src/codex-config/**
+/src/codex-config/__pycache__/
+/src/codex-config/.pytest_cache/
 
 # opencode-plugins: versioned OpenCode policy adapters over agent-guard
 !/src/opencode-plugins/
