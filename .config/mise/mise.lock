@@ -649,6 +649,18 @@ url = "https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.2.5.
 checksum = "sha512:53019bd8c209a8b4a1e307eb92fa8d880a211b559fe6df7a371ef5d7742f9ad0a7e4b1a29a65d83744dbd5c843d2631145d3ef9d482e7af291770334b71658d5"
 url = "https://registry.npmjs.org/@opencode/cli-darwin-arm64/-/cli-darwin-arm64-2.2.5.tgz"
 
+[[tools."http:silk"]]
+version = "11966-ba5700315b13"
+backend = "http:silk"
+
+[tools."http:silk"."platforms.linux-x64"]
+checksum = "sha256:c012856dbb84d119d2cc826b926a156eac73a3c280117bc534ee7ba9b518f259"
+url = "https://releases.silklang.org/11966-ba5700315b13/silk-linux-x86_64.tar.gz"
+
+[tools."http:silk"."platforms.macos-arm64"]
+checksum = "sha256:ffa522a4bcccf929b29af6d52d7d66d253aeed61281240bbd5da35f55a422c3c"
+url = "https://releases.silklang.org/11966-ba5700315b13/silk-macos-arm64.tar.gz"
+
 [[tools."http:spock"]]
 version = "0.13.0"
 backend = "http:spock"
