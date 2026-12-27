@@ -15,13 +15,6 @@ regexTarget = "secret"
 regexes = ['''^(0123456789abcdef){2,}$''']
 
 [[allowlists]]
-description = "T3 Code keybinding shortcuts (\"key\": \"mod+shift+enter\") trip generic-api-key"
-condition = "AND"
-paths = ['''^\.t3/userdata/keybindings\.json$''']
-regexTarget = "secret"
-regexes = ['''^(mod|meta|cmd|ctrl|alt|shift)(\+[a-z0-9]+)+$''']
-
-[[allowlists]]
 description = "Modern Web Guidance WebCrypto algorithm names are public identifiers"
 condition = "AND"
 paths = ['''^\.config/skills/vendor/\.agents/skills/modern-web-guidance/guides/security/client-side-encryption\.md$''']

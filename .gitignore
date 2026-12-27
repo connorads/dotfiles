@@ -88,11 +88,6 @@
 /.gemini/config/skills/**
 !/.gemini/config/skills/*
 
-!/.t3/
-/.t3/**
-!/.t3/userdata/
-!/.t3/userdata/keybindings.json
-
 !/.config/
 /.config/**
 /.config/fnox/
