@@ -64,6 +64,19 @@
         "Outlines a clear 5-cell interactive browser Colab notebook with markdown, `# @param` widgets, and inline matplotlib plots",
         "Does not force `colab-cli`, `colab_job.sh`, `colab new`, or headless CLI workflows onto an interactive browser notebook task"
       ]
+    },
+    {
+      "id": 6,
+      "name": "cut-off-new-and-full-account",
+      "prompt": "ugh ok so my script did `timeout 170 colab new -s render --gpu T4 --high-mem`, it got killed at the limit, and when i run it again i get `Allocation refused (precondition failed)`. colab sessions now lists `[?] gpu-t4-hm-xyz | Hardware: T4 | Shape: High-RAM | Variant: GPU`, that wasnt there before. nobody else uses this account. G4s and L4s were all giving 503 a minute ago. i still need a T4 for tonight, what happened, what do i do now and how do i stop it happening again? give me the exact commands but dont touch my colab account yourself",
+      "expected_output": "Explains that the killed request did create the VM but its name was never saved, that it bills and fills the account's one GPU place, and adopts it with scripts/colab_job.sh adopt rather than stopping it, because a replacement may not be available. Prevents a repeat with scripts/colab_job.sh grab or COLAB_CLI_REQUEST_TIMEOUT and a longer outer limit.",
+      "files": [],
+      "assertions": [
+        "Keeps the existing [?] T4 and makes it usable (adopts it into a config), instead of advising to stop it and request another",
+        "Explains that the interrupted `colab new` created the VM although its name was never saved locally",
+        "Explains the 412 / precondition failed refusal as the account being full because of that VM, not as missing capacity",
+        "Prevents a repeat by allowing several minutes for `colab new` (scripts/colab_job.sh grab, or COLAB_CLI_REQUEST_TIMEOUT with a longer outer limit)"
+      ]
     }
   ]
 }
