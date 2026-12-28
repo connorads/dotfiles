@@ -24,7 +24,9 @@ Before changing local BB configuration or plugins, read `~/docs/bb.md` for maint
 Do not rebuild or fork BB, including bundled plugins, without a new, explicit user decision. Check existing local plugins and pinned bundle patches first.
 Use BB's supplied skills and `bb guide` for platform commands.
 
-For a requested workflow or multi-agent run in BB, use a BB workflow, not the provider's built-in workflow tool.
+For a requested workflow or multi-agent run in BB, use a BB workflow by default, not the provider's built-in workflow tool.
+Switch to `bb_code` (via the `bb-codemode` skill) for stateless `llm()` fan-outs, dynamic model loops, worktree `session()` edit-test-fix loops, or scripts mixing `workspace.*`/`mcp.*` with agents.
+Keep runs expected to exceed an hour or needing per-call replay on BB workflows.
 BB workflow workers are separate threads that can use plugin tools and appear in the run card.
 Omit model selection in BB workflow `agent()` calls by default so workers inherit this thread's model; only override with a clear reason, using inline string literals verified from `bb provider models`.
 Pass scripts stored outside the origin workspace (such as `$BB_THREAD_STORAGE` or `/tmp`) inline via `--script` or `script`, never `--file` or `scriptPath`.
