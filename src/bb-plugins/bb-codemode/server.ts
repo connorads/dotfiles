@@ -71,9 +71,9 @@ const bbCodeInputSchema = z.object({
     .number()
     .int()
     .min(1_000)
-    .max(3_600_000)
+    .max(14_400_000)
     .optional()
-    .describe('run: Hard timeout in ms before aborting the script and cleaning up sessions/worktrees.'),
+    .describe('run: Hard timeout in ms before aborting the script and cleaning up sessions/worktrees (max 4h / 14400000 ms).'),
   runId: z.string().optional().describe('status | stop | history: Run ID to inspect or stop.'),
   cursor: z.number().int().min(0).optional().describe('history: Zero-based call cursor offset.'),
   limit: z.number().int().min(1).max(100).optional().describe('history: Max call records per page (1-100).'),

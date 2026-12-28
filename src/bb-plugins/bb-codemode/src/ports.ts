@@ -200,6 +200,9 @@ export interface SynthRequest {
   readonly schema: Record<string, unknown> | null;
   readonly model?: string;
   readonly maxTokens?: number;
+  readonly timeoutMs?: number;
+  /** Called immediately after a Tier-2 hidden synth thread spawns so the ledger tracks it before completion. */
+  readonly onThreadSpawned?: (threadId: string) => Effect.Effect<void>;
 }
 
 export interface SynthInterface {

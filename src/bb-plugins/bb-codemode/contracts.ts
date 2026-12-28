@@ -116,14 +116,19 @@ export const runSummarySchema = z.object({
 });
 export type RunSummary = z.infer<typeof runSummarySchema>;
 
+export const MIN_EXEC_TIMEOUT_MS = 100;
+export const MAX_EXEC_TIMEOUT_MS = 600_000;
+export const MIN_EXEC_OUTPUT_BYTES = 1_024;
+export const MAX_EXEC_OUTPUT_BYTES = 262_144;
+
 export const hostContract = defineRpcContract({
   exec: {
     input: z.object({
       rootPath: z.string().min(1),
       cmd: z.string().min(1),
       cwd: z.string().min(1).optional(),
-      timeoutMs: z.number().int().min(100).max(600_000).optional(),
-      maxOutputBytes: z.number().int().min(1024).max(262_144).optional(),
+      timeoutMs: z.number().int().min(MIN_EXEC_TIMEOUT_MS).max(MAX_EXEC_TIMEOUT_MS).optional(),
+      maxOutputBytes: z.number().int().min(MIN_EXEC_OUTPUT_BYTES).max(MAX_EXEC_OUTPUT_BYTES).optional(),
     }),
     output: z.object({
       exitCode: z.number().int().nullable(),

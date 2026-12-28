@@ -24,7 +24,7 @@ description: Run QuickJS bb_code scripts that compose workspace I/O, MCP/Executo
 | `label` | `string` | Short title shown on the live run card. |
 | `args` | `object` | JSON-serialisable parameters exposed as global `args`. |
 | `wait` | `number` | Foreground wait seconds (default 60, max 120) before auto-backgrounding. |
-| `timeoutMs` | `number` | Hard script deadline before aborting and cleaning up sessions and worktrees. |
+| `timeoutMs` | `number` | Hard script deadline (1s to 4h) before aborting and cleaning up sessions and worktrees. |
 | `runId` | `string` | Run ID for `status`, `stop`, or `history` (with optional `cursor` and `limit`). |
 
 Inline large prompts or data without escaping quotes using `// @input:` heredocs inside `code`:
@@ -57,7 +57,7 @@ Model specs accept `provider/model#effort` (for example `codex/gpt-6.3-astra#low
   - `await s.diff()` -> `{ files: [{ path, status }], patch }` (includes untracked `??` file patches)
   - `await s.close()` (waits for thread archive and worktree deletion; run scope also cleans up on exit)
 - **`llm(opts)`** - Stateless synthesis, extraction, or judging call with **no tools** (tool use fails with `SynthToolUse`).
-  Options: `{ prompt, system?, input?, schema?, model?, maxTokens?, label? }`. Returns parsed JSON when `schema` is set, otherwise text.
+  Options: `{ prompt, system?, input?, schema?, model?, maxTokens?, timeoutMs?, label? }`. Returns parsed JSON when `schema` is set, otherwise text.
 - **`llm.map(items, fnOrOpts, opts?)`** - Bounded-concurrency map over `items` using `llm()`.
 - **`workspace`** - Direct local workspace operations (all confined to the thread workspace root):
   - `workspace.read(path)` -> `string`

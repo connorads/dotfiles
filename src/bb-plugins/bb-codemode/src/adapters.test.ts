@@ -1199,6 +1199,26 @@ describe('WorkspaceHost adapter', () => {
     }).pipe(Effect.provide(workspaceLayer(host, memoryLedger())));
   });
 
+  it.effect('clamps exec maxOutputBytes and timeoutMs to hostContract bounds instead of rejecting', () => {
+    const host = makeRig({ hostRpc: answerHostRpc });
+    const target = { hostId: 'host_1', rootPath: '/repo', environmentId: 'env_1' };
+    return Effect.gen(function* () {
+      const workspace = yield* WorkspaceHost;
+      yield* workspace.exec(target, 'pnpm test', { maxOutputBytes: 1_000_000, timeoutMs: 900_000 });
+      yield* workspace.exec(target, 'echo hi', { maxOutputBytes: 128, timeoutMs: 10 });
+      expect(host.harness.experimental_hostRpcCalls[0]).toMatchObject({
+        method: 'exec',
+        input: { rootPath: '/repo', cmd: 'pnpm test', maxOutputBytes: 262_144, timeoutMs: 600_000 },
+        timeoutMs: 615_000,
+      });
+      expect(host.harness.experimental_hostRpcCalls[1]).toMatchObject({
+        method: 'exec',
+        input: { rootPath: '/repo', cmd: 'echo hi', maxOutputBytes: 1_024, timeoutMs: 100 },
+        timeoutMs: 15_100,
+      });
+    }).pipe(Effect.provide(workspaceLayer(host, memoryLedger())));
+  });
+
   it('resolveWithinRoot rejects escapes', () => {
     expect(resolveWithinRoot('/repo', 'a/../b.ts')).toBe('/repo/b.ts');
     expect(resolveWithinRoot('/repo/', '/repo/x')).toBe('/repo/x');
@@ -1235,6 +1255,11 @@ const synthRequest = (overrides: Partial<SynthRequest> = {}): SynthRequest => ({
   schema: { type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'] },
   ...overrides,
 });
+
+const recordSpawnedThread = (spawned: string[]) => (threadId: string) =>
+  Effect.sync(() => {
+    spawned.push(threadId);
+  });
 
 const httpConfig: SynthConfig = { synthBaseUrl: 'https://llm.test/v1/', synthApiKey: 'sk-test', synthModel: 'cheap-1' };
 
@@ -1310,7 +1335,11 @@ describe('Synth adapter', () => {
     synthEvents(host, [agentMessageItem('{"summary":"ok"}')]);
     return Effect.gen(function* () {
       const synth = yield* Synth;
-      expect(yield* synth.complete(synthRequest())).toEqual({ summary: 'ok' });
+      const spawned: string[] = [];
+      expect(
+        yield* synth.complete(synthRequest({ onThreadSpawned: recordSpawnedThread(spawned) })),
+      ).toEqual({ summary: 'ok' });
+      expect(spawned).toEqual(['thr_synth']);
       const spawn = sdkArgs(host, 'threads.spawn')[0];
       expect(spawn).toMatchObject({
         visibility: 'hidden',
@@ -1419,6 +1448,29 @@ describe('Synth adapter', () => {
       expect(sdkArgs(host, 'threads.send')).toHaveLength(1);
       expect(sdkArgs(host, 'threads.archive')).toHaveLength(1);
     }).pipe(Effect.provide(makeSynthLayer(host.bb, () => ({}))));
+  });
+
+  it.live('Tier 2 honours per-call request.timeoutMs and archives the timed-out synth thread', () => {
+    const host = makeRig();
+    stubSdk(host.harness.sdk, {
+      threads: {
+        spawn: async () => makeThread({ id: 'thr_slow_synth' }),
+      },
+    });
+    return Effect.gen(function* () {
+      const synth = yield* Synth;
+      const spawned: string[] = [];
+      const error = yield* Effect.flip(
+        synth.complete(synthRequest({ timeoutMs: 25, onThreadSpawned: recordSpawnedThread(spawned) })),
+      );
+      expect(spawned).toEqual(['thr_slow_synth']);
+      expect(error).toMatchObject({
+        _tag: 'Codemode.WorkerFailed',
+        threadId: 'thr_slow_synth',
+        reason: 'Synth thread timed out after 25 ms.',
+      });
+      expect(sdkArgs(host, 'threads.archive')).toEqual([expect.objectContaining({ threadId: 'thr_slow_synth' })]);
+    }).pipe(Effect.provide(makeSynthLayer(host.bb, () => ({}), { threadTimeoutMs: 60_000 })));
   });
 
   it('detects tool items in thread events', () => {

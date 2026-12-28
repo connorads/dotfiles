@@ -472,7 +472,11 @@ interface WorkspaceHostTestInterface extends WorkspaceHostInterface {
     ReadonlyArray<{ readonly target: WorkspaceTarget; readonly relPath: string; readonly content: string }>
   >;
   readonly execCalls: () => Effect.Effect<
-    ReadonlyArray<{ readonly target: WorkspaceTarget; readonly cmd: string }>
+    ReadonlyArray<{
+      readonly target: WorkspaceTarget;
+      readonly cmd: string;
+      readonly opts?: { readonly cwd?: string; readonly timeoutMs?: number; readonly maxOutputBytes?: number };
+    }>
   >;
   readonly diffCalls: () => Effect.Effect<ReadonlyArray<WorkspaceTarget>>;
   readonly activeWorktrees: () => Effect.Effect<ReadonlySet<string>>;
@@ -572,7 +576,11 @@ const workspaceHostTestLayer = Layer.effectContext(
       ReadonlyArray<{ readonly target: WorkspaceTarget; readonly relPath: string; readonly content: string }>
     >([]);
     const execCallsRef = yield* Ref.make<
-      ReadonlyArray<{ readonly target: WorkspaceTarget; readonly cmd: string }>
+      ReadonlyArray<{
+        readonly target: WorkspaceTarget;
+        readonly cmd: string;
+        readonly opts?: { readonly cwd?: string; readonly timeoutMs?: number; readonly maxOutputBytes?: number };
+      }>
     >([]);
     const diffCallsRef = yield* Ref.make<ReadonlyArray<WorkspaceTarget>>([]);
     const wtSeqRef = yield* Ref.make(0);
@@ -633,9 +641,12 @@ const workspaceHostTestLayer = Layer.effectContext(
           const cap = limit ?? 100;
           return { matches: matches.slice(0, cap), truncated: matches.length > cap };
         }),
-      exec: (target, cmd) =>
+      exec: (target, cmd, opts) =>
         Effect.gen(function* () {
-          yield* Ref.update(execCallsRef, (list) => [...list, { target, cmd }]);
+          yield* Ref.update(execCallsRef, (list) => [
+            ...list,
+            ...(opts !== undefined ? [{ target, cmd, opts }] : [{ target, cmd }]),
+          ]);
           const handler = yield* Ref.get(execHandlerRef);
           return yield* handler(target, cmd);
         }),
@@ -3304,6 +3315,66 @@ const testReconcileNotifiesBackgroundRuns = () =>
     expect(notices[1]?.message).toContain('unknown');
   }).pipe(Effect.provide(makeTestEnv()));
 
+const testExecClampingAndLlmTimeoutAndSynthThreadTracking = () =>
+  Effect.gen(function* () {
+    const p = yield* probe;
+    yield* p.synth.setHandler((req) =>
+      Effect.gen(function* () {
+        if (req.onThreadSpawned !== undefined) {
+          yield* req.onThreadSpawned(`thr_synth_${req.label}`);
+        }
+        return `ok:${req.label}`;
+      }),
+    );
+
+    const outcome = yield* p.engine.startRun({
+      depth: 0,
+      originThreadId: 'thr_limits',
+      code: `
+        await workspace.exec('echo big', { maxOutputBytes: 512000, timeoutMs: 999999 });
+        await workspace.exec('echo small', { maxOutputBytes: 64, timeoutMs: 5 });
+        const one = await llm({ label: 'judge', prompt: 'score', timeoutMs: 1200000 });
+        const mapped = await llm.map(['a', 'b'], (x) => ({ label: 'item-' + x, prompt: x }), { timeoutMs: 900000 });
+        return { one, mapped };
+      `,
+    });
+    expect(outcome.mode).toBe('inline');
+    if (outcome.mode === 'inline') {
+      expect(outcome.value).toEqual({ one: 'ok:judge', mapped: ['ok:item-a', 'ok:item-b'] });
+    }
+
+    const execCalls = yield* p.workspace.execCalls();
+    expect(execCalls[0]?.opts).toEqual({ maxOutputBytes: 262_144, timeoutMs: 600_000 });
+    expect(execCalls[1]?.opts).toEqual({ maxOutputBytes: 1_024, timeoutMs: 100 });
+
+    const synthCalls = yield* p.synth.calls();
+    expect(synthCalls.map((c) => ({ label: c.label, timeoutMs: c.timeoutMs }))).toEqual([
+      { label: 'judge', timeoutMs: 1_200_000 },
+      { label: 'item-a', timeoutMs: 900_000 },
+      { label: 'item-b', timeoutMs: 900_000 },
+    ]);
+
+    const run = yield* p.ledger.getRun(outcome.runId);
+    const llmCalls = run?.calls.filter((c) => c.kind === 'llm') ?? [];
+    expect(llmCalls.map((c) => ({ label: c.label, threadId: c.threadId }))).toEqual([
+      { label: 'judge', threadId: 'thr_synth_judge' },
+      { label: 'item-a', threadId: 'thr_synth_item-a' },
+      { label: 'item-b', threadId: 'thr_synth_item-b' },
+    ]);
+    const journal = yield* p.ledger.listJournalEntries(outcome.runId);
+    const llmJournal = journal.filter((e) => e.kind === 'llm');
+    expect(llmJournal.map((e) => ({ label: e.label, threadId: e.threadId }))).toEqual([
+      { label: 'judge', threadId: 'thr_synth_judge' },
+      { label: 'item-a', threadId: 'thr_synth_item-a' },
+      { label: 'item-b', threadId: 'thr_synth_item-b' },
+    ]);
+
+    const badTimeout = yield* Effect.flip(
+      p.engine.startRun({ depth: 0, originThreadId: 'thr_limits', code: `await llm('x', { timeoutMs: 0 });` }),
+    );
+    expect(badTimeout.reason).toContain('llm(): timeoutMs must be a positive number');
+  }).pipe(Effect.provide(makeTestEnv()));
+
 describe('hardening regressions', () => {
   it.effect('P0-C resume replays the whole ancestry: A(1..3) -> B(fails after 2) -> C replays 1..3', testTransitiveResumeAncestry);
   it.effect('P0-D a succeeded mutation without a result is demoted to unknown and blocks resume', testCorruptedMutationBlocksResume);
@@ -3314,6 +3385,7 @@ describe('hardening regressions', () => {
   it.effect('P1 log() caps each line and never bumps run.updatedAt', testLogCapDoesNotTouchUpdatedAt);
   it.live('P1 concurrent session.close() calls share one teardown', testConcurrentSessionCloseSharesTeardown);
   it.live('P1 concurrent disjoint owns writers succeed despite sibling and cache writes', testParallelDisjointOwnsSucceedsWithSiblingAndCacheWrites);
+  it.effect('P1 clamps exec limits, forwards llm() timeoutMs, and records Tier-2 synth threadId', testExecClampingAndLlmTimeoutAndSynthThreadTracking);
   it('backgrounded run interrupted by disposal notifies its origin with resumeRunId', testBackgroundDisposeNotifiesOrigin);
   it.effect('reconcileOnBoot notifies interrupted backgrounded runs without notifying foreground runs', testReconcileNotifiesBackgroundRuns);
 });

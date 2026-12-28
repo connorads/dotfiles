@@ -247,6 +247,14 @@ describe('bb-codemode server: bb_code run', () => {
     ]);
   });
 
+  it('accepts script timeoutMs up to 4 hours and rejects values above 4 hours', async () => {
+    const rig = await loadRig();
+    const ok = await callCode(rig, { code: 'return 1', timeoutMs: 14_400_000 }, ORIGIN);
+    expect(isErrorResult(ok)).toBe(false);
+    expect(rig.spy.started[0]).toMatchObject({ timeoutMs: 14_400_000 });
+    await expect(callCode(rig, { code: 'return 1', timeoutMs: 14_400_001 }, ORIGIN)).rejects.toThrow();
+  });
+
   it('fails closed on corrupt, synth or unreadable metadata and never starts a run', async () => {
     const rig = await loadRig({
       sdk: {

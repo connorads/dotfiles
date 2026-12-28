@@ -20,6 +20,10 @@ import {
   type CallKind,
   type CallView,
   type JournalEntryRecord,
+  MAX_EXEC_OUTPUT_BYTES,
+  MAX_EXEC_TIMEOUT_MS,
+  MIN_EXEC_OUTPUT_BYTES,
+  MIN_EXEC_TIMEOUT_MS,
   type PermissionMode,
   RUN_DIRECTIVE,
   type RunView,
@@ -384,6 +388,10 @@ export function isJsonValue(value: unknown): value is JsonValue {
   }
 }
 
+function clampExecInt(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, Math.floor(value)));
+}
+
 function parseExecOpts(
   execOpts: unknown,
 ):
@@ -393,8 +401,16 @@ function parseExecOpts(
     return undefined;
   }
   const cwd = asOptionalString(execOpts['cwd']);
-  const timeoutMs = asOptionalNumber(execOpts['timeoutMs']);
-  const maxOutputBytes = asOptionalNumber(execOpts['maxOutputBytes']);
+  const rawTimeoutMs = asOptionalNumber(execOpts['timeoutMs']);
+  const rawMaxOutputBytes = asOptionalNumber(execOpts['maxOutputBytes']);
+  const timeoutMs =
+    rawTimeoutMs !== undefined
+      ? clampExecInt(rawTimeoutMs, MIN_EXEC_TIMEOUT_MS, MAX_EXEC_TIMEOUT_MS)
+      : undefined;
+  const maxOutputBytes =
+    rawMaxOutputBytes !== undefined
+      ? clampExecInt(rawMaxOutputBytes, MIN_EXEC_OUTPUT_BYTES, MAX_EXEC_OUTPUT_BYTES)
+      : undefined;
   return {
     ...(cwd !== undefined ? { cwd } : {}),
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
@@ -522,6 +538,7 @@ interface NormalizedLlmOptions {
   readonly schema: Record<string, unknown> | null;
   readonly model?: string;
   readonly maxTokens?: number;
+  readonly timeoutMs?: number;
 }
 
 function normalizeLlmOptions(
@@ -539,6 +556,14 @@ function normalizeLlmOptions(
       return yield* optionError('llm', `maxTokens must be a positive integer, got ${describeValue(rawMaxTokens)}.`);
     }
     const maxTokens = typeof rawMaxTokens === 'number' ? rawMaxTokens : undefined;
+    const rawTimeoutMs = opts['timeoutMs'];
+    if (
+      rawTimeoutMs !== undefined &&
+      !(typeof rawTimeoutMs === 'number' && Number.isFinite(rawTimeoutMs) && Math.floor(rawTimeoutMs) >= 1)
+    ) {
+      return yield* optionError('llm', `timeoutMs must be a positive number, got ${describeValue(rawTimeoutMs)}.`);
+    }
+    const timeoutMs = typeof rawTimeoutMs === 'number' ? Math.floor(rawTimeoutMs) : undefined;
     const rawInput = opts['input'];
     if (rawInput !== undefined && !isJsonValue(rawInput)) {
       return yield* optionError('llm', 'input must be a JSON value.');
@@ -552,6 +577,7 @@ function normalizeLlmOptions(
       schema,
       ...(model !== undefined ? { model } : {}),
       ...(maxTokens !== undefined ? { maxTokens } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     };
   });
 }
@@ -2027,6 +2053,7 @@ function runLlmEffect(ctx: RunContext, first: unknown, second: unknown) {
       model: effectiveModel ?? null,
     });
 
+    let synthThreadId: string | null = null;
     const raw = yield* ctx.llmSemaphore
       .withPermit(ctx.deps.synth.complete({
         originThreadId: ctx.originThreadId,
@@ -2040,6 +2067,11 @@ function runLlmEffect(ctx: RunContext, first: unknown, second: unknown) {
         schema: compiled?.toolSchema ?? null,
         ...(effectiveModel !== undefined ? { model: effectiveModel } : {}),
         ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
+        ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+        onThreadSpawned: (threadId) => {
+          synthThreadId = threadId;
+          return recordSpawnedThread(ctx, call.seq, threadId);
+        },
       }))
       .pipe(
         Effect.tapError((err) => failCallWithError(ctx, call.seq, err)),
@@ -2062,7 +2094,7 @@ function runLlmEffect(ctx: RunContext, first: unknown, second: unknown) {
       output = validation.value;
     }
 
-    yield* succeedCall(ctx, call.seq, output);
+    yield* succeedCall(ctx, call.seq, output, synthThreadId);
     return output;
   });
 }

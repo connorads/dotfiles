@@ -2,7 +2,15 @@ import { posix } from 'node:path';
 import type { BbPluginApi, ExperimentalHostClient, JsonValue as SdkJsonValue } from '@get-bb/plugin-sdk';
 import { Cache, Clock, Deferred, Duration, Effect, Exit, Layer, Schedule } from 'effect';
 import { z } from 'zod';
-import { hostContract, permissionModeSchema, type PermissionMode } from '../contracts.ts';
+import {
+  hostContract,
+  MAX_EXEC_OUTPUT_BYTES,
+  MAX_EXEC_TIMEOUT_MS,
+  MIN_EXEC_OUTPUT_BYTES,
+  MIN_EXEC_TIMEOUT_MS,
+  permissionModeSchema,
+  type PermissionMode,
+} from '../contracts.ts';
 import { formatOwnershipPrompt, parseModelSpec } from './core.ts';
 import {
   ExecutorBridgeError,
@@ -999,8 +1007,19 @@ export const makeWorkspaceHostLayer = (
           catch: hostFailed('grep'),
         });
 
-      const exec: WorkspaceHostInterface['exec'] = (target, cmd, opts = {}) =>
-        Effect.tryPromise({
+      const clampExecBound = (value: number, min: number, max: number): number =>
+        Math.min(max, Math.max(min, Math.floor(value)));
+
+      const exec: WorkspaceHostInterface['exec'] = (target, cmd, opts = {}) => {
+        const timeoutMs =
+          opts.timeoutMs !== undefined && Number.isFinite(opts.timeoutMs)
+            ? clampExecBound(opts.timeoutMs, MIN_EXEC_TIMEOUT_MS, MAX_EXEC_TIMEOUT_MS)
+            : undefined;
+        const maxOutputBytes =
+          opts.maxOutputBytes !== undefined && Number.isFinite(opts.maxOutputBytes)
+            ? clampExecBound(opts.maxOutputBytes, MIN_EXEC_OUTPUT_BYTES, MAX_EXEC_OUTPUT_BYTES)
+            : undefined;
+        return Effect.tryPromise({
           try: (signal) =>
             hostClient().call(
               'exec',
@@ -1008,13 +1027,14 @@ export const makeWorkspaceHostLayer = (
                 rootPath: target.rootPath,
                 cmd,
                 ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
-                ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
-                ...(opts.maxOutputBytes !== undefined ? { maxOutputBytes: opts.maxOutputBytes } : {}),
+                ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+                ...(maxOutputBytes !== undefined ? { maxOutputBytes } : {}),
               },
-              { hostId: target.hostId, signal, timeoutMs: (opts.timeoutMs ?? 120_000) + 15_000 },
+              { hostId: target.hostId, signal, timeoutMs: (timeoutMs ?? 120_000) + 15_000 },
             ),
           catch: hostFailed('exec'),
         });
+      };
 
       const diff: WorkspaceHostInterface['diff'] = (target) =>
         Effect.tryPromise({
@@ -1220,7 +1240,15 @@ export const makeSynthLayer = (
 
       // ---------------- Tier 1: stateless HTTP ----------------
 
-      const postChat = (config: Required<Pick<SynthConfig, 'synthBaseUrl' | 'synthApiKey'>> & Pick<SynthConfig, 'synthReasoningEffort'>, model: string, messages: ReadonlyArray<ChatMessage>, maxTokens: number | undefined) =>
+      interface PostChatArgs {
+        readonly config: Required<Pick<SynthConfig, 'synthBaseUrl' | 'synthApiKey'>> & Pick<SynthConfig, 'synthReasoningEffort'>;
+        readonly model: string;
+        readonly messages: ReadonlyArray<ChatMessage>;
+        readonly maxTokens: number | undefined;
+        readonly timeoutMs: number;
+      }
+
+      const postChat = ({ config, model, messages, maxTokens, timeoutMs }: PostChatArgs) =>
         Effect.gen(function* () {
           const send = (withReasoning: boolean) =>
             Effect.tryPromise({
@@ -1234,7 +1262,7 @@ export const makeSynthLayer = (
                     ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
                     ...(withReasoning ? { reasoning_effort: config.synthReasoningEffort ?? 'low' } : {}),
                   }),
-                  signal: AbortSignal.any([signal, AbortSignal.timeout(httpTimeoutMs)]),
+                  signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
                 });
                 return { status: response.status, headers: response.headers, body: await response.text() };
               },
@@ -1285,8 +1313,15 @@ export const makeSynthLayer = (
         ];
         let text = '';
         let issues: string[] = [];
+        const effectiveTimeoutMs = request.timeoutMs ?? httpTimeoutMs;
         for (let attempt = 0; attempt <= maxHttpRepairs; attempt += 1) {
-          text = yield* postChat(config, model, messages, request.maxTokens);
+          text = yield* postChat({
+            config,
+            model,
+            messages,
+            maxTokens: request.maxTokens,
+            timeoutMs: effectiveTimeoutMs,
+          });
           const settled = settleReply(text, compiled);
           if (settled.ok) return settled.value;
           issues = settled.issues;
@@ -1387,14 +1422,16 @@ export const makeSynthLayer = (
           return stopAndArchiveThread(bb, spawned.threadId);
         });
 
-      const synthTurnsUntimed = Effect.fn('Synth.turns')(function* (args: {
+      interface SynthTurnsArgs {
         readonly threadId: string;
         readonly subscription: TurnSubscription;
         readonly providerId: string;
         readonly model: string;
         readonly compiled: CompiledStructuredSchema | null;
         readonly label: string;
-      }) {
+      }
+
+      const synthTurnsUntimed = Effect.fn('Synth.turns')(function* (args: SynthTurnsArgs) {
         const { threadId, subscription, providerId, model, compiled } = args;
         let text = yield* threadTurn(threadId, subscription, providerId, model);
         let scan = yield* toolsUsedSince(threadId, 0);
@@ -1410,17 +1447,17 @@ export const makeSynthLayer = (
         return yield* Effect.fail(new SchemaInvalid({ label: args.label, issues: settled.issues, lastOutput: text }));
       });
 
-      const synthTurns = (args: Parameters<typeof synthTurnsUntimed>[0]) =>
+      const synthTurns = (args: SynthTurnsArgs & { readonly timeoutMs: number }) =>
         synthTurnsUntimed(args).pipe(
           Effect.timeoutOrElse({
-            duration: Duration.millis(threadTimeoutMs),
+            duration: Duration.millis(args.timeoutMs),
             orElse: () =>
               Effect.fail(
                 new WorkerFailed({
                   threadId: args.threadId,
                   providerId: args.providerId,
                   model: args.model,
-                  reason: `Synth thread timed out after ${threadTimeoutMs} ms.`,
+                  reason: `Synth thread timed out after ${args.timeoutMs} ms.`,
                   isRateLimit: false,
                   resetAtMs: null,
                 }),
@@ -1475,8 +1512,21 @@ export const makeSynthLayer = (
         });
         // The spawn is the uninterruptible acquire; the turns stay interruptible and the release archives.
         return yield* Effect.acquireRelease(spawnSynth, archiveSynth).pipe(
+          Effect.tap(({ threadId }) =>
+            request.onThreadSpawned !== undefined
+              ? request.onThreadSpawned(threadId).pipe(Effect.ignore)
+              : Effect.void,
+          ),
           Effect.flatMap(({ threadId, subscription }) =>
-            synthTurns({ threadId, subscription, providerId, model: model ?? '', compiled, label: request.label }),
+            synthTurns({
+              threadId,
+              subscription,
+              providerId,
+              model: model ?? '',
+              compiled,
+              label: request.label,
+              timeoutMs: request.timeoutMs ?? threadTimeoutMs,
+            }),
           ),
           Effect.scoped,
         );
