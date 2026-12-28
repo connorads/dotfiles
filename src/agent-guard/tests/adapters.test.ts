@@ -92,25 +92,24 @@ describe("evaluateClaude", () => {
     assert.equal(evaluateClaude({ ...bash("git status"), permission_mode: "bypassPermissions" }, { ...opts, env: BB_ENV }).stdout, "");
   });
 
-  test("attribution is stripped via updatedInput, other fields kept", () => {
+  test("self-attribution in a commit denies without prompting or rewriting", () => {
     const out = evaluateClaude(
       bash('git commit -m "x\\nCo-Authored-By: Claude <noreply@anthropic.com>"', { description: "Commit", timeout: 5000 }),
       opts,
     );
-    const hso = hookJson(out.stdout);
-    assert.equal(hso["permissionDecision"], "allow");
-    const updated = hso["updatedInput"] as Record<string, unknown>;
-    assert.ok(!String(updated["command"]).includes("Co-Authored-By"));
-    assert.equal(updated["description"], "Commit");
-    assert.equal(updated["timeout"], 5000);
+    assert.equal(out.exitCode, 2);
+    assert.equal(out.stdout, "");
+    assert.match(out.stderr, /self-attribution/i);
   });
 
-  test("attribution in a body file is cleaned relative to the payload cwd and prompts for gh approval", () => {
+  test("self-attribution in a gh body file denies relative to payload cwd without modifying the file", () => {
     const dir = tempDir("claude-cwd");
-    writeFileSync(join(dir, "body.md"), "Summary\n\nGenerated with Claude Code\n");
+    const content = "Summary\n\nGenerated with Claude Code\n";
+    writeFileSync(join(dir, "body.md"), content);
     const out = evaluateClaude({ ...bash("gh pr create --title t --body-file body.md"), cwd: dir }, opts);
-    assert.equal(hookJson(out.stdout)["permissionDecision"], "ask");
-    assert.equal(readFileSync(join(dir, "body.md"), "utf8"), "Summary\n");
+    assert.equal(out.exitCode, 2);
+    assert.equal(out.stdout, "");
+    assert.equal(readFileSync(join(dir, "body.md"), "utf8"), content);
   });
 
   test("plain printed commit/attribution text is left untouched", () => {

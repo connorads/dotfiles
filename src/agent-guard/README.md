@@ -36,13 +36,14 @@ It is erasable TypeScript with only `node:` built-ins, so the same files run in 
 | `prefer_pnpm` | deny | `NPM_OK=1` |
 | `supply_chain_bypass` | ask, tier 3 | none |
 | `email_egress` (Claude, Codex, Grok) | deny | `EMAIL_OK=1` on shell calls only |
+| `self_attribution` (Claude/Anthropic `Co-Authored-By` in commits, `Generated with Claude` / `Claude Code` footers in `gh pr`/`issue` writes) | deny | none |
 | `policy_input` (unreadable call, nesting over 8 levels) | deny | none |
 
 Precedence is deny > ask > pass across every segment and rule.
 Among denials, one with no bypass wins, so the agent first sees the reason it cannot route around.
 Among asks, tier 3 beats tier 2.
 
-After every guard passes on a Claude Bash call, the adapter strips self-attribution (`updatedInput`) and auto-allows local-only `curl`.
+After every guard passes on a Claude Bash call, the adapter auto-allows local-only `curl`.
 
 ## Approval tiers
 

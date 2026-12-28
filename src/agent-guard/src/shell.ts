@@ -40,6 +40,8 @@ export interface Segment {
   readonly argv: readonly string[];
   /** Env assignments from the prefix and from wrappers such as `env` and `sudo`. */
   readonly env: ReadonlyMap<string, string>;
+  /** Heredoc and here-string bodies attached to this command. */
+  readonly stdinBodies: readonly string[];
   /** Commands this one runs in turn: `bash -c`, `eval`, `find -exec`, `xargs`, a heredoc fed to a shell. */
   readonly nested: readonly NestedCommand[];
 }
@@ -627,7 +629,7 @@ export function buildSegment(tokens: readonly Token[]): Segment {
   if (resolved.shellReadsStdin) {
     for (const body of stdinBodies) nested.push({ kind: "source", text: body });
   }
-  return { words, argv: resolved.argv, env: resolved.env, nested };
+  return { words, argv: resolved.argv, env: resolved.env, stdinBodies, nested };
 }
 
 /** Segment for an argv that a wrapper runs directly (find -exec). */

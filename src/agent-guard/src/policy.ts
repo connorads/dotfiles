@@ -21,6 +21,7 @@
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 
+import { checkCommitAttribution, checkGhAttribution } from "./attribution.ts";
 import { checkAws } from "./aws.ts";
 import { checkCua } from "./cua.ts";
 import { checkDestructive, checkWorktreeWipe, gitSubcommand, isCommit } from "./destructive.ts";
@@ -40,7 +41,7 @@ import {
 } from "./secret-paths.ts";
 import { commandName, isLoneCommand, parseCommand, segmentFromArgv, type Segment } from "./shell.ts";
 import { checkPreferPnpm, checkSupplyChain, scanRawSupplyChain } from "./supply-chain.ts";
-import { isLocalCurl, stripAttribution } from "./claude-extras.ts";
+import { isLocalCurl } from "./claude-extras.ts";
 import { checkWhatsapp } from "./whatsapp.ts";
 
 export type PolicyName =
@@ -60,6 +61,7 @@ export type PolicyName =
   | "aws_bypass"
   | "whatsapp_bypass"
   | "cua_automation"
+  | "self_attribution"
   | "policy_input";
 
 export interface Pass {
@@ -207,17 +209,19 @@ function context(options: PolicyOptions): Context {
   };
 }
 
-function* unitDecisions(unit: Unit, ctx: Context): Generator<Decision | undefined> {
+function* unitDecisions(unit: Unit, ctx: Context, priorText: readonly string[]): Generator<Decision | undefined> {
   const { segment, env } = unit;
   const argv = segment.argv;
   yield checkDestructive(argv, env);
   yield checkWorktreeWipe(argv, env);
   if (isCommit(argv)) {
     yield checkCommitFiles(argv, ctx.secrets);
+    yield checkCommitAttribution(segment, priorText, ctx.secrets);
     return;
   }
   yield checkShellWords(segment.words, ctx.secrets);
   yield checkGithub(argv, env);
+  yield checkGhAttribution(segment, priorText, ctx.secrets);
   yield checkExposure(argv);
   yield checkAws(argv);
   yield checkWhatsapp(argv);
@@ -236,7 +240,11 @@ function* shellDecisions(command: string, ctx: Context): Generator<Decision | un
       reason: `This command nests commands more than ${MAX_NESTING} levels deep, beyond what the guard inspects. Split it into simpler commands.`,
     };
   }
-  for (const unit of acc.units) yield* unitDecisions(unit, ctx);
+  const priorText: string[] = [];
+  for (const unit of acc.units) {
+    yield* unitDecisions(unit, ctx, priorText);
+    priorText.push(...unit.segment.words, ...unit.segment.stdinBodies);
+  }
   for (const source of acc.incomplete) {
     yield scanRawSecrets(source, ctx.secrets);
     yield scanRawGithub(source);
@@ -403,8 +411,7 @@ function claudeSignal(input: Record<string, unknown>, opts: AdapterOptions): Pro
 
 /**
  * Claude Code PreToolUse. Deny: stderr + exit 2. Ask: permissionDecision ask.
- * After every guard passes on Bash, self-attribution is stripped
- * (updatedInput) and local-only curl is auto-allowed.
+ * After every guard passes on Bash, local-only curl is auto-allowed.
  */
 export function evaluateClaude(payload: unknown, opts: AdapterOptions = {}): HookOutput {
   const input = record(payload);
@@ -438,16 +445,8 @@ export function evaluateClaude(payload: unknown, opts: AdapterOptions = {}): Hoo
   if (decision.kind === "deny") return claudeDeny(decision.reason);
   if (decision.kind === "ask") return claudeJson({ permissionDecision: "ask", permissionDecisionReason: decision.reason });
 
-  if (tool === "Bash" && command !== undefined) {
-    const cleaned = stripAttribution(command, { home: opts.home ?? homedir(), ...(cwd === undefined ? {} : { cwd }) });
-    if (cleaned !== undefined) {
-      return claudeJson({
-        permissionDecision: cleaned.standaloneCommit ? "allow" : "ask",
-        ...(cleaned.standaloneCommit ? {} : { permissionDecisionReason: "Stripped self-attribution; confirm command before running." }),
-        updatedInput: { ...toolInput, command: cleaned.command },
-      });
-    }
-    if (isLocalCurl(command)) return claudeJson({ permissionDecision: "allow" });
+  if (tool === "Bash" && command !== undefined && isLocalCurl(command)) {
+    return claudeJson({ permissionDecision: "allow" });
   }
   return SILENT;
 }
