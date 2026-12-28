@@ -77,6 +77,12 @@ const bbCodeInputSchema = z.object({
   runId: z.string().optional().describe('status | stop | history: Run ID to inspect or stop.'),
   cursor: z.number().int().min(0).optional().describe('history: Zero-based call cursor offset.'),
   limit: z.number().int().min(1).max(100).optional().describe('history: Max call records per page (1-100).'),
+  seq: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe('history: Fetch one call entry by seq with expanded resultJson (up to 64 KiB) to recover completed call outputs after crashes or failures.'),
 });
 
 const bbCodeResultSchema = z.object({
@@ -336,7 +342,7 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
   const stopRunById = (runId: string) => runEffect(Effect.flatMap(CodemodeEngine.Service, engine => engine.stopRun(runId)));
   const acknowledgeRun = (runId: string, readerThreadId: string) =>
     runEffect(Effect.flatMap(CodemodeEngine.Service, engine => engine.acknowledgeRun({ runId, readerThreadId })));
-  const fetchHistory = (args: { runId: string; cursor?: number; limit?: number }) =>
+  const fetchHistory = (args: { runId: string; cursor?: number; limit?: number; seq?: number }) =>
     runEffect(Effect.flatMap(CodemodeEngine.Service, engine => engine.getHistory(args)));
 
   /** Worktree records whose run is not active in this process, after `reconcileOnBoot` has interrupted stale runs. */
@@ -436,6 +442,7 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
         runId: raw.runId,
         ...(raw.cursor !== undefined ? { cursor: raw.cursor } : {}),
         ...(raw.limit !== undefined ? { limit: raw.limit } : {}),
+        ...(raw.seq !== undefined ? { seq: raw.seq } : {}),
       });
       if (!page) return textResult(`Run "${raw.runId}" not found.`, true);
       await acknowledgeIfOrigin(readable.run, threadId);
@@ -588,12 +595,14 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
           options: {
             cursor: { type: 'integer' as const, min: 0, max: Number.MAX_SAFE_INTEGER, default: 0, description: 'Zero-based call offset.' },
             limit: { type: 'integer' as const, min: 1, max: 100, default: 50, description: 'Max call records per page.' },
+            seq: { type: 'integer' as const, min: 0, max: Number.MAX_SAFE_INTEGER, description: 'Fetch one call by seq with expanded resultJson (up to 64 KiB).' },
           },
           run: async ({ positionals, options: opts }) => {
             const page = await fetchHistory({
               runId: positionals.runId,
               cursor: opts.cursor,
               limit: opts.limit,
+              ...(opts.seq !== undefined ? { seq: opts.seq } : {}),
             });
             if (!page) return { exitCode: 1, stderr: `Run "${positionals.runId}" not found.\n` };
             return { exitCode: 0, stdout: `${page.lines.join('\n')}\n` };

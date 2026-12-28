@@ -3375,6 +3375,46 @@ const testExecClampingAndLlmTimeoutAndSynthThreadTracking = () =>
     expect(badTimeout.reason).toContain('llm(): timeoutMs must be a positive number');
   }).pipe(Effect.provide(makeTestEnv()));
 
+const testHistoryRecoversCompletedResultsAfterFailureAndCrash = () =>
+  Effect.gen(function* () {
+    const p = yield* probe;
+    const largeSummary = 'finding-'.repeat(1200);
+    yield* p.workers.setSpawnHandler((_req, threadId) => Effect.succeed({ threadId, text: largeSummary }));
+
+    const failed = yield* Effect.flip(
+      p.engine.startRun({
+        depth: 0,
+        originThreadId: 'thr_hist_recover',
+        label: 'partial-failure',
+        code: `
+          await agent('wave 1', { label: 'completed-worker' });
+          throw new Error('wave 2 crashed');
+        `,
+      }),
+    );
+    expect(failed.runId).toBeDefined();
+    const runId = failed.runId ?? '';
+
+    const paged = yield* p.engine.getHistory({ runId });
+    expect(paged).not.toBeNull();
+    const pagedLines = (paged?.lines ?? []).map((line) => asRecord(JSON.parse(line)));
+    expect(pagedLines[0]).toMatchObject({
+      type: 'run',
+      status: 'failed',
+      callCounts: { total: 1, succeeded: 1, failed: 0, cancelled: 0, unknown: 0, running: 0 },
+    });
+    expect(pagedLines[1]).toMatchObject({ type: 'call', seq: 1, resultTruncated: true });
+
+    const full = yield* p.engine.getHistory({ runId, seq: 1 });
+    expect(full).not.toBeNull();
+    const fullLines = (full?.lines ?? []).map((line) => asRecord(JSON.parse(line)));
+    expect(fullLines[1]).toMatchObject({ type: 'call', seq: 1, resultTruncated: false });
+    const rawResult = fullLines[1]?.['resultJson'];
+    expect(typeof rawResult).toBe('string');
+    const parsedResult = asRecord(JSON.parse(typeof rawResult === 'string' ? rawResult : '{}'));
+    expect(parsedResult['text']).toBe(largeSummary);
+  }).pipe(Effect.provide(makeTestEnv()));
+
 describe('hardening regressions', () => {
   it.effect('P0-C resume replays the whole ancestry: A(1..3) -> B(fails after 2) -> C replays 1..3', testTransitiveResumeAncestry);
   it.effect('P0-D a succeeded mutation without a result is demoted to unknown and blocks resume', testCorruptedMutationBlocksResume);
@@ -3386,6 +3426,7 @@ describe('hardening regressions', () => {
   it.live('P1 concurrent session.close() calls share one teardown', testConcurrentSessionCloseSharesTeardown);
   it.live('P1 concurrent disjoint owns writers succeed despite sibling and cache writes', testParallelDisjointOwnsSucceedsWithSiblingAndCacheWrites);
   it.effect('P1 clamps exec limits, forwards llm() timeoutMs, and records Tier-2 synth threadId', testExecClampingAndLlmTimeoutAndSynthThreadTracking);
+  it.effect('P1 history recovers completed call results by seq after failed runs', testHistoryRecoversCompletedResultsAfterFailureAndCrash);
   it('backgrounded run interrupted by disposal notifies its origin with resumeRunId', testBackgroundDisposeNotifiesOrigin);
   it.effect('reconcileOnBoot notifies interrupted backgrounded runs without notifying foreground runs', testReconcileNotifiesBackgroundRuns);
 });

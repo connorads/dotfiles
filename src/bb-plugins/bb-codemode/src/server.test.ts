@@ -77,10 +77,19 @@ const stubEngine = (spy: EngineSpy, overrides: Partial<CodemodeEngine.Interface>
       errors: input.code?.includes('return') === true ? [] : ['missing return'],
       resolvedPath: null,
     }),
-  getHistory: ({ runId }) =>
+  getHistory: ({ runId, seq }) =>
     Effect.succeed(
       runId.startsWith('cm_')
-        ? { lines: [`{"type":"run","runId":"${runId}"}`, '{"type":"page","nextCursor":null}'], nextCursor: null, total: 0 }
+        ? {
+            lines: [
+              `{"type":"run","runId":"${runId}"}`,
+              seq !== undefined
+                ? `{"type":"page","seq":${seq},"nextCursor":null}`
+                : '{"type":"page","nextCursor":null}',
+            ],
+            nextCursor: null,
+            total: 0,
+          }
         : null,
     ),
   acknowledgeRun: (args) =>
@@ -389,6 +398,11 @@ describe('bb-codemode server: rpc, cli and lifecycle', () => {
     expect(list.stdout).toContain(DONE_RUN);
     const history = await rig.harness.runCli(['history', DONE_RUN, '--cursor', '0', '--limit', '10'], {});
     expect(history.stdout).toContain('"type":"page"');
+    const singleHistory = await rig.harness.runCli(['history', DONE_RUN, '--seq', '2'], {});
+    expect(singleHistory.stdout).toContain('"seq":2');
+    const toolSeqHistory = await callCode(rig, { action: 'history', runId: DONE_RUN, seq: 2 }, ORIGIN);
+    expect(isErrorResult(toolSeqHistory)).toBe(false);
+    expect(textOf(toolSeqHistory)).toContain('"seq":2');
     expect((await rig.harness.runCli(['validate', '--script', 'return 42;'], { threadId: ORIGIN })).exitCode).toBe(0);
     const resume = await rig.harness.runCli(['resume', DONE_RUN, '--script', 'return 42;'], { threadId: ORIGIN });
     expect(resume.exitCode).toBe(0);

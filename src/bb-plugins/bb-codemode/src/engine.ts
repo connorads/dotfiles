@@ -177,6 +177,7 @@ export interface GetHistoryInput {
   readonly runId: string;
   readonly cursor?: number;
   readonly limit?: number;
+  readonly seq?: number;
 }
 
 export type StartRunOutcome =
@@ -713,17 +714,24 @@ function deleteQueuedNotificationIfPresent(
   });
 }
 
+function historyRecoveryHint(runId: string, succeededCalls: number): string {
+  if (succeededCalls <= 0) return '';
+  return ` ${succeededCalls} completed call result(s) remain readable via bb_code action="history" runId="${runId}" (pass seq for full output).`;
+}
+
 function formatBackgroundInterruptedMessage(args: {
   readonly runId: string;
   readonly label: string;
   readonly reason: string;
   readonly hasUnknownMutations: boolean;
+  readonly succeededCalls?: number;
   readonly directive: string;
 }): string {
   const hint = args.hasUnknownMutations
     ? 'Some in-flight mutations have unknown outcome; inspect status before retrying.'
     : `Resume cached progress with resumeRunId "${args.runId}".`;
-  return `Code Mode run "${args.label}" (${args.runId}) was interrupted: ${args.reason}. ${hint}\n${args.directive}`;
+  const recovery = historyRecoveryHint(args.runId, args.succeededCalls ?? 0);
+  return `Code Mode run "${args.label}" (${args.runId}) was interrupted: ${args.reason}. ${hint}${recovery}\n${args.directive}`;
 }
 
 function sendBackgroundSummaryOnce(
@@ -736,11 +744,12 @@ function sendBackgroundSummaryOnce(
     if (already) return;
     const acknowledgedBefore = (yield* Ref.get(ctx.deps.acknowledgedRunsRef)).has(ctx.runId);
     if (acknowledgedBefore) return;
+    const succeededCalls = (yield* Ref.get(ctx.machineRef)).calls.filter((c) => c.status === 'succeeded').length;
     const message =
       messageOverride ??
       (outcome.ok
         ? formatBackgroundSuccessMessage(ctx, outcome)
-        : `Code Mode run "${ctx.label}" (${ctx.runId}) failed: ${outcome.reason}\n${ctx.directive}`);
+        : `Code Mode run "${ctx.label}" (${ctx.runId}) failed: ${outcome.reason}${historyRecoveryHint(ctx.runId, succeededCalls)}\n${ctx.directive}`);
     const queuedMessageId = yield* ctx.deps.workers.notifyOrigin({
       threadId: ctx.originThreadId,
       message,
@@ -2798,6 +2807,7 @@ function finalizeRun(
       yield* Deferred.succeed(ctx.completionDeferred, interruptedResult);
       if (!wasStopped && (yield* Ref.get(ctx.backgroundedRef))) {
         const hasUnknownMutations = nextMachine.calls.some((c) => c.durability === 'mutation' && c.status === 'unknown');
+        const succeededCalls = nextMachine.calls.filter((c) => c.status === 'succeeded').length;
         yield* sendBackgroundSummaryOnce(
           ctx,
           interruptedResult,
@@ -2806,6 +2816,7 @@ function finalizeRun(
             label: ctx.label,
             reason: 'Run interrupted',
             hasUnknownMutations,
+            succeededCalls,
             directive: ctx.directive,
           }),
         );
@@ -3146,6 +3157,7 @@ function reconcileRun(deps: EngineDeps, run: RunView, now: number): Effect.Effec
     );
     deps.notifyChanged(run.id);
     if (run.backgrounded) {
+      const succeededCalls = nextMachine.calls.filter((c) => c.status === 'succeeded').length;
       yield* deps.workers.notifyOrigin({
         threadId: run.originThreadId,
         message: formatBackgroundInterruptedMessage({
@@ -3153,6 +3165,7 @@ function reconcileRun(deps: EngineDeps, run: RunView, now: number): Effect.Effec
           label: run.label,
           reason: RECONCILE_REASON,
           hasUnknownMutations,
+          succeededCalls,
           directive: `::${RUN_DIRECTIVE}{id="${run.id}"}`,
         }),
       });
@@ -3225,6 +3238,7 @@ function makeGetHistory(deps: EngineDeps) {
       entries,
       ...(args.cursor !== undefined ? { cursor: args.cursor } : {}),
       ...(args.limit !== undefined ? { limit: args.limit } : {}),
+      ...(args.seq !== undefined ? { seq: args.seq } : {}),
     });
   });
 }

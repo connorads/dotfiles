@@ -25,7 +25,7 @@ description: Run QuickJS bb_code scripts that compose workspace I/O, MCP/Executo
 | `args` | `object` | JSON-serialisable parameters exposed as global `args`. |
 | `wait` | `number` | Foreground wait seconds (default 60, max 120) before auto-backgrounding. |
 | `timeoutMs` | `number` | Hard script deadline (1s to 4h) before aborting and cleaning up sessions and worktrees. |
-| `runId` | `string` | Run ID for `status`, `stop`, or `history` (with optional `cursor` and `limit`). |
+| `runId` | `string` | Run ID for `status`, `stop`, or `history` (with optional `cursor`, `limit`, or `seq` to fetch one call's expanded `resultJson` up to 64 KiB after crashes or failures). |
 
 Inline large prompts or data without escaping quotes using `// @input:` heredocs inside `code`:
 

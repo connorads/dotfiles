@@ -9,6 +9,7 @@ import {
   formatHistoryPage,
   hashCallArgs,
   HISTORY_RESULT_MAX_BYTES,
+  HISTORY_SINGLE_CALL_RESULT_MAX_BYTES,
   type JournalEntry,
   type ReplayPlanner,
   type ReplayRequest,
@@ -412,7 +413,8 @@ const shuffledEntriesArb = fc
 describe('formatHistoryPage', () => {
   it('writes run, call and page records', () => {
     const resumed: RunView = { ...run, resumedFromRunId: 'run_0' };
-    const page = formatHistoryPage({ run: resumed, entries: [entry({ seq: 0 })] });
+    const first = entry({ seq: 0 });
+    const page = formatHistoryPage({ run: resumed, entries: [first] });
     expect(parseLines(page.lines)).toStrictEqual([
       {
         type: 'run',
@@ -424,8 +426,9 @@ describe('formatHistoryPage', () => {
         startedAt: 10,
         finishedAt: 30,
         error: 'boom',
+        callCounts: { total: 1, succeeded: 1, failed: 0, cancelled: 0, unknown: 0, running: 0 },
       },
-      { type: 'call', ...entry({ seq: 0 }), resultTruncated: false },
+      { type: 'call', ...first, resultBytes: Buffer.byteLength(first.resultJson ?? '', 'utf8'), resultTruncated: false },
       { type: 'page', cursor: 0, limit: 50, returned: 1, total: 1, nextCursor: null },
     ]);
   });
@@ -444,11 +447,41 @@ describe('formatHistoryPage', () => {
     expect(formatHistoryPage({ run, entries }).nextCursor).toBe(50);
   });
 
-  it('bounds large results', () => {
-    const big = entry({ seq: 0, resultJson: JSON.stringify('x'.repeat(HISTORY_RESULT_MAX_BYTES * 2)) });
-    const [, call] = parseLines(formatHistoryPage({ run, entries: [big] }).lines);
-    expect(call).toMatchObject({ resultTruncated: true });
-    expect(call!['resultJson']).toHaveLength(HISTORY_RESULT_MAX_BYTES);
+  it('bounds large results in paged view and expands them when querying one seq', () => {
+    const mediumPayload = JSON.stringify('x'.repeat(HISTORY_RESULT_MAX_BYTES * 2));
+    const hugePayload = JSON.stringify('y'.repeat(HISTORY_SINGLE_CALL_RESULT_MAX_BYTES + 1024));
+    const entries = [
+      entry({ seq: 0, status: 'succeeded', resultJson: mediumPayload }),
+      entry({ seq: 1, status: 'failed', resultJson: null, error: 'interrupted' }),
+      entry({ seq: 2, status: 'succeeded', resultJson: hugePayload }),
+    ];
+
+    const [runLine, call0, call1] = parseLines(formatHistoryPage({ run, entries }).lines);
+    expect(runLine).toMatchObject({
+      type: 'run',
+      callCounts: { total: 3, succeeded: 2, failed: 1, cancelled: 0, unknown: 0, running: 0 },
+    });
+    expect(call0).toMatchObject({ resultBytes: Buffer.byteLength(mediumPayload, 'utf8'), resultTruncated: true });
+    expect(call0!['resultJson']).toHaveLength(HISTORY_RESULT_MAX_BYTES);
+    expect(call1).toMatchObject({ resultBytes: null, resultTruncated: false });
+
+    const single = parseLines(formatHistoryPage({ run, entries, seq: 0 }).lines);
+    expect(single[1]).toMatchObject({
+      type: 'call',
+      seq: 0,
+      resultJson: mediumPayload,
+      resultBytes: Buffer.byteLength(mediumPayload, 'utf8'),
+      resultTruncated: false,
+    });
+    expect(single[2]).toStrictEqual({ type: 'page', seq: 0, returned: 1, total: 3, nextCursor: null });
+
+    const singleHuge = parseLines(formatHistoryPage({ run, entries, seq: 2 }).lines);
+    expect(singleHuge[1]).toMatchObject({ resultTruncated: true });
+    expect(singleHuge[1]!['resultJson']).toHaveLength(HISTORY_SINGLE_CALL_RESULT_MAX_BYTES);
+
+    const missing = parseLines(formatHistoryPage({ run, entries, seq: 99 }).lines);
+    expect(missing).toHaveLength(2);
+    expect(missing[1]).toStrictEqual({ type: 'page', seq: 99, returned: 0, total: 3, nextCursor: null });
   });
 
   it('visits every entry once, in seq order, across any page size', () => {

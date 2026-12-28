@@ -53,7 +53,7 @@ Inspect and manage runs from a shell using the plugin's CLI commands:
 ```zsh
 bb codemode list                              # list recent runs for a thread
 bb codemode status <runId>                    # inspect status, phase, calls and return metadata
-bb codemode history <runId> --cursor 0        # print paged JSONL journal history
+bb codemode history <runId> --cursor 0        # print paged JSONL journal history (or --seq <n> for full call result)
 bb codemode validate --script '<js>'          # parse-only syntax and meta check
 bb codemode resume <runId> --script '<js>'    # resume from cached prefix (blocks unknown mutations)
 bb codemode stop <runId>                      # stop an active run and tear down workers

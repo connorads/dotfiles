@@ -262,8 +262,19 @@ export function createReplayPlanner(
 
 export const DEFAULT_HISTORY_LIMIT = 50;
 export const MAX_HISTORY_LIMIT = 100;
-/** Larger results are truncated in history lines so each JSONL record stays bounded. */
+/** Larger results are truncated in paged history lines so each JSONL record stays bounded. */
 export const HISTORY_RESULT_MAX_BYTES = 4096;
+/** Expanded result ceiling when fetching a single call by `seq` (for example after a crash or timeout). */
+export const HISTORY_SINGLE_CALL_RESULT_MAX_BYTES = 65_536;
+
+export interface HistoryCallCounts {
+  readonly total: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly cancelled: number;
+  readonly unknown: number;
+  readonly running: number;
+}
 
 export interface HistoryPage {
   readonly lines: string[];
@@ -279,20 +290,66 @@ const clampInt = (value: number | undefined, fallback: number, bounds: { min: nu
 const readResumedFrom = (run: RunView): string | null =>
   'resumedFromRunId' in run && typeof run.resumedFromRunId === 'string' ? run.resumedFromRunId : null;
 
-const historyCallLine = (entry: JournalEntry): string => {
+const summarizeCallCounts = (entries: ReadonlyArray<JournalEntry>): HistoryCallCounts => {
+  let succeeded = 0;
+  let failed = 0;
+  let cancelled = 0;
+  let unknown = 0;
+  let running = 0;
+  for (const entry of entries) {
+    switch (entry.status) {
+      case 'succeeded':
+        succeeded += 1;
+        break;
+      case 'failed':
+        failed += 1;
+        break;
+      case 'cancelled':
+        cancelled += 1;
+        break;
+      case 'unknown':
+        unknown += 1;
+        break;
+      case 'running':
+      case 'retrying':
+        running += 1;
+        break;
+    }
+  }
+  return { total: entries.length, succeeded, failed, cancelled, unknown, running };
+};
+
+const historyRunLine = (run: RunView, callCounts: HistoryCallCounts): string =>
+  JSON.stringify({
+    type: 'run',
+    runId: run.id,
+    label: run.label,
+    status: run.status,
+    phase: run.phase,
+    resumedFromRunId: readResumedFrom(run),
+    startedAt: run.startedAt,
+    finishedAt: run.finishedAt,
+    error: run.error,
+    callCounts,
+  });
+
+const historyCallLine = (entry: JournalEntry, maxResultBytes: number): string => {
   const resultJson = entry.resultJson;
-  const resultTruncated = resultJson !== null && utf8ByteLength(resultJson) > HISTORY_RESULT_MAX_BYTES;
+  const resultBytes = resultJson === null ? null : utf8ByteLength(resultJson);
+  const resultTruncated = resultBytes !== null && resultBytes > maxResultBytes;
   return JSON.stringify({
     type: 'call',
     ...entry,
-    resultJson: resultTruncated ? truncateUtf8(resultJson, HISTORY_RESULT_MAX_BYTES) : resultJson,
+    resultJson: resultTruncated && resultJson !== null ? truncateUtf8(resultJson, maxResultBytes) : resultJson,
+    resultBytes,
     resultTruncated,
   });
 };
 
 /**
  * One bounded JSONL page of a run's call journal, in `seq` order.
- * Page one starts with a `run` record. Every page ends with a `page` record.
+ * Page one starts with a `run` record including `callCounts`. Every page ends with a `page` record.
+ * Passing `seq` returns that single call with an expanded result limit (64 KiB) for crash/failure recovery.
  * `limit` defaults to 50 and is clamped to 1..100. `cursor` is an entry offset.
  */
 export function formatHistoryPage(args: {
@@ -300,10 +357,22 @@ export function formatHistoryPage(args: {
   readonly entries: ReadonlyArray<JournalEntry>;
   readonly cursor?: number;
   readonly limit?: number;
+  readonly seq?: number;
 }): HistoryPage {
   const { run } = args;
   const ordered = [...args.entries].sort((a, b) => a.seq - b.seq);
   const total = ordered.length;
+  const callCounts = summarizeCallCounts(ordered);
+
+  if (args.seq !== undefined) {
+    const seq = Math.max(0, Math.floor(args.seq));
+    const matched = ordered.filter((entry) => entry.seq === seq);
+    const lines: string[] = [historyRunLine(run, callCounts)];
+    for (const entry of matched) lines.push(historyCallLine(entry, HISTORY_SINGLE_CALL_RESULT_MAX_BYTES));
+    lines.push(JSON.stringify({ type: 'page', seq, returned: matched.length, total, nextCursor: null }));
+    return { lines, nextCursor: null, total };
+  }
+
   const limit = clampInt(args.limit, DEFAULT_HISTORY_LIMIT, { min: 1, max: MAX_HISTORY_LIMIT });
   const cursor = clampInt(args.cursor, 0, { min: 0, max: total });
   const page = ordered.slice(cursor, cursor + limit);
@@ -311,22 +380,8 @@ export function formatHistoryPage(args: {
   const nextCursor = end < total ? end : null;
 
   const lines: string[] = [];
-  if (cursor === 0) {
-    lines.push(
-      JSON.stringify({
-        type: 'run',
-        runId: run.id,
-        label: run.label,
-        status: run.status,
-        phase: run.phase,
-        resumedFromRunId: readResumedFrom(run),
-        startedAt: run.startedAt,
-        finishedAt: run.finishedAt,
-        error: run.error,
-      }),
-    );
-  }
-  for (const entry of page) lines.push(historyCallLine(entry));
+  if (cursor === 0) lines.push(historyRunLine(run, callCounts));
+  for (const entry of page) lines.push(historyCallLine(entry, HISTORY_RESULT_MAX_BYTES));
   lines.push(JSON.stringify({ type: 'page', cursor, limit, returned: page.length, total, nextCursor }));
   return { lines, nextCursor, total };
 }
