@@ -42,7 +42,7 @@ unused dependencies; a ts-morph test in vitest owns transitive boundaries.
 | Formatter | oxfmt with `.oxfmtrc.json` | Prettier-conformant, formats JS/TS, JSON and YAML in one pass. See [Formatting](#formatting). |
 | Linter | raw oxlint with `.oxlintrc.json` | Native Rust, runs on any TypeScript, owns the boundary and purity rules. Ultracite is an optional React/Next starting point, not the default. |
 | Type check | `./node_modules/.bin/tsrs --noEmit -p tsconfig.json` (TS 7.1) | Rust port of TS 7.1 with full diagnostic parity and lower memory. Fall back to `tsc` when a tool requires the `typescript` binary. See [Type checking](#type-checking). |
-| Type-aware lint | oxlint 1.92+ `options.typeAware: true` + `tsrs` | Gates floating promises, exhaustive switches and `no-unsafe-*` with the same checker as typecheck, removing `oxlint-tsgolint`. Fall back to `oxlint-tsgolint` only while `@effect/tsgo` pins it. See [tsrs](#tsrs). |
+| Type-aware lint | oxlint 1.92+ `options.typeAware: true` + `tsrs` | Gates floating promises, exhaustive switches and `no-unsafe-*` with the same checker as typecheck, removing `oxlint-tsgolint`. Effect repos wrap it with `effect-tsgo --tsrs-lint oxlint`. See [tsrs](#tsrs). |
 | ESLint | optional, behind a TS 6 side-by-side alias | typescript-eslint refuses TS 7 outright. Reach for it only for `eslint-plugin-regexp`, `naming-convention` and framework plugins. |
 | Boundaries | ts-morph test + oxlint `import/*` + knip cycles | dependency-cruiser cannot parse TS 7. See `references/architecture-boundaries.md`, Transitive architecture tests. |
 | Runner | vitest, with bun test scoped to bun-runtime zero-dependency projects | See `references/typescript-testing.md`, bun test. |
@@ -189,27 +189,49 @@ share one checker version.
   `src/server/tsconfig.json`) for Worker `Env` types.
 - **Effect repos (`@effect/tsgo`).** Wire `@effect/tsgo` in no-patch mode so
   `node_modules` stays immutable under `ignoreScripts: true` (verified
-  2026-12-18 against `@effect/tsgo` 0.78.0, `effect` 4.2.1 and `oxlint`
-  1.97.0). `@effect/tsgo` bundles its own Effect-patched `tsrs` binary, so
-  `oxlint-tsgolint` and `effect-tsgo patch` are unnecessary; pin `oxlint` to a
-  version in `@effect/tsgo`'s supported matrix (an unsupported `oxlint` version
-  fails closed). Add `"plugins": [{ "name": "@effect/language-service" }]` to
-  `tsconfig.json` and `"effecttsgo"` to `plugins` in `.oxlintrc.json`, then run
-  `./node_modules/.bin/effect-tsgo tsrs --noEmit -p tsconfig.json` for
-  typecheck and `./node_modules/.bin/effect-tsgo --tsrs-lint oxlint -c
-  .oxlintrc.json --deny-warnings <paths>` for lint. Keep `--tsrs-lint` explicit
-  (plain `effect-tsgo oxlint` fails closed if a newer `tsrs` is also installed;
-  stock `oxlint` fails closed on `"effecttsgo"`). Canary both gates with a
-  discarded `Effect.succeed(1)` (`TS377001 effect(floatingEffect)` at exit 2
-  and `effecttsgo(floating-effect)` at exit 1). Under `effect` 4.2+ with
-  `denyWarnings: true`, `@stability unstable` modules such as `effect/http`
-  trigger `unstableApiUsage`; allow-list specifically via
-  `"allowedUnstableApis": ["effect/http"]` in the tsconfig plugin entry instead
-  of disabling the rule globally. Note for `knip`: removing
-  `typescript` disables knip's built-in TS plugin (flagging `compilerOptions.types`
-  packages such as `@cloudflare/workers-types` as unused) and wrapping `oxlint`
-  behind `effect-tsgo` flags `oxlint` as unused; add those to `knip.jsonc`
-  `ignoreDependencies` with a trap comment rather than keeping `typescript`.
+  2026-12-28 against `@effect/tsgo` 0.80.0, `tsrs` 7.1.0, `oxlint` 1.99.0 and
+  `effect` 4.2.2). `@effect/tsgo` bundles its own Effect-patched `tsrs` binary,
+  so `oxlint-tsgolint` and `effect-tsgo patch` are unnecessary; pin `oxlint` to
+  `@effect/tsgo`'s supported matrix (an unsupported version fails closed).
+  - **One owner for Effect diagnostics.** In `.oxlintrc.json`, use
+    `"$schema": "./node_modules/@effect/tsgo/oxlint-schema.json"`, extend
+    `"./node_modules/@effect/tsgo/oxlint-presets/recommended.json"` (or
+    `strict.json` / category presets), and keep all house plugins plus
+    `"effecttsgo"` listed in `plugins`. Adding `"effecttsgo"` to `plugins`
+    without extending a preset silently skips ~90 antipattern and style rules
+    (112 vs 190 rules on the fixture). Set `"diagnostics": false` in the
+    `tsconfig.json` `@effect/language-service` plugin entry so Effect rules do
+    not run twice or duplicate under `oxlint --type-check`; Effect LSP hover,
+    refactors and shared plugin options (`allowedUnstableApis`,
+    `allowedExperimentalApis`, `keyPatterns`, `namespaceImportPackages`) stay
+    active. Control Oxlint severities in `.oxlintrc.json` `rules` - Oxlint
+    ignores `tsconfig.json` `diagnosticSeverity`. Small repos without Oxlint
+    `effecttsgo` leave `"diagnostics": true` so `effect-tsgo tsrs --noEmit`
+    owns Effect diagnostics.
+  - **Commands, canaries and traps.** Run
+    `./node_modules/.bin/effect-tsgo tsrs --noEmit -p tsconfig.json` for
+    typecheck and `./node_modules/.bin/effect-tsgo --tsrs-lint oxlint -c
+    .oxlintrc.json --deny-warnings <paths>` for lint (`--tsrs-lint` avoids
+    version-skew failures; stock `oxlint` fails closed on `"effecttsgo"`).
+    `effect-tsgo diagnostics` and `get-exe-path` fail closed with
+    `DiscoveryError` unless `typescript` is installed. Canary Oxlint with both
+    a correctness fault (`Effect.succeed(1)` -> `effecttsgo(floating-effect)`)
+    and a non-correctness fault (`Effect.fn("x")(function* () { return 1 })()`
+    -> `effecttsgo(effect-fn-iife)`). Allow-list `@stability unstable` modules
+    such as `effect/sql` via `"allowedUnstableApis": ["effect/sql"]` in the
+    tsconfig plugin entry rather than disabling `unstable-api-usage` globally.
+    For `knip`, add `oxlint` and `compilerOptions.types` packages to
+    `ignoreDependencies` with a trap comment rather than keeping `typescript`.
+  - **Editor LSP and TS 5/6 fallback.** Point Neovim, Zed or generic LSP
+    clients at `./node_modules/.bin/effect-tsgo tsrs --lsp --stdio` (or
+    `tsc --lsp --stdio`) and disable stock `vtsls` / `typescript-language-server`
+    / `tsgo` (`effect-tsgo` is a superset; running both doubles memory and
+    diagnostics). VS Code trap: `effect-tsgo setup --vscode` sets
+    `js/ts.tsdk.path` to `./node_modules/typescript/bin`, which loads unpatched
+    `tsc` under `ignoreScripts: true` unless `effect-tsgo patch` is run
+    explicitly. On TS 5/6 repos, use `@effect/language-service` and run
+    `./node_modules/.bin/effect-language-service diagnostics --project
+    tsconfig.json` in CI instead of `prepare: "effect-language-service patch"`.
 - **Unsupported edges.** `tsrs --init` exits 5; `--watch` is unported on
   Windows. See `typescript` skill `references/toolchain.md` for versioning and
   compatibility details.
@@ -228,7 +250,7 @@ None of the idiom rules below sits in `correctness`, so each has to be named.
 
 | Rule | Encode with | Prevents | Notes |
 |---|---|---|---|
-| Type-aware rules actually run | `"options": { "typeAware": true }` + `tsrs` dev dependency (oxlint 1.92+; or `oxlint-tsgolint` when `@effect/tsgo` pins it) | Every type-aware rule configured at `"error"` silently doing nothing | Verified 2026-09-03: the same config without the key exits 0 on a floating promise. The config key beats `--type-aware` because it holds for the editor and any wrapper that drops argv. |
+| Type-aware rules actually run | `"options": { "typeAware": true }` + `tsrs` dev dependency (oxlint 1.92+; `@effect/tsgo` bundles patched `tsrs`) | Every type-aware rule configured at `"error"` silently doing nothing | Verified 2026-09-03: the same config without the key exits 0 on a floating promise. The config key beats `--type-aware` because it holds for the editor and any wrapper that drops argv. |
 | Suppressions name their rules | `unicorn/no-abusive-eslint-disable` (restriction) | A bare `/* eslint-disable */` that also hides every rule added later | The ruff PGH004 twin. Defeated by suppressing itself - see below. |
 | `@ts-` directives are disciplined | `typescript/ban-ts-comment` (pedantic) | `@ts-ignore` and description-less `@ts-expect-error` | Options: `ts-expect-error: "allow-with-description"`, `minimumDescriptionLength`, `ts-ignore`, `ts-nocheck`. No `descriptionFormat`, so it cannot demand a rule code the way PGH003 does. `.js` files escape the rule entirely. |
 | Stale suppressions expire | `--report-unused-disable-directives-severity=error` | A disable comment left over the code it once covered | The RUF100 twin. Verified 2026-09-03: reports both `oxlint-disable` and `eslint-disable` spellings; root config only, rejected inside `overrides`. |
@@ -559,6 +581,7 @@ proves it. One line per class, all verified 2026-09-03:
 - **`oxlint -D <unknown-rule>` exits 0 with zero bytes**, as does a typo'd category; the same name in `.oxlintrc.json` aborts the run. Rules belong in the config, never in hook flags.
 - **A type-aware rule with no `options.typeAware`** exits 0 in silence; `--type-check` without it exits 1, so only the config route fails open.
 - **`plugins` replaces the default plugin set**, so listing `["import"]` alone silently disables every `typescript/*` rule; an `import/*` rule with no `plugins` entry is discarded the same way.
+- **`"plugins": ["effecttsgo"]` without extending an `@effect/tsgo` preset** silently skips ~90 antipattern and style rules (verified 2026-12-28 on `@effect/tsgo` 0.80.0: 112 vs 190 rules). Extend `./node_modules/@effect/tsgo/oxlint-presets/recommended.json` or `strict.json` and canary a non-correctness rule.
 - **An extended preset's `ignorePatterns` is replaced, not merged**, so a hand-written `ignorePatterns` beside `extends` silently drops the preset's `**/node_modules` entry, and oxlint then lints installed packages wherever no VCS ignore file lists them (verified 2026-09-21 against ultracite 7.12.0's 53-entry list). Spread the preset's array.
 - **`overrides[].files` anchors to the config file's directory**, so a config moved one level down matches nothing and exits 0. `--print-config` cannot see it.
 - **An unknown key inside a `no-restricted-imports` pattern object drops the whole rule**, exit 0, and `$schema` does not validate at runtime.
