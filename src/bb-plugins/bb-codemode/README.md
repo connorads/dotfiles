@@ -62,7 +62,7 @@ bb codemode stop <runId>                      # stop an active run and tear down
 ## Safety and reliability
 
 - **Permission ceiling.** Workers never escalate above the origin thread's permission mode (`accept-edits` < `auto` < `full`). Providers lacking sandboxed `auto` (such as ACP) clamp `auto` to `full` and surface a `clamped: full` badge on the call row.
-- **Disjoint ownership.** Concurrent shared-workspace writers declare `owns` globs and fail fast with `Codemode.OwnershipConflict` on overlap; use `isolation: 'worktree'` for full git isolation.
+- **Disjoint ownership.** Concurrent shared-workspace writers declare workspace-relative `owns` globs for a fail-fast pre-launch overlap lock (`Codemode.OwnershipConflict`) and an injected cooperative write-scope prompt contract; use `session({ isolation: 'worktree' })` for hard git isolation.
 - **Circuit breakers.** Rate-limited provider/model pairs open a cooldown breaker (`Codemode.BreakerOpen`) so unaffected branches continue.
 - **Stateless synthesis.** `llm()` rejects tool invocations (`Codemode.SynthToolUse`) and validates JSON Schema outputs (`Codemode.SchemaInvalid`) after stripping `pattern` and `patternProperties`.
 - **Crash-safe ledger.** Interrupted runs mark in-flight `read` and `agent` calls as `cancelled` and in-flight `mutation` calls as `unknown` (`Codemode.UnknownMutationOutcome`), blocking blind auto-resume when a side effect's outcome is uncertain.

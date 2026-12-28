@@ -56,6 +56,7 @@ export interface SpawnWorkerRequest {
   readonly reasoningLevel: string | null;
   readonly permissionMode: PermissionMode;
   readonly schema: Record<string, unknown> | null;
+  readonly owns?: ReadonlyArray<string>;
   readonly depth: number;
   readonly sessionOptions?: Record<string, unknown>;
   readonly pluginSubmission?: Record<string, unknown>;
@@ -107,6 +108,7 @@ export interface WorkersInterface {
     readonly callId: string;
     readonly prompt: string;
     readonly schema: Record<string, unknown> | null;
+    readonly owns?: ReadonlyArray<string>;
     readonly timeoutMs?: number;
   }) => Effect.Effect<WorkerTurnResult, WorkerFailed | SchemaInvalid>;
   readonly stopAndArchive: (threadId: string) => Effect.Effect<void>;

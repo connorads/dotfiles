@@ -813,6 +813,48 @@ describe('Workers adapter', () => {
     }).pipe(Effect.provide(workersLayer(host)));
   });
 
+  it.effect('injects owns scope block on spawnThread and one-line reminder on sendAndWait', () => {
+    const host = makeRig();
+    spawnReplying(host, 'thr_worker', 'ready');
+    stubSdk(host.harness.sdk, {
+      threads: {
+        send: async () => {
+          later(() => emitIdle(host, 'thr_worker', 'updated'));
+          return sentResponse();
+        },
+      },
+    });
+    return Effect.gen(function* () {
+      const workers = yield* Workers;
+      yield* spawnAndWait(workerRequest({ prompt: 'Edit auth.', owns: ['src/auth/**', 'README.md'] }));
+      expect(sdkArgs(host, 'threads.spawn')[0]).toEqual(
+        expect.objectContaining({
+          prompt: expect.stringMatching(/Edit auth\.[\s\S]*File write scope \(owns\):[\s\S]*- src\/auth\/\*\*[\s\S]*- README\.md/),
+        }),
+      );
+
+      yield* workers.sendAndWait({
+        threadId: 'thr_worker',
+        runId: 'run_1',
+        callId: 'c2',
+        prompt: 'Add tests.',
+        schema: null,
+        owns: ['src/auth/**', 'README.md'],
+      });
+      expect(sdkArgs(host, 'threads.send')[0]).toEqual(
+        expect.objectContaining({
+          input: [
+            expect.objectContaining({
+              text: expect.stringMatching(
+                /Add tests\.[\s\S]*Reminder: restrict file edits to your declared write scope \(src\/auth\/\*\*, README\.md\)/,
+              ),
+            }),
+          ],
+        }),
+      );
+    }).pipe(Effect.provide(workersLayer(host)));
+  });
+
   it.effect('reports a failed turn as WorkerFailed with rate-limit detection when provider-retry is absent', () => {
     const host = makeRig();
     return Effect.gen(function* () {

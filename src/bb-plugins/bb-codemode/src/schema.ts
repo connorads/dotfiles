@@ -228,5 +228,28 @@ export function parseThreadMetadata(raw: unknown): ParsedThreadMetadata {
 export const workerIsolationSchema = z.enum(['shared', 'worktree']);
 export type WorkerIsolation = z.infer<typeof workerIsolationSchema>;
 
-/** `owns` globs for shared-workspace writers. A bare string or empty glob is rejected, never ignored. */
-export const ownsPatternsSchema = z.array(z.string().min(1));
+const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:[\\/]/;
+
+const isWorkspaceRelativeOwnedPattern = (pattern: string): boolean => {
+  const trimmed = pattern.trim();
+  if (trimmed.length === 0 || trimmed.includes('\0')) return false;
+  if (
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('\\') ||
+    trimmed === '~' ||
+    trimmed.startsWith('~/') ||
+    trimmed.startsWith('~\\') ||
+    WINDOWS_DRIVE_PREFIX.test(trimmed)
+  ) {
+    return false;
+  }
+  return !trimmed.split(/[\\/]+/).some((segment) => segment === '..');
+};
+
+/** `owns` globs for workspace-relative write scopes. Rejects absolute paths and `..` segments. */
+export const ownsPatternsSchema = z.array(
+  z.string().refine(
+    isWorkspaceRelativeOwnedPattern,
+    'owns pattern must be a non-empty workspace-relative path without ".." segments',
+  ),
+);

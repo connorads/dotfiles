@@ -23,7 +23,7 @@ export class OwnershipConflict extends Schema.TaggedError<OwnershipConflict>()(
   },
 ) {
   override get message(): string {
-    return `Ownership conflict with ${this.ownerLabel}: ${this.conflicting.join(', ')}`;
+    return `Ownership conflict with ${this.ownerLabel}: ${this.conflicting.join(', ')}. Use separate directories, explicit file paths, or session({ isolation: 'worktree' }).`;
   }
 }
 

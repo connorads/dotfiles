@@ -3,13 +3,13 @@ import { describe, expect, it } from 'vitest';
 import type { CallDurability, CallStatus, PermissionMode, RunStatus } from '../contracts.ts';
 import {
   assertResumeSafe,
-  auditOwnershipDiff,
   breakerKey,
   checkOwnershipConflict,
   clampPermissionMode,
   DEFAULT_RETURN_BUDGET_BYTES,
   enforceReturnBudget,
   extractInputBlocks,
+  formatOwnershipPrompt,
   initialRunMachineState,
   isBreakerOpen,
   parseModelSpec,
@@ -218,45 +218,26 @@ describe('checkOwnershipConflict', () => {
   });
 });
 
-describe('auditOwnershipDiff', () => {
-  it('flags files outside declared ownership', () => {
-    expect(
-      auditOwnershipDiff(
-        ['src/foo/**', './docs/', 'README.md', 'lib/*.ts'],
-        ['src/foo/a.ts', 'src/foo/deep/b.ts', 'docs/x.md', 'README.md', 'lib/c.ts', 'lib/sub/d.ts', 'src/foobar.ts', 'package.json'],
-      ),
-    ).toEqual({ violations: ['lib/sub/d.ts', 'src/foobar.ts', 'package.json'] });
+describe('formatOwnershipPrompt', () => {
+  it('returns empty string when owns is empty', () => {
+    expect(formatOwnershipPrompt([])).toBe('');
+    expect(formatOwnershipPrompt([], { reminder: true })).toBe('');
   });
 
-  it('treats ** as owning everything and no ownership as owning nothing', () => {
-    expect(auditOwnershipDiff(['**'], ['a', 'b/c']).violations).toEqual([]);
-    expect(auditOwnershipDiff([], ['a', 'b/c']).violations).toEqual(['a', 'b/c']);
+  it('formats a full cooperative scope block for initial turns', () => {
+    const prompt = formatOwnershipPrompt(['src/auth/**', 'README.md']);
+    expect(prompt).toContain('File write scope (owns):');
+    expect(prompt).toContain('- src/auth/**');
+    expect(prompt).toContain('- README.md');
+    expect(prompt).toContain('Sibling workers may be editing other files');
+    expect(prompt).toContain('report it in your final response');
   });
 
-  it('never flags a file that is declared explicitly', () => {
-    fc.assert(
-      fc.property(fc.array(fc.array(segmentArb, { minLength: 1, maxLength: 4 }).map((s) => s.join('/'))), (files) => {
-        expect(auditOwnershipDiff(files, files).violations).toEqual([]);
-      }),
-    );
-  });
-
-  it('every covered file conflicts with its declared owner', () => {
-    fc.assert(
-      fc.property(
-        fc.array(pathArb, { maxLength: 3 }),
-        fc.array(fc.array(segmentArb, { minLength: 1, maxLength: 4 }).map((s) => s.join('/')), { maxLength: 5 }),
-        (declared, changed) => {
-          const { violations } = auditOwnershipDiff(declared, changed);
-          for (const file of changed) {
-            const covered = !violations.includes(file);
-            if (covered) {
-              expect(checkOwnershipConflict([{ ownerLabel: 'd', owns: declared }], [file]).ok).toBe(false);
-            }
-          }
-        },
-      ),
-    );
+  it('formats a concise one-line reminder for follow-up session turns', () => {
+    const reminder = formatOwnershipPrompt(['src/auth/**', 'README.md'], { reminder: true });
+    expect(reminder).toContain('Reminder:');
+    expect(reminder).toContain('src/auth/**, README.md');
+    expect(reminder).not.toContain('\n');
   });
 });
 
@@ -872,8 +853,26 @@ describe('ownsPatternsSchema', () => {
     expect(ownsPatternsSchema.parse(['src/auth/**', 'README.md'])).toStrictEqual(['src/auth/**', 'README.md']);
   });
 
-  it('rejects a bare string, empty globs and non-string entries', () => {
-    for (const bad of ['src/**', [''], ['src/**', 3], [null], null, undefined, { 0: 'src/**' }]) {
+  it('rejects a bare string, empty globs, non-string entries, absolute paths, and parent escapes', () => {
+    for (const bad of [
+      'src/**',
+      [''],
+      ['   '],
+      ['src/**', 3],
+      [null],
+      ['/etc/passwd'],
+      ['\\windows\\system32'],
+      ['C:/repo/file.ts'],
+      ['C:\\repo\\file.ts'],
+      ['~'],
+      ['~/notes/**'],
+      ['../outside/**'],
+      ['src/../secret.ts'],
+      ['src/\0bad.ts'],
+      null,
+      undefined,
+      { 0: 'src/**' },
+    ]) {
       expect(ownsPatternsSchema.safeParse(bad).success).toBe(false);
     }
   });

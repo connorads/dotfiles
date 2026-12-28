@@ -25,7 +25,6 @@ import {
   type RunView,
 } from '../contracts.ts';
 import {
-  auditOwnershipDiff,
   type BreakerState,
   checkOwnershipConflict,
   clampPermissionMode,
@@ -429,12 +428,21 @@ function splitPromptAndOptions(
   return { prompt: '', opts: {} };
 }
 
-function decodeIsolation(fn: string, raw: unknown): Effect.Effect<WorkerIsolation, ScriptExecutionError> {
+function decodeIsolation(fn: 'agent' | 'session', raw: unknown): Effect.Effect<WorkerIsolation, ScriptExecutionError> {
   if (raw === undefined) return Effect.succeed('shared');
   const parsed = workerIsolationSchema.safeParse(raw);
-  return parsed.success
-    ? Effect.succeed(parsed.data)
-    : Effect.fail(optionError(fn, `isolation must be "shared" or "worktree", got ${describeValue(raw)}.`));
+  if (!parsed.success) {
+    return Effect.fail(optionError(fn, `isolation must be "shared" or "worktree", got ${describeValue(raw)}.`));
+  }
+  if (fn === 'agent' && parsed.data === 'worktree') {
+    return Effect.fail(
+      optionError(
+        'agent',
+        'isolation "worktree" is not supported on agent() because one-shot worktrees are deleted on return. Use session({ isolation: "worktree" }) instead.',
+      ),
+    );
+  }
+  return Effect.succeed(parsed.data);
 }
 
 function decodeOwns(fn: string, raw: unknown): Effect.Effect<ReadonlyArray<string>, ScriptExecutionError> {
@@ -442,7 +450,12 @@ function decodeOwns(fn: string, raw: unknown): Effect.Effect<ReadonlyArray<strin
   const parsed = ownsPatternsSchema.safeParse(raw);
   return parsed.success
     ? Effect.succeed(parsed.data)
-    : Effect.fail(optionError(fn, `owns must be an array of non-empty glob strings, got ${describeValue(raw)}.`));
+    : Effect.fail(
+        optionError(
+          fn,
+          `owns must be an array of non-empty workspace-relative glob strings without ".." segments, got ${describeValue(raw)}.`,
+        ),
+      );
 }
 
 function decodePermissionMode(
@@ -1106,122 +1119,6 @@ function releaseOwnershipClaim(ctx: RunContext, claimId: string | null): Effect.
     : Ref.update(ctx.activeClaimsRef, (claims) => claims.filter((c) => c.claimId !== claimId));
 }
 
-/** Pre-turn workspace state for the ownership audit. */
-interface WorkspaceSnapshot {
-  readonly head: string | null;
-  /** Per-file patch text against `HEAD`, keyed by path. */
-  readonly patches: ReadonlyMap<string, string>;
-}
-
-const EMPTY_SNAPSHOT: WorkspaceSnapshot = { head: null, patches: new Map() };
-const GIT_SHA_PATTERN = /^[0-9a-f]{7,64}$/;
-const AUDIT_EXEC_TIMEOUT_MS = 15_000;
-
-/** Splits a unified diff into per-file sections keyed by the post-image path. */
-function splitPatchByFile(patch: string): ReadonlyMap<string, string> {
-  const sections = new Map<string, string>();
-  const headers = [...patch.matchAll(/^diff --git a\/.+? b\/(.+)$/gm)];
-  headers.forEach((header, index) => {
-    const path = header[1];
-    if (path === undefined) return;
-    const next = headers[index + 1];
-    sections.set(path, patch.slice(header.index, next === undefined ? patch.length : next.index));
-  });
-  return sections;
-}
-
-function readHead(ctx: RunContext, target: WorkspaceTarget): Effect.Effect<string | null> {
-  return ctx.deps.workspaceHost.exec(target, 'git rev-parse HEAD', { timeoutMs: AUDIT_EXEC_TIMEOUT_MS }).pipe(
-    Effect.map((result) => {
-      const sha = result.stdout.trim();
-      return result.exitCode === 0 && GIT_SHA_PATTERN.test(sha) ? sha : null;
-    }),
-    Effect.catch(() => Effect.succeed(null)),
-  );
-}
-
-function snapshotWorkspace(
-  ctx: RunContext,
-  target: WorkspaceTarget | null,
-): Effect.Effect<WorkspaceSnapshot> {
-  if (target === null) {
-    return Effect.succeed(EMPTY_SNAPSHOT);
-  }
-  return Effect.gen(function* () {
-    const head = yield* readHead(ctx, target);
-    const diff = yield* ctx.deps.workspaceHost.diff(target).pipe(
-      Effect.catch(() => Effect.succeed({ files: [], patch: '' })),
-    );
-    const sections = splitPatchByFile(diff.patch);
-    const patches = new Map(diff.files.map((file) => [file.path, sections.get(file.path) ?? file.status]));
-    return { head, patches };
-  });
-}
-
-/** Files committed between two `HEAD`s. */
-function committedFiles(
-  ctx: RunContext,
-  target: WorkspaceTarget,
-  range: { readonly from: string; readonly to: string },
-): Effect.Effect<ReadonlyArray<string>> {
-  return ctx.deps.workspaceHost
-    .exec(target, `git diff --name-only ${range.from} ${range.to}`, { timeoutMs: AUDIT_EXEC_TIMEOUT_MS })
-    .pipe(
-      Effect.map((result) =>
-        result.exitCode === 0 ? result.stdout.split('\n').map((line) => line.trim()).filter((line) => line !== '') : [],
-      ),
-      Effect.catch(() => Effect.succeed([])),
-    );
-}
-
-/**
- * Files changed since `baseline`: new or edited diff sections, dirty files that became clean,
- * and files in commits made since the baseline `HEAD`.
- */
-function changedSinceSnapshot(
-  ctx: RunContext,
-  target: WorkspaceTarget,
-  baseline: WorkspaceSnapshot,
-): Effect.Effect<ReadonlyArray<string>> {
-  return Effect.gen(function* () {
-    const current = yield* snapshotWorkspace(ctx, target);
-    const changed = new Set<string>();
-    for (const [path, patch] of current.patches) {
-      if (baseline.patches.get(path) !== patch) changed.add(path);
-    }
-    for (const path of baseline.patches.keys()) {
-      if (!current.patches.has(path)) changed.add(path);
-    }
-    if (baseline.head !== null && current.head !== null && baseline.head !== current.head) {
-      for (const path of yield* committedFiles(ctx, target, { from: baseline.head, to: current.head })) changed.add(path);
-    }
-    return [...changed];
-  });
-}
-
-function verifyOwnershipDiff(
-  ctx: RunContext,
-  args: {
-    readonly target: WorkspaceTarget | null;
-    readonly owns: ReadonlyArray<string>;
-    readonly ownerLabel: string;
-    readonly baseline: WorkspaceSnapshot;
-  },
-): Effect.Effect<void, OwnershipConflict> {
-  return Effect.gen(function* () {
-    if (args.owns.length === 0 || args.target === null) return;
-    const changed = yield* changedSinceSnapshot(ctx, args.target, args.baseline);
-    const audit = auditOwnershipDiff(args.owns, changed);
-    if (audit.violations.length > 0) {
-      return yield* new OwnershipConflict({
-        requested: [...args.owns],
-        conflicting: audit.violations,
-        ownerLabel: args.ownerLabel,
-      });
-    }
-  });
-}
-
 function resolveWorkerTargetAndClamp(
   ctx: RunContext,
   opts: NormalizedWorkerOptions,
@@ -1432,6 +1329,7 @@ function spawnWorkerTurn(ctx: RunContext, scope: Scope.Scope, args: WorkerTurnAr
       reasoningLevel: args.resolved.reasoningLevel,
       permissionMode: args.resolved.permissionMode,
       schema: args.compiled?.toolSchema ?? null,
+      ...(args.opts.owns.length > 0 ? { owns: args.opts.owns } : {}),
       depth: ctx.depth + 1,
     }),
     (worker) => workers.stopAndArchive(worker.threadId),
@@ -1458,8 +1356,6 @@ function spawnWorkerTurn(ctx: RunContext, scope: Scope.Scope, args: WorkerTurnAr
 }
 
 interface AgentCallResources {
-  lease: WorktreeLease | null;
-  callWorktreeScope: Scope.Closeable | null;
   callThreadScope: Scope.Closeable | null;
   claimId: string | null;
 }
@@ -1471,9 +1367,6 @@ function cleanupAgentCallResources(
   return Effect.gen(function* () {
     if (resources.callThreadScope !== null) {
       yield* Scope.close(resources.callThreadScope, Exit.void);
-    }
-    if (resources.callWorktreeScope !== null) {
-      yield* Scope.close(resources.callWorktreeScope, Exit.void);
     }
     yield* releaseOwnershipClaim(ctx, resources.claimId);
   });
@@ -1531,50 +1424,9 @@ function runAgentBody(
 ) {
   const { seq, argsHash, scopes, opts, compiled, resources } = args;
   return Effect.gen(function* () {
-    let targetEnvironmentId = ctx.defaults.environmentId;
-    let auditTarget = ctx.originTarget;
+    const targetEnvironmentId = ctx.defaults.environmentId;
 
-    if (opts.isolation === 'worktree') {
-      if (ctx.defaults.projectId === null || ctx.defaults.hostId === null) {
-        const wtErr = new WorktreeFailed({
-          phase: 'create',
-          environmentId: null,
-          reason: 'Worktree isolation requires projectId and hostId on the origin thread.',
-        });
-        yield* recordFailedWorkerResolution(ctx, {
-          seq,
-          argsHash,
-          kind: 'agent',
-          opts,
-          lease: null,
-          err: wtErr,
-        });
-        return yield* wtErr;
-      }
-      resources.callWorktreeScope = yield* Scope.fork(scopes.worktreesScope);
-      resources.lease = yield* acquireRecordedWorktree(ctx, resources.callWorktreeScope, {
-        projectId: ctx.defaults.projectId,
-        hostId: ctx.defaults.hostId,
-        opts,
-      }).pipe(
-          Effect.tapError((err) =>
-            recordFailedWorkerResolution(ctx, {
-              seq,
-              argsHash,
-              kind: 'agent',
-              opts,
-              lease: null,
-              err,
-            }),
-          ),
-        );
-      targetEnvironmentId = resources.lease.environmentId;
-      auditTarget = {
-        hostId: resources.lease.hostId,
-        rootPath: resources.lease.path,
-        environmentId: resources.lease.environmentId,
-      };
-    } else if (opts.owns.length > 0) {
+    if (opts.owns.length > 0) {
       resources.claimId = yield* acquireOwnershipClaim(ctx, opts.label, opts.owns).pipe(
         Effect.tapError((err) =>
           recordFailedWorkerResolution(ctx, {
@@ -1596,7 +1448,7 @@ function runAgentBody(
           argsHash,
           kind: 'agent',
           opts,
-          lease: resources.lease,
+          lease: null,
           err,
         }),
       ),
@@ -1610,14 +1462,11 @@ function runAgentBody(
       providerId: resolved.providerId,
       model: resolved.model,
       reasoningLevel: resolved.reasoningLevel,
-      worktreeBranch: resources.lease?.branchName ?? null,
+      worktreeBranch: null,
       clampedFull: resolved.clampedFull,
     });
 
     yield* checkBreaker(ctx, call.seq, resolved.providerId, resolved.model);
-
-    const audited = opts.owns.length > 0 && opts.isolation !== 'worktree';
-    const baseline = audited ? yield* snapshotWorkspace(ctx, auditTarget) : EMPTY_SNAPSHOT;
 
     resources.callThreadScope = yield* Scope.fork(scopes.sessionsScope);
 
@@ -1631,15 +1480,6 @@ function runAgentBody(
     });
 
     yield* updateCallState(ctx, call.seq, { call: { threadId: turnResult.threadId } });
-
-    if (audited) {
-      yield* verifyOwnershipDiff(ctx, {
-        target: auditTarget,
-        owns: opts.owns,
-        ownerLabel: opts.label,
-        baseline,
-      }).pipe(Effect.tapError((err) => failCallWithError(ctx, call.seq, err)));
-    }
 
     let validatedValue: JsonValue = turnResult.structuredValue ?? null;
     if (compiled !== null) {
@@ -1707,8 +1547,6 @@ function runAgentEffect(
       });
     }
     const resources: AgentCallResources = {
-      lease: null,
-      callWorktreeScope: null,
       callThreadScope: null,
       claimId: null,
     };
@@ -1778,9 +1616,6 @@ function sessionSendEffect(
     });
     yield* checkBreaker(sh.ctx, call.seq, sh.resolved.providerId, sh.resolved.model);
 
-    const audited = sh.opts.owns.length > 0 && sh.opts.isolation !== 'worktree';
-    const baseline = audited ? yield* snapshotWorkspace(sh.ctx, sh.sessionTarget) : EMPTY_SNAPSHOT;
-
     const turn = yield* sh.ctx.agentSemaphore
       .withPermit(
         sh.ctx.deps.workers.sendAndWait({
@@ -1789,6 +1624,7 @@ function sessionSendEffect(
           callId: call.id,
           prompt,
           schema: compiledSend?.toolSchema ?? null,
+          ...(sh.opts.owns.length > 0 ? { owns: sh.opts.owns } : {}),
           ...(sendTimeoutMs !== undefined ? { timeoutMs: sendTimeoutMs } : {}),
         }),
       )
@@ -1803,15 +1639,6 @@ function sessionSendEffect(
         ),
         Effect.onInterrupt(() => interruptCall(sh.ctx, call.seq, 'agent')),
       );
-
-    if (audited) {
-      yield* verifyOwnershipDiff(sh.ctx, {
-        target: sh.sessionTarget,
-        owns: sh.opts.owns,
-        ownerLabel: sh.opts.label,
-        baseline,
-      }).pipe(Effect.tapError((err) => failCallWithError(sh.ctx, call.seq, err)));
-    }
 
     let validatedValue: JsonValue = turn.structuredValue ?? null;
     if (compiledSend !== null) {
@@ -2075,9 +1902,6 @@ function openSessionBody(
 
     yield* checkBreaker(ctx, openCall.seq, resolved.providerId, resolved.model);
 
-    const audited = opts.owns.length > 0 && opts.isolation !== 'worktree';
-    const baseline = audited ? yield* snapshotWorkspace(ctx, sessionTarget) : EMPTY_SNAPSHOT;
-
     const spawned = yield* spawnWorkerTurn(ctx, resources.sessionThreadScope, {
       seq: openCall.seq,
       callId: openCall.id,
@@ -2086,15 +1910,6 @@ function openSessionBody(
       resolved,
       compiled,
     });
-
-    if (audited) {
-      yield* verifyOwnershipDiff(ctx, {
-        target: sessionTarget,
-        owns: opts.owns,
-        ownerLabel: opts.label,
-        baseline,
-      }).pipe(Effect.tapError((err) => failCallWithError(ctx, openCall.seq, err)));
-    }
 
     yield* succeedCall(
       ctx,

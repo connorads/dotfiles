@@ -154,53 +154,23 @@ export function checkOwnershipConflict(
   return { ok: true };
 }
 
-const globToRegExp = (pattern: string): RegExp => {
-  let out = '';
-  let i = 0;
-  while (i < pattern.length) {
-    const ch = pattern[i]!;
-    if (ch === '*') {
-      if (pattern[i + 1] === '*') {
-        if (pattern[i + 2] === '/') {
-          out += '(?:.*/)?';
-          i += 3;
-        } else {
-          out += '.*';
-          i += 2;
-        }
-      } else {
-        out += '[^/]*';
-        i += 1;
-      }
-    } else if (ch === '?') {
-      out += '[^/]';
-      i += 1;
-    } else {
-      out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-      i += 1;
-    }
+/** Prompt scope block injected when a worker declares `owns` globs. */
+export function formatOwnershipPrompt(
+  owns: ReadonlyArray<string>,
+  options?: { readonly reminder?: boolean },
+): string {
+  if (owns.length === 0) return '';
+  if (options?.reminder === true) {
+    return `Reminder: restrict file edits to your declared write scope (${owns.join(', ')}) and report any needed out-of-scope changes instead of making them.`;
   }
-  return new RegExp(`^${out}$`);
-};
-
-/** True when `file` is covered by a declared ownership pattern. */
-export function ownsFile(pattern: string, file: string): boolean {
-  const p = normaliseOwnedPath(pattern);
-  const f = normaliseOwnedPath(file);
-  if (p === '') return true;
-  if (!GLOB_CHARS.test(p)) return f === p || f.startsWith(`${p}/`);
-  return globToRegExp(p).test(f);
-}
-
-/** Lists changed files that no declared ownership pattern covers. */
-export function auditOwnershipDiff(
-  declaredOwns: ReadonlyArray<string>,
-  changedFiles: ReadonlyArray<string>,
-): { violations: string[] } {
-  const violations = changedFiles.filter(
-    (file) => !declaredOwns.some((pattern) => ownsFile(pattern, file)),
-  );
-  return { violations };
+  return [
+    'File write scope (owns):',
+    ...owns.map((pattern) => `- ${pattern}`),
+    'Sibling workers may be editing other files in this workspace concurrently.',
+    'Only create, modify, or delete files matching your declared paths above.',
+    'Do not edit files outside this scope, run repo-wide formatters or autofixers, or run git commands that change shared repository state.',
+    'If an out-of-scope change is required, leave it untouched and report it in your final response.',
+  ].join('\n');
 }
 
 // ---------------------------------------------------------------------------

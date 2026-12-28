@@ -3,7 +3,7 @@ import type { BbPluginApi, ExperimentalHostClient, JsonValue as SdkJsonValue } f
 import { Cache, Clock, Deferred, Duration, Effect, Exit, Layer, Schedule } from 'effect';
 import { z } from 'zod';
 import { hostContract, permissionModeSchema, type PermissionMode } from '../contracts.ts';
-import { parseModelSpec } from './core.ts';
+import { formatOwnershipPrompt, parseModelSpec } from './core.ts';
 import {
   ExecutorBridgeError,
   HostExecFailed,
@@ -669,6 +669,20 @@ export const makeWorkersLayer = (
         if (turn.compiled !== null) resultRegistry.unregister(turn.callId);
       };
 
+      const composeWorkerPrompt = (
+        base: string,
+        owns: ReadonlyArray<string> | undefined,
+        compiled: CompiledStructuredSchema | null,
+        reminder = false,
+      ): string => {
+        const extras = [
+          formatOwnershipPrompt(owns ?? [], { reminder }),
+          compiled === null ? '' : resultInstructions(compiled),
+        ].filter((part) => part !== '');
+        if (extras.length === 0) return base;
+        return base === '' ? extras.join('\n') : `${base}\n${extras.join('\n')}`;
+      };
+
       const spawnThread: WorkersInterface['spawnThread'] = (req) =>
         Effect.gen(function* () {
           const compiled = req.schema === null ? null : yield* compileOrFail(req.label, req.schema);
@@ -680,7 +694,7 @@ export const makeWorkersLayer = (
           const args: SpawnArgs = {
             projectId: req.projectId,
             environment: { type: 'reuse', environmentId: req.environmentId },
-            prompt: compiled === null ? req.prompt : `${req.prompt}\n${resultInstructions(compiled)}`,
+            prompt: composeWorkerPrompt(req.prompt, req.owns, compiled),
             title: `Code Mode: ${req.label}`,
             parentThreadId: req.originThreadId,
             parentNotifications: 'off',
@@ -746,7 +760,7 @@ export const makeWorkersLayer = (
           const meta = { threadId: args.threadId, providerId: '', model: '' };
           const subscription = watcher.open(args.threadId);
           return yield* Effect.gen(function* () {
-            yield* sendTurn(args.threadId, compiled === null ? args.prompt : `${args.prompt}\n${resultInstructions(compiled)}`);
+            yield* sendTurn(args.threadId, composeWorkerPrompt(args.prompt, args.owns, compiled, true));
             return yield* withTimeout(
               settleTurn({ subscription, meta, callId: args.callId, label: args.callId, compiled }),
               args.timeoutMs,

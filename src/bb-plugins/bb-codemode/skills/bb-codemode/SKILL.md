@@ -46,10 +46,10 @@ Emit the returned `::bb-codemode-run{id="<runId>"}` directive on its own line wh
 
 Model specs accept `provider/model#effort` (for example `codex/gpt-6.3-astra#low`, `claude-code/claude-sonnet-5-5#medium`), partial forms, or configured aliases.
 
-- **`agent(opts)`** - Runs a one-shot BB worker thread.
-  Options: `{ label, prompt, model?, provider?, reasoning?, permissionMode?, isolation?, owns?, schema?, timeoutMs? }`.
-  Returns `{ text, value, threadId, provider, model, clampedFull }`. When `schema` (JSON Schema) is provided, `value` is validated via `bb_code_result` (`pattern` and `patternProperties` are stripped for safety).
-- **`session(opts)`** - Opens a persistent multi-turn worker thread, optionally in an isolated git worktree (`isolation: 'worktree'`, `baseBranch?`).
+- **`agent(opts)`** - Runs a one-shot BB worker thread in the shared workspace.
+  Options: `{ label, prompt, model?, provider?, reasoning?, permissionMode?, owns?, schema?, timeoutMs? }`.
+  Returns `{ text, value, threadId, provider, model, clampedFull }`. When `schema` (JSON Schema) is provided, `value` is validated via `bb_code_result` (`pattern` and `patternProperties` are stripped for safety). Use `session({ isolation: 'worktree' })` instead of `agent()` when you need an isolated git worktree.
+- **`session(opts)`** - Opens a persistent multi-turn worker thread, optionally in an isolated git worktree (`isolation: 'worktree'`, `baseBranch?`, `owns?`).
   Returns handle `s` (`s.threadId`, `s.worktree`) with:
   - `await s.send(prompt, { schema?, timeoutMs? })` -> `{ text, value, threadId, provider, model, clampedFull }`
   - `await s.exec(cmd, { cwd?, timeoutMs?, maxOutputBytes? })` -> `{ exitCode, stdout, stderr, timedOut, truncated }`
@@ -79,7 +79,7 @@ Model specs accept `provider/model#effort` (for example `codex/gpt-6.3-astra#low
 ## Runtime rules to respect
 
 - **No permission escalation.** Workers inherit or clamp below the origin thread's permission mode. Providers without sandboxed `auto` (such as ACP) clamp `auto` to `full` and flag `clampedFull: true`.
-- **Declare disjoint `owns` for concurrent writers.** Pass `owns: ['src/auth/**']` on concurrent shared-workspace writers to fail fast on `OwnershipConflict`, or isolate each writer with `isolation: 'worktree'`.
+- **Declare disjoint `owns` for concurrent writers.** Pass workspace-relative `owns: ['src/auth/**']` on concurrent shared-workspace `agent()` or `session()` writers. `owns` takes a fail-fast pre-launch overlap lock (`OwnershipConflict` before spawn) and injects a cooperative write-scope contract into the worker prompt (and a reminder on `session.send()`). It is not a filesystem sandbox - use `session({ isolation: 'worktree' })` for hard isolation, builds, lockfile edits, or repo-wide tools. Worktrees start from a committed ref, so dirty origin edits are absent.
 - **Expect circuit breakers.** Repeated provider/model rate limits trip the breaker (`BreakerOpen`) so remaining branches can finish cleanly.
 - **Size worker timeouts and scopes sensibly.** The default worker timeout is **60 minutes**. Omit `timeoutMs` (or set a generous budget) for broad research or multi-repo workers instead of hardcoding short caps, and split very wide prompts into narrower parallel tasks or multiple waves.
 - **Nest when a branch is itself wide.** Workers below `depthLimit` (default **2**, configurable `1-4`, including structured workers) also have `bb_code` and can fan out their own sub-swarms when a single branch spans many files or repos.

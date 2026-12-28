@@ -191,6 +191,7 @@ type SendHandler = (args: {
   readonly threadId: string;
   readonly prompt: string;
   readonly schema: Record<string, unknown> | null;
+  readonly owns?: ReadonlyArray<string>;
 }) => Effect.Effect<WorkerTurnResult, WorkerFailed | SchemaInvalid>;
 
 interface WorkersTestInterface extends WorkersInterface {
@@ -1539,53 +1540,72 @@ const testOwnsConcurrencyAndPipeline = () =>
         }
         expect(yield* workersTest.maxObservedConcurrency()).toBeLessThanOrEqual(2);
 
-        // 2. Ownership preflight conflict on overlapping owns + post-turn diff violation
+        // 2. Ownership preflight conflict on overlapping owns + prompt scope forwarding + no post-turn diff failure
         yield* workspaceTest.setDiff('/workspace/origin', { files: [], patch: '' });
 
+        const seenSendOwns: Array<ReadonlyArray<string> | undefined> = [];
         yield* workersTest.setSpawnHandler((req, threadId) =>
           Effect.gen(function* () {
-            if (req.label === 'violator') {
-              // Simulate worker editing a file outside its declared owns!
+            if (req.label === 'writer-a') {
               yield* workspaceTest.setDiff('/workspace/origin', {
-                files: [{ path: 'src/billing.ts', status: 'M' }],
-                patch: 'modified billing',
+                files: [
+                  { path: 'src/billing.ts', status: 'M' },
+                  { path: '.pnpm-store/v10/files/cache', status: '??' },
+                ],
+                patch: 'sibling and cache edits',
               });
             }
             return { threadId, text: 'ok' };
           }),
         );
+        yield* workersTest.setSendHandler((args) =>
+          Effect.sync(() => {
+            seenSendOwns.push(args.owns);
+            return { threadId: args.threadId, text: 'sent' };
+          }),
+        );
 
         const ownsOutcome = yield* engine.startRun({
-         depth: 0,
+          depth: 0,
           originThreadId: 'thr_owns_test',
-          label: 'owns-audit',
+          label: 'owns-lock',
           code: `
             let preflightTag = null;
+            let preflightMessage = null;
             const s = await session({ label: 'holder', owns: ['src/auth/**'] });
+            await s.send('follow-up');
             try {
               await agent('overlap', { label: 'intruder', owns: ['src/auth/login.ts'] });
             } catch (err) {
               preflightTag = err._tag;
+              preflightMessage = err.message;
             }
             await s.close();
 
-            let auditTag = null;
-            try {
-              await agent('bad edit', { label: 'violator', owns: ['src/auth/**'] });
-            } catch (err) {
-              auditTag = err._tag;
-            }
-            return { preflightTag, auditTag };
+            const afterClose = await agent('disjoint edit', { label: 'writer-a', owns: ['src/auth/**'] });
+            const wt = await session({ label: 'wt-holder', isolation: 'worktree', owns: ['src/auth/**'] });
+            await wt.close();
+            return { preflightTag, preflightMessage, afterCloseText: afterClose.text };
           `,
         });
 
         expect(ownsOutcome.mode).toBe('inline');
         if (ownsOutcome.mode === 'inline') {
-          expect(ownsOutcome.value).toEqual({
+          expect(ownsOutcome.value).toMatchObject({
             preflightTag: 'Codemode.OwnershipConflict',
-            auditTag: 'Codemode.OwnershipConflict',
+            afterCloseText: 'ok',
           });
+          expect(asRecord(ownsOutcome.value)['preflightMessage']).toContain('holder');
         }
+        const spawned = yield* workersTest.spawnedRequests();
+        const holderReq = spawned.find((r) => r.label === 'holder');
+        const writerReq = spawned.find((r) => r.label === 'writer-a');
+        const wtReq = spawned.find((r) => r.label === 'wt-holder');
+        expect(holderReq?.owns).toEqual(['src/auth/**']);
+        expect(writerReq?.owns).toEqual(['src/auth/**']);
+        expect(wtReq?.owns).toEqual(['src/auth/**']);
+        expect(spawned.some((r) => r.label === 'intruder')).toBe(false);
+        expect(seenSendOwns).toEqual([['src/auth/**']]);
       }).pipe(Effect.provide(makeTestEnv({ maxConcurrency: 2 })));
 
 const testCpuLoopAndDepthLimit = () =>
@@ -2625,7 +2645,7 @@ describe('CodemodeEngine + QuickJS Sandbox', () => {
   );
 
   it.effect(
-    'enforces owns conflict preflight, post-turn ownership diff audit, concurrency semaphore, and pipeline/llm.map',
+    'enforces owns preflight lock, forwards owns prompt scope, concurrency semaphore, and pipeline/llm.map',
     testOwnsConcurrencyAndPipeline,
   );
 
@@ -2764,7 +2784,7 @@ interface BlockingPort {
 const BLOCKING_PORTS: ReadonlyArray<BlockingPort> = [
   {
     name: 'spawnThread/waitForTurn',
-    code: `await agent('work', { label: 'blocked-agent', isolation: 'worktree' }); return 1;`,
+    code: `await session({ prompt: 'work', label: 'blocked-agent', isolation: 'worktree' }); return 1;`,
     arm: (p) => p.workers.setSpawnHandler(() => p.gates.block('spawnThread/waitForTurn')),
     holds: { threads: 1, worktrees: 1 },
   },
@@ -2788,7 +2808,7 @@ const BLOCKING_PORTS: ReadonlyArray<BlockingPort> = [
   },
   {
     name: 'acquireWorktree',
-    code: `await agent('work', { label: 'blocked-worktree', isolation: 'worktree' }); return 1;`,
+    code: `await session({ prompt: 'work', label: 'blocked-worktree', isolation: 'worktree' }); return 1;`,
     arm: (p) => p.workspace.setReadyGate(p.gates.block('acquireWorktree')),
     holds: { threads: 0, worktrees: 1 },
   },
@@ -2979,7 +2999,7 @@ const testReconcileSkipsActiveRuns = () =>
       depth: 0,
       originThreadId: 'thr_active',
       background: true,
-      code: `await agent('hold', { label: 'holder', isolation: 'worktree' }); return 1;`,
+      code: `await session({ prompt: 'hold', label: 'holder', isolation: 'worktree' }); return 1;`,
     });
     yield* p.gates.entered('active-agent');
     expect(yield* p.ledger.listWorktreesForRun(started.runId)).toHaveLength(1);
@@ -3040,9 +3060,12 @@ const testInvalidWorkerOptionsThrow = () =>
     const p = yield* probe;
     const cases = [
       { code: `await agent('x', { isolation: 'sandbox' });`, reason: 'agent(): isolation must be "shared" or "worktree"' },
-      { code: `await agent('x', { owns: 'src/**' });`, reason: 'agent(): owns must be an array of non-empty glob strings' },
+      { code: `await agent('x', { isolation: 'worktree' });`, reason: 'session({ isolation: "worktree" })' },
+      { code: `await agent('x', { owns: 'src/**' });`, reason: 'agent(): owns must be an array of non-empty workspace-relative glob strings' },
+      { code: `await agent('x', { owns: ['/etc/passwd'] });`, reason: 'agent(): owns must be an array of non-empty workspace-relative glob strings' },
       { code: `await session({ isolation: 42 });`, reason: 'session(): isolation must be "shared" or "worktree"' },
-      { code: `await session({ owns: [''] });`, reason: 'session(): owns must be an array of non-empty glob strings' },
+      { code: `await session({ owns: [''] });`, reason: 'session(): owns must be an array of non-empty workspace-relative glob strings' },
+      { code: `await session({ owns: ['src/../secret.ts'] });`, reason: 'session(): owns must be an array of non-empty workspace-relative glob strings' },
     ];
     for (const { code, reason } of cases) {
       const failure = yield* Effect.flip(p.engine.startRun({ depth: 0, originThreadId: 'thr_opts', code }));
@@ -3148,64 +3171,42 @@ const testConcurrentSessionCloseSharesTeardown = () =>
     expect(yield* p.workspace.acquiredWorktrees()).toHaveLength(1);
   }).pipe(Effect.provide(makeTestEnv()));
 
-const OWNS_AUDIT_SCRIPT = `
-  try {
-    await agent('edit', { label: 'auditor', owns: ['src/owned/**'] });
-    return { code: null, message: null };
-  } catch (err) {
-    return { code: err.code, message: err.message };
-  }
-`;
-
-const dirtyPatch = (body: string) => `diff --git a/src/other.ts b/src/other.ts\n--- a/src/other.ts\n+++ b/src/other.ts\n${body}\n`;
-
-const testAuditCatchesEditToDirtyFile = () =>
+const testParallelDisjointOwnsSucceedsWithSiblingAndCacheWrites = () =>
   Effect.gen(function* () {
     const p = yield* probe;
     const origin = '/workspace/origin';
-    const files = [{ path: 'src/other.ts', status: 'M' }];
-    yield* p.workspace.setDiff(origin, { files, patch: dirtyPatch('-a\n+dirty') });
-    yield* p.workers.setSpawnHandler((_req, threadId) =>
-      p.workspace
-        .setDiff(origin, { files, patch: dirtyPatch('-a\n+dirty and edited again') })
-        .pipe(Effect.as({ threadId, text: 'edited' })),
-    );
-    const outcome = yield* p.engine.startRun({ depth: 0, originThreadId: 'thr_audit', code: OWNS_AUDIT_SCRIPT });
-    const value = asRecord(outcome.mode === 'inline' ? outcome.value : null);
-    expect(value['code']).toBe('OwnershipConflict');
-    expect(value['message']).toContain('src/other.ts');
-  }).pipe(Effect.provide(makeTestEnv()));
-
-const runCommitAudit = (committed: string) =>
-  Effect.gen(function* () {
-    const p = yield* probe;
-    const head = { sha: 'aaaaaaa1' };
-    yield* p.workspace.setDiff('/workspace/origin', { files: [], patch: '' });
-    yield* p.workspace.setExecHandler((_target, cmd) => {
-      if (cmd === 'git rev-parse HEAD') return Effect.succeed(cleanExec(`${head.sha}\n`));
-      if (cmd === 'git diff --name-only aaaaaaa1 bbbbbbb2') return Effect.succeed(cleanExec(committed));
-      return Effect.succeed(cleanExec(''));
-    });
-    yield* p.workers.setSpawnHandler((_req, threadId) =>
-      Effect.sync(() => {
-        head.sha = 'bbbbbbb2';
-        return { threadId, text: 'committed' };
+    yield* p.workspace.setDiff(origin, { files: [], patch: '' });
+    yield* p.workers.setSpawnHandler((req, threadId) =>
+      Effect.gen(function* () {
+        yield* Effect.sleep('15 millis');
+        yield* p.workspace.setDiff(origin, {
+          files: [
+            { path: 'src/a/one.ts', status: 'M' },
+            { path: 'src/b/two.ts', status: 'M' },
+            { path: '.stryker-tmp-1/run.json', status: '??' },
+          ],
+          patch: 'concurrent sibling and cache writes',
+        });
+        return { threadId, text: `done:${req.label}` };
       }),
     );
-    const outcome = yield* p.engine.startRun({ depth: 0, originThreadId: 'thr_audit', code: OWNS_AUDIT_SCRIPT });
-    return asRecord(outcome.mode === 'inline' ? outcome.value : null);
-  }).pipe(Effect.provide(makeTestEnv()));
 
-const testAuditCatchesCommittedEdits = () =>
-  Effect.gen(function* () {
-    const violation = yield* runCommitAudit('src/owned/ok.ts\nsrc/other.ts\n');
-    expect(violation['code']).toBe('OwnershipConflict');
-    expect(violation['message']).toContain('src/other.ts');
-    expect(violation['message']).not.toContain('src/owned/ok.ts');
-
-    const allowed = yield* runCommitAudit('src/owned/ok.ts\n');
-    expect(allowed).toEqual({ code: null, message: null });
-  });
+    const outcome = yield* p.engine.startRun({
+      depth: 0,
+      originThreadId: 'thr_parallel_owns',
+      code: `
+        const res = await parallel([
+          () => agent('edit a', { label: 'worker-a', owns: ['src/a/**'] }),
+          () => agent('edit b', { label: 'worker-b', owns: ['src/b/**'] }),
+        ], { concurrency: 2, settle: false });
+        return res.map((r) => r.text);
+      `,
+    });
+    expect(outcome.mode).toBe('inline');
+    if (outcome.mode === 'inline') {
+      expect(outcome.value).toEqual(['done:worker-a', 'done:worker-b']);
+    }
+  }).pipe(Effect.provide(makeTestEnv({ maxConcurrency: 2 })));
 
 const INTERRUPT_CASES = BLOCKING_PORTS.flatMap((port) =>
   (['stopRun', 'timeoutMs', 'dispose'] as const).map((trigger) => ({ port, trigger })),
@@ -3312,8 +3313,7 @@ describe('hardening regressions', () => {
   it.live('P1 llm() and workspace.exec() respect their concurrency caps', testLlmAndExecConcurrencyCaps);
   it.effect('P1 log() caps each line and never bumps run.updatedAt', testLogCapDoesNotTouchUpdatedAt);
   it.live('P1 concurrent session.close() calls share one teardown', testConcurrentSessionCloseSharesTeardown);
-  it.effect('P1 ownership audit catches a further edit to an already-dirty file', testAuditCatchesEditToDirtyFile);
-  it.effect('P1 ownership audit catches files committed during the turn', testAuditCatchesCommittedEdits);
+  it.live('P1 concurrent disjoint owns writers succeed despite sibling and cache writes', testParallelDisjointOwnsSucceedsWithSiblingAndCacheWrites);
   it('backgrounded run interrupted by disposal notifies its origin with resumeRunId', testBackgroundDisposeNotifiesOrigin);
   it.effect('reconcileOnBoot notifies interrupted backgrounded runs without notifying foreground runs', testReconcileNotifiesBackgroundRuns);
 });
