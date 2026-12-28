@@ -221,6 +221,7 @@ describe("github", () => {
     const d = gh("gh api repos/foo/bar/issues --field title=bug")!;
     assert.match(d.reason, /--method GET/);
     assert.match(d.reason, /--method POST/);
+    assert.match(d.reason, /MUTATE_OK=1/);
   });
 
   test("implicit guidance beats an earlier hatchable deny", () => {

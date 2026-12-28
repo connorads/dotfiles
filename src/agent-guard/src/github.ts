@@ -47,8 +47,8 @@ export const IMPLICIT_WRITE: Deny = {
   policy: "github_mutation",
   reason:
     "Blocked implicit POST: `gh api` defaults to POST when -f/-F/--field/--raw-field/--input is used without "
-    + "`--method`. For a read, retry with `--method GET`; for an intended write, retry with an explicit mutating "
-    + "method such as `--method POST`.",
+    + "`--method`. For a read, retry with `--method GET`; for an intended write, retry with "
+    + `\`${MUTATE_BYPASS_VAR}=1\` and an explicit mutating method such as \`--method POST\`.`,
 };
 
 export const UNINSPECTED_GRAPHQL: Deny = {
