@@ -469,16 +469,6 @@ export function reduceRunMachine(state: RunMachineState, event: RunMachineEvent)
   }
 }
 
-/** A run is safe to resume only when no mutation has an unknown outcome. */
-export function assertResumeSafe(
-  state: RunMachineState,
-): { safe: true } | { safe: false; unknownCalls: Array<{ seq: number; label: string }> } {
-  const unknownCalls = state.calls
-    .filter((call) => call.status === 'unknown')
-    .map((call) => ({ seq: call.seq, label: call.label }));
-  return unknownCalls.length === 0 ? { safe: true } : { safe: false, unknownCalls };
-}
-
 // ---------------------------------------------------------------------------
 // Fan-out coverage
 // ---------------------------------------------------------------------------

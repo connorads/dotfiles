@@ -57,7 +57,6 @@ export const callViewSchema = z.object({
   startedAt: z.number(),
   finishedAt: z.number().nullable(),
   error: z.string().nullable(),
-  cached: z.boolean().optional(),
 });
 export type CallView = z.infer<typeof callViewSchema>;
 
@@ -95,7 +94,6 @@ export const runViewSchema = z.object({
   error: z.string().nullable(),
   logs: z.array(z.string()),
   calls: z.array(callViewSchema),
-  resumedFromRunId: z.string().nullable().optional(),
   resultJson: z.string().nullable().optional(),
 });
 export type RunView = z.infer<typeof runViewSchema>;
@@ -112,7 +110,6 @@ export const runSummarySchema = z.object({
   callCount: z.number().int().nonnegative(),
   runningCallCount: z.number().int().nonnegative(),
   error: z.string().nullable(),
-  resumedFromRunId: z.string().nullable().optional(),
 });
 export type RunSummary = z.infer<typeof runSummarySchema>;
 

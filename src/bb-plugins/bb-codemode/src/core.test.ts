@@ -2,7 +2,6 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { CallDurability, CallStatus, PermissionMode, RunStatus } from '../contracts.ts';
 import {
-  assertResumeSafe,
   breakerKey,
   checkOwnershipConflict,
   clampPermissionMode,
@@ -437,12 +436,6 @@ describe('reduceRunMachine', () => {
     expect(state.status).toBe('interrupted');
     expect(state.calls.map((c) => c.status)).toEqual(['unknown', 'cancelled', 'cancelled', 'succeeded']);
     expect(state.calls[2]!.attempts).toBe(2);
-    expect(assertResumeSafe(state)).toEqual({ safe: false, unknownCalls: [{ seq: 0, label: 'write' }] });
-  });
-
-  it('is resume-safe when no mutation was in flight', () => {
-    const state = reduceAll([dispatch(0, 'read'), { type: 'crash', at: 1, reason: 'x' }]);
-    expect(assertResumeSafe(state)).toEqual({ safe: true });
   });
 
   it('completes as succeeded or failed', () => {
@@ -574,18 +567,12 @@ class EndCommand implements fc.Command<Model, Real> {
       const after = real.state.calls.find((c) => c.seq === prior.seq)!;
       if (TERMINAL_CALL.has(prior.status)) expect(after).toEqual(prior);
     }
-    if (inFlightMutations.length > 0) {
-      for (const mutation of inFlightMutations) {
-        expect(real.state.calls.find((c) => c.seq === mutation.seq)!.status).toBe('unknown');
-      }
-      expect(assertResumeSafe(real.state).safe).toBe(false);
+    for (const mutation of inFlightMutations) {
+      expect(real.state.calls.find((c) => c.seq === mutation.seq)!.status).toBe('unknown');
     }
   }
   toString = (): string => this.type;
 }
-
-const unknownStatusCalls = <T extends { readonly status: CallStatus }>(calls: ReadonlyArray<T>): T[] =>
-  calls.filter((call) => call.status === 'unknown');
 
 describe('reduceRunMachine model-based', () => {
   it('matches the model over arbitrary interleavings', () => {
@@ -601,8 +588,6 @@ describe('reduceRunMachine model-based', () => {
         const real: Real = { state: initialRunMachineState('run-mbt', 0) };
         const setup = () => ({ model, real });
         fc.modelRun(setup, cmds);
-        const unknown = unknownStatusCalls(real.state.calls);
-        expect(assertResumeSafe(real.state).safe).toBe(unknown.length === 0);
       }),
       { numRuns: 500 },
     );

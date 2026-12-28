@@ -281,9 +281,6 @@ describe('bb-codemode server: bb_code run', () => {
       expect(isErrorResult(result)).toBe(true);
       expect(JSON.parse(textOf(result))).toMatchObject({ error: 'Codemode.RunRefused' });
     }
-    const cli = await rig.harness.runCli(['resume', DONE_RUN, '--script', 'return 1;'], { threadId: 'thr_corrupt' });
-    expect(cli.exitCode).toBe(1);
-    expect(cli.stderr).toContain('metadata is invalid');
     expect(rig.spy.started).toEqual([]);
   });
 
@@ -303,24 +300,20 @@ describe('bb-codemode server: bb_code run', () => {
     expect(registry.accepted('call_1')).toEqual({ value: { score: 9 } });
   });
 
-  it('surfaces structured error reason and runId on failed bb_code and CLI resume calls', async () => {
+  it('surfaces structured error reason and runId on failed bb_code calls', async () => {
     const rig = await loadRig({
       engine: {
         startRun: () =>
-          Effect.fail(new ScriptExecutionError({ runId: 'cm_fail_99', reason: 'Codemode.UnknownMutationOutcome: mutation #1 unknown' })),
+          Effect.fail(new ScriptExecutionError({ runId: 'cm_fail_99', reason: 'Script threw boom' })),
       },
     });
     const toolRes = await callCode(rig, { code: 'throw new Error("boom")' }, ORIGIN);
     expect(isErrorResult(toolRes)).toBe(true);
     expect(JSON.parse(textOf(toolRes))).toEqual({
       error: 'Codemode.ScriptExecutionError',
-      reason: 'Codemode.UnknownMutationOutcome: mutation #1 unknown',
+      reason: 'Script threw boom',
       runId: 'cm_fail_99',
     });
-    const cliRes = await rig.harness.runCli(['resume', 'cm_fail_99', '--script', 'return 1;'], { threadId: ORIGIN });
-    expect(cliRes.exitCode).toBe(1);
-    expect(cliRes.stderr).toContain('Codemode.UnknownMutationOutcome');
-    expect(cliRes.stderr).toContain('cm_fail_99');
   });
 });
 
@@ -390,7 +383,7 @@ describe('bb-codemode server: rpc, cli and lifecycle', () => {
     expect(rig.spy.stopped).toEqual([LIVE_RUN]);
   });
 
-  it('runs CLI status, list, history, validate and resume', async () => {
+  it('runs CLI status, list, history, and validate', async () => {
     const rig = await loadRig();
     expect((await rig.harness.runCli(['status', DONE_RUN], {})).exitCode).toBe(0);
     expect((await rig.harness.runCli(['status', 'cm_missing'], {})).exitCode).toBe(1);
@@ -404,9 +397,6 @@ describe('bb-codemode server: rpc, cli and lifecycle', () => {
     expect(isErrorResult(toolSeqHistory)).toBe(false);
     expect(textOf(toolSeqHistory)).toContain('"seq":2');
     expect((await rig.harness.runCli(['validate', '--script', 'return 42;'], { threadId: ORIGIN })).exitCode).toBe(0);
-    const resume = await rig.harness.runCli(['resume', DONE_RUN, '--script', 'return 42;'], { threadId: ORIGIN });
-    expect(resume.exitCode).toBe(0);
-    expect(rig.spy.started).toEqual([expect.objectContaining({ resumeRunId: DONE_RUN, originThreadId: ORIGIN, depth: 0 })]);
   });
 
   it('reconcile reaps worktrees of terminal and missing runs but keeps those of running runs', async () => {

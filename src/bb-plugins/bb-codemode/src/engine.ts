@@ -57,13 +57,9 @@ import {
   WorktreeFailed,
 } from './errors.ts';
 import {
-  checkJournalResumeSafety,
-  createReplayPlanner,
   formatHistoryPage,
   hashCallArgs,
   type HistoryPage,
-  mergeAncestorJournals,
-  type ReplayPlanner,
 } from './journal.ts';
 import {
   type JsonValue,
@@ -111,7 +107,6 @@ export const MAX_CONCURRENT_LLM_CALLS = 8;
 export const MAX_CONCURRENT_EXEC_CALLS = 4;
 export const MAX_LOG_LINE_BYTES = 4096;
 export const MAX_LOG_LINES = 1000;
-export const MAX_RESUME_CHAIN_LENGTH = 64;
 
 export interface EngineConfigValue {
   readonly aliases?: Readonly<Record<string, string>>;
@@ -147,7 +142,6 @@ export interface StartRunInput {
   readonly code?: string;
   readonly name?: string;
   readonly scriptPath?: string;
-  readonly resumeRunId?: string;
   readonly label?: string;
   readonly args?: JsonValue;
   readonly inputs?: Readonly<Record<string, JsonValue>>;
@@ -314,7 +308,6 @@ interface RunContext {
   readonly machineRef: Ref.Ref<RunMachineState>;
   readonly callsRef: Ref.Ref<ReadonlyMap<number, CallView>>;
   readonly journalRef: Ref.Ref<ReadonlyMap<number, JournalEntryRecord>>;
-  readonly replayPlanner: ReplayPlanner | null;
   readonly seqRef: Ref.Ref<number>;
   readonly phaseBox: { current: string | null };
   readonly phaseRef: Ref.Ref<string | null>;
@@ -727,11 +720,14 @@ function formatBackgroundInterruptedMessage(args: {
   readonly succeededCalls?: number;
   readonly directive: string;
 }): string {
+  const succeeded = args.succeededCalls ?? 0;
   const hint = args.hasUnknownMutations
     ? 'Some in-flight mutations have unknown outcome; inspect status before retrying.'
-    : `Resume cached progress with resumeRunId "${args.runId}".`;
-  const recovery = historyRecoveryHint(args.runId, args.succeededCalls ?? 0);
-  return `Code Mode run "${args.label}" (${args.runId}) was interrupted: ${args.reason}. ${hint}${recovery}\n${args.directive}`;
+    : succeeded > 0
+      ? `${succeeded} completed call result(s) remain readable via bb_code action="history" runId="${args.runId}" (pass seq for full output).`
+      : `Inspect status or history with bb_code action="history" runId="${args.runId}".`;
+  const extraRecovery = args.hasUnknownMutations ? historyRecoveryHint(args.runId, succeeded) : '';
+  return `Code Mode run "${args.label}" (${args.runId}) was interrupted: ${args.reason}. ${hint}${extraRecovery}\n${args.directive}`;
 }
 
 function sendBackgroundSummaryOnce(
@@ -800,14 +796,6 @@ function serializeJournalResult(value: unknown): string {
   } catch {
     return 'null';
   }
-}
-
-function parseJournalResult(resultJson: string | null): unknown {
-  if (resultJson === null) {
-    return null;
-  }
-  const parsed: unknown = JSON.parse(resultJson);
-  return parsed;
 }
 
 type JournalPatch = Partial<Pick<JournalEntryRecord, 'status' | 'resultJson' | 'error' | 'threadId'>>;
@@ -920,7 +908,6 @@ function newCallView(ctx: RunContext, seq: number, spec: DispatchCallSpec, now: 
     startedAt: now,
     finishedAt: null,
     error: null,
-    cached: false,
   };
 }
 
@@ -978,66 +965,6 @@ function dispatchCallWithSeq(
           };
     yield* recordNewCall(ctx, call, journalEntry, now);
     return call;
-  });
-}
-
-interface CachedCallArgs {
-  readonly seq: number;
-  readonly kind: CallKind;
-  readonly durability: CallDurability;
-  readonly label: string;
-  readonly argsHash: string;
-  readonly inputJson?: string | null;
-  readonly resultJson: string;
-  readonly threadId: string | null;
-  readonly providerId?: string | null;
-  readonly model?: string | null;
-  readonly reasoningLevel?: string | null;
-  readonly clampedFull?: boolean;
-}
-
-/** Records a call served from the prior journal and returns its parsed result. */
-function recordCachedCall(ctx: RunContext, args: CachedCallArgs): Effect.Effect<unknown> {
-  return Effect.gen(function* () {
-    const now = yield* Clock.currentTimeMillis;
-    const call: CallView = {
-      ...newCallView(ctx, args.seq, args, now),
-      status: 'succeeded',
-      threadId: args.threadId,
-      finishedAt: now,
-      cached: true,
-    };
-    yield* Ref.update(ctx.machineRef, (state) => {
-      const dispatched = reduceRunMachine(state, {
-        type: 'dispatch',
-        seq: args.seq,
-        label: args.label,
-        durability: args.durability,
-        at: now,
-      });
-      return reduceRunMachine(dispatched, { type: 'settle', seq: args.seq, at: now });
-    });
-    yield* recordNewCall(
-      ctx,
-      call,
-      {
-        runId: ctx.runId,
-        seq: args.seq,
-        kind: args.kind,
-        durability: args.durability,
-        label: args.label,
-        argsHash: args.argsHash,
-        status: 'succeeded',
-        inputJson: args.inputJson ?? null,
-        resultJson: args.resultJson,
-        error: null,
-        threadId: args.threadId,
-        createdAt: now,
-        updatedAt: now,
-      },
-      now,
-    );
-    return parseJournalResult(args.resultJson);
   });
 }
 
@@ -1423,29 +1350,6 @@ function workerArgsPayload(opts: NormalizedWorkerOptions): Record<string, unknow
   };
 }
 
-function extractCachedAgentMeta(resultJson: string | null): {
-  readonly providerId: string | null;
-  readonly model: string | null;
-  readonly clampedFull: boolean;
-} {
-  if (resultJson === null) {
-    return { providerId: null, model: null, clampedFull: false };
-  }
-  try {
-    const parsed: unknown = JSON.parse(resultJson);
-    if (!isPlainRecord(parsed)) {
-      return { providerId: null, model: null, clampedFull: false };
-    }
-    return {
-      providerId: typeof parsed['provider'] === 'string' ? parsed['provider'] : null,
-      model: typeof parsed['model'] === 'string' ? parsed['model'] : null,
-      clampedFull: parsed['clampedFull'] === true,
-    };
-  } catch {
-    return { providerId: null, model: null, clampedFull: false };
-  }
-}
-
 function runAgentBody(
   ctx: RunContext,
   args: {
@@ -1560,27 +1464,6 @@ function runAgentEffect(
     const compiled = yield* compileSchemaOrFail(opts.label, opts.schema);
     const argsHash = hashCallArgs('agent', opts.label, workerArgsPayload(opts));
     const seq = yield* allocateCallSeq(ctx);
-    const replayMatch = ctx.replayPlanner?.tryMatch({
-      seq,
-      kind: 'agent',
-      durability: 'agent',
-      argsHash,
-    });
-    if (replayMatch?.hit === true) {
-      const meta = extractCachedAgentMeta(replayMatch.resultJson);
-      return yield* recordCachedCall(ctx, {
-        seq,
-        kind: 'agent',
-        durability: 'agent',
-        label: opts.label,
-        argsHash,
-        resultJson: replayMatch.resultJson,
-        threadId: replayMatch.threadId,
-        providerId: meta.providerId,
-        model: meta.model,
-        clampedFull: meta.clampedFull,
-      });
-    }
     const resources: AgentCallResources = {
       callThreadScope: null,
       claimId: null,
@@ -1631,12 +1514,6 @@ function sessionSendEffect(
       timeoutMs: sendTimeoutMs ?? null,
     });
     const seq = yield* allocateCallSeq(sh.ctx);
-    sh.ctx.replayPlanner?.tryMatch({
-      seq,
-      kind: 'session_send',
-      durability: 'agent',
-      argsHash,
-    });
     const call = yield* dispatchCallWithSeq(sh.ctx, seq, {
       kind: 'session_send',
       durability: 'agent',
@@ -1719,12 +1596,6 @@ function runSessionWorkspaceCall<A, E>(
     const label = `${sh.opts.label}:${spec.op}`;
     const argsHash = hashCallArgs('workspace', label, spec.payload);
     const seq = yield* allocateCallSeq(sh.ctx);
-    sh.ctx.replayPlanner?.tryMatch({
-      seq,
-      kind: 'workspace',
-      durability: spec.durability,
-      argsHash,
-    });
     const call = yield* dispatchCallWithSeq(sh.ctx, seq, {
       kind: 'workspace',
       durability: spec.durability,
@@ -1984,12 +1855,6 @@ function openSessionEffect(
     const compiled = yield* compileSchemaOrFail(opts.label, opts.schema);
     const argsHash = hashCallArgs('session', opts.label, workerArgsPayload(opts));
     const seq = yield* allocateCallSeq(ctx);
-    ctx.replayPlanner?.tryMatch({
-      seq,
-      kind: 'session',
-      durability: 'agent',
-      argsHash,
-    });
     const resources: SessionOpenResources = {
       lease: null,
       claimId: null,
@@ -2026,12 +1891,6 @@ function runLlmEffect(ctx: RunContext, first: unknown, second: unknown) {
       maxTokens: opts.maxTokens ?? null,
     });
     const seq = yield* allocateCallSeq(ctx);
-    const replayMatch = ctx.replayPlanner?.tryMatch({
-      seq,
-      kind: 'llm',
-      durability: 'read',
-      argsHash,
-    });
     const llmInputJson = serializeJournalInput({
       prompt: opts.prompt,
       system: opts.system ?? null,
@@ -2039,19 +1898,6 @@ function runLlmEffect(ctx: RunContext, first: unknown, second: unknown) {
       model: effectiveModel ?? null,
       hasSchema: opts.schema !== null,
     });
-    if (replayMatch?.hit === true) {
-      return yield* recordCachedCall(ctx, {
-        seq,
-        kind: 'llm',
-        durability: 'read',
-        label: opts.label,
-        argsHash,
-        inputJson: llmInputJson,
-        resultJson: replayMatch.resultJson,
-        threadId: replayMatch.threadId,
-        model: effectiveModel ?? null,
-      });
-    }
 
     const call = yield* dispatchCallWithSeq(ctx, seq, {
       kind: 'llm',
@@ -2108,53 +1954,24 @@ function runLlmEffect(ctx: RunContext, first: unknown, second: unknown) {
   });
 }
 
-interface HostCallMeta<A> {
+interface HostCallMeta {
   readonly kind: CallKind;
   readonly durability: CallDurability;
   readonly label: string;
   readonly payload: unknown;
-  /** Checks a replayed journal result has the live call's shape. */
-  readonly isResult: (value: unknown) => value is A;
-}
-
-function decodeCachedResult<A>(meta: HostCallMeta<A>, value: unknown): Effect.Effect<A, ScriptExecutionError> {
-  return meta.isResult(value)
-    ? Effect.succeed(value)
-    : Effect.fail(
-        new ScriptExecutionError({ reason: `Cached result for ${meta.label} does not match the call's result shape.` }),
-      );
 }
 
 function wrapHostCall<A, E>(
   ctx: RunContext,
   runHostPromise: RunHostPromise,
-  meta: HostCallMeta<A>,
+  meta: HostCallMeta,
   effect: Effect.Effect<A, E>,
 ): Promise<A> {
   return runHostPromise(
     Effect.gen(function* () {
       const argsHash = hashCallArgs(meta.kind, meta.label, meta.payload);
       const seq = yield* allocateCallSeq(ctx);
-      const replayMatch = ctx.replayPlanner?.tryMatch({
-        seq,
-        kind: meta.kind,
-        durability: meta.durability,
-        argsHash,
-      });
       const inputJson = serializeJournalInput(meta.payload);
-      if (replayMatch?.hit === true) {
-        const cached = yield* recordCachedCall(ctx, {
-          seq,
-          kind: meta.kind,
-          durability: meta.durability,
-          label: meta.label,
-          argsHash,
-          inputJson,
-          resultJson: replayMatch.resultJson,
-          threadId: replayMatch.threadId,
-        });
-        return yield* decodeCachedResult(meta, cached);
-      }
       const call = yield* dispatchCallWithSeq(ctx, seq, {
         kind: meta.kind,
         durability: meta.durability,
@@ -2355,43 +2172,6 @@ function admitLogLine(ctx: RunContext, line: string): string | null {
   return utf8ByteLength(line) > MAX_LOG_LINE_BYTES ? `${truncateUtf8(line, MAX_LOG_LINE_BYTES)} [truncated]` : line;
 }
 
-type ExecResult = Effect.Success<ReturnType<WorkspaceHostInterface['exec']>>;
-type GrepResult = Effect.Success<ReturnType<WorkspaceHostInterface['grep']>>;
-type DiffResult = Effect.Success<ReturnType<WorkspaceHostInterface['diff']>>;
-
-const isString = (value: unknown): value is string => typeof value === 'string';
-
-const isWriteResult = (value: unknown): value is { readonly bytes: number } =>
-  isPlainRecord(value) && typeof value['bytes'] === 'number';
-
-const isStringList = (value: unknown): value is ReadonlyArray<string> => Array.isArray(value) && value.every(isString);
-
-const isGrepMatch = (value: unknown): boolean =>
-  isPlainRecord(value) &&
-  typeof value['path'] === 'string' &&
-  typeof value['line'] === 'number' &&
-  typeof value['text'] === 'string';
-
-const isGrepResult = (value: unknown): value is GrepResult =>
-  isPlainRecord(value) &&
-  typeof value['truncated'] === 'boolean' &&
-  Array.isArray(value['matches']) &&
-  value['matches'].every(isGrepMatch);
-
-const isExecResult = (value: unknown): value is ExecResult =>
-  isPlainRecord(value) &&
-  (value['exitCode'] === null || typeof value['exitCode'] === 'number') &&
-  typeof value['stdout'] === 'string' &&
-  typeof value['stderr'] === 'string' &&
-  typeof value['timedOut'] === 'boolean' &&
-  typeof value['truncated'] === 'boolean';
-
-const isDiffFile = (value: unknown): boolean =>
-  isPlainRecord(value) && typeof value['path'] === 'string' && typeof value['status'] === 'string';
-
-const isDiffResult = (value: unknown): value is DiffResult =>
-  isPlainRecord(value) && typeof value['patch'] === 'string' && Array.isArray(value['files']) && value['files'].every(isDiffFile);
-
 function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBindings {
   const { ctx, scopes, runHostPromise, enqueueMeta } = bindingOpts;
   return {
@@ -2410,7 +2190,6 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             durability: 'read',
             label: `workspace.read:${relPath}`,
             payload: { op: 'read', relPath },
-            isResult: isString,
           },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.read'), (target) =>
             ctx.deps.workspaceHost.read(target, relPath),
@@ -2425,7 +2204,6 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             durability: 'mutation',
             label: `workspace.write:${relPath}`,
             payload: { op: 'write', relPath, content },
-            isResult: isWriteResult,
           },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.write'), (target) =>
             ctx.deps.workspaceHost.write(target, relPath, content),
@@ -2440,7 +2218,6 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             durability: 'read',
             label: formatCallLabel('workspace.list', query),
             payload: { op: 'list', query: query ?? null, limit: limit ?? null },
-            isResult: isStringList,
           },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.list'), (target) =>
             ctx.deps.workspaceHost.list(target, query, limit),
@@ -2455,7 +2232,6 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             durability: 'read',
             label: formatCallLabel('workspace.grep', glob ? `${pattern} (${glob})` : pattern),
             payload: { op: 'grep', pattern, glob: glob ?? null, limit: limit ?? null },
-            isResult: isGrepResult,
           },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.grep'), (target) =>
             ctx.deps.workspaceHost.grep(target, pattern, glob, limit),
@@ -2471,7 +2247,6 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             durability: 'mutation',
             label: formatCallLabel('workspace.exec', cmd),
             payload: { op: 'exec', cmd, opts: parsed ?? null },
-            isResult: isExecResult,
           },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.exec'), (target) =>
             ctx.execSemaphore.withPermit(ctx.deps.workspaceHost.exec(target, cmd, parsed)),
@@ -2487,7 +2262,6 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             durability: 'read',
             label: 'workspace.diff',
             payload: { op: 'diff' },
-            isResult: isDiffResult,
           },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.diff'), (target) =>
             ctx.deps.workspaceHost.diff(target),
@@ -2512,7 +2286,6 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
               namespace: namespace ?? null,
               limit: limit ?? null,
             },
-            isResult: isJsonValue,
           },
           ctx.deps.mcpBridge.search({
             originThreadId: ctx.originThreadId,
@@ -2537,7 +2310,6 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             durability: 'read',
             label: formatCallLabel('mcp.describe', paths.join(', ')),
             payload: { op: 'describe', paths },
-            isResult: isJsonValue,
           },
           ctx.deps.mcpBridge.describe({
             originThreadId: ctx.originThreadId,
@@ -2555,7 +2327,6 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             durability: 'mutation',
             label: `mcp.call:${path}`,
             payload: { op: 'call', path, input: callInput ?? null },
-            isResult: isJsonValue,
           },
           ctx.deps.mcpBridge.call({
             originThreadId: ctx.originThreadId,
@@ -2573,7 +2344,6 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             durability: 'mutation',
             label: formatCallLabel('mcp.execute', scriptCode),
             payload: { op: 'execute', code: scriptCode },
-            isResult: isJsonValue,
           },
           ctx.deps.mcpBridge.execute({
             originThreadId: ctx.originThreadId,
@@ -2830,80 +2600,6 @@ function finalizeRun(
   });
 }
 
-/**
- * The resume chain from `resumeRunId` back to its oldest ancestor, returned oldest first.
- * A missing ancestor ends the chain. A cycle or an over-long chain is refused.
- */
-function loadResumeChain(
-  deps: EngineDeps,
-  resumeRunId: string,
-): Effect.Effect<ReadonlyArray<RunView>, ScriptExecutionError> {
-  return Effect.gen(function* () {
-    const chain: RunView[] = [];
-    const visited = new Set<string>();
-    let nextId: string | null = resumeRunId;
-    while (nextId !== null) {
-      if (visited.has(nextId)) {
-        return yield* new ScriptExecutionError({
-          reason: `Cannot resume run "${resumeRunId}": its resume chain loops back to "${nextId}".`,
-        });
-      }
-      if (chain.length >= MAX_RESUME_CHAIN_LENGTH) {
-        return yield* new ScriptExecutionError({
-          reason: `Cannot resume run "${resumeRunId}": its resume chain is longer than ${MAX_RESUME_CHAIN_LENGTH} runs.`,
-        });
-      }
-      visited.add(nextId);
-      const run: RunView | null = yield* deps.ledger.getRun(nextId);
-      if (run === null) break;
-      chain.push(run);
-      nextId = run.resumedFromRunId ?? null;
-    }
-    return chain.reverse();
-  });
-}
-
-function prepareReplayPlanner(
-  deps: EngineDeps,
-  defaults: ResolvedExecutionDefaults,
-  resumeRunId: string,
-): Effect.Effect<ReplayPlanner, ScriptExecutionError> {
-  return Effect.gen(function* () {
-    const chain = yield* loadResumeChain(deps, resumeRunId);
-    const priorRun = chain[chain.length - 1];
-    if (priorRun === undefined || priorRun.id !== resumeRunId) {
-      return yield* new ScriptExecutionError({
-        reason: `Cannot resume: prior run "${resumeRunId}" not found.`,
-      });
-    }
-    for (const run of chain) {
-      if (run.projectId !== defaults.projectId || run.environmentId !== defaults.environmentId) {
-        return yield* new ScriptExecutionError({
-          reason: `Cannot resume run "${resumeRunId}": project/environment mismatch with run "${run.id}".`,
-        });
-      }
-      if (run.status === 'running') {
-        return yield* new ScriptExecutionError({
-          reason: `Cannot resume run "${resumeRunId}": run "${run.id}" is still running.`,
-        });
-      }
-    }
-    const journals: Array<ReadonlyArray<JournalEntryRecord>> = [];
-    for (const run of chain) {
-      journals.push(yield* deps.ledger.listJournalEntries(run.id));
-    }
-    const priorEntries = mergeAncestorJournals(journals);
-    const safety = checkJournalResumeSafety(priorEntries);
-    if (!safety.safe) {
-      const details = safety.unknownCalls.map((c) => `#${c.seq} (${c.label}: ${c.reason})`).join(', ');
-      return yield* new ScriptExecutionError({
-        reason: `Codemode.UnknownMutationOutcome: cannot safely resume run "${resumeRunId}" because mutation call(s) have unknown outcome: ${details}.`,
-      });
-    }
-    return createReplayPlanner(priorEntries);
-  });
-}
-
 function resolveRunDeps(deps: EngineDeps): Effect.Effect<EngineDeps> {
   const loader = deps.config.loadConfig;
   if (loader === undefined) return Effect.succeed(deps);
@@ -2957,11 +2653,6 @@ function makeStartRun(baseDeps: EngineDeps) {
     });
     const prepared = yield* prepareScriptSource(resolvedSource.rawCode);
 
-    const replayPlanner =
-      input.resumeRunId !== undefined
-        ? yield* prepareReplayPlanner(deps, defaults, input.resumeRunId)
-        : null;
-
     const runId = input.runId ?? `cm_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
     const directive = `::${RUN_DIRECTIVE}{id="${runId}"}`;
     const metaName =
@@ -2998,7 +2689,6 @@ function makeStartRun(baseDeps: EngineDeps) {
       error: null,
       logs: [],
       calls: [],
-      resumedFromRunId: input.resumeRunId ?? null,
     };
     yield* deps.ledger.createRun(initialRun);
     deps.notifyChanged(runId);
@@ -3016,7 +2706,6 @@ function makeStartRun(baseDeps: EngineDeps) {
       machineRef: yield* Ref.make<RunMachineState>(initialRunMachineState(runId, startedAt)),
       callsRef: yield* Ref.make<ReadonlyMap<number, CallView>>(new Map()),
       journalRef: yield* Ref.make<ReadonlyMap<number, JournalEntryRecord>>(new Map()),
-      replayPlanner,
       seqRef: yield* Ref.make(0),
       phaseBox: { current: null },
       phaseRef: yield* Ref.make<string | null>(null),

@@ -146,7 +146,6 @@ const harness = {
           callCount: r.calls.length,
           runningCallCount: r.calls.filter(c => c.status === 'running').length,
           error: r.error,
-          resumedFromRunId: r.resumedFromRunId ?? null,
         }));
       return Promise.resolve({ runs });
     }
@@ -565,7 +564,6 @@ function makeFixtures() {
         startedAt: now - 3500,
         finishedAt: now - 2500,
         error: null,
-        cached: false,
       },
       {
         id: 'call_mcp_2',
@@ -585,10 +583,8 @@ function makeFixtures() {
         startedAt: now - 2000,
         finishedAt: null,
         error: null,
-        cached: false,
       },
     ],
-    resumedFromRunId: null,
     resultJson: null,
   };
 
@@ -652,7 +648,6 @@ function makeFixtures() {
     error: null,
     logs: [],
     calls: [],
-    resumedFromRunId: null,
     resultJson: null,
   };
 
@@ -691,10 +686,8 @@ function makeFixtures() {
         startedAt: now - 1800,
         finishedAt: null,
         error: null,
-        cached: false,
       },
     ],
-    resumedFromRunId: null,
     resultJson: null,
   };
 

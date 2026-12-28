@@ -145,7 +145,6 @@ const runRowSchema = z.object({
   spilled_path: z.string().nullable(),
   error: z.string().nullable(),
   logs: z.string(),
-  resumed_from_run_id: z.string().nullable().optional(),
   result_json: z.string().nullable().optional(),
 });
 type RunRow = z.infer<typeof runRowSchema>;
@@ -168,7 +167,6 @@ const callRowSchema = z.object({
   started_at: z.number(),
   finished_at: z.number().nullable(),
   error: z.string().nullable(),
-  cached: z.number(),
 });
 type CallRow = z.infer<typeof callRowSchema>;
 
@@ -245,7 +243,6 @@ const toCallView = (row: CallRow): CallView => ({
   startedAt: row.started_at,
   finishedAt: row.finished_at,
   error: row.error,
-  cached: row.cached !== 0,
 });
 
 const toJournalEntry = (row: JournalRow): JournalEntryRecord => ({
@@ -281,7 +278,6 @@ const toRunView = (row: RunRow, calls: ReadonlyArray<CallRow>): RunView => ({
   error: row.error,
   logs: parseLogs(row.logs),
   calls: calls.map(toCallView),
-  resumedFromRunId: row.resumed_from_run_id ?? null,
   resultJson: row.result_json ?? null,
 });
 
@@ -297,7 +293,6 @@ const toSummary = (row: SummaryRow): RunSummary => ({
   callCount: row.call_count,
   runningCallCount: row.running_call_count,
   error: row.error,
-  resumedFromRunId: row.resumed_from_run_id ?? null,
 });
 
 /** Runs the idempotent schema statements. Safe on a database `bb.storage.migrate` already prepared. */
@@ -333,11 +328,6 @@ export function createSqliteLedger(
        updated_at = excluded.updated_at, finished_at = excluded.finished_at, return_bytes = excluded.return_bytes,
        spilled_path = excluded.spilled_path, error = excluded.error, logs = excluded.logs`,
   );
-  const upsertRunMeta = db.prepare(
-    `INSERT INTO cm_run_meta (run_id, resumed_from_run_id)
-     VALUES (?, ?)
-     ON CONFLICT(run_id) DO UPDATE SET resumed_from_run_id = excluded.resumed_from_run_id`,
-  );
   const upsertRunResult = db.prepare(
     `INSERT INTO cm_run_result (run_id, result_json)
      VALUES (?, ?)
@@ -355,11 +345,6 @@ export function createSqliteLedger(
        breaker_tripped = excluded.breaker_tripped, started_at = excluded.started_at,
        finished_at = excluded.finished_at, error = excluded.error`,
   );
-  const upsertCallMetaStmt = db.prepare(
-    `INSERT INTO cm_call_meta (run_id, id, cached)
-     VALUES (?, ?, ?)
-     ON CONFLICT(run_id, id) DO UPDATE SET cached = excluded.cached`,
-  );
   const upsertJournalStmt = db.prepare(
     `INSERT INTO cm_journal (run_id, seq, kind, durability, label, args_hash, status, result_json, error,
        thread_id, created_at, updated_at)
@@ -375,16 +360,14 @@ export function createSqliteLedger(
      ON CONFLICT(run_id, seq) DO UPDATE SET input_json = excluded.input_json`,
   );
   const selectRun = db.prepare(
-    `SELECT r.*, m.resumed_from_run_id, res.result_json
+    `SELECT r.*, res.result_json
      FROM cm_runs r
-     LEFT JOIN cm_run_meta m ON m.run_id = r.id
      LEFT JOIN cm_run_result res ON res.run_id = r.id
      WHERE r.id = ?`,
   );
   const selectCalls = db.prepare(
-    `SELECT c.*, COALESCE(cm.cached, 0) AS cached
+    `SELECT c.*
      FROM cm_calls c
-     LEFT JOIN cm_call_meta cm ON cm.run_id = c.run_id AND cm.id = c.id
      WHERE c.run_id = ?
      ORDER BY c.seq ASC, c.id ASC`,
   );
@@ -398,17 +381,15 @@ export function createSqliteLedger(
   const selectLogs = db.prepare(`SELECT logs, origin_thread_id FROM cm_runs WHERE id = ?`);
   const writeLogs = db.prepare(`UPDATE cm_runs SET logs = ? WHERE id = ?`);
   const selectThreadRuns = db.prepare(
-    `SELECT r.*, m.resumed_from_run_id,
+    `SELECT r.*,
        (SELECT COUNT(*) FROM cm_calls c WHERE c.run_id = r.id) AS call_count,
        (SELECT COUNT(*) FROM cm_calls c WHERE c.run_id = r.id AND c.status IN ('running', 'retrying')) AS running_call_count
      FROM cm_runs r
-     LEFT JOIN cm_run_meta m ON m.run_id = r.id
      WHERE r.origin_thread_id = ? ORDER BY r.started_at DESC, r.id DESC LIMIT ${THREAD_RUNS_LIMIT}`,
   );
   const selectRunning = db.prepare(
-    `SELECT r.*, m.resumed_from_run_id, res.result_json
+    `SELECT r.*, res.result_json
      FROM cm_runs r
-     LEFT JOIN cm_run_meta m ON m.run_id = r.id
      LEFT JOIN cm_run_result res ON res.run_id = r.id
      WHERE r.status = 'running'
      ORDER BY r.started_at ASC`,
@@ -505,7 +486,6 @@ export function createSqliteLedger(
       call.finishedAt,
       call.error,
     );
-    upsertCallMetaStmt.run(runId, call.id, call.cached === true ? 1 : 0);
   };
 
   const writeJournal = (entry: JournalEntryRecord): void => {
@@ -548,7 +528,6 @@ export function createSqliteLedger(
           run.error,
           JSON.stringify(run.logs.slice(-maxLogLines)),
         );
-        upsertRunMeta.run(run.id, run.resumedFromRunId ?? null);
         if (run.resultJson !== undefined) upsertRunResult.run(run.id, run.resultJson);
         for (const call of run.calls) writeCall(run.id, call);
       });

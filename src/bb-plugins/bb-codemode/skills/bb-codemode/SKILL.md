@@ -20,7 +20,6 @@ description: Run QuickJS bb_code scripts that compose workspace I/O, MCP/Executo
 | `code` | `string` | Async JS/TS body (top-level `await`, `return`, and optional `export const meta` supported). |
 | `name` | `string` | Saved script name resolved from `.bb/codemode/<name>.js` or `.bb/workflows/<name>.js`. |
 | `scriptPath` | `string` | Workspace-relative path to a script file. |
-| `resumeRunId` | `string` | Prior terminal run ID to resume from cached prefix calls (refuses unknown mutations). |
 | `label` | `string` | Short title shown on the live run card. |
 | `args` | `object` | JSON-serialisable parameters exposed as global `args`. |
 | `wait` | `number` | Foreground wait seconds (default 60, max 120) before auto-backgrounding. |

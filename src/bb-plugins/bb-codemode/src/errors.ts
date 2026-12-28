@@ -130,19 +130,6 @@ export class ExecutorBridgeError extends Schema.TaggedError<ExecutorBridgeError>
   }
 }
 
-export class UnknownMutationOutcome extends Schema.TaggedError<UnknownMutationOutcome>()(
-  'Codemode.UnknownMutationOutcome',
-  {
-    seq: Schema.Number,
-    label: Schema.String,
-    reason: Schema.String,
-  },
-) {
-  override get message(): string {
-    return this.reason;
-  }
-}
-
 export class ScriptExecutionError extends Schema.TaggedError<ScriptExecutionError>()(
   'Codemode.ScriptExecutionError',
   {
@@ -166,5 +153,4 @@ export type CodemodeError =
   | HostExecFailed
   | WorktreeFailed
   | ExecutorBridgeError
-  | UnknownMutationOutcome
   | ScriptExecutionError;

@@ -26,7 +26,7 @@ import {
   type EngineConfigValue,
 } from './src/engine.ts';
 import { makeLedgerLayer } from './src/ledger.ts';
-import { Ledger, type JsonValue } from './src/ports.ts';
+import { Ledger } from './src/ports.ts';
 import { formatHostError } from './src/sandbox.ts';
 import { parseThreadMetadata, type ParsedThreadMetadata } from './src/schema.ts';
 
@@ -54,10 +54,6 @@ const bbCodeInputSchema = z.object({
     .string()
     .optional()
     .describe('run | validate: Workspace-relative path to a script file.'),
-  resumeRunId: z
-    .string()
-    .optional()
-    .describe('run: Prior terminal run ID to resume from using cached prefix replay (refuses unknown mutations).'),
   label: z.string().max(80).optional().describe('run: Short display title for the run card.'),
   args: z.unknown().optional().describe('run: JSON value exposed as global `args` verbatim.'),
   wait: z
@@ -90,9 +86,9 @@ const bbCodeResultSchema = z.object({
 });
 
 const COORDINATOR_INSTRUCTIONS = [
-  `You have the \`${CODE_TOOL_NAME}\` tool for running durable QuickJS code-mode scripts that compose local workspace IO, MCP/Executor tools, heterogeneous parallel agents, iterative worktree sessions, nested \`workflow()\` sub-calls and fast stateless \`llm()\` synthesis.`,
+  `You have the \`${CODE_TOOL_NAME}\` tool for running QuickJS code-mode scripts that compose local workspace IO, MCP/Executor tools, heterogeneous parallel agents, iterative worktree sessions, nested \`workflow()\` sub-calls and fast stateless \`llm()\` synthesis.`,
   `When \`${CODE_TOOL_NAME}\` returns a \`directive\` (\`::${RUN_DIRECTIVE}{id="..."}\`) and you want to show the run card in chat (especially for backgrounded runs), emit that directive once on its own standalone line without code fences.`,
-  'Supports inline `code`, saved `name` (`.bb/codemode/<name>.js` or `.bb/workflows/<name>.js`), `scriptPath`, `resumeRunId` prefix caching, `action="validate"`, `action="status"` (includes inline `resultJson` for completed runs), and paged JSONL `action="history"`.',
+  'Supports inline `code`, saved `name` (`.bb/codemode/<name>.js` or `.bb/workflows/<name>.js`), `scriptPath`, `action="validate"`, `action="status"` (includes inline `resultJson` for completed runs), and paged JSONL `action="history"` (with optional `seq` for full call output).',
   'Read the `bb-codemode` skill before authoring complex multi-agent swarms or worktree loops.',
 ].join('\n');
 
@@ -120,16 +116,6 @@ function parseAliasesJson(raw: string | undefined): Record<string, string> {
     return out;
   } catch {
     return {};
-  }
-}
-
-function parseJsonArg(raw: string | undefined): { ok: true; value: JsonValue | undefined } | { ok: false; error: string } {
-  if (raw === undefined || raw.trim() === '') return { ok: true, value: undefined };
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return isJsonValue(parsed) ? { ok: true, value: parsed } : { ok: false, error: 'Invalid --args JSON: not a JSON value.' };
-  } catch (cause) {
-    return { ok: false, error: `Invalid --args JSON: ${cause instanceof Error ? cause.message : String(cause)}` };
   }
 }
 
@@ -485,7 +471,6 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
           ...(raw.code !== undefined ? { code: raw.code } : {}),
           ...(raw.name !== undefined ? { name: raw.name } : {}),
           ...(raw.scriptPath !== undefined ? { scriptPath: raw.scriptPath } : {}),
-          ...(raw.resumeRunId !== undefined ? { resumeRunId: raw.resumeRunId } : {}),
           ...(raw.label ? { label: raw.label } : {}),
           ...(args !== undefined ? { args } : {}),
           ...(raw.wait !== undefined ? { waitMs: Math.round(raw.wait * 1000) } : {}),
@@ -504,8 +489,8 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
   bb.agents.registerTool({
     name: CODE_TOOL_NAME,
     description:
-      'Run a durable QuickJS code-mode script composing workspace IO, MCP/Executor tools, heterogeneous parallel agents, iterative worktree sessions, nested workflow() calls and fast stateless llm() synthesis. '
-      + 'Accepts inline `code`, saved `name`, or `scriptPath`, plus optional `resumeRunId` prefix caching. '
+      'Run a QuickJS code-mode script composing workspace IO, MCP/Executor tools, heterogeneous parallel agents, iterative worktree sessions, nested workflow() calls and fast stateless llm() synthesis. '
+      + 'Accepts inline `code`, saved `name`, or `scriptPath`. '
       + 'Fast scripts return inline; runs exceeding `wait` seconds auto-background and return `{ mode: "background", runId, directive }`. '
       + 'Supports action="run" (default), "status", "stop", "list", "validate", or "history".',
     parameters: bbCodeInputSchema,
@@ -578,7 +563,7 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
   bb.cli.register(
     defineCli({
       name: 'codemode',
-      summary: 'Inspect, validate, resume and control bb-codemode script runs',
+      summary: 'Inspect, validate, and control bb-codemode script runs',
       commands: {
         status: cliCommand({
           summary: 'Show detailed status and calls for one run',
@@ -637,51 +622,6 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
               exitCode: exit.value.valid ? 0 : 1,
               stdout: `${JSON.stringify(exit.value)}\n`,
             };
-          },
-        }),
-        resume: cliCommand({
-          summary: 'Resume a prior terminal run from its cached call prefix',
-          positionals: [{ name: 'runId', required: true, description: 'Prior terminal run ID (cm_...)' }],
-          options: {
-            ...scriptSelectorOptions,
-            args: { type: 'string' as const, description: 'JSON value exposed as global `args`.' },
-            wait: { type: 'integer' as const, min: 0, max: 120, default: 60, description: 'Foreground wait seconds.' },
-            background: { type: 'boolean' as const, default: false, description: 'Return immediately in background.' },
-          },
-          run: async ({ positionals, options: opts }, ctx) => {
-            const threadId = opts.thread ?? ctx.threadId ?? process.env['BB_THREAD_ID'];
-            if (!threadId) return { exitCode: 1, stderr: 'Pass --thread <threadId> or run inside a BB thread.\n' };
-            const sel = {
-              ...(opts.script ? { code: opts.script } : {}),
-              ...(opts.name ? { name: opts.name } : {}),
-              ...(opts.file ? { scriptPath: opts.file } : {}),
-            };
-            if (countSelectors(sel) !== 1) {
-              return { exitCode: 1, stderr: 'Pass exactly one of --script, --file, or --name.\n' };
-            }
-            const parsedArgs = parseJsonArg(opts.args);
-            if (!parsedArgs.ok) return { exitCode: 1, stderr: `${parsedArgs.error}\n` };
-            const runDepth = await resolveRunDepth(threadId);
-            if (!runDepth.ok) return { exitCode: 1, stderr: `${runDepth.reason}\n` };
-            const exit = await runEffectExit(
-              Effect.flatMap(CodemodeEngine.Service, engine =>
-                engine.startRun({
-                  originThreadId: threadId,
-                  resumeRunId: positionals.runId,
-                  ...sel,
-                  ...(parsedArgs.value !== undefined ? { args: parsedArgs.value } : {}),
-                  waitMs: opts.wait * 1000,
-                  background: opts.background,
-                  depth: runDepth.depth,
-                }),
-              ),
-            );
-            if (Exit.isFailure(exit)) {
-              const failure = formatExitFailure(exit.cause);
-              const runSuffix = failure.runId ? ` (runId=${failure.runId})` : '';
-              return { exitCode: 1, stderr: `${failure.error}${runSuffix}: ${failure.reason}\n` };
-            }
-            return { exitCode: 0, stdout: `${JSON.stringify(exit.value, null, 2)}\n` };
           },
         }),
         stop: cliCommand({

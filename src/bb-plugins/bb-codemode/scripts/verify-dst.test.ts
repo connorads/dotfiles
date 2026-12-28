@@ -98,10 +98,7 @@ const code = `
 `;
 const output = [{ bytes: 1 }, { bytes: 2 }];
 
-interface Replay {
-  receipts: string[];
-  value: typeof output | null;
-}
+type Cut = 'second receipt' | 'terminal';
 
 async function recover({ engine, ledger }: Machine, id: string, interrupted: boolean) {
   expect(await run(engine.reconcileOnBoot())).toBe(interrupted ? 1 : 0);
@@ -114,59 +111,44 @@ async function recover({ engine, ledger }: Machine, id: string, interrupted: boo
   return { view, journal };
 }
 
-type Cut = 'second receipt' | 'first cache hit' | 'terminal';
-
 function atCut(view: RunView, cut: Cut) {
   if (cut === 'terminal') return view.status === 'succeeded';
-  if (cut === 'first cache hit') return view.calls.length === 1 && view.calls[0].cached;
   return view.calls[1]?.status === 'succeeded' && view.status === 'running';
 }
 
-interface Checkpoint {
-  id: string;
-  cut: Cut;
-  image: Uint8Array;
-}
-
-async function checkpoint(id: string, cut: Cut, replay: Replay, previous?: Checkpoint): Promise<Checkpoint> {
+async function snapshotAt(id: string, cut: Cut, value: typeof output | null): Promise<Uint8Array> {
   let image: Uint8Array | undefined;
   await boot({
-    image: previous?.image,
-    onWrite: (_, path) => replay.receipts.push(path),
     onCommit: (db, ledger) => {
       if (image) return;
       const view = Effect.runSync(ledger.getRun(id));
       if (view && atCut(view, cut)) image = db.serialize();
     },
   }, async (machine) => {
-    if (previous) {
-      const { view, journal } = await recover(machine, previous.id, previous.cut !== 'terminal');
-      const expected = previous.cut === 'first cache hit' ? output.slice(0, 1) : output;
-      expect(journal.map((entry) => entry.resultJson)).toEqual(expected.map((item) => JSON.stringify(item)));
-      expect(view?.resultJson).toBe(previous.cut === 'terminal' ? JSON.stringify(replay.value) : null);
-    }
-    const args = { returnNull: replay.value === null };
-    const result = await run(machine.engine.startRun({ ...defaults, runId: id, code, args, resumeRunId: previous?.id }));
-    expect(result).toMatchObject({ mode: 'inline', value: replay.value });
-    expect(replay.receipts).toEqual(['one', 'two']);
+    const args = { returnNull: value === null };
+    const result = await run(machine.engine.startRun({ ...defaults, runId: id, code, args }));
+    expect(result).toMatchObject({ mode: 'inline', value });
   });
   if (!image) throw new Error(`Run ${id} missed cut ${cut}`);
-  return { id, cut, image };
+  return image;
 }
 
 it.each([
-  ['terminal', 'first cache hit', output],
-  ['second receipt', 'terminal', output],
-  ['terminal', 'terminal', null],
-] as const)('recovers A at %s and B at %s without repeating either write', async (first, second, value) => {
-  const replay: Replay = { receipts: [], value };
-  const a = await checkpoint('A', first, replay);
-  const b = await checkpoint('B', second, replay, a);
-  const c = await checkpoint('C', 'terminal', replay, b);
-  await boot({ image: c.image }, async (machine) => {
-    const { view } = await recover(machine, 'C', false);
-    expect(view?.resultJson).toBe(JSON.stringify(value));
-    expect(view?.calls.map((call) => call.cached)).toEqual([true, true]);
+  ['second receipt', output],
+  ['terminal', output],
+  ['terminal', null],
+] as const)('preserves persisted call results across crash recovery at %s', async (cut, value) => {
+  const image = await snapshotAt('A', cut, value);
+  await boot({ image }, async (machine) => {
+    const { view, journal } = await recover(machine, 'A', cut !== 'terminal');
+    expect(journal.map((entry) => entry.resultJson)).toEqual(output.map((item) => JSON.stringify(item)));
+    expect(view?.resultJson).toBe(cut === 'terminal' ? JSON.stringify(value) : null);
+    const page = await run(machine.engine.getHistory({ runId: 'A', seq: 2 }));
+    expect(JSON.parse(page?.lines[1] ?? '{}')).toMatchObject({
+      seq: 2,
+      resultJson: JSON.stringify(output[1]),
+      resultTruncated: false,
+    });
   });
 });
 
@@ -184,15 +166,6 @@ async function unrecordedWrite() {
   });
   if (!image) throw new Error('No in-flight mutation');
   return image;
-}
-
-async function refuseResume({ engine, ledger, harness }: Machine) {
-  const error = await run(Effect.flip(engine.startRun({
-    ...defaults, code: pendingWrite, resumeRunId: 'unsafe', runId: 'forbidden',
-  })));
-  expect(error.reason).toContain('Codemode.UnknownMutationOutcome');
-  expect(await run(ledger.getRun('forbidden'))).toBeNull();
-  expect(harness.experimental_hostRpcCalls).toEqual([]);
 }
 
 type Profile = 'omit stop' | 'omit close' | 'omit status' | 'all enabled';
@@ -350,7 +323,9 @@ async function finishTurn(machine: Machine, ending: Schedule['ending']) {
 async function duringDeletion(machine: Machine, world: ReturnType<typeof actors>, schedule: Schedule) {
   await run(world.deleting.await.pipe(Effect.timeout('500 millis')));
   await interleave(machine, world, schedule.during);
-  await refuseResume(machine);
+  const history = await run(machine.engine.getHistory({ runId: 'unsafe', seq: 1 }));
+  expect(history?.lines[0]).toContain('"status":"interrupted"');
+  expect(history?.lines[1]).toContain('"status":"unknown"');
   world.release.openUnsafe();
 }
 

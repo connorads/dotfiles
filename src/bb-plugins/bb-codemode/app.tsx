@@ -1187,7 +1187,6 @@ function CallRow({
     kindLabel(call.kind),
     call.label,
     call.status,
-    call.cached ? 'cached' : null,
     durationText,
     call.threadId ? 'open worker thread' : detailOpen ? 'hide details' : 'inspect details',
   ]
@@ -1204,11 +1203,6 @@ function CallRow({
         {call.label}
       </span>
       <span className="cm-call-right">
-        {call.cached === true && (
-          <span className="cm-meta-tag" data-tone="cached" title="Replayed from cached journal result">
-            cached
-          </span>
-        )}
         <span className="cm-call-duration" title={`Status: ${call.status}`}>
           {durationText}
         </span>
@@ -1230,7 +1224,6 @@ function CallRow({
       className="cm-call"
       data-kind={call.kind}
       data-status={call.status}
-      data-cached={call.cached === true ? 'true' : undefined}
     >
       {call.threadId ? (
         <button
@@ -1692,11 +1685,6 @@ function LoadedRunCard({ runId }: { runId: string }) {
                 </span>
               )}
               <span>{formatElapsed(elapsedMs)}</span>
-              {run.resumedFromRunId && (
-                <span className="cm-head-resumed" title={`Resumed from ${run.resumedFromRunId}`}>
-                  resumed
-                </span>
-              )}
             </span>
             {!isRunning && (
               <span className="cm-status-badge" data-status={run.status}>
@@ -2139,7 +2127,6 @@ function LoadedRunDetailPanel({ runId }: { runId: string }) {
 
   const elapsedMs = (run.finishedAt ?? (isRunning ? now : run.updatedAt)) - run.startedAt;
   const succeededCalls = run.calls.filter(c => c.status === 'succeeded').length;
-  const cachedCalls = run.calls.filter(c => c.cached === true).length;
   const bannerError = run.error ?? (isRunning ? stopError : null);
   const visibleStopNotice = isRunning && stopNotice?.runId === run.id ? stopNotice.message : null;
   const hasResult = Boolean(run.resultJson || run.spilledPath);
@@ -2166,17 +2153,6 @@ function LoadedRunDetailPanel({ runId }: { runId: string }) {
               {formatRunId(run.id)}
             </span>
           </div>
-          {run.resumedFromRunId && (
-            <div className="cm-panel-meta-line">
-              <Icon name="RotateCcw" className="cm-meta-icon" aria-hidden />
-              <span>
-                Resumed from{' '}
-                <code className="cm-mono" title={run.resumedFromRunId}>
-                  {formatRunId(run.resumedFromRunId)}
-                </code>
-              </span>
-            </div>
-          )}
           <div className="cm-panel-bar">
             <SegmentedProgressBar segments={segments} />
           </div>
@@ -2250,20 +2226,10 @@ function LoadedRunDetailPanel({ runId }: { runId: string }) {
             <dd>
               {succeededCalls} of {run.calls.length}
             </dd>
-            <dt>Cache hits</dt>
-            <dd>{cachedCalls}</dd>
             <dt>Started</dt>
             <dd>{formatTimestamp(run.startedAt)}</dd>
             <dt>Return</dt>
             <dd>{run.returnBytes !== null ? formatBytes(run.returnBytes) : '-'}</dd>
-            {run.resumedFromRunId && (
-              <>
-                <dt>Prior run</dt>
-                <dd className="cm-mono" title={run.resumedFromRunId}>
-                  {formatRunId(run.resumedFromRunId)}
-                </dd>
-              </>
-            )}
           </dl>
         </section>
       </div>

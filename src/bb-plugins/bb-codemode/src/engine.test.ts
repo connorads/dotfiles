@@ -1,7 +1,6 @@
 import { describe, expect, it } from '@effect/vitest';
 import { DatabaseSync } from 'node:sqlite';
 import {
-  Cause,
   Context,
   Deferred,
   Duration,
@@ -11,7 +10,6 @@ import {
   Latch,
   Layer,
   ManagedRuntime,
-  Option,
   Ref,
 } from 'effect';
 import { TestClock } from 'effect/testing';
@@ -1855,164 +1853,13 @@ async function runDstScenario(scenario: DstScenario): Promise<void> {
   await Effect.runPromise(program);
 }
 
-function extractFailureReason(exit: Exit.Exit<unknown, { readonly reason: string }>): string {
-  if (Exit.isSuccess(exit)) return '';
-  const err = Cause.findErrorOption(exit.cause);
-  return Option.isSome(err) ? err.value.reason : Cause.pretty(exit.cause);
-}
-
-const testPrefixReplayCacheHitAndSuffixLive = () =>
-  Effect.gen(function* () {
-    const engine = yield* CodemodeEngine.Service;
-    const workspaceTest = yield* WorkspaceHostTest;
-    const workersTest = yield* WorkersTest;
-    const synthTest = yield* SynthTest;
-    const ledgerTest = yield* LedgerTest;
-
-    yield* synthTest.setHandler((req) => {
-      if (req.prompt === 'bad-final') {
-        return Effect.fail(
-          new WorkerFailed({
-            threadId: null,
-            providerId: 'synth',
-            model: 'mini',
-            reason: 'synthetic step-3 failure',
-            isRateLimit: false,
-            resetAtMs: null,
-          }),
-        );
-      }
-      return Effect.succeed(`ok:${req.prompt}`);
-    });
-
-    const makeScript = (step3Prompt: string) => `
-      const readme = await workspace.read('README.md');
-      const analysis = await agent('analyse readme', { label: 'step-agent' });
-      const digest = await llm(${JSON.stringify(step3Prompt)}, { label: 'step-llm' });
-      return { head: readme.split('\\n')[0], analysis: analysis.text, digest };
-    `;
-
-    const firstExit = yield* engine
-      .startRun({
-        depth: 0,
-        runId: 'cm_replay_1',
-        originThreadId: 'thr_replay',
-        label: 'three-step',
-        code: makeScript('bad-final'),
-      })
-      .pipe(Effect.exit);
-
-    expect(Exit.isFailure(firstExit)).toBe(true);
-    const run1 = yield* ledgerTest.getRun('cm_replay_1');
-    expect(run1?.status).toBe('failed');
-    const journal1 = yield* ledgerTest.listJournalEntries('cm_replay_1');
-    expect(journal1.map((e) => e.status)).toEqual(['succeeded', 'succeeded', 'failed']);
-
-    expect(yield* workspaceTest.readCalls()).toHaveLength(1);
-    expect(yield* workersTest.spawnedRequests()).toHaveLength(1);
-    expect(yield* synthTest.calls()).toHaveLength(1);
-
-    const resumed = yield* engine.startRun({
-     depth: 0,
-      runId: 'cm_replay_2',
-      originThreadId: 'thr_replay',
-      label: 'three-step-resumed',
-      resumeRunId: 'cm_replay_1',
-      code: makeScript('good-final'),
-    });
-
-    expect(resumed.mode).toBe('inline');
-    if (resumed.mode !== 'inline') return;
-
-    expect(resumed.value).toEqual({
-      head: '# Origin Readme',
-      analysis: 'reply:codex/gpt-5.4:analyse readme',
-      digest: 'ok:good-final',
-    });
-
-    // Steps 1 and 2 hit cache: read & spawn counters did NOT increment! Step 3 ran live.
-    expect(yield* workspaceTest.readCalls()).toHaveLength(1);
-    expect(yield* workersTest.spawnedRequests()).toHaveLength(1);
-    expect(yield* synthTest.calls()).toHaveLength(2);
-
-    const run2 = yield* ledgerTest.getRun('cm_replay_2');
-    expect(run2?.status).toBe('succeeded');
-    expect(run2?.resumedFromRunId).toBe('cm_replay_1');
-    expect(run2?.calls.map((c) => ({ seq: c.seq, cached: c.cached, status: c.status }))).toEqual([
-      { seq: 1, cached: true, status: 'succeeded' },
-      { seq: 2, cached: true, status: 'succeeded' },
-      { seq: 3, cached: false, status: 'succeeded' },
-    ]);
-
-    const journal2 = yield* ledgerTest.listJournalEntries('cm_replay_2');
-    expect(journal2).toHaveLength(3);
-    expect(journal2.every((e) => e.status === 'succeeded')).toBe(true);
-  }).pipe(Effect.provide(makeTestEnv()));
-
-const testMidScriptEditInvalidatesSuffix = () =>
-  Effect.gen(function* () {
-    const engine = yield* CodemodeEngine.Service;
-    const workspaceTest = yield* WorkspaceHostTest;
-    const workersTest = yield* WorkersTest;
-    const synthTest = yield* SynthTest;
-    const ledgerTest = yield* LedgerTest;
-
-    const makeScript = (agentPrompt: string) => `
-      const readme = await workspace.read('README.md');
-      const analysis = await agent(${JSON.stringify(agentPrompt)}, { label: 'step-agent' });
-      const digest = await llm('same-step-3', { label: 'step-llm' });
-      return { head: readme.split('\\n')[0], analysis: analysis.text, digest };
-    `;
-
-    const first = yield* engine.startRun({
-     depth: 0,
-      runId: 'cm_diverge_1',
-      originThreadId: 'thr_diverge',
-      label: 'diverge-v1',
-      code: makeScript('prompt-v1'),
-    });
-    expect(first.mode).toBe('inline');
-    expect(yield* workspaceTest.readCalls()).toHaveLength(1);
-    expect(yield* workersTest.spawnedRequests()).toHaveLength(1);
-    expect(yield* synthTest.calls()).toHaveLength(1);
-
-    // Edit step 2 -> step 1 hits cache, step 2 diverges & runs live, AND step 3 ALSO runs live!
-    const second = yield* engine.startRun({
-     depth: 0,
-      runId: 'cm_diverge_2',
-      originThreadId: 'thr_diverge',
-      label: 'diverge-v2',
-      resumeRunId: 'cm_diverge_1',
-      code: makeScript('prompt-v2-edited'),
-    });
-    expect(second.mode).toBe('inline');
-    if (second.mode !== 'inline') return;
-
-    expect(second.value).toEqual({
-      head: '# Origin Readme',
-      analysis: 'reply:codex/gpt-5.4:prompt-v2-edited',
-      digest: 'synth:same-step-3',
-    });
-
-    expect(yield* workspaceTest.readCalls()).toHaveLength(1);
-    expect(yield* workersTest.spawnedRequests()).toHaveLength(2);
-    expect(yield* synthTest.calls()).toHaveLength(2);
-
-    const run2 = yield* ledgerTest.getRun('cm_diverge_2');
-    expect(run2?.calls.map((c) => ({ seq: c.seq, cached: c.cached }))).toEqual([
-      { seq: 1, cached: true },
-      { seq: 2, cached: false },
-      { seq: 3, cached: false },
-    ]);
-  }).pipe(Effect.provide(makeTestEnv()));
-
-const testUnknownMutationBlocksResume = () =>
+const testInterruptedMutationMarkedUnknown = () =>
   Effect.gen(function* () {
     const engine = yield* CodemodeEngine.Service;
     const workspaceTest = yield* WorkspaceHostTest;
     const ledgerTest = yield* LedgerTest;
 
-    // Part A: In-flight workspace.write interrupted by stopRun -> journal status 'unknown' -> resume blocked!
+    // Part A: In-flight workspace.write interrupted by stopRun records journal status 'unknown'.
     const writeStarted = yield* Latch.make();
     yield* workspaceTest.setWriteHandler(() =>
       Effect.gen(function* () {
@@ -2022,7 +1869,7 @@ const testUnknownMutationBlocksResume = () =>
     );
 
     const bg = yield* engine.startRun({
-     depth: 0,
+      depth: 0,
       runId: 'cm_unknown_write',
       originThreadId: 'thr_unknown',
       label: 'interrupted-write',
@@ -2043,35 +1890,7 @@ const testUnknownMutationBlocksResume = () =>
     expect(writeEntry?.durability).toBe('mutation');
     expect(writeEntry?.status).toBe('unknown');
 
-    const readsBefore = (yield* workspaceTest.readCalls()).length;
-    const writesBefore = (yield* workspaceTest.writeCalls()).length;
-    const runsBefore = (yield* ledgerTest.allRuns()).length;
-
-    const resumeWriteExit = yield* engine
-      .startRun({
-        depth: 0,
-        runId: 'cm_resume_blocked_write',
-        originThreadId: 'thr_unknown',
-        resumeRunId: 'cm_unknown_write',
-        code: `
-          await workspace.read('README.md');
-          await workspace.write('out.txt', 'hello');
-          return { done: true };
-        `,
-      })
-      .pipe(Effect.exit);
-
-    expect(Exit.isFailure(resumeWriteExit)).toBe(true);
-    const writeReason = extractFailureReason(resumeWriteExit);
-    expect(writeReason).toContain('UnknownMutationOutcome');
-    expect(writeReason).toContain('workspace.write:out.txt');
-
-    // ZERO calls executed and no new run created!
-    expect((yield* workspaceTest.readCalls()).length).toBe(readsBefore);
-    expect((yield* workspaceTest.writeCalls()).length).toBe(writesBefore);
-    expect((yield* ledgerTest.allRuns()).length).toBe(runsBefore);
-
-    // Part B: In-flight workspace.exec interrupted by timeoutMs -> journal status 'unknown' -> resume blocked!
+    // Part B: In-flight workspace.exec interrupted by timeoutMs records journal status 'unknown'.
     const execStarted = yield* Latch.make();
     yield* workspaceTest.setExecHandler(() =>
       Effect.gen(function* () {
@@ -2104,20 +1923,6 @@ const testUnknownMutationBlocksResume = () =>
     const journalExec = yield* ledgerTest.listJournalEntries('cm_unknown_exec');
     expect(journalExec[0]?.durability).toBe('mutation');
     expect(journalExec[0]?.status).toBe('unknown');
-
-    const execsBefore = (yield* workspaceTest.execCalls()).length;
-    const resumeExecExit = yield* engine
-      .startRun({
-        depth: 0,
-        originThreadId: 'thr_unknown',
-        resumeRunId: 'cm_unknown_exec',
-        code: `await workspace.exec('npm run deploy'); return { ok: true };`,
-      })
-      .pipe(Effect.exit);
-
-    expect(Exit.isFailure(resumeExecExit)).toBe(true);
-    expect(extractFailureReason(resumeExecExit)).toContain('UnknownMutationOutcome');
-    expect((yield* workspaceTest.execCalls()).length).toBe(execsBefore);
   }).pipe(Effect.provide(makeTestEnv()));
 
 const testSavedScriptMetaAndValidateScript = () =>
@@ -2297,7 +2102,6 @@ const testPagedGetHistory = () =>
       runId: 'cm_history_1',
       label: 'history-run',
       status: 'succeeded',
-      resumedFromRunId: null,
     });
     expect(parsed1[1]).toMatchObject({ type: 'call', seq: 1, kind: 'workspace', status: 'succeeded' });
     expect(parsed1[2]).toMatchObject({ type: 'call', seq: 2, kind: 'agent', status: 'succeeded' });
@@ -2673,18 +2477,8 @@ describe('CodemodeEngine + QuickJS Sandbox', () => {
   });
 
   it.effect(
-    '9. prefix replay cache hit skips workspace.read and agent while edited suffix runs live',
-    testPrefixReplayCacheHitAndSuffixLive,
-  );
-
-  it.effect(
-    '10. editing a mid-script step invalidates the suffix so subsequent calls run live',
-    testMidScriptEditInvalidatesSuffix,
-  );
-
-  it.effect(
-    '11. interrupted in-flight mutation records unknown status and blocks resume with UnknownMutationOutcome and zero calls',
-    testUnknownMutationBlocksResume,
+    '9. interrupted in-flight mutation records unknown status on stop and timeout',
+    testInterruptedMutationMarkedUnknown,
   );
 
   it.effect(
@@ -2879,56 +2673,6 @@ const runInterruptCase = async (port: BlockingPort, trigger: Trigger): Promise<v
 
 const cleanExec = (stdout: string): ExecResult => ({ exitCode: 0, stdout, stderr: '', timedOut: false, truncated: false });
 
-const WRITE_ABC = `
-  await workspace.write('a.txt', 'A');
-  await workspace.write('b.txt', 'B');
-  await workspace.write('c.txt', 'C');
-  return 'done';
-`;
-
-const testTransitiveResumeAncestry = () =>
-  Effect.gen(function* () {
-    const p = yield* probe;
-    const runA = yield* p.engine.startRun({ depth: 0, runId: 'cm_chain_a', originThreadId: 'thr_chain', code: WRITE_ABC });
-    expect(runA.mode).toBe('inline');
-    expect(yield* p.workspace.writeCalls()).toHaveLength(3);
-
-    const failedB = yield* Effect.flip(
-      p.engine.startRun({
-        depth: 0,
-        runId: 'cm_chain_b',
-        originThreadId: 'thr_chain',
-        resumeRunId: 'cm_chain_a',
-        code: `
-          await workspace.write('a.txt', 'A');
-          await workspace.write('b.txt', 'B');
-          throw new Error('stopped after two');
-        `,
-      }),
-    );
-    expect(failedB.reason).toContain('stopped after two');
-    const runB = yield* p.ledger.getRun('cm_chain_b');
-    expect(runB?.calls.map((c) => c.cached)).toEqual([true, true]);
-    expect(yield* p.ledger.listJournalEntries('cm_chain_b')).toHaveLength(2);
-
-    const runC = yield* p.engine.startRun({
-      depth: 0,
-      runId: 'cm_chain_c',
-      originThreadId: 'thr_chain',
-      resumeRunId: 'cm_chain_b',
-      code: WRITE_ABC,
-    });
-    expect(runC.mode === 'inline' ? runC.value : null).toBe('done');
-    expect(yield* p.workspace.writeCalls()).toHaveLength(3);
-    const viewC = yield* p.ledger.getRun('cm_chain_c');
-    expect(viewC?.resumedFromRunId).toBe('cm_chain_b');
-    expect(viewC?.calls.map((c) => [c.seq, c.cached])).toEqual([
-      [1, true],
-      [2, true],
-      [3, true],
-    ]);
-  }).pipe(Effect.provide(makeTestEnv()));
-
 const crashedRunWithMutation = (runId: string): RunView => ({
   id: runId,
   originThreadId: 'thr_origin',
@@ -2968,7 +2712,7 @@ const crashedRunWithMutation = (runId: string): RunView => ({
   ],
 });
 
-const testCorruptedMutationBlocksResume = () =>
+const testCorruptedMutationDemotedToUnknownOnReconcile = () =>
   Effect.gen(function* () {
     const p = yield* probe;
     yield* p.ledger.createRun(crashedRunWithMutation('cm_corrupt'));
@@ -2994,12 +2738,6 @@ const testCorruptedMutationBlocksResume = () =>
     const run = yield* p.ledger.getRun('cm_corrupt');
     expect(run?.status).toBe('interrupted');
     expect(run?.calls[0]?.status).toBe('unknown');
-
-    const refused = yield* Effect.flip(
-      p.engine.startRun({ depth: 0, originThreadId: 'thr_origin', resumeRunId: 'cm_corrupt', code: WRITE_ABC }),
-    );
-    expect(refused.reason).toContain('Codemode.UnknownMutationOutcome');
-    expect(yield* p.workspace.writeCalls()).toHaveLength(0);
   }).pipe(Effect.provide(makeTestEnv()));
 
 const testReconcileSkipsActiveRuns = () =>
@@ -3253,7 +2991,7 @@ const testBackgroundDisposeNotifiesOrigin = async (): Promise<void> => {
   expect(notices).toHaveLength(1);
   expect(notices[0]?.threadId).toBe('thr_reload_bg');
   expect(notices[0]?.message).toContain(started.runId);
-  expect(notices[0]?.message).toContain('resumeRunId');
+  expect(notices[0]?.message).toContain('action="history"');
 };
 
 const testReconcileNotifiesBackgroundRuns = () =>
@@ -3311,7 +3049,7 @@ const testReconcileNotifiesBackgroundRuns = () =>
 
     const notices = yield* p.workers.notifications();
     expect(notices.map((n) => n.threadId)).toEqual(['thr_bg_clean', 'thr_origin']);
-    expect(notices[0]?.message).toContain('resumeRunId');
+    expect(notices[0]?.message).toContain('action="history"');
     expect(notices[1]?.message).toContain('unknown');
   }).pipe(Effect.provide(makeTestEnv()));
 
@@ -3416,8 +3154,7 @@ const testHistoryRecoversCompletedResultsAfterFailureAndCrash = () =>
   }).pipe(Effect.provide(makeTestEnv()));
 
 describe('hardening regressions', () => {
-  it.effect('P0-C resume replays the whole ancestry: A(1..3) -> B(fails after 2) -> C replays 1..3', testTransitiveResumeAncestry);
-  it.effect('P0-D a succeeded mutation without a result is demoted to unknown and blocks resume', testCorruptedMutationBlocksResume);
+  it.effect('P0-D a succeeded mutation without a result is demoted to unknown on boot reconciliation', testCorruptedMutationDemotedToUnknownOnReconcile);
   it.live('P0-D reconcileOnBoot skips runs active in this process and keeps their worktree rows', testReconcileSkipsActiveRuns);
   it.effect('P0-D finishRun commits terminal status and result in one transaction', testFinishRunIsAtomic);
   it.effect('P1 invalid isolation or owns options fail the call loudly', testInvalidWorkerOptionsThrow);
@@ -3427,6 +3164,6 @@ describe('hardening regressions', () => {
   it.live('P1 concurrent disjoint owns writers succeed despite sibling and cache writes', testParallelDisjointOwnsSucceedsWithSiblingAndCacheWrites);
   it.effect('P1 clamps exec limits, forwards llm() timeoutMs, and records Tier-2 synth threadId', testExecClampingAndLlmTimeoutAndSynthThreadTracking);
   it.effect('P1 history recovers completed call results by seq after failed runs', testHistoryRecoversCompletedResultsAfterFailureAndCrash);
-  it('backgrounded run interrupted by disposal notifies its origin with resumeRunId', testBackgroundDisposeNotifiesOrigin);
+  it('backgrounded run interrupted by disposal notifies its origin with a history link', testBackgroundDisposeNotifiesOrigin);
   it.effect('reconcileOnBoot notifies interrupted backgrounded runs without notifying foreground runs', testReconcileNotifiesBackgroundRuns);
 });

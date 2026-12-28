@@ -55,7 +55,6 @@ bb codemode list                              # list recent runs for a thread
 bb codemode status <runId>                    # inspect status, phase, calls and return metadata
 bb codemode history <runId> --cursor 0        # print paged JSONL journal history (or --seq <n> for full call result)
 bb codemode validate --script '<js>'          # parse-only syntax and meta check
-bb codemode resume <runId> --script '<js>'    # resume from cached prefix (blocks unknown mutations)
 bb codemode stop <runId>                      # stop an active run and tear down workers
 ```
 
@@ -65,7 +64,7 @@ bb codemode stop <runId>                      # stop an active run and tear down
 - **Disjoint ownership.** Concurrent shared-workspace writers declare workspace-relative `owns` globs for a fail-fast pre-launch overlap lock (`Codemode.OwnershipConflict`) and an injected cooperative write-scope prompt contract; use `session({ isolation: 'worktree' })` for hard git isolation.
 - **Circuit breakers.** Rate-limited provider/model pairs open a cooldown breaker (`Codemode.BreakerOpen`) so unaffected branches continue.
 - **Stateless synthesis.** `llm()` rejects tool invocations (`Codemode.SynthToolUse`) and validates JSON Schema outputs (`Codemode.SchemaInvalid`) after stripping `pattern` and `patternProperties`.
-- **Crash-safe ledger.** Interrupted runs mark in-flight `read` and `agent` calls as `cancelled` and in-flight `mutation` calls as `unknown` (`Codemode.UnknownMutationOutcome`), blocking blind auto-resume when a side effect's outcome is uncertain.
+- **Crash-safe ledger.** Interrupted runs mark in-flight `read` and `agent` calls as `cancelled` and in-flight `mutation` calls as `unknown`, while completed call results remain readable via `action="history"` and `bb codemode history <runId> --seq <n>`.
 
 ## Develop
 

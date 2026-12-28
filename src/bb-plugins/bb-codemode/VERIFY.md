@@ -22,8 +22,8 @@ Vitest isolates temporary files with the BB SDK global setup.
 
 The suite snapshots the ledger with built-in `node:sqlite`, so it needs Node 24 or later and no native build.
 
-Expect three SQLite replay tests and four seeded simulation profiles.
-Each replay restores committed snapshots and reconciles each restart twice.
+Expect three SQLite crash-recovery tests and four seeded simulation profiles.
+Each recovery test restores committed snapshots and reconciles each restart twice.
 Each profile runs 32 schedules with seed `0x5eed`.
 Re-run a failing profile with `pnpm verify:dst -t 'omit stop'`, substituting its name.
 
