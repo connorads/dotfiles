@@ -296,6 +296,13 @@
       "skillPath": "skills/terminal-control/SKILL.md",
       "computedHash": "a73180ed6111ffefe4964e90b978ac3f9c4c207507ce97a5a3dc9a9dc7a12874"
     },
+    "tripo-studio-mcp": {
+      "source": "Tripo-Developer/Tripo-Studio-MCP",
+      "ref": "v0.1.17",
+      "sourceType": "github",
+      "skillPath": "skills/tripo-studio-mcp/SKILL.md",
+      "computedHash": "d4c92096ff18b3c9d6c432e48224994d68abfd3219ebb290efeb7202f8a03789"
+    },
     "typesafe-ai": {
       "source": "typesafe-ai/skills",
       "ref": "v0.6.2",
