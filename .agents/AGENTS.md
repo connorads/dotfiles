@@ -64,7 +64,8 @@ Use `verification` for ambiguous evidence, local stand-ins and writing per-repo 
 Keep docs and code consistent. Write standing rules in the present tense. Record history and rationale in commits or ADRs. Supersede changed ADRs.
 In a config file (`.config/mise/config.toml`, `.config/nix/**`) the default home for the why is the commit message. A comment is earned only by a trap: an external fact the line cannot express, which would cause a wrong action if unknown. Restating the setting, naming what the change replaced, or repeating what `AGENTS.md` already says all fail that test. Section banners and file headers are navigation, not comments.
 Encode rules in types, linters, tests or hooks where practical. Use `mechanical-enforcement` for selection and `hk` for wiring.
-Send external source URLs to `~/git/kb/inbox/`. Never write raw agent notes straight into `~/git/kb/notes/`. Propose durable skill changes as a diff. Only trivial verified facts may be applied directly. Always propose new skills and trigger changes first.
+After any non-trivial research spike that verifies durable external primary sources, capture those URLs via `~/git/kb/skills/kb/scripts/kb-session.py --vault ~/git/kb capture --slug <slug> --url <url>` (or `--stdin`) without waiting to be asked. Never write directly into `~/git/kb/inbox/` from another repo or write raw agent notes straight into `~/git/kb/notes/`.
+Propose durable skill changes as a diff. Only trivial verified facts may be applied directly. Always propose new skills and trigger changes first.
 
 ## Git
 
