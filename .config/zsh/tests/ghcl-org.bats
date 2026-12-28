@@ -584,7 +584,7 @@ EOF
   run_org acme --yes
 
   [ "$status" -eq 0 ]
-  grep -Fq 'git <-C> <web> <pull> <--ff-only> <--quiet>' "$GIT_LOG"
+  grep -Fq 'git <-C> <web> <pull> <--no-rebase> <--ff-only> <--quiet>' "$GIT_LOG"
   ! grep -Fq '<clone>' "$GIT_LOG"
 }
 

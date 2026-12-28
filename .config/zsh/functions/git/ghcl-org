@@ -416,7 +416,8 @@ _ghcl_org_execute() {
         continue
       fi
       print -u2 "pull $name"
-      if git -C "$name" pull --ff-only --quiet; then
+      # --no-rebase stops global pull.rebase = true from failing on unrelated unstaged files.
+      if git -C "$name" pull --no-rebase --ff-only --quiet; then
         ((ok++))
         print -r -- "$rec"
       else
@@ -453,7 +454,7 @@ while (($#)); do
   -h | --help)
     echo "$usage" >&2
     echo "clones every non-archived, non-fork repo in <org> into cwd, and" >&2
-    echo "re-syncs the ones already there with git pull --ff-only" >&2
+    echo "re-syncs the ones already there with git pull --no-rebase --ff-only" >&2
     return 0
     ;;
   --dry-run)
