@@ -2,11 +2,13 @@
 
 ## Tailscale
 
-**Always use `ts` wrapper, never raw `tailscale`** - it handles socket paths across platforms:
+**Always use `ts` wrapper, never raw `tailscale`** - it handles socket paths across platforms.
+For tailnet hosts, use `ts ssh <user>@<host>` with the remote username (for example `connor@alien` or `connor@rpi5`) rather than plain `ssh`, `scp`, bare `ts ssh <host>` or `~/.ssh/config`.
 
 ```bash
-ts status                    # List devices
-ts ssh connor@rpi5 'cmd'     # SSH via Tailscale
+ts status                                          # List devices
+ts ssh connor@alien 'cmd'                          # SSH via Tailscale (always name remote user)
+rsync -e "ts ssh" local-file connor@alien:/tmp/    # Copy files over Tailscale SSH (avoid plain scp)
 tsp ls                       # Show active serve/funnel status (+ stale targets)
 tsp up [port]                # Serve port on Tailnet (defaults to svc:mini-preview on Mac mini, svc:alien-preview on alien)
 tsp down [https-port]        # Tear down a served port
@@ -266,19 +268,19 @@ flowchart LR
 
 ## Remote Shell Execution
 
-When executing commands on remote hosts (SSH, codespaces) where mise tools are needed:
+When executing commands on remote hosts (Tailscale SSH, codespaces) where mise tools are needed:
 
 ### Pattern for non-interactive commands
 
 ```bash
-ssh host 'zsh -c "source ~/.zshrc; your-command"'
+ts ssh connor@alien 'zsh -c "source ~/.zshrc; your-command"'
 gh codespace ssh -c name -- 'zsh -c "source ~/.zshrc; tmux capture-pane -t session -p"'
 ```
 
 ### Pattern for interactive sessions (needs TTY)
 
 ```bash
-ssh host -t 'zsh -ilc "tmux attach -t session"'
+ts ssh connor@alien -t 'zsh -ilc "tmux attach -t session"'
 gh codespace ssh -c name -- -t 'zsh -ilc "tmux attach -t session"'
 ```
 
@@ -290,6 +292,7 @@ gh codespace ssh -c name -- -t 'zsh -ilc "tmux attach -t session"'
 
 ```bash
 # Dotfiles commands on remote hosts (works in non-interactive SSH)
-ssh host 'git --git-dir=$HOME/git/dotfiles --work-tree=$HOME <cmd>'
-ts ssh connor@rpi5 'git --git-dir=$HOME/git/dotfiles --work-tree=$HOME pull'
+# Pass --no-rebase --ff-only on pull so global pull.rebase = true does not fail on unrelated local edits.
+ts ssh connor@alien 'git --git-dir=$HOME/git/dotfiles --work-tree=$HOME pull --no-rebase --ff-only'
+ts ssh connor@rpi5 'git --git-dir=$HOME/git/dotfiles --work-tree=$HOME pull --no-rebase --ff-only'
 ```
