@@ -11,9 +11,12 @@
 // - `bb thread interactions approve|grant|respond`, which would let an agent
 //   resolve its own approval prompt.
 
-import { commandName } from "./shell.ts";
+import { BB_COMMANDS, commandName } from "./shell.ts";
+import { rawHttpWriteUrls } from "./github.ts";
 import { isBypassed } from "./secret-paths.ts";
 import type { Ask, Decision, Deny } from "./policy.ts";
+
+export { BB_COMMANDS };
 
 export const WIPE_BYPASS_VAR = "WIPE_OK";
 
@@ -112,14 +115,18 @@ function isForcePush(args: readonly string[]): boolean {
   return args.some((arg) => arg !== "--" && arg.startsWith("+"));
 }
 
-export const BB_COMMANDS: ReadonlySet<string> = new Set(["bb", "$BB_CLI", "${BB_CLI}"]);
 const APPROVAL_VERBS: ReadonlySet<string> = new Set(["approve", "grant", "respond"]);
+const BB_INTERACTION_API_RE = /(?:^|\/)api\/v1\/threads\/[^/]+\/interactions(?:\/|$)/i;
 
 /** `bb [global flags] thread interactions approve|grant|respond ...` */
 function isApprovalBypass(argv: readonly string[]): boolean {
   const positionals = argv.slice(1).filter((arg) => !arg.startsWith("-"));
   const thread = positionals.indexOf("thread");
   return thread !== -1 && positionals[thread + 1] === "interactions" && APPROVAL_VERBS.has(positionals[thread + 2] ?? "");
+}
+
+function isRawHttpInteractionBypass(argv: readonly string[]): boolean {
+  return rawHttpWriteUrls(argv).some((url) => BB_INTERACTION_API_RE.test(url));
 }
 
 function isRecursiveForceRm(args: readonly string[]): boolean {
@@ -374,6 +381,8 @@ export function checkDestructive(argv: readonly string[], env: ReadonlyMap<strin
   } else if (name === "rm" && isRecursiveForceRm(argv.slice(1))) {
     return deny("destructive", RM_REASON);
   } else if (BB_COMMANDS.has(name) && isApprovalBypass(argv)) {
+    return deny("approval_bypass", APPROVAL_BYPASS_REASON);
+  } else if (isRawHttpInteractionBypass(argv)) {
     return deny("approval_bypass", APPROVAL_BYPASS_REASON);
   }
   return undefined;

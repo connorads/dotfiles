@@ -6,8 +6,8 @@
 // `aws s3 ls`), read-only BB AWS RPCs (`state`, `thread`) and explicit
 // help/version flags remain allowed.
 
-import { BB_COMMANDS } from "./destructive.ts";
-import { commandName } from "./shell.ts";
+import { BB_COMMANDS, commandName } from "./shell.ts";
+import { rawHttpWriteUrls } from "./github.ts";
 import type { Deny } from "./policy.ts";
 
 const AWS_OWNERSHIP_TAIL =
@@ -194,6 +194,8 @@ function isBbAwsBypass(argv: readonly string[]): boolean {
   return false;
 }
 
+const BB_AWS_RPC_API_RE = /(?:^|\/)api\/v1\/plugins\/aws\/rpc\/([^/]+)\/?$/;
+
 export function checkAws(argv: readonly string[]): Deny | undefined {
   const name = commandName(argv[0]);
   if (name === "granted") {
@@ -222,5 +224,11 @@ export function checkAws(argv: readonly string[]): Deny | undefined {
   }
   if (name === "aws") return checkAwsCli(argv.slice(1));
   if (BB_COMMANDS.has(name) && isBbAwsBypass(argv)) return deny(BB_AWS_RPC_REASON);
+  for (const url of rawHttpWriteUrls(argv)) {
+    const match = BB_AWS_RPC_API_RE.exec(url);
+    if (match && BB_AWS_DENIED_METHODS.has(match[1]!)) {
+      return deny(BB_AWS_RPC_REASON);
+    }
+  }
   return undefined;
 }

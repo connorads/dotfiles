@@ -21,9 +21,9 @@ It is erasable TypeScript with only `node:` built-ins, so the same files run in 
 | `secret_path` (shell command) | ask, tier 3 | none |
 | `secret_path` (file tool, `gh auth token`, `gh auth status --show-token`) | deny | none |
 | `destructive` (force push including `--force-with-lease`, recursive force `rm`) | deny | none |
-| `approval_bypass` (`bb thread interactions approve`/`grant`/`respond`) | deny | none |
-| `aws_bypass` (`granted`, `assume`/`assumego` including `. assume`/`source assume`, `aws sso login`/`logout`, `aws configure`, `bb plugin rpc [call] aws setChoice`/`signIn`; explicit help/version, ordinary AWS API calls and read-only `state`/`thread` RPCs pass) | deny | none |
-| `whatsapp_bypass` (`bb plugin rpc [call] whatsapp` mutating/privileged RPCs: `unlockChats`, `mintGrant`, `revokeGrant`, `openDraft`, `saveDraft`, `listDrafts`, `openWhatsAppApp`, `listAllGrants`, `revokeGrantById`; explicit `--help`/`-h`, `list`, `inspect` and read-only `gatewayHealth`/`threadState` RPCs pass) | deny | none |
+| `approval_bypass` (`bb thread interactions approve`/`grant`/`respond`, raw HTTP writes to `/api/v1/threads/*/interactions/*`) | deny | none |
+| `aws_bypass` (`granted`, `assume`/`assumego` including `. assume`/`source assume`, `aws sso login`/`logout`, `aws configure`, `bb plugin rpc [call] aws setChoice`/`signIn`, raw HTTP writes to `/api/v1/plugins/aws/rpc/setChoice`/`signIn`; explicit help/version, ordinary AWS API calls and read-only `state`/`thread` RPCs pass) | deny | none |
+| `whatsapp_bypass` (`bb plugin rpc [call] whatsapp` mutating/privileged RPCs and raw HTTP writes to `/api/v1/plugins/whatsapp/rpc/*`: `unlockChats`, `mintGrant`, `revokeGrant`, `openDraft`, `saveDraft`, `listDrafts`, `openWhatsAppApp`, `listAllGrants`, `revokeGrantById`; explicit `--help`/`-h`, `list`, `inspect` and read-only `gatewayHealth`/`threadState` RPCs pass) | deny | none |
 | `cua_automation` (`cua-driver` live GUI calls, `test`, `permissions grant`/`vnc`, `mcp`, `serve`, `revoke`; `cua-driver stop` hard-denies with no bypass; read-only introspection, `call get_guide` and `call end_session` pass) | deny | `CUA_OK=1` (none for `cua-driver stop`) |
 | `git_add_sweep` (`add -A`, `--all`, `.`) | deny | none |
 | `git_hook_bypass` (`--no-verify`, `-n` on commit, `HK`/`HUSKY`/`LEFTHOOK`/`SKIP` hook-skip env, `core.hooksPath` flag/env/config mutation, `commit-tree`) | deny | none |
@@ -31,7 +31,7 @@ It is erasable TypeScript with only `node:` built-ins, so the same files run in 
 | `github_mutation` (explicit write) | deny | `MUTATE_OK=1` |
 | `github_mutation` (implicit POST) | deny with retry guidance | none |
 | `github_merge` (`gh pr merge`, `gh stack merge`) | ask, tier 3 | none |
-| `github_merge`, `github_protection` (REST paths through `gh api` or a raw HTTP client unless a plain GET; GraphQL merge, auto-merge, enqueue, branch-protection and ruleset mutations; `gh alias set`/`import` that could hide `merge` or `api`) | deny | none |
+| `github_merge`, `github_protection` (`bb pull-request merge`, `bb plugin rpc [call] bb--github-pr-status merge`, raw HTTP writes to `/api/v1/plugins/bb--github-pr-status/rpc/merge`, REST paths through `gh api` or a raw HTTP client unless a plain GET; GraphQL merge, auto-merge, enqueue, branch-protection and ruleset mutations; `gh alias set`/`import` that could hide `merge` or `api`) | deny | none |
 | `exposure` (`gh repo edit`, `cloudflared tunnel --url`) | ask, tier 3 | none |
 | `prefer_pnpm` | deny | `NPM_OK=1` |
 | `supply_chain_bypass` | ask, tier 3 | none |
@@ -43,7 +43,7 @@ Precedence is deny > ask > pass across every segment and rule.
 Among denials, one with no bypass wins, so the agent first sees the reason it cannot route around.
 Among asks, tier 3 beats tier 2.
 
-After every guard passes on a Claude Bash call, the adapter auto-allows local-only `curl`.
+After every guard passes on a Claude Bash call, the adapter auto-allows local-only `curl` (excluding BB `/api/v1/threads/*/interactions` and `/api/v1/plugins/*/rpc` paths).
 
 ## Approval tiers
 

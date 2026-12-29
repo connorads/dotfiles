@@ -52,6 +52,8 @@ export interface ParsedCommand {
   readonly complete: boolean;
 }
 
+export const BB_COMMANDS: ReadonlySet<string> = new Set(["bb", "$BB_CLI", "${BB_CLI}"]);
+
 class LexError extends Error {}
 
 interface LexState {

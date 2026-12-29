@@ -8,6 +8,7 @@ import { commandName, parseCommand } from "./shell.ts";
 
 const LOCAL_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "0.0.0.0", "::1"]);
 const URL_RE = /https?:\/\/[^\s"'<>|;)]+/gi;
+const BB_CONTROL_PATH_RE = /\/api\/v1\/(?:threads\/[^/]+\/interactions|plugins\/[^/]+\/rpc)(?:\/|[?#]|$)/i;
 
 /** Hostname as Python's urlparse reports it, or undefined. */
 export function urlHostname(url: string): string | undefined {
@@ -34,6 +35,6 @@ export function isLocalCurl(command: string): boolean {
   if (!urls) return false;
   return urls.every((url) => {
     const host = urlHostname(url);
-    return host !== undefined && LOCAL_HOSTS.has(host);
+    return host !== undefined && LOCAL_HOSTS.has(host) && !BB_CONTROL_PATH_RE.test(url);
   });
 }

@@ -44,6 +44,10 @@ describe("local curl", () => {
     "curl --version",
     "curl localhost:3000",
     "wget http://localhost:3000",
+    "curl http://127.0.0.1:38886/api/v1/threads/thr_1/interactions",
+    "curl http://localhost:38886/api/v1/threads/thr_1/interactions/int_1/respond",
+    "curl http://[::1]:38886/api/v1/plugins/bb--github-pr-status/rpc/merge",
+    "curl http://127.0.0.1:38886/api/v1/plugins/whatsapp/rpc/gatewayHealth",
   ];
   for (const command of rejected) test(`rejects: ${command}`, () => assert.equal(isLocalCurl(command), false));
 });

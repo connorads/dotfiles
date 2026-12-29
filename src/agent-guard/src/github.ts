@@ -22,7 +22,7 @@
 // in the `query` document: query/subscription/fragment pass, a mutation must
 // state its method, and an uninspectable document denies without a hatch.
 
-import { commandName } from "./shell.ts";
+import { BB_COMMANDS, commandName } from "./shell.ts";
 import { BYPASS_FALSEY, isBypassed } from "./secret-paths.ts";
 import type { Ask, Deny } from "./policy.ts";
 
@@ -216,6 +216,84 @@ export function ghVerbs(argv: readonly string[]): string[] {
     else if (!arg.startsWith("-")) positionals.push(arg);
   }
   return positionals;
+}
+
+export const BB_PR_MERGE_REASON =
+  "Blocked BB pull-request merge (`bb pull-request merge` / `bb--github-pr-status` merge RPC). Merging is the user's "
+  + "call, and BB's built-in PR merge runs inside the host daemon outside shell approval prompts and without "
+  + "`--match-head-commit`. Hand back with the PR open and checks green, or use a lone `gh pr merge` where the host "
+  + "prompts the user.";
+
+export const BB_PR_MERGE: Deny = {
+  kind: "deny",
+  policy: "github_merge",
+  reason: BB_PR_MERGE_REASON,
+};
+
+const BB_GLOBAL_VALUE_OPTS: ReadonlySet<string> = new Set(["--server", "--url", "--data-dir", "--host", "-s"]);
+const BB_PR_VALUE_OPTS: ReadonlySet<string> = new Set(["--method", "-m"]);
+const BB_RPC_VALUE_OPTS: ReadonlySet<string> = new Set(["--input-file", "--input", "-f", "-i"]);
+const BB_HELP_FLAGS: ReadonlySet<string> = new Set(["--help", "-h"]);
+const BB_PR_MERGE_RPC_PATH_RE = /(?:^|\/)api\/v1\/plugins\/bb--github-pr-status\/rpc\/merge(?:\/|$)/i;
+
+function isBbPrMergeCli(argv: readonly string[]): boolean {
+  const positionals: string[] = [];
+  let options = true;
+  let inPullRequest = false;
+  for (let i = 1; i < argv.length; i += 1) {
+    const arg = argv[i]!;
+    if (options && arg === "--") {
+      options = false;
+      continue;
+    }
+    if (options && arg.startsWith("-")) {
+      if (BB_HELP_FLAGS.has(arg)) return false;
+      if (!arg.includes("=") && (BB_GLOBAL_VALUE_OPTS.has(arg) || (inPullRequest && BB_PR_VALUE_OPTS.has(arg)))) {
+        i += 1;
+      }
+      continue;
+    }
+    positionals.push(arg);
+    if (positionals.length === 1 && arg === "pull-request") inPullRequest = true;
+  }
+  return positionals[0] === "pull-request" && positionals[1] === "merge";
+}
+
+function isBbPrMergeRpc(argv: readonly string[]): boolean {
+  const positionals: string[] = [];
+  let inRpc = false;
+  let options = true;
+  for (let i = 1; i < argv.length; i += 1) {
+    const arg = argv[i]!;
+    if (options && arg === "--") {
+      options = false;
+      continue;
+    }
+    if (options && arg.startsWith("-")) {
+      if (inRpc && !arg.includes("=") && BB_RPC_VALUE_OPTS.has(arg)) {
+        i += 1;
+        continue;
+      }
+      if (!inRpc && !arg.includes("=") && BB_GLOBAL_VALUE_OPTS.has(arg)) {
+        i += 1;
+        continue;
+      }
+      if (BB_HELP_FLAGS.has(arg)) return false;
+      continue;
+    }
+    positionals.push(arg);
+    if (positionals.length >= 2 && positionals[positionals.length - 2] === "plugin" && arg === "rpc") {
+      inRpc = true;
+    }
+  }
+  for (let p = 0; p + 1 < positionals.length; p += 1) {
+    if (positionals[p] !== "plugin" || positionals[p + 1] !== "rpc") continue;
+    const target = positionals[p + 2] === "call" ? p + 3 : p + 2;
+    if (positionals[target] === "bb--github-pr-status" && positionals[target + 1] === "merge") {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** `gh [--repo x] (pr|stack) merge ...` */
@@ -792,7 +870,17 @@ function extractRawGraphqlDocs(payloads: readonly string[]): string[] {
   return docs;
 }
 
-/** curl/wget/xh/HTTPie against a merge, protection or GraphQL path, unless a plain GET. */
+/** Clean URLs (without query/fragment) written by curl/wget/xh/HTTPie, or [] for non-writes. */
+export function rawHttpWriteUrls(argv: readonly string[]): readonly string[] {
+  const client = commandName(argv[0]);
+  if (!HTTP_CLIENTS.has(client)) return [];
+  const req = parseHttpRequest(client, argv.slice(1));
+  const isWrite = req.body || req.methods.some((method) => !READ_METHODS.has(method));
+  if (!isWrite) return [];
+  return req.urls.map((rawUrl) => rawUrl.replace(/[?#].*$/, ""));
+}
+
+/** curl/wget/xh/HTTPie against a merge, protection, BB PR merge RPC or GraphQL path, unless a plain GET. */
 function checkRawHttp(argv: readonly string[]): Deny | undefined {
   const client = commandName(argv[0]);
   if (!HTTP_CLIENTS.has(client)) return undefined;
@@ -803,6 +891,7 @@ function checkRawHttp(argv: readonly string[]): Deny | undefined {
   let pending: Deny | undefined;
   for (const rawUrl of req.urls) {
     const clean = rawUrl.replace(/[?#].*$/, "");
+    if (BB_PR_MERGE_RPC_PATH_RE.test(clean)) return BB_PR_MERGE;
     const path = clean.replace(URL_PREFIX_RE, "");
     if (MERGE_PATH_RE.test(path)) return MERGE;
     if (PROTECTION_PATH_RE.test(path)) {
@@ -859,6 +948,7 @@ function checkGhApiInvocation(parsed: ParsedGhApi, env: ReadonlyMap<string, stri
  */
 export function checkGithub(argv: readonly string[], env: ReadonlyMap<string, string>): Deny | Ask | undefined {
   if (isPrMerge(argv)) return PR_MERGE;
+  if (BB_COMMANDS.has(commandName(argv[0])) && (isBbPrMergeCli(argv) || isBbPrMergeRpc(argv))) return BB_PR_MERGE;
   if (isTokenPrint(argv)) return AUTH_TOKEN;
   if (isRiskyAlias(argv)) return ALIAS;
   const raw = checkRawHttp(argv);

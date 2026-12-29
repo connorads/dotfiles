@@ -5,8 +5,8 @@
 // user in BB. Read-only status/inspection calls (`gatewayHealth`, `threadState`,
 // `list`, `inspect`) and explicit help flags remain allowed.
 
-import { BB_COMMANDS } from "./destructive.ts";
-import { commandName } from "./shell.ts";
+import { BB_COMMANDS, commandName } from "./shell.ts";
+import { rawHttpWriteUrls } from "./github.ts";
 import type { Deny } from "./policy.ts";
 
 export const BB_WHATSAPP_RPC_REASON =
@@ -66,9 +66,17 @@ function isBbWhatsappBypass(argv: readonly string[]): boolean {
   return false;
 }
 
+const BB_WHATSAPP_RPC_API_RE = /(?:^|\/)api\/v1\/plugins\/whatsapp\/rpc\/([^/]+)\/?$/;
+
 export function checkWhatsapp(argv: readonly string[]): Deny | undefined {
   if (BB_COMMANDS.has(commandName(argv[0])) && isBbWhatsappBypass(argv)) {
     return deny(BB_WHATSAPP_RPC_REASON);
+  }
+  for (const url of rawHttpWriteUrls(argv)) {
+    const match = BB_WHATSAPP_RPC_API_RE.exec(url);
+    if (match && BB_WHATSAPP_DENIED_METHODS.has(match[1]!)) {
+      return deny(BB_WHATSAPP_RPC_REASON);
+    }
   }
   return undefined;
 }
