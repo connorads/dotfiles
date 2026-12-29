@@ -73,6 +73,9 @@
 
   # -- Homebrew (desktop casks / MAS apps) --
   homebrew = {
+    taps = [
+      "mikker/tap"
+    ];
     casks = [
       # Apps
       "rectangle"
@@ -133,6 +136,7 @@
       "linear"
       "miro"
       "rex-app"
+      "mikker/tap/superego"
     ];
     # Requires an Apple Account signed in to the App Store; nothing here installs
     # without it (nix-darwin puts pkgs.mas on PATH for the bundle run only, so
