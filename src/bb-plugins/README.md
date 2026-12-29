@@ -127,10 +127,8 @@ panel with waveform scrubbing, playback controls and same-folder take switching.
 [Obsidian](obsidian/README.md) previews `.obsidian/` vault notes inside BB's file
 panel with `[[wikilinks]]`, `![[embeds]]`, callouts, backlinks, an inline local
 graph, a full-page Vault graph panel, and `Alt+O` Quick Switcher. Non-vault Markdown
-files keep `file-links` missing-link and thread-capture recovery.
-
-[File Links](file-links/README.md) resolves missing Markdown file links against
-the workspace and project captures. Duplicate matches require a choice.
+files keep built-in missing-link and thread-capture recovery against the workspace
+and project captures.
 
 [Read Links](read-links/README.md) opens files from timeline read rows in the
 side preview. Click the file name in "Read file", "Viewed image" or shell read rows.
@@ -266,3 +264,15 @@ the compact toolbar and fills the space above the pinned composer.
 ## Claude Experiments
 
 [Claude Experiments](claude-experiments/README.md) stays hidden on normal threads and shows a quiet header chip (`exp <hash>`) whenever a Claude Code session logs a non-empty Anthropic `atis-latch` experiment token. Clicking the chip opens the full hash, turn counts, matched `experimentKey` from `.claude.json` and a copyable `xhigh` effort-number probe.
+
+## Bots
+
+[Bots](bots/README.md) runs persistent, scheduled AI watchers backed by dedicated
+BB threads, unified cron and deadline wakeups, inline `::bot-draft` cards and
+policy-gated mobile alerts.
+
+## Code Mode
+
+[Code Mode](bb-codemode/README.md) runs QuickJS orchestration scripts inside BB
+via `bb_code`, composing workspace I/O, Executor/MCP tools, parallel worker
+threads, isolated worktrees and stateless `llm()` synthesis.

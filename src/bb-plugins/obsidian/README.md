@@ -19,7 +19,7 @@ flowchart LR
 - **Reading companions inside the note tab.** Outline drawer, inline interactive 1-hop / 2-hop **Local Graph** colour-coded by frontmatter `type`, collapsible **Linked mentions** (backlinks) footer, and **Obsidian ↗** (`obsidian://open`) handoff.
 - **Vault `navPanel`.** Full-bleed interactive Canvas vault graph (`Core` / `Linked` / `All` scopes, `type` and `#tag` filters, Barnes-Hut force layout, collision-avoided labels, pan/zoom/drag) with a searchable vault sidebar. Clicking any node opens that note beside the graph in BB's right-hand panel.
 - **Quick Switcher.** Press `Alt+O` (`⌥O`, or run **Obsidian: Quick Switcher** from the command palette) to search and jump to any note, alias, or `#tag` in the active vault.
-- **Non-vault compatibility.** Files outside `.obsidian/` vaults and `#L` line-range opens delegate to BB's `<Original />` with [file-links](../file-links/README.md) missing-link and thread-capture recovery preserved.
+- **Non-vault compatibility.** Files outside `.obsidian/` vaults and `#L` line-range opens delegate to BB's `<Original />` with built-in missing-link and thread-capture recovery preserved.
 
 ## Settings
 

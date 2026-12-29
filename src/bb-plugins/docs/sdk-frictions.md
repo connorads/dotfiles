@@ -171,7 +171,7 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
   A shell command's working directory does not supply that link's base directory.
 - Workaround: [Global BB instructions](../../../.bb/AGENTS.md) require explicit Markdown links with verified absolute destinations on the owning host.
   Write hostnames as full `https://` URLs, not inline code.
-  [File Links](../file-links/README.md) provides document-preview recovery through a `fileOpener` wrapper around `Original`.
+  [Obsidian](../obsidian/README.md) provides non-vault document-preview recovery through a `fileOpener` wrapper around `Original`.
   It searches same-project, same-host thread storage and opens unique matches through SDK host-file preview navigation.
   Cross-thread `thread-storage` preview targets are declined; an explicit host-file target opens the discovered capture.
   Duplicate matches require a chooser. Truncated listings cannot establish uniqueness.

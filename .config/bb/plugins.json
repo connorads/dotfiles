@@ -3,6 +3,8 @@
   "audio-preview": true,
   "auto-retitle": true,
   "aws": true,
+  "bb-codemode": true,
+  "bots": true,
   "cache-hits": true,
   "caffeine": true,
   "chat-timestamps": true,
