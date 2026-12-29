@@ -38,7 +38,7 @@
     pkgs.tart
     pkgs.tailscale
     # GUI Apps
-    pkgs.raycast
+    (pkgs.callPackage ../packages/switchblade.nix { })
     pkgs.iina
     # KeyCastr holds Accessibility, so freezing the signed, notarised binary
     # read-only from /nix/store stops Sparkle self-updates; version and hash
@@ -149,7 +149,7 @@
   # Host-neutral personal defaults (dark mode, scroll, key-repeat, Finder, etc.)
   # live in darwin-ui.nix, shared by both Macs. Only app/hardware-coupled defaults
   # stay here: the Dock's persistent-apps (Air-only apps), the ⌘-Space disable
-  # (coupled to Raycast, the replacement launcher), and KeyCastr's Sparkle kill.
+  # (coupled to Switchblade, the replacement launcher), and KeyCastr's Sparkle kill.
   system.defaults = {
     dock = {
       persistent-apps = [
@@ -223,10 +223,14 @@
       "io.github.pyckamil.skyfall" = {
         "skyfall.checksForUpdates" = false;
       };
+
+      "anomaly.switchblade" = {
+        DisableUpdates = true;
+      };
     };
   };
 
-  # Hide the Spotlight menu bar icon (⌘+Space is rebound to Raycast above).
+  # Hide the Spotlight menu bar icon (⌘+Space is rebound to Switchblade above).
   # MenuItemHidden lives in ByHost and needs `defaults -currentHost`, which has no
   # declarative nix-darwin option (nix-darwin#1721). Activation runs as root, so drop
   # to the primary user for -currentHost to hit the right per-user ByHost plist.

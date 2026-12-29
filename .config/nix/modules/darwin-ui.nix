@@ -11,7 +11,7 @@
 # Scope boundary — what lives here vs. the per-host modules:
 #   - HERE: host-neutral *personal* defaults (this file).
 #   - darwin-desktop.nix: app/hardware-coupled defaults — dock persistent-apps
-#     (Air-only apps), ⌘-Space disable (coupled to Raycast), KeyCastr — plus
+#     (Air-only apps), ⌘-Space disable (coupled to Switchblade), KeyCastr — plus
 #     casks/masApps/packages/Touch-ID.
 #   - darwin-server.nix: role/hardware config (pmset, mosh firewall, manual
 #     SoftwareUpdate, screensaver lock).

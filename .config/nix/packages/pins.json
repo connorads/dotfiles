@@ -132,6 +132,17 @@
         "repo": "PycKamil/skyfall",
         "asset": "Skyfall-{version}.dmg"
       }
+    },
+    "switchblade": {
+      "version": "0.1.8",
+      "url": "https://anoma.ly/release/switchblade/files/b070de8638633f6d41e8420314dbc81e049c5582249c54e0edaf9c3938ba8759/Switchblade-0.1.8-macos-arm64.zip",
+      "hash": "sha256-sHDehjhjP21B6EIDFNvIHgScVYIknFTg7a+cOTi6h1k=",
+      "publishedAt": "2026-12-29T16:41:28Z",
+      "source": {
+        "kind": "hex-manifest",
+        "manifestUrl": "https://anoma.ly/release/switchblade/desktop/stable.json",
+        "target": "macos-arm64"
+      }
     }
   }
 }

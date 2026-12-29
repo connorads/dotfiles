@@ -282,7 +282,7 @@ initialise Sentry regardless of consent. Their event filters anonymise events;
 they do not reject them. The saved switch reduces reporting but does not
 establish a complete opt-out from automatic SDK reporting.
 
-Raycast, Slack desktop, Figma, Notion and OneDrive have no verified native
+Slack desktop, Figma, Notion and OneDrive have no verified native
 telemetry opt-out in this audit. Website cookie consent and model-training
 controls do not establish desktop reporting consent.
 
