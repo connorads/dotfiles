@@ -210,6 +210,14 @@ Assistant times represent the message start.
 disclosures in chat and file Markdown previews with borderless toggles,
 `Shift+Click` / `Shift+Enter` sibling folding and scroll-eviction state memory.
 
+## Draft cards
+
+[Draft Cards](draft-cards/README.md) renders outgoing `draft.*` code fences
+(`draft.linear`, `draft.pr`, `draft.slack`, `draft.email`, `draft.whatsapp`,
+`draft.linkedin` and `draft`) as destination-aware preview cards with
+format-specific copy, and wraps `markdown` and `md` prose fences with
+`Preview | Wrapped | Raw` toggles.
+
 UI decorations use [plugin content scripts](docs/dom-decorations.md) with stock BB.
 
 ## Workflow timers
@@ -250,11 +258,6 @@ serves that thread temporary credentials, so agents never sign in to AWS.
 
 [Mobile Home Spacing](mobile-home-spacing/README.md) places recent threads below
 the compact toolbar and fills the space above the pinned composer.
-
-## Message drafts
-
-[Message Drafts](message-drafts/README.md) keeps an editable message beside each conversation.
-The user edits directly, asks the agent for revisions and copies the finished text.
 
 ## WhatsApp
 
