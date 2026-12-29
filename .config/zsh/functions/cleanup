@@ -11,11 +11,11 @@ setopt extended_glob
 
 typeset -ga CLEANUP_ALL_TARGETS CLEANUP_DEFAULT_TARGETS CLEANUP_SELECTED_TARGETS
 CLEANUP_ALL_TARGETS=(bun pnpm yarn aube node-gyp npm pip uv cargo cargo-target rustup nvim browsers playwright chrome temp docker nix mise mise-cache codex brew go bb-thread-storage antigravity claude-temp worktree-build)
-# DEFAULT set EXPLICITLY (not a copy of ALL) so rustup and cargo-target are
-# excluded from auto-run: auto-uninstalling toolchains is a tooling state
-# change, not a cache flush, and cargo-target reaches into working repos and
-# costs a full recompile to restore.
-CLEANUP_DEFAULT_TARGETS=(bun pnpm yarn aube node-gyp npm pip uv cargo nvim browsers playwright chrome temp docker nix mise mise-cache codex brew go bb-thread-storage antigravity)
+# DEFAULT set EXPLICITLY (not a copy of ALL) so rustup, cargo-target and nix
+# are excluded from auto-run: auto-uninstalling toolchains or dropping Nix
+# rollback generations is a tooling state change, not a cache flush, and
+# cargo-target reaches into working repos and costs a full recompile to restore.
+CLEANUP_DEFAULT_TARGETS=(bun pnpm yarn aube node-gyp npm pip uv cargo nvim browsers playwright chrome temp docker mise mise-cache codex brew go bb-thread-storage antigravity)
 CLEANUP_SELECTED_TARGETS=()
 
 # Roots scanned for Rust build dirs. Space-separated; override to scan elsewhere.
@@ -96,7 +96,7 @@ CLEANUP_DEFAULT_FLAGS=(
   chrome 1
   temp 1
   docker 1
-  nix 1
+  nix 0
   mise 1
   mise-cache 1
   codex 1
@@ -128,8 +128,8 @@ Targets:
   codex, brew, go, bb-thread-storage, antigravity, claude-temp, worktree-build
 
 Notes:
-  - Plain cleanup executes the default safe set (rustup and cargo-target are
-    opt-in only).
+  - Plain cleanup executes the default safe set (rustup, cargo-target and nix
+    are opt-in only).
   - bb-thread-storage removes storage for BB threads archived >7d ago (override
     with CLEANUP_BB_THREAD_STORAGE_DAYS) and orphaned thr_* dirs (>1h old),
     preserving live threads, pinned threads, pending proposal threads in
@@ -423,10 +423,19 @@ if os.path.exists(bb_db):
         conn = sqlite3.connect(f"file:{bb_db}?mode=ro", uri=True, timeout=5.0)
         cols = {r[1] for r in conn.execute("PRAGMA table_info(threads)")}
         pin_col = "t.pinned_at" if "pinned_at" in cols else "NULL"
+        event_cols = {r[1] for r in conn.execute("PRAGMA table_info(events)")}
+        has_identity_index = (
+            "type" in event_cols
+            and conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='index' AND name='events_provider_identity_idx'"
+            ).fetchone()
+            is not None
+        )
+        type_cond = "e.type = 'thread/identity' AND " if has_identity_index else ""
         for arch, pin, dele, sid in conn.execute(
             f"SELECT t.archived_at, {pin_col}, t.deleted_at, e.provider_thread_id "
             "FROM threads t JOIN events e ON e.thread_id = t.id "
-            "WHERE e.provider_thread_id IS NOT NULL AND e.provider_thread_id != ''"
+            f"WHERE {type_cond}e.provider_thread_id IS NOT NULL AND e.provider_thread_id != ''"
         ):
             s = sid.lower()
             if (arch is None and dele is None) or pin is not None:
@@ -677,9 +686,9 @@ PY
       }
       [[ -n "$tracked" ]] && continue
       print -r -- "$artefact"
-    done < <(find "$worktree" -type d \
-      \( -name node_modules -o -name .next -o -name .turbo -o -name coverage \) \
-      -prune -print 2>/dev/null)
+    done < <(find "$worktree" \
+      \( -type d \( -name .git -o -name .venv -o -name venv -o -name site-packages -o -name dist-packages -o -name .package \) -prune \) \
+      -o \( -type d \( -name node_modules -o -name .next -o -name .turbo -o -name coverage \) -prune -print \) 2>/dev/null)
   done
 }
 
@@ -1352,8 +1361,37 @@ _cleanup_run_target() {
   nix)
     command -v nix-collect-garbage >/dev/null 2>&1 || return 0
     command -v nix-store >/dev/null 2>&1 || return 0
-    nix-collect-garbage --delete-older-than 30d
-    nix-store --optimise
+    local nix_err_file nix_err nix_rc=0
+    nix_err_file=$(mktemp "${TMPDIR:-/tmp}/cleanup-nix.XXXXXX") || return 1
+    nix-collect-garbage --delete-older-than 30d 2>"$nix_err_file" || nix_rc=$?
+    nix_err=$(<"$nix_err_file")
+    command rm -f -- "$nix_err_file"
+    if ((nix_rc == 0)); then
+      nix-store --optimise
+      return $?
+    fi
+    [[ -n "$nix_err" ]] && print -u2 -r -- "$nix_err"
+    if [[ "$nix_err" == *"Operation not permitted"* ]]; then
+      local -a locked dead unlocked
+      locked=("${(@f)$(print -r -- "$nix_err" | grep -oE "/nix/store/[^/'\"[:space:]:]+" | sort -u)}")
+      locked=("${(@)locked:#}")
+      if ((${#locked[@]} > 0)); then
+        local -A locked_set
+        local p
+        for p in "${locked[@]}"; do locked_set[$p]=1; done
+        dead=("${(@f)$(nix-store --gc --print-dead 2>/dev/null)}")
+        unlocked=()
+        for p in "${dead[@]}"; do
+          [[ -n "$p" && -z "${locked_set[$p]:-}" ]] && unlocked+=("$p")
+        done
+        if ((${#unlocked[@]} > 0)); then
+          print -rN -- "${unlocked[@]}" | xargs -0 nix-store --delete || return $?
+        fi
+        print -u2 -r -- "nix: skipped locked path(s): ${locked[*]}"
+        return 0
+      fi
+    fi
+    return $nix_rc
     ;;
   mise)
     command -v mise >/dev/null 2>&1 || return 0
@@ -1387,6 +1425,7 @@ _cleanup_run_target() {
     candidates=("${(@f)$(_cleanup_bb_thread_storage_candidates)}") || return 1
     candidates=("${(@)candidates:#}")
     ((${#candidates[@]} > 0)) || return 0
+    print -rN -- "${candidates[@]}" | xargs -0 chmod -R u+w -- 2>/dev/null || true
     print -rN -- "${candidates[@]}" | xargs -0 rm -rf --
     ;;
   antigravity)
@@ -1394,6 +1433,7 @@ _cleanup_run_target() {
     candidates=("${(@f)$(_cleanup_antigravity_candidates)}") || return 1
     candidates=("${(@)candidates:#}")
     ((${#candidates[@]} > 0)) || return 0
+    print -rN -- "${candidates[@]}" | xargs -0 chmod -R u+w -- 2>/dev/null || true
     print -rN -- "${candidates[@]}" | xargs -0 rm -rf --
     ;;
   claude-temp)

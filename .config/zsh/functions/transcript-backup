@@ -59,11 +59,20 @@ try:
     conn = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True, timeout=5.0)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(threads)")}
     pin_cond = " OR t.pinned_at IS NOT NULL" if "pinned_at" in cols else ""
+    event_cols = {r[1] for r in conn.execute("PRAGMA table_info(events)")}
+    has_identity_index = (
+        "type" in event_cols
+        and conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name='events_provider_identity_idx'"
+        ).fetchone()
+        is not None
+    )
+    type_cond = "e.type = 'thread/identity' AND " if has_identity_index else ""
     for (sid,) in conn.execute(
         "SELECT DISTINCT e.provider_thread_id FROM threads t "
         "JOIN events e ON e.thread_id = t.id "
         f"WHERE ((t.archived_at IS NULL AND t.deleted_at IS NULL){pin_cond}) "
-        "AND e.provider_thread_id IS NOT NULL AND e.provider_thread_id != ''"
+        f"AND {type_cond}e.provider_thread_id IS NOT NULL AND e.provider_thread_id != ''"
     ):
         print(sid)
 except Exception as exc:
@@ -134,10 +143,19 @@ if os.path.exists(bb_db):
         conn = sqlite3.connect(f"file:{bb_db}?mode=ro", uri=True, timeout=5.0)
         cols = {r[1] for r in conn.execute("PRAGMA table_info(threads)")}
         pin_col = "t.pinned_at" if "pinned_at" in cols else "NULL"
+        event_cols = {r[1] for r in conn.execute("PRAGMA table_info(events)")}
+        has_identity_index = (
+            "type" in event_cols
+            and conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='index' AND name='events_provider_identity_idx'"
+            ).fetchone()
+            is not None
+        )
+        type_cond = "e.type = 'thread/identity' AND " if has_identity_index else ""
         for arch, pin, dele, sid in conn.execute(
             f"SELECT t.archived_at, {pin_col}, t.deleted_at, e.provider_thread_id "
             "FROM threads t JOIN events e ON e.thread_id = t.id "
-            "WHERE e.provider_thread_id IS NOT NULL AND e.provider_thread_id != ''"
+            f"WHERE {type_cond}e.provider_thread_id IS NOT NULL AND e.provider_thread_id != ''"
         ):
             s = sid.lower()
             if (arch is None and dele is None) or pin is not None:

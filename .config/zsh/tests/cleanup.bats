@@ -365,14 +365,15 @@ EOF
   grep -F "pip cache purge" "$TEST_LOG"
   grep -F "uv cache clean" "$TEST_LOG"
   grep -F "docker system prune -af" "$TEST_LOG"
-  grep -F "nix-collect-garbage --delete-older-than 30d" "$TEST_LOG"
   grep -F "aube cache prune --age-days 0" "$TEST_LOG"
   grep -Fx "brew cleanup --prune=all" "$TEST_LOG"
   [ ! -e "$HOME/.local/share/yarn/berry/cache" ]
   [ ! -e "$HOME/.cache/yarn" ]
   [ ! -e "$HOME/.cache/node-gyp" ]
-  # rustup is opt-in: must NOT auto-uninstall toolchains in the default set.
+  # rustup and nix are opt-in: default runs never uninstall toolchains or drop
+  # Nix rollback generations.
   [[ "$(cat "$TEST_LOG")" != *"rustup toolchain uninstall"* ]]
+  [[ "$(cat "$TEST_LOG")" != *"nix-collect-garbage"* ]]
   [ ! -e "$CLEANUP_TMPDIR_ROOT/old-dir" ]
   [ -e "$CLEANUP_TMPDIR_ROOT/new-dir" ]
 }
@@ -554,6 +555,48 @@ EOF
   grep -F -- "nix-store --gc --print-dead" "$TEST_LOG"
   [[ "$output" == *"2.0M"* ]]
   [[ "$output" == *"nix"* ]]
+}
+
+@test "nix is opt-in and absent from the default run" {
+  run env CLEANUP_TMPDIR_ROOT="$CLEANUP_TMPDIR_ROOT" zsh --no-rcs "$CLEANUP" --dry-run
+
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"Nix garbage collection"* ]]
+}
+
+@test "nix falls back to deleting unlocked dead paths when a store path is locked" {
+  write_stub nix-collect-garbage <<'EOF'
+#!/usr/bin/env bash
+echo "nix-collect-garbage $*" >>"$TEST_LOG"
+printf "error: fchmodat '/nix/store/aaa-locked/Applications/example.app': Operation not permitted\n" >&2
+exit 1
+EOF
+  write_stub nix-store <<'EOF'
+#!/usr/bin/env bash
+echo "nix-store $*" >>"$TEST_LOG"
+if [ "${1:-}" = "--gc" ] && [ "${2:-}" = "--print-dead" ]; then
+  printf '/nix/store/aaa-locked\n/nix/store/bbb-ok\n/nix/store/ccc-ok\n'
+  exit 0
+fi
+if [ "${1:-}" = "-q" ] && [ "${2:-}" = "--size" ]; then
+  shift 2
+  for _ in "$@"; do echo 1048576; done
+  exit 0
+fi
+if [ "${1:-}" = "--delete" ]; then
+  exit 0
+fi
+exit 0
+EOF
+
+  run env CLEANUP_TMPDIR_ROOT="$CLEANUP_TMPDIR_ROOT" zsh --no-rcs "$CLEANUP" --yes --nix
+
+  [ "$status" -eq 0 ]
+  grep -F "nix-store --delete" "$TEST_LOG"
+  grep -F "/nix/store/bbb-ok" "$TEST_LOG"
+  grep -F "/nix/store/ccc-ok" "$TEST_LOG"
+  ! grep -F -- "--delete /nix/store/aaa-locked" "$TEST_LOG"
+  [[ "$output" == *"skipped locked path"* ]]
 }
 
 @test "brew probe parses homebrew's own dry-run estimate" {
@@ -1108,6 +1151,26 @@ EOF
   [ -d "$CLEANUP_WORKTREE_ROOT/inactive/tracked-output/node_modules" ]
 }
 
+@test "worktree-build preserves Python packages named coverage inside venv and site-packages trees" {
+  setup_worktree_build_fixture
+  mkdir -p \
+    "$CLEANUP_WORKTREE_ROOT/inactive/.venv/lib/python3.12/site-packages/coverage" \
+    "$CLEANUP_WORKTREE_ROOT/inactive/venv/lib/python3.12/site-packages/ddtrace/coverage" \
+    "$CLEANUP_WORKTREE_ROOT/inactive/.package/local/lib/ddtrace/coverage"
+  touch \
+    "$CLEANUP_WORKTREE_ROOT/inactive/.venv/lib/python3.12/site-packages/coverage/__init__.py" \
+    "$CLEANUP_WORKTREE_ROOT/inactive/venv/lib/python3.12/site-packages/ddtrace/coverage/__init__.py" \
+    "$CLEANUP_WORKTREE_ROOT/inactive/.package/local/lib/ddtrace/coverage/__init__.py"
+
+  run zsh --no-rcs "$CLEANUP" --yes --worktree-build
+
+  [ "$status" -eq 0 ]
+  [ ! -e "$CLEANUP_WORKTREE_ROOT/inactive/coverage" ]
+  [ -f "$CLEANUP_WORKTREE_ROOT/inactive/.venv/lib/python3.12/site-packages/coverage/__init__.py" ]
+  [ -f "$CLEANUP_WORKTREE_ROOT/inactive/venv/lib/python3.12/site-packages/ddtrace/coverage/__init__.py" ]
+  [ -f "$CLEANUP_WORKTREE_ROOT/inactive/.package/local/lib/ddtrace/coverage/__init__.py" ]
+}
+
 @test "worktree-build fails closed when live agent state is unreadable" {
   setup_worktree_build_fixture
   printf 'corrupt\n' >"$HOME/.bb/bb.db"
@@ -1253,6 +1316,19 @@ PY
   [ -d "$HOME/.bb/thread-storage/thr_orphan_fresh" ]
   [ -d "$HOME/.bb/thread-storage/not-a-thread-dir" ]
   [ -f "$HOME/.bb/thread-storage/loose-note.json" ]
+}
+
+@test "bb-thread-storage removes read-only files and directories inside aged thread dirs" {
+  setup_bb_thread_storage_fixture
+  mkdir -p "$HOME/.bb/thread-storage/thr_old_arch/node_modules/pkg"
+  printf 'ro\n' >"$HOME/.bb/thread-storage/thr_old_arch/node_modules/pkg/index.d.ts"
+  chmod 0444 "$HOME/.bb/thread-storage/thr_old_arch/node_modules/pkg/index.d.ts"
+  chmod 0555 "$HOME/.bb/thread-storage/thr_old_arch/node_modules/pkg"
+
+  run zsh --no-rcs "$CLEANUP" --yes --bb-thread-storage
+
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/.bb/thread-storage/thr_old_arch" ]
 }
 
 @test "bb-thread-storage dry-run reports candidates without deleting them" {
@@ -1515,4 +1591,34 @@ PY
   [ "$status" -ne 0 ]
   grep -F 'cannot read BB database' <<<"$output"
   [ -f "$HOME/.gemini/antigravity-cli/conversations/00000000-0000-4000-8000-000000000001.db" ]
+}
+
+@test "antigravity uses thread/identity rows when events_provider_identity_idx exists" {
+  setup_antigravity_fixture
+  local root="$HOME/.gemini/antigravity-cli"
+  python3 - "$HOME/.bb/bb.db" <<'PY'
+import sqlite3, sys
+conn = sqlite3.connect(sys.argv[1])
+rows = conn.execute("SELECT thread_id, provider_thread_id FROM events").fetchall()
+conn.execute("DROP TABLE events")
+conn.execute("CREATE TABLE events (thread_id TEXT, type TEXT, provider_thread_id TEXT, created_at INTEGER)")
+conn.execute(
+    'CREATE INDEX events_provider_identity_idx ON events (provider_thread_id, created_at) '
+    'WHERE "events"."type" = \'thread/identity\''
+)
+for tid, sid in rows:
+    conn.execute("INSERT INTO events VALUES (?, 'thread/identity', ?, 1)", (tid, sid))
+# Non-identity event pointing at the standalone 20d session must be ignored by the indexed query
+conn.execute(
+    "INSERT INTO events VALUES ('thr_live', 'item/agentMessage/delta', '10000000-0000-4000-8000-000000000008', 2)"
+)
+conn.commit()
+PY
+
+  run zsh --no-rcs "$CLEANUP" --yes --antigravity
+
+  [ "$status" -eq 0 ]
+  [ -f "$root/brain/10000000-0000-4000-8000-000000000001/.system_generated/steps/1/out.txt" ]
+  [ ! -e "$root/brain/10000000-0000-4000-8000-000000000005/.system_generated/steps" ]
+  [ ! -e "$root/brain/10000000-0000-4000-8000-000000000008/.system_generated/steps" ]
 }
