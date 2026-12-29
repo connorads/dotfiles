@@ -1000,6 +1000,28 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 
 ## Open: app and provider bugs
 
+### ACP providers cannot fork at a checkpoint or edit past messages
+
+- Found: 2026-12-29, composer-keys / provider-acp, BB 0.52.0, agy 1.5.30
+- Wanted: edit a past prompt (`threads.editMessage`) or fork from an earlier turn on ACP threads such as `acp-antigravity`, matching Claude Code, Codex, and Pi.
+- Gap: BB gates `canEditMessages` and mid-thread forks on `capabilities.fork === "checkpoint"` (`supportsSessionRewind`), but `provider-acp` caps agents at `fork: "tip"`, never emits `providerCheckpointId` on `turn/completed`, and rejects `sourceProviderCheckpointId` with `FORK_CHECKPOINT_UNSUPPORTED`. Standard ACP v1 `session/fork` lacks a checkpoint parameter, whilst `agy` 1.5.28+ already emits step-keyed `messageId` on `agent_message_chunk` / `agent_thought_chunk` and honours `_meta.jetbrains.air.fork.messageId` in `session/fork`.
+- Workaround: none - skipped transcript-replay fallback in [Composer Keys](../composer-keys/app.tsx) because clearing live context and injecting a truncated text digest loses KV cache and raw tool history; for Antigravity, use native `agy --conversation <id>` `/rewind` or tell the thread to ignore a stopped turn.
+- Ask: record per-turn checkpoints and forward them in `provider-acp` `session/fork` (starting with the Antigravity dialect's `_meta.jetbrains.air.fork.messageId` and later the ACP `session-fork` RFD `cursorId`), plus close staged sessions on `thread/discard`.
+- Status: requested <https://github.com/get-bb/bb/issues/5447>
+- Category: provider
+- Evidence: BB 0.52.0 `provider-acp/dist/server.js`, `provider-acp/dist/host.js`, `start-server.js` (`resolveThreadMessageEditRefusal`), `agy 1.5.30` changelog, @thread:thr_q8q8wfqgmn
+
+### `provider-acp` `customAgents` hardcodes `fork: "none"` and strips shipped fork support
+
+- Found: 2026-12-29, provider-acp, BB 0.52.0, agy 1.5.30
+- Wanted: override a shipped ACP agent in `provider-acp.customAgents` (for example adding `--process-per-session` and extra `nativeSkillRoots` to `antigravity`) without losing `supportsFork` or future checkpoint rewind.
+- Gap: `customAcpAgentSchema` is `.strict()` with no `fork` field, `customAcpAgentDefinition` hardcodes `fork: "none"`, and `PROBEABLE_ACP_AGENTS` skips configured custom agents. Shadowing built-in `antigravity` in `customAgents` therefore flips `acp-antigravity` from `supportsFork: true` to `false` even though `agy acp` advertises `sessionCapabilities.fork`.
+- Workaround: none: blocked whilst `--process-per-session` and custom skill roots require the `customAgents` override.
+- Ask: allow `customAgents` entries to declare `fork` (inheriting the shipped agent's fork mode when shadowing a built-in ID) and run the existing `session/fork` capability probe for custom agents too.
+- Status: requested <https://github.com/get-bb/bb/issues/10219>
+- Category: provider
+- Evidence: BB 0.52.0 `provider-acp/dist/server.js` (`customAcpAgentDefinition`), `bb provider list --json`, `agy acp` `initialize` response, @thread:thr_q8q8wfqgmn
+
 ### Built-in `provider-acp` Grok usage fails on stable `grok` 1.0.x CLIs
 
 - Found: 2026-12-26, Agent Switcher, BB 0.51.0 / 0.52.0, grok 1.0.106
