@@ -61,6 +61,32 @@
         "mod": true,
         "shift": true
       }
+    },
+    {
+      "command": "palette.open",
+      "platform": "mac",
+      "shortcut": {
+        "key": "p",
+        "mod": true,
+        "shift": true
+      }
+    },
+    {
+      "command": "thread.search",
+      "platform": "mac",
+      "shortcut": {
+        "key": "k",
+        "mod": true,
+        "alt": true
+      }
+    },
+    {
+      "command": "plugin:thread-search/open",
+      "platform": "mac",
+      "shortcut": {
+        "key": "k",
+        "mod": true
+      }
     }
   ]
 }

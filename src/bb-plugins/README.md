@@ -276,3 +276,9 @@ policy-gated mobile alerts.
 [Code Mode](bb-codemode/README.md) runs QuickJS orchestration scripts inside BB
 via `bb_code`, composing workspace I/O, Executor/MCP tools, parallel worker
 threads, isolated worktrees and stateless `llm()` synthesis.
+
+## Thread search
+
+[Thread Search](thread-search/README.md) runs hybrid semantic and BM25 search
+across active and archived BB threads through the `⌘K` overlay, `bb thread-search`,
+and the `thread_search` agent tool.

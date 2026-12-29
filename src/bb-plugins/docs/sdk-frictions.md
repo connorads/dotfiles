@@ -27,6 +27,17 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 
 ## Open: SDK gaps
 
+### No exclusive `threadSearch` palette slot or search-provider hook for `⌘K`
+
+- Found: 2026-12-28, thread-search, BB 0.51.0, SDK 0.6.216
+- Wanted: enhance or replace BB's built-in `⌘K` thread search palette with hybrid semantic and BM25 search across active and archived threads.
+- Gap: `PluginAppSlots` exposes `experimental_appOverlay` and exclusive slots such as `experimental_threadList`, but no exclusive `threadSearch` palette slot or search-provider hook to supply results to the native `⌘K` switcher.
+- Workaround: [thread-search](../thread-search/app.tsx) registers a separate command on `⌘⇧K` that toggles an `experimental_appOverlay` ([overlay.tsx](../thread-search/src/ui/overlay.tsx)); taking over `⌘K` requires manually unbinding and rebinding shortcuts in keyboard preferences.
+- Ask: add an exclusive `experimental_threadSearch` palette slot or a thread search-provider hook so plugins can enhance or replace `⌘K` without keybinding workarounds.
+- Status: open
+- Category: sdk-gap
+- Evidence: [app.tsx](../thread-search/app.tsx), [overlay.tsx](../thread-search/src/ui/overlay.tsx), `PluginAppSlots` SDK declarations
+
 ### No all-providers env contribution; `sdk.providers.list()` deadlocks plugin `load()`
 
 - Found: 2026-12-10, aws, BB 0.51.0, SDK 0.6.216
