@@ -9,7 +9,7 @@ asserts three runtime behaviours without touching the network:
 1. `blockExoticSubdeps` default blocks transitive URL subdependencies at install.
 2. `ignoreScripts: true` prevents a root `postinstall` script from executing.
 3. `minimumReleaseAge` rejects a freshly published package served from a local
-   127.0.0.1 loopback registry before requesting its tarball.
+   127.0.0.1 loopback registry without writing `node_modules` or `pnpm-lock.yaml`.
 
 Exit codes: 0 = all three contracts enforced, 1 = missing tool/config or breach.
 
@@ -18,12 +18,16 @@ Tests: uv run --with pytest pytest ~/.hk-hooks/test_pnpm_policy_contract.py -v
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import http.server
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 from dataclasses import dataclass
@@ -89,7 +93,9 @@ def _sandbox_env(root: Path, config_text: str) -> dict[str, str]:
         dest.mkdir(parents=True, exist_ok=True)
         (dest / "config.yaml").write_text(config_text, encoding="utf-8")
     env = dict(os.environ)
+    env["CI"] = "true"
     env["HOME"] = str(home)
+    env["PNPM_HOME"] = str(root / "pnpm-home")
     env["XDG_CONFIG_HOME"] = str(xdg)
     env["XDG_CACHE_HOME"] = str(root / "cache")
     env["XDG_DATA_HOME"] = str(root / "data")
@@ -106,9 +112,10 @@ def check_exotic_subdeps(pnpm: str, root: Path, env: dict[str, str]) -> str | No
     )
     (proj / "pnpm-lock.yaml").write_text(EXOTIC_LOCKFILE, encoding="utf-8")
     res = subprocess.run(
-        [pnpm, "install", "--frozen-lockfile", "--offline"],
+        [pnpm, "install", "--frozen-lockfile", "--offline", "--store-dir", str(root / "store")],
         cwd=proj,
         env=env,
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         check=False,
@@ -137,9 +144,10 @@ def check_ignore_scripts(pnpm: str, root: Path, env: dict[str, str]) -> str | No
         encoding="utf-8",
     )
     res = subprocess.run(
-        [pnpm, "install", "--offline"],
+        [pnpm, "install", "--offline", "--store-dir", str(root / "store")],
         cwd=proj,
         env=env,
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         check=False,
@@ -152,20 +160,39 @@ def check_ignore_scripts(pnpm: str, root: Path, env: dict[str, str]) -> str | No
     return None
 
 
+def _build_probe_tarball() -> tuple[bytes, str]:
+    """Build a valid fresh-probe@1.0.0 tarball and its matching SHA-512 SRI."""
+    buf = io.BytesIO()
+    pkg = json.dumps({"name": "fresh-probe", "version": "1.0.0"}).encode("utf-8")
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        info = tarfile.TarInfo("package/package.json")
+        info.size = len(pkg)
+        tf.addfile(info, io.BytesIO(pkg))
+    raw = buf.getvalue()
+    sri = "sha512-" + base64.b64encode(hashlib.sha512(raw).digest()).decode("ascii")
+    return raw, sri
+
+
 @dataclass
 class _RegistryState:
     port: int = 0
-    tarball_requested: bool = False
 
 
 def check_release_age(pnpm: str, root: Path, env: dict[str, str]) -> str | None:
     published = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    tarball_bytes, tarball_sri = _build_probe_tarball()
     state = _RegistryState()
 
     class _Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            if self.path.endswith(".tgz"):
-                state.tarball_requested = True
+            if self.path == "/fresh-probe-1.0.0.tgz":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/gzip")
+                self.send_header("Content-Length", str(len(tarball_bytes)))
+                self.end_headers()
+                self.wfile.write(tarball_bytes)
+                return
+            if self.path != "/fresh-probe":
                 self.send_response(404)
                 self.end_headers()
                 return
@@ -179,7 +206,7 @@ def check_release_age(pnpm: str, root: Path, env: dict[str, str]) -> str | None:
                         "version": "1.0.0",
                         "dist": {
                             "tarball": f"http://127.0.0.1:{state.port}/fresh-probe-1.0.0.tgz",
-                            "integrity": "sha512-AAAA",
+                            "integrity": tarball_sri,
                         },
                     }
                 },
@@ -213,9 +240,17 @@ def check_release_age(pnpm: str, root: Path, env: dict[str, str]) -> str | None:
             encoding="utf-8",
         )
         res = subprocess.run(
-            [pnpm, "install", "--registry", f"http://127.0.0.1:{state.port}"],
+            [
+                pnpm,
+                "install",
+                "--registry",
+                f"http://127.0.0.1:{state.port}",
+                "--store-dir",
+                str(root / "store"),
+            ],
             cwd=proj,
             env=env,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             check=False,
@@ -225,10 +260,20 @@ def check_release_age(pnpm: str, root: Path, env: dict[str, str]) -> str | None:
         server.server_close()
 
     output = res.stdout + res.stderr
-    if res.returncode == 0 or state.tarball_requested or "minimumReleaseAge" not in output:
+    # pnpm 12's PrefetchingResolver spawns a detached tarball download before
+    # enforce_resolution_policies() rejects minimumReleaseAge violations, so
+    # serving a real tarball and asserting rejection plus absent outputs avoids
+    # racing that background fetch while still proving the install was blocked.
+    installed = (proj / "node_modules").exists() or (proj / "pnpm-lock.yaml").exists()
+    if (
+        res.returncode == 0
+        or installed
+        or "ERR_PNPM_NO_MATURE_MATCHING_VERSION" not in output
+        or "minimumReleaseAge" not in output
+    ):
         return (
             "minimumReleaseAge failed to reject a 1-hour-old package "
-            f"(exit={res.returncode}, tarball_requested={state.tarball_requested}): "
+            f"(exit={res.returncode}, installed={installed}): "
             f"{output.strip()[:240]}"
         )
     return None
