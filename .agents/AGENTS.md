@@ -79,4 +79,4 @@ Propose durable skill changes as a diff. Only trivial verified facts may be appl
 - Pass multiline messages via stdin and a quoted heredoc. Use repeated `-m` if needed. Never embed heredocs in command substitutions.
 - Attach PR evidence with `gh pr edit --attach <file>`. Use `gh-attach` for reviews and discussions.
 - Use `gh stack` for dependent PRs. Read `skl preview gh-stack` first. The interactive interface can hang.
-- Never merge a PR or stack. Stop at PR open, checks green. An approved plan or a request to ship gives no merge permission.
+- Never merge a PR or stack unprompted. Stop at PR open, checks green. An approved plan or a request to ship gives no merge permission. Merge only when explicitly asked in this conversation, using a lone `gh pr merge` or `gh stack merge` command so the approval prompt can confirm it.
