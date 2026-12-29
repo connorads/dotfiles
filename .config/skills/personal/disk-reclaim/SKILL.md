@@ -27,18 +27,15 @@ flowchart LR
 Return an actionable shortlist quickly - target **60-90 seconds** on Turn 1.
 Never run an exhaustive census of `~/git`, `~/Library/Containers` or every worktree before giving the user a first plan.
 
-1. Measure baseline pressure in parallel:
-   - `df -k /System/Volumes/Data` (use consistent GiB units; `du` and cleaner estimates are logical candidates, not physical savings).
-   - `sysctl vm.swapusage` (separate Data growth from 10-25 GiB swap on the VM volume; never delete swapfiles).
-   - `tail -n 30 ~/.cache/disk-janitor.log` (surface recurring daily failures such as Backblaze `403 storage_cap_exceeded`, `nix` permission blocks or read-only `bb-thread-storage` files).
-   - `bb thread list` to check whether another disk-reclaim thread is already running so two agents do not race on worktrees or Trash.
-2. Size only the high-yield roots in parallel (`du -xhd 1`, bounding slow probes to ~30s):
-   - `$TMPDIR`, `getconf DARWIN_USER_TEMP_DIR` (if different), `/private/tmp` and `/private/tmp/claude-$(id -u)`.
-   - `~/.bb/thread-storage` and `~/.trees`.
-   - Pre-existing Trash contents (exact AppleScript below) so one approval can cover move + empty.
-   - `cleanup --dry-run --json` with login PATH (check `cleanup --help` for targets; if `nix` or `antigravity` stalls >30s, mark it unknown and continue).
-3. If the user asks to "just run cleanup", execute the safe non-destructive cache targets (omitting `nix` rollback deletion and `chrome` if running unless asked) and report back without a broad audit.
-4. On follow-up turns ("more?", "go wider"), widen systematically into `~/git`, `~/Library/Caches`, `~/Library/Application Support`, named third-party `~/Library/Containers`, `~/.local/share/mise`, pnpm stores, `~/.gemini/antigravity-cli`, `~/.colima` and `~/Downloads`. Probe `/Library` and `/opt/homebrew` when home totals leave substantial Data usage unexplained (`diskutil apfs list`).
+1. Run `scripts/triage.sh` (EXECUTE, relative to this skill directory) as your first command. It runs the baseline probes in parallel (~25-30s, bounded output, read-only):
+   - `df -k /System/Volumes/Data` (consistent GiB units; `du` and cleaner estimates are logical candidates, not physical savings), `sysctl vm.swapusage` (separate Data growth from 10-25 GiB swap on VM; never delete swapfiles), local APFS snapshot count and `/usr/local/bin/empty-trash` availability.
+   - `~/.cache/disk-janitor.log` last summary and recent errors (surface recurring failures such as Backblaze `403 storage_cap_exceeded` or permission errors).
+   - Active `bb thread list` disk/cleanup threads so two agents do not race on worktrees or Trash.
+   - High-yield roots (`DARWIN_USER_TEMP_DIR`, `$TMPDIR`, `/private/tmp`, `/private/tmp/claude-$UID`, `~/.bb/thread-storage`, `~/.trees`) with repeated-prefix grouping on temp roots.
+   - Upfront Finder Trash listing (with invisibles) so one approval can cover move + empty, plus `cleanup --dry-run --json` preview.
+   - Pass `--no-trash` or `--no-cleanup` or `--timeout <sec>` if needed. If `scripts/triage.sh` is unavailable or a probe times out, mark that probe **unknown** and continue with individual probes.
+2. If the user asks to "just run cleanup", execute the safe non-destructive cache targets (omitting `nix` rollback deletion and `chrome` if running unless asked) and report back without a broad audit.
+3. On follow-up turns ("more?", "go wider"), widen systematically into `~/git`, `~/Library/Caches`, `~/Library/Application Support`, named third-party `~/Library/Containers`, `~/.local/share/mise`, pnpm stores, `~/.gemini/antigravity-cli`, `~/.colima` and `~/Downloads`. Probe `/Library` and `/opt/homebrew` when home totals leave substantial Data usage unexplained (`diskutil apfs list`).
 
 Maintain one compact private working inventory in thread storage (path, measured size, owner, recovery class, outcome) and one receipt file per batch - never one file per command. A failed, timed-out or TCC-blocked probe stays **unknown**, never zero.
 
