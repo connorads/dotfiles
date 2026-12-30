@@ -87,6 +87,14 @@
         "key": "k",
         "mod": true
       }
+    },
+    {
+      "command": "plugin:vox-recorder/record-only",
+      "platform": "mac",
+      "shortcut": {
+        "key": ".",
+        "alt": true
+      }
     }
   ]
 }
