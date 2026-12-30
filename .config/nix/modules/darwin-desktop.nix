@@ -428,6 +428,21 @@
                     ];
                   };
                 }
+                {
+                  "if".device = {
+                    vendorID = "0x056e";
+                    productID = "0x0156";
+                  };
+                  buttons.mappings = [
+                    {
+                      trigger.input.button = 2;
+                      outcomes = {
+                        shortPress.run = "/run/current-system/sw/bin/hex dictation toggle";
+                        longPress.run = "/run/current-system/sw/bin/hex dictation cancel";
+                      };
+                    }
+                  ];
+                }
               ];
             }
           );

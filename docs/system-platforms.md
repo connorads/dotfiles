@@ -104,8 +104,7 @@ The desktop declares LinearMouse as a Homebrew cask and starts it at login throu
 launchd. Its menu bar icon stays hidden. Home Manager writes its mutable JSON
 configuration on activation.
 UI edits last until the next rebuild. macOS requires Accessibility approval.
-The Evoluent VerticalMouse 4 Left maps Button 5 to Forward. Other devices use
-their existing button behaviour.
+The Evoluent VerticalMouse 4 Left maps Button 5 to Forward. The ELECOM Relacon maps middle click short press to `hex dictation toggle` and long press to `hex dictation cancel`. Other devices use their existing button behaviour.
 
 ## Cleanup
 
