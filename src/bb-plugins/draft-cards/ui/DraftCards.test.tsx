@@ -117,7 +117,7 @@ describe('prose-markdown Copy for Slack', () => {
       ),
     );
     const expected = {
-      text: 'Deploy *done*, see <https://example.com/rel|notes>.',
+      text: 'Deploy **done**, see [notes](https://example.com/rel).',
       html: '<p>Deploy <strong>done</strong>, see <a href="https://example.com/rel">notes</a>.</p>',
     };
 
@@ -145,7 +145,7 @@ describe('prose-markdown Copy for Slack', () => {
     await waitFor(() => {
       expect(rendered.inspection.experimental_clipboardWrites).toEqual([
         {
-          text: '_soft_ *loud* *_both_*',
+          text: '*soft* **loud** ***both***',
           html: '<p><em>soft</em> <strong>loud</strong> <strong><em>both</em></strong></p>',
         },
       ]);
@@ -344,7 +344,7 @@ describe('draft-cards destination previews and clipboard payloads', () => {
 
     const firstWrite = rendered.inspection.experimental_clipboardWrites[0];
     expect(firstWrite?.text).toBe(
-      'Deploy *complete* for @jordan in #releases — <https://example.com/rel|notes>.',
+      'Deploy **complete** for @jordan in #releases — [notes](https://example.com/rel).',
     );
     expect(firstWrite?.html).toContain('<strong>complete</strong>');
     expect(firstWrite?.html).toContain('<a href="https://example.com/rel">notes</a>');

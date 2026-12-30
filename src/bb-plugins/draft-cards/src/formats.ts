@@ -134,15 +134,24 @@ export function extractInitials(name: string): string {
 
 // ---------- Inline & Block Serializers ----------
 
-function escapeSlackLinkLabel(label: string): string {
-  return label
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/\|/g, '¦');
+type SlackDeltaAttrs = Record<string, string | number | boolean>;
+
+interface SlackDeltaOp {
+  insert: string;
+  attributes?: SlackDeltaAttrs;
 }
 
-function inlineNodesToText(nodes: readonly InlineNode[], mrkdwn: boolean): string {
+function formatCodeSpan(value: string): string {
+  let maxTicks = 0;
+  for (const match of value.matchAll(/`+/g)) {
+    maxTicks = Math.max(maxTicks, match[0].length);
+  }
+  const fence = '`'.repeat(maxTicks + 1);
+  const pad = value.startsWith('`') || value.endsWith('`') ? ' ' : '';
+  return `${fence}${pad}${value}${pad}${fence}`;
+}
+
+function inlineNodesToText(nodes: readonly InlineNode[], markdown: boolean): string {
   let out = '';
   for (const node of nodes) {
     switch (node.type) {
@@ -150,30 +159,28 @@ function inlineNodesToText(nodes: readonly InlineNode[], mrkdwn: boolean): strin
         out += node.value;
         break;
       case 'code':
-        out += mrkdwn ? `\`${node.value}\`` : node.value;
+        out += markdown ? formatCodeSpan(node.value) : node.value;
         break;
       case 'strong': {
-        const inner = inlineNodesToText(node.children, mrkdwn);
-        out += mrkdwn ? `*${inner}*` : inner;
+        const inner = inlineNodesToText(node.children, markdown);
+        out += markdown ? `**${inner}**` : inner;
         break;
       }
       case 'em': {
-        const inner = inlineNodesToText(node.children, mrkdwn);
-        out += mrkdwn ? `_${inner}_` : inner;
+        const inner = inlineNodesToText(node.children, markdown);
+        out += markdown ? `*${inner}*` : inner;
         break;
       }
       case 'strike': {
-        const inner = inlineNodesToText(node.children, mrkdwn);
-        out += mrkdwn ? `~${inner}~` : inner;
+        const inner = inlineNodesToText(node.children, markdown);
+        out += markdown ? `~~${inner}~~` : inner;
         break;
       }
       case 'link': {
         const label = inlineNodesToText(node.label, false).trim();
         const hasDistinctLabel = label.length > 0 && label !== node.href;
-        if (mrkdwn) {
-          out += hasDistinctLabel
-            ? `<${node.href}|${escapeSlackLinkLabel(label)}>`
-            : `<${node.href}>`;
+        if (markdown) {
+          out += hasDistinctLabel ? `[${label}](${node.href})` : node.href;
         } else {
           out += hasDistinctLabel ? `${label} (${node.href})` : node.href;
         }
@@ -196,6 +203,25 @@ function inlineNodesToText(nodes: readonly InlineNode[], mrkdwn: boolean): strin
     }
   }
   return out;
+}
+
+function formatTableLines(
+  headers: readonly (readonly InlineNode[])[],
+  rows: readonly (readonly (readonly InlineNode[])[])[],
+): readonly string[] {
+  const allRows = [headers, ...rows].map(row =>
+    row.map(cell => inlineNodesToText(cell, false).replace(/\s+/g, ' ').trim()),
+  );
+  const colCount = Math.max(0, ...allRows.map(r => r.length));
+  const widths = Array.from({ length: colCount }, (_, col) =>
+    Math.max(0, ...allRows.map(row => (row[col] ?? '').length)),
+  );
+  const rendered = allRows.map(row =>
+    widths.map((w, col) => (row[col] ?? '').padEnd(w)).join('   ').trimEnd(),
+  );
+  const separator = widths.map(w => '─'.repeat(Math.max(1, w))).join('   ');
+  const [head, ...body] = rendered;
+  return head === undefined ? [] : [head, separator, ...body];
 }
 
 function inlineNodesToHtml(nodes: readonly InlineNode[]): string {
@@ -242,18 +268,18 @@ function inlineNodesToHtml(nodes: readonly InlineNode[]): string {
 }
 
 function blocksToText(blocks: readonly BlockNode[], mode: 'slack' | 'email'): string {
-  const mrkdwn = mode === 'slack';
+  const markdown = mode === 'slack';
   const parts: string[] = [];
 
   for (const block of blocks) {
     switch (block.type) {
       case 'heading': {
-        const text = inlineNodesToText(block.inlines, mrkdwn);
-        parts.push(mrkdwn ? `*${text}*` : text);
+        const text = inlineNodesToText(block.inlines, markdown);
+        parts.push(markdown ? `**${text}**` : text);
         break;
       }
       case 'paragraph':
-        parts.push(inlineNodesToText(block.inlines, mrkdwn));
+        parts.push(inlineNodesToText(block.inlines, markdown));
         break;
       case 'blockquote': {
         const inner = blocksToText(block.blocks, mode);
@@ -267,7 +293,7 @@ function blocksToText(blocks: readonly BlockNode[], mode: 'slack' | 'email'): st
       }
       case 'code':
         parts.push(
-          mrkdwn
+          markdown
             ? `\`\`\`\n${block.value}\n\`\`\``
             : block.value
                 .split('\n')
@@ -277,21 +303,25 @@ function blocksToText(blocks: readonly BlockNode[], mode: 'slack' | 'email'): st
         break;
       case 'list': {
         const listLines = block.items.map((item, idx) => {
-          const text = inlineNodesToText(item.inlines, mrkdwn);
-          if (item.checked === true) return mrkdwn ? `☑ ${text}` : `- [x] ${text}`;
-          if (item.checked === false) return mrkdwn ? `☐ ${text}` : `- [ ] ${text}`;
+          const text = inlineNodesToText(item.inlines, markdown);
+          if (item.checked === true) return markdown ? `☑ ${text}` : `- [x] ${text}`;
+          if (item.checked === false) return markdown ? `☐ ${text}` : `- [ ] ${text}`;
           if (block.ordered) return `${block.start + idx}. ${text}`;
-          return mrkdwn ? `• ${text}` : `- ${text}`;
+          return `- ${text}`;
         });
         parts.push(listLines.join('\n'));
         break;
       }
       case 'table': {
-        const headerLine = block.headers.map(cell => inlineNodesToText(cell, mrkdwn)).join(' | ');
-        const rowLines = block.rows.map(row =>
-          row.map(cell => inlineNodesToText(cell, mrkdwn)).join(' | '),
-        );
-        parts.push([headerLine, ...rowLines].join('\n'));
+        if (markdown) {
+          parts.push(`\`\`\`\n${formatTableLines(block.headers, block.rows).join('\n')}\n\`\`\``);
+        } else {
+          const headerLine = block.headers.map(cell => inlineNodesToText(cell, false)).join(' | ');
+          const rowLines = block.rows.map(row =>
+            row.map(cell => inlineNodesToText(cell, false)).join(' | '),
+          );
+          parts.push([headerLine, ...rowLines].join('\n'));
+        }
         break;
       }
       case 'hr':
@@ -303,6 +333,145 @@ function blocksToText(blocks: readonly BlockNode[], mode: 'slack' | 'email'): st
   }
 
   return parts.join('\n\n');
+}
+
+function sameDeltaAttrs(a: SlackDeltaAttrs | undefined, b: SlackDeltaAttrs | undefined): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every(key => a[key] === b[key]);
+}
+
+function pushDeltaOp(ops: SlackDeltaOp[], insert: string, attrs?: SlackDeltaAttrs): void {
+  if (insert.length === 0) return;
+  const cleanAttrs = attrs && Object.keys(attrs).length > 0 ? { ...attrs } : undefined;
+  const last = ops[ops.length - 1];
+  if (last && sameDeltaAttrs(last.attributes, cleanAttrs)) {
+    last.insert += insert;
+    return;
+  }
+  ops.push(cleanAttrs ? { insert, attributes: cleanAttrs } : { insert });
+}
+
+function pushSlackInlines(
+  nodes: readonly InlineNode[],
+  ops: SlackDeltaOp[],
+  inlineAttrs: SlackDeltaAttrs,
+  blockAttrs?: SlackDeltaAttrs,
+): void {
+  for (const node of nodes) {
+    switch (node.type) {
+      case 'text':
+        pushDeltaOp(ops, node.value, inlineAttrs);
+        break;
+      case 'strong':
+        pushSlackInlines(node.children, ops, { ...inlineAttrs, bold: true }, blockAttrs);
+        break;
+      case 'em':
+        pushSlackInlines(node.children, ops, { ...inlineAttrs, italic: true }, blockAttrs);
+        break;
+      case 'strike':
+        pushSlackInlines(node.children, ops, { ...inlineAttrs, strike: true }, blockAttrs);
+        break;
+      case 'code':
+        pushDeltaOp(ops, node.value, { ...inlineAttrs, code: true });
+        break;
+      case 'link':
+        pushSlackInlines(node.label, ops, { ...inlineAttrs, link: node.href }, blockAttrs);
+        break;
+      case 'mention':
+        pushDeltaOp(ops, node.handle, inlineAttrs);
+        break;
+      case 'channel':
+        pushDeltaOp(ops, node.name, inlineAttrs);
+        break;
+      case 'hashtag':
+        pushDeltaOp(ops, node.tag, inlineAttrs);
+        break;
+      case 'break':
+        pushDeltaOp(ops, '\n', blockAttrs);
+        break;
+      default:
+        assertNever(node);
+    }
+  }
+}
+
+function pushSlackBlocks(
+  blocks: readonly BlockNode[],
+  ops: SlackDeltaOp[],
+  outerBlockAttrs?: SlackDeltaAttrs,
+): void {
+  for (let i = 0; i < blocks.length; i += 1) {
+    if (i > 0) {
+      pushDeltaOp(ops, '\n', outerBlockAttrs);
+    }
+    const block = blocks[i];
+    if (!block) continue;
+    switch (block.type) {
+      case 'heading':
+        pushSlackInlines(block.inlines, ops, { bold: true }, outerBlockAttrs);
+        pushDeltaOp(ops, '\n', outerBlockAttrs);
+        break;
+      case 'paragraph':
+        pushSlackInlines(block.inlines, ops, {}, outerBlockAttrs);
+        pushDeltaOp(ops, '\n', outerBlockAttrs);
+        break;
+      case 'blockquote':
+        pushSlackBlocks(block.blocks, ops, { blockquote: true });
+        break;
+      case 'code':
+        for (const line of block.value.split('\n')) {
+          pushDeltaOp(ops, line);
+          pushDeltaOp(ops, '\n', { 'code-block': true });
+        }
+        break;
+      case 'list': {
+        for (let idx = 0; idx < block.items.length; idx += 1) {
+          const item = block.items[idx];
+          if (!item) continue;
+          if (item.checked !== null) {
+            pushDeltaOp(ops, item.checked ? '☑ ' : '☐ ');
+            pushSlackInlines(item.inlines, ops, {}, outerBlockAttrs);
+            pushDeltaOp(ops, '\n', outerBlockAttrs);
+          } else if (block.ordered && block.start !== 1) {
+            // Slack Quill ordered lists always start at 1; keep explicit start numbers literal.
+            pushDeltaOp(ops, `${block.start + idx}. `);
+            pushSlackInlines(item.inlines, ops, {}, outerBlockAttrs);
+            pushDeltaOp(ops, '\n', outerBlockAttrs);
+          } else {
+            const listAttrs: SlackDeltaAttrs = {
+              ...outerBlockAttrs,
+              list: block.ordered ? 'ordered' : 'bullet',
+            };
+            pushSlackInlines(item.inlines, ops, {}, listAttrs);
+            pushDeltaOp(ops, '\n', listAttrs);
+          }
+        }
+        break;
+      }
+      case 'table':
+        for (const line of formatTableLines(block.headers, block.rows)) {
+          pushDeltaOp(ops, line);
+          pushDeltaOp(ops, '\n', { 'code-block': true });
+        }
+        break;
+      case 'hr':
+        pushDeltaOp(ops, '---');
+        pushDeltaOp(ops, '\n', outerBlockAttrs);
+        break;
+      default:
+        assertNever(block);
+    }
+  }
+}
+
+export function blocksToSlackQuillDelta(blocks: readonly BlockNode[]): string {
+  const ops: SlackDeltaOp[] = [];
+  pushSlackBlocks(blocks, ops);
+  return JSON.stringify({ ops });
 }
 
 function blocksToHtml(blocks: readonly BlockNode[], mode: 'slack' | 'email'): string {
@@ -659,9 +828,15 @@ export function splitLinkedInFold(body: string): LinkedInFoldResult {
 /** `syntax` decides what `*text*` means in the source: bold in Slack, emphasis in Markdown. */
 export function buildSlackPayload(source: string, syntax: 'slack' | 'markdown'): ClipboardPayload {
   const blocks = parseMarkdownAst(source, syntax);
+  const text = blocksToText(blocks, 'slack');
+  const html = blocksToHtml(blocks, 'slack');
+  if (text.length === 0) {
+    return { text, html };
+  }
   return {
-    text: blocksToText(blocks, 'slack'),
-    html: blocksToHtml(blocks, 'slack'),
+    text,
+    html,
+    custom: { 'slack/texty': blocksToSlackQuillDelta(blocks) },
   };
 }
 

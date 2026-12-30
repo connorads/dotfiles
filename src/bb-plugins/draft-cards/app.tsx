@@ -1,9 +1,9 @@
 import {
   definePluginApp,
-  experimental_copyToClipboard,
   experimental_MESSAGE_ACTION_GROUPS,
   experimental_showErrorToast,
 } from '@get-bb/plugin-sdk/app';
+import { writeClipboard } from './src/clipboard.ts';
 import { DESTINATION_META } from './src/formats.ts';
 import { buildSelectionPayload } from './src/selection.ts';
 import { DRAFT_LANGUAGES, PROSE_LANGUAGES } from './src/types.ts';
@@ -37,7 +37,7 @@ export default definePluginApp(app => {
       return {
         label: DESTINATION_META.slack.copyLabel,
         run: async () => {
-          if (await experimental_copyToClipboard(payload)) return;
+          if (await writeClipboard(payload)) return;
           const fallbackMessage = "Couldn't copy for Slack";
           experimental_showErrorToast({ error: new Error(fallbackMessage), fallbackMessage });
         },

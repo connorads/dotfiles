@@ -86,7 +86,7 @@ describe('copy-selection-for-slack', () => {
     expect(item.label).toBe('Copy for Slack');
     expect(inspection.experimental_clipboardWrites).toEqual([
       {
-        text: 'Rollout *complete*.\n\n• Queue drained\n• Alerts quiet',
+        text: 'Rollout **complete**.\n\n- Queue drained\n- Alerts quiet',
         html: '<p>Rollout <strong>complete</strong>.</p><ul><li>Queue drained</li><li>Alerts quiet</li></ul>',
       },
     ]);
@@ -101,7 +101,7 @@ describe('copy-selection-for-slack', () => {
 
     expect(inspection.experimental_clipboardWrites).toEqual([
       {
-        text: 'Plain *text*\n>= 2 replicas',
+        text: 'Plain **text**\n>= 2 replicas',
         html: '<p>Plain <strong>text</strong><br>&gt;= 2 replicas</p>',
       },
     ]);

@@ -54,6 +54,7 @@ export type ParsedDraft =
 export interface ClipboardPayload {
   readonly text: string;
   readonly html?: string;
+  readonly custom?: Readonly<Record<string, string>>;
 }
 
 export type ParseMode = 'markdown' | 'slack' | 'linkedin' | 'whatsapp';

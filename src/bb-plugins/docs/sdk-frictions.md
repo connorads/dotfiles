@@ -1756,3 +1756,25 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 - Status: open
 - Category: app-bug
 - Evidence: Installed BB 0.50.1 `thread-detail-BHTBAR-8.js` (`incrementalBlocks` splitter) and [Markdown Details](../markdown-details/details.test.ts).
+
+### BB Desktop native clipboard IPC throws on HTML writes and SDK lacks custom MIME types
+
+- Found: 2026-12-30, draft-cards, BB Desktop 0.52.1
+- Wanted: Copy rich Slack drafts with `experimental_copyToClipboard` so pasting into Slack Desktop preserves bold, italic, links, lists and blockquotes cleanly.
+- Gap: Two related clipboard gaps. First, BB Desktop's main-process IPC handler (`registerDesktopClipboardIpc` in `app.asar`) imports a non-existent `ClipboardItem` from `"electron"` and calls `clipboard.write([new ClipboardItem({ "text/plain": text, "text/html": html })])` instead of Electron's `clipboard.write({ text, html })`, so every native HTML clipboard write throws and falls through to browser fallbacks. Second, `experimental_copyToClipboard` accepts only `{ text, html, imageUrl }` and cannot write bare custom MIME types such as `slack/texty` (Quill Delta JSON packed into `org.chromium.web-custom-data`), which Slack's compose box reads for native rich-text pastes.
+- Workaround: [clipboard.ts](../draft-cards/src/clipboard.ts) uses a synchronous `document.execCommand("copy")` capture listener when `payload.custom` is set to write `slack/texty`, `text/html` and standard Markdown `text/plain` in one event, falling back to `experimental_copyToClipboard` when `execCommand` is unavailable.
+- Ask: Fix `registerDesktopClipboardIpc` to call `electron.clipboard.write({ text, html })`, and support an optional `custom?: Record<string, string>` MIME map on `ExperimentalClipboardContent` (writing `org.chromium.web-custom-data` via Chromium Pickle or Electron buffer when present).
+- Status: open
+- Category: app-bug
+- Evidence: Installed BB Desktop 0.52.1 `app.asar` (`registerDesktopClipboardIpc`), [clipboard.ts](../draft-cards/src/clipboard.ts), [clipboard.test.ts](../draft-cards/src/clipboard.test.ts).
+
+### Selection-menu message actions have no success confirmation feedback
+
+- Found: 2026-12-30, draft-cards, BB 0.52.1
+- Wanted: Give brief visual confirmation when a user triggers a copy action from `messageAction.experimental_selectionItem`.
+- Gap: `ExperimentalMessageActionRunInput.confirm()` is explicitly documented as a no-op when invoked from a menu, and BB exposes no success toast helper alongside `experimental_showErrorToast`.
+- Workaround: [app.tsx](../draft-cards/app.tsx) stays silent on success and surfaces `experimental_showErrorToast` only when copy fails.
+- Ask: Either honour `confirm()` with a brief toast for menu/selection invocations or export a matching `experimental_showToast` helper for plugin actions.
+- Status: open
+- Category: sdk-gap
+- Evidence: `@get-bb/plugin-sdk` `ExperimentalMessageActionRunInput.confirm` JSDoc and [SelectionAction.test.tsx](../draft-cards/ui/SelectionAction.test.tsx).

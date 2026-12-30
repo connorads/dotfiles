@@ -12,7 +12,7 @@ import {
 } from './formats.ts';
 
 describe('Slack serializer', () => {
-  it('outputs Slack mrkdwn text and clean escaped semantic HTML', () => {
+  it('outputs slack/texty Quill Delta, clean semantic HTML, and standard Markdown fallback', () => {
     const body = [
       '## Release Note',
       '',
@@ -26,11 +26,11 @@ describe('Slack serializer', () => {
 
     const payload = buildClipboardPayload('slack', body);
 
-    expect(payload.text).toContain('*Release Note*');
-    expect(payload.text).toContain('*v2.4*');
-    expect(payload.text).toContain('_zero downtime_');
-    expect(payload.text).toContain('~legacy~');
-    expect(payload.text).toContain('<https://example.com/v2?a=1&b=2|notes>');
+    expect(payload.text).toContain('**Release Note**');
+    expect(payload.text).toContain('**v2.4**');
+    expect(payload.text).toContain('*zero downtime*');
+    expect(payload.text).toContain('~~legacy~~');
+    expect(payload.text).toContain('[notes](https://example.com/v2?a=1&b=2)');
     expect(payload.text).toContain('> Checked with @samira in #platform-ops');
     expect(payload.text).toContain('☑ Migrations done');
     expect(payload.text).toContain('☐ Archive old job');
@@ -43,24 +43,56 @@ describe('Slack serializer', () => {
     expect(payload.html).toContain('<a href="https://example.com/v2?a=1&amp;b=2">notes</a>');
     expect(payload.html).not.toContain('class=');
     expect(payload.html).not.toContain('style=');
+
+    const texty = payload.custom?.['slack/texty'];
+    expect(texty).toBeDefined();
+    const delta = JSON.parse(texty ?? '{}') as { ops: Array<{ insert: string; attributes?: Record<string, unknown> }> };
+    expect(delta.ops).toContainEqual({ insert: 'Release Note', attributes: { bold: true } });
+    expect(delta.ops).toContainEqual({ insert: 'v2.4', attributes: { bold: true } });
+    expect(delta.ops).toContainEqual({ insert: 'zero downtime', attributes: { italic: true } });
+    expect(delta.ops).toContainEqual({ insert: 'legacy', attributes: { strike: true } });
+    expect(delta.ops).toContainEqual({
+      insert: 'notes',
+      attributes: { link: 'https://example.com/v2?a=1&b=2' },
+    });
+    expect(delta.ops).toContainEqual({ insert: '\n', attributes: { blockquote: true } });
   });
 
-  it('continues numbering when other blocks interrupt an ordered list', () => {
+  it('emits native Quill lists for start=1 and literal numbers when start > 1', () => {
     const payload = buildClipboardPayload('slack', '1. Drain\n   - Check queue\n2. Deploy\n\n3. Watch');
 
-    expect(payload.text).toBe('1. Drain\n\n• Check queue\n\n2. Deploy\n\n3. Watch');
+    expect(payload.text).toBe('1. Drain\n\n- Check queue\n\n2. Deploy\n\n3. Watch');
     expect(payload.html).toBe(
       '<ol><li>Drain</li></ol><ul><li>Check queue</li></ul><ol start="2"><li>Deploy</li></ol><ol start="3"><li>Watch</li></ol>',
     );
+    const delta = JSON.parse(payload.custom?.['slack/texty'] ?? '{}') as {
+      ops: Array<{ insert: string; attributes?: Record<string, unknown> }>;
+    };
+    expect(delta.ops).toContainEqual({ insert: '\n', attributes: { list: 'ordered' } });
+    expect(delta.ops).toContainEqual({ insert: '\n', attributes: { list: 'bullet' } });
+    expect(delta.ops).toContainEqual({ insert: '\n2. Deploy\n\n3. Watch\n' });
   });
 
   it('reads a single asterisk as Slack bold and keeps a leading comparison', () => {
-    expect(buildClipboardPayload('slack', '*Ready*\n>= 2 replicas\n> Quoted').text).toBe(
-      '*Ready*\n>= 2 replicas\n\n> Quoted',
-    );
+    const payload = buildClipboardPayload('slack', '*Ready*\n>= 2 replicas\n> Quoted');
+    expect(payload.text).toBe('**Ready**\n>= 2 replicas\n\n> Quoted');
+    const delta = JSON.parse(payload.custom?.['slack/texty'] ?? '{}') as {
+      ops: Array<{ insert: string; attributes?: Record<string, unknown> }>;
+    };
+    expect(delta.ops[0]).toEqual({ insert: 'Ready', attributes: { bold: true } });
   });
 
-  it('escapes XSS payloads in Slack HTML output and Slack mrkdwn link labels', () => {
+  it('flattens tables into aligned code blocks in Slack Quill Delta and Markdown', () => {
+    const payload = buildClipboardPayload('slack', '| Col | Val |\n| --- | --- |\n| A | 100 |');
+    const delta = JSON.parse(payload.custom?.['slack/texty'] ?? '{}') as {
+      ops: Array<{ insert: string; attributes?: Record<string, unknown> }>;
+    };
+    expect(delta.ops.some(op => op.attributes?.['code-block'] === true)).toBe(true);
+    expect(payload.text).toContain('```');
+    expect(payload.text).toContain('Col   Val');
+  });
+
+  it('escapes XSS payloads in Slack HTML output and strips unsafe links', () => {
     const payload = buildClipboardPayload(
       'slack',
       '<img src=x onerror=alert(1)> [trap](javascript:alert(1)) [a > b & c | d](https://example.com/x)',
@@ -68,7 +100,8 @@ describe('Slack serializer', () => {
     expect(payload.html).toContain('&lt;img src=x onerror=alert(1)&gt;');
     expect(payload.html).not.toContain('<img');
     expect(payload.html).not.toContain('javascript:');
-    expect(payload.text).toContain('<https://example.com/x|a &gt; b &amp; c ¦ d>');
+    expect(payload.text).toContain('[a > b & c | d](https://example.com/x)');
+    expect(payload.custom?.['slack/texty']).not.toContain('javascript:');
   });
 });
 

@@ -24,32 +24,48 @@ describe('buildSelectionPayload for rendered text', () => {
   });
 
   it('reads Markdown emphasis, bold and both together', () => {
-    expect(
-      buildSelectionPayload({ text: 'soft loud both', markdown: '*soft* **loud** ***both***' }),
-    ).toEqual({
-      text: '_soft_ *loud* *_both_*',
-      html: '<p><em>soft</em> <strong>loud</strong> <strong><em>both</em></strong></p>',
+    const payload = buildSelectionPayload({
+      text: 'soft loud both',
+      markdown: '*soft* **loud** ***both***',
+    });
+    expect(payload.text).toBe('*soft* **loud** ***both***');
+    expect(payload.html).toBe('<p><em>soft</em> <strong>loud</strong> <strong><em>both</em></strong></p>');
+    expect(JSON.parse(payload.custom?.['slack/texty'] ?? '{}')).toEqual({
+      ops: [
+        { insert: 'soft', attributes: { italic: true } },
+        { insert: ' ' },
+        { insert: 'loud', attributes: { bold: true } },
+        { insert: ' ' },
+        { insert: 'both', attributes: { bold: true, italic: true } },
+        { insert: '\n' },
+      ],
     });
   });
 
   it('keeps the URL of a link with escaped parentheses', () => {
-    expect(
-      buildSelectionPayload({
-        text: 'notes',
-        markdown: String.raw`[notes](https://example.com/abc_\(1\))`,
-      }),
-    ).toEqual({
-      text: '<https://example.com/abc_(1)|notes>',
-      html: '<p><a href="https://example.com/abc_(1)">notes</a></p>',
+    const payload = buildSelectionPayload({
+      text: 'notes',
+      markdown: String.raw`[notes](https://example.com/abc_\(1\))`,
+    });
+    expect(payload.text).toBe('[notes](https://example.com/abc_(1))');
+    expect(payload.html).toBe('<p><a href="https://example.com/abc_(1)">notes</a></p>');
+    expect(JSON.parse(payload.custom?.['slack/texty'] ?? '{}')).toEqual({
+      ops: [
+        { insert: 'notes', attributes: { link: 'https://example.com/abc_(1)' } },
+        { insert: '\n' },
+      ],
     });
   });
 
   it('keeps the numbering of a partly selected list', () => {
-    expect(
-      buildSelectionPayload({ text: 'Second\nThird', markdown: '2. Second\n3. Third' }),
-    ).toEqual({
-      text: '2. Second\n3. Third',
-      html: '<ol start="2"><li>Second</li><li>Third</li></ol>',
+    const payload = buildSelectionPayload({
+      text: 'Second\nThird',
+      markdown: '2. Second\n3. Third',
+    });
+    expect(payload.text).toBe('2. Second\n3. Third');
+    expect(payload.html).toBe('<ol start="2"><li>Second</li><li>Third</li></ol>');
+    expect(JSON.parse(payload.custom?.['slack/texty'] ?? '{}')).toEqual({
+      ops: [{ insert: '2. Second\n3. Third\n' }],
     });
   });
 });
@@ -59,7 +75,7 @@ describe('buildSelectionPayload for text selected inside a code block', () => {
     ['a greater-than comparison', '> 2 replicas', '> 2 replicas'],
     ['a greater-or-equal comparison', '>= 2 replicas', '>= 2 replicas'],
     ['a comparison after prose', 'Run\n>= 2 replicas', 'Run\n>= 2 replicas'],
-    ['Slack and Markdown bold', '*one* **two**', '*one* *two*'],
+    ['Slack and Markdown bold', '*one* **two**', '**one** **two**'],
     ['a quote the draft contains', '> Quoted\r\nReply', '> Quoted\n\nReply'],
   ])('keeps %s', (_name, source, expected) => {
     expect(buildSelectionPayload({ text: source, markdown: source }).text).toBe(expected);

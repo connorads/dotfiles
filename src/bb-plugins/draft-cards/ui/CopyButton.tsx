@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { experimental_copyToClipboard } from '@get-bb/plugin-sdk/app';
+import { writeClipboard } from '../src/clipboard.ts';
 import type { ClipboardPayload } from '../src/types.ts';
 import { CheckIcon, CopyIcon, WarningIcon } from './icons.tsx';
 
@@ -50,7 +50,7 @@ export function CopyButton({
 
     let ok = false;
     try {
-      ok = await experimental_copyToClipboard(payload);
+      ok = await writeClipboard(payload);
     } catch {
       ok = false;
     }
