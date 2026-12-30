@@ -60,10 +60,16 @@ Choose the routing primitive deliberately:
 
 ```ts
 domains: ["<hostname>"],
-workersDev: true,
+workersDev: false,
+previewUrls: false,
 ```
 
-Entries can also be `CustomDomain` objects; check that type in the
+Disable `workersDev` and `previewUrls` on custom-domain and authenticated
+Workers so no unprotected `workers.dev` or preview twin stays live alongside
+the custom domain. When branch previews must remain enabled, gate both
+`<worker>.<account>.workers.dev` and `*-<worker>.<account>.workers.dev` behind
+Access per [access.md](access.md). Entries can also be `CustomDomain` objects;
+check that type in the
 [cloudflare.config.ts reference](https://developers.cloudflare.com/cf/projects/cloudflare-config/)
 before writing one.
 
@@ -73,7 +79,9 @@ Wrangler custom-domain config:
 {
   "routes": [
     { "pattern": "<hostname>", "custom_domain": true }
-  ]
+  ],
+  "workers_dev": false,
+  "preview_urls": false
 }
 ```
 

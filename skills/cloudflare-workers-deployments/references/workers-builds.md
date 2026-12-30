@@ -53,9 +53,11 @@ Inspect:
 
 Rehearse with `pnpm run deploy --dry-run`; it builds and validates without
 credentials. Pin `workersDev: true` and `previewUrls: true` in the `worker`
-block of `cloudflare.config.ts` for the same reason as the Wrangler keys below.
-Workers Builds runs both scripts, although its docs name only Wrangler
-commands. Verified 2026-11-13 with cf 1.0.0-beta.28:
+block of `cloudflare.config.ts` only when you intentionally want `workers.dev`
+and branch preview URLs (for custom-domain or authenticated Workers, default
+both to `false` or gate them per [routing-and-assets.md](routing-and-assets.md)
+and [access.md](access.md)). Workers Builds runs both scripts, although its
+docs name only Wrangler commands. Verified 2026-11-13 with cf 1.0.0-beta.28:
 
 - The production trigger ran `pnpm run deploy` (`cf deploy`) from the
   project's `cf` dev dependency.
