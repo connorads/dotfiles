@@ -160,6 +160,10 @@
 !/.config/switchblade/
 /.config/switchblade/**
 !/.config/switchblade/overrides.tsv
+!/.config/switchblade/quicklinks.tsv
+!/.config/switchblade/snippets.tsv
+!/.config/switchblade/scripts/
+!/.config/switchblade/scripts/**
 
 # jj: track config only; ~/.config/jj/repos/ is machine-local per-repo state
 !/.config/jj/
@@ -185,17 +189,7 @@
 /.config/skills/vendor/.claude/
 /.config/skills/vendor/*/.claude/
 
-# Raycast extension source (tracked source-only; the built bundle lives in the
-# machine-local ~/.config/raycast/, which stays untracked). pnpm-lock.yaml IS
-# tracked for supply-chain audit; node_modules + generated files are not.
 !/src/
-!/src/raycast/
-!/src/raycast/**
-/src/raycast/**/node_modules/
-/src/raycast/**/dist/
-/src/raycast/**/raycast-env.d.ts
-/src/raycast/**/*.js.map
-/src/raycast/**/*.tsbuildinfo
 
 # Shared shell libraries for caffeine, memwatch and vox, and the memory-trace
 # recorder (docs/adr/0006)

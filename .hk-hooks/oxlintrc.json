@@ -97,7 +97,6 @@
         "**/src/bb-plugins/terminal-tweaks/**",
         "**/src/bb-plugins/vox-recorder/**",
         "**/src/bb-plugins/workflow-timers/**",
-        "**/src/raycast/**",
         "**/src/skl/**"
       ],
       "rules": { "typescript/consistent-type-assertions": "off" }

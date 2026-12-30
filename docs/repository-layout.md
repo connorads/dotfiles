@@ -52,7 +52,6 @@ Detail lives in each file's header comment or the linked subsystem doc.
 | [~/.local/bin/](../.local/bin/) | Symlinks to dual-mode zsh functions; includes `git-hunks` |
 | [~/.config/zsh/aliases/](../.config/zsh/aliases/) | Tool-specific aliases (sourced from `.zshrc`) |
 | [~/.config/remobi/remobi.config.ts](../.config/remobi/remobi.config.ts) | remobi config ([connorads/remobi](https://github.com/connorads/remobi)) |
-| [~/src/raycast/shotpath](../src/raycast/shotpath) | Raycast extension for `shotpath`; outside dot dirs because Raycast rejects hidden source paths |
 | [.config/vox/](../.config/vox/) | `vox` merge filter and vocabulary map; docs: [src/vox/README.md](../src/vox/README.md) |
 | [~/src/agent-guard](../src/agent-guard/README.md) | One PreToolUse policy core for Claude Code, Codex, Antigravity, Grok CLI, OpenCode and pi. Tests: `pnpm test` there |
 | [~/src/bb-plugins](../src/bb-plugins/README.md) | BB plugins: one pnpm workspace, one dir per plugin, installed by `path:` source. Tests: `pnpm -r test` there |
@@ -65,7 +64,6 @@ Detail lives in each file's header comment or the linked subsystem doc.
 | [~/src/nix-pins](../src/nix-pins/) | `nix-pin-bump` (stdlib Python) for `.config/nix/packages/pins.json` with a 4-day soak; called by `up`. Tests: `uv run --with pytest python -m pytest` there, plus `up.bats` |
 | [~/src/codex-config](../src/codex-config/) | `codex-config-apply` (stdlib Python) overlaying portable [.config/codex/base.toml](../.config/codex/base.toml) onto untracked `~/.codex/config.toml`; called on `drs`/`hms` activation. Tests: `uv run --with pytest python -m pytest` there |
 | [~/src/skl](../src/skl/CONTEXT.md) | `skl` (bun/TS); config `.config/skl/config.json`. Tests: `bun test` there, plus `skl-pick.bats` |
-| [~/src/raycast/skl](../src/raycast/skl/README.md) | Raycast extension over the `skl` catalogue; couples to the `~/.local/bin/skl` shim |
 
 ## Scripts
 

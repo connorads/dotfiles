@@ -92,7 +92,7 @@ defines the native controls.
 | VS Code | [Native settings](../.config/vscode/settings.json) disable telemetry | Relaunch after changing settings |
 | Firefox | [Profile preferences](../.config/firefox/user.js) disable uploads, studies and automatic crash uploads | Relaunch each profile |
 | BB | Native `telemetryEnabled=false` setting | `bb settings show --json` |
-| Chrome | Native usage-reporting preference | Inspect browser settings |
+| Chrome | Nix activation writes `MetricsReportingEnabled=false` and `UrlKeyedAnonymizedDataCollectionEnabled=false` to `/Library/Managed Preferences/com.google.Chrome.plist` | Check `chrome://policy` after relaunch |
 | Brave | Nix activation disables analytics, usage-ping and crash reporting | Three native preferences verified false |
 | Discord | Account-level improvement-data switch | Inspect Data & Privacy |
 | Android Studio | Native Data Sharing consent | Inspect application settings |
@@ -345,7 +345,11 @@ supports diagnostic submission restrictions from macOS 10.13 and advertising
 personalisation restrictions from macOS 12. These controls leave required Apple
 service requests separate.
 [Chrome's deployment guide](https://support.google.com/chrome/a/answer/9020077)
-uses profiles. Ordinary defaults do not establish mandatory policy enforcement.
+uses managed preferences. Nix activation writes
+`/Library/Managed Preferences/com.google.Chrome.plist` directly (verified as
+forced via `CFPreferencesAppValueIsForced`) so Chrome enforces both opt-outs on
+`drs` without installing the profile; ordinary user defaults do not establish
+mandatory policy enforcement.
 Brave's [P3A policy](https://github.com/brave/brave-core/blob/v1.91.180/components/policy/resources/templates/policy_definitions/BraveSoftware/BraveP3AEnabled.yaml)
 and [stats policy](https://github.com/brave/brave-core/blob/v1.91.180/components/policy/resources/templates/policy_definitions/BraveSoftware/BraveStatsPingEnabled.yaml)
 require mandatory delivery and a normal restart.

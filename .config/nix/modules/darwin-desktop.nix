@@ -255,12 +255,19 @@
           disableNonessentialTelemetry = true;
         }
       );
+      chromeManagedPrefs = pkgs.writeText "com.google.Chrome.plist" (
+        lib.generators.toPlist { escape = true; } {
+          MetricsReportingEnabled = false;
+          UrlKeyedAnonymizedDataCollectionEnabled = false;
+        }
+      );
     in
     lib.mkBefore ''
       sudo -u ${config.system.primaryUser} -H /usr/bin/defaults write 'com.raspberrypi.Raspberry Pi Imager' telemetry -bool false
       sudo -u ${config.system.primaryUser} -H /usr/bin/defaults -currentHost write com.apple.Spotlight MenuItemHidden -int 1
       /usr/bin/install -d -m 755 -o root -g wheel '/Library/Managed Preferences'
       /usr/bin/install -m 644 -o root -g wheel ${claudeManagedPrefs} '/Library/Managed Preferences/com.anthropic.claudefordesktop.plist'
+      /usr/bin/install -m 644 -o root -g wheel ${chromeManagedPrefs} '/Library/Managed Preferences/com.google.Chrome.plist'
     '';
 
   # -- PAM / sudo authentication --
