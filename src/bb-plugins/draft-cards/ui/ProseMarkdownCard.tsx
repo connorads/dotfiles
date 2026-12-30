@@ -3,6 +3,7 @@ import {
   Markdown,
   type ExperimentalCodeFenceRendererProps,
 } from '@get-bb/plugin-sdk/app';
+import { buildSlackPayload, DESTINATION_META } from '../src/formats.ts';
 import { CopyButton } from './CopyButton.tsx';
 import { MarkdownIcon } from './icons.tsx';
 
@@ -20,7 +21,7 @@ export function ProseMarkdownCard({
 
   return (
     <section className="dc-card" aria-label="Markdown preview">
-      <header className="dc-head">
+      <header className="dc-head dc-head-prose">
         <div className="dc-head-left">
           <span className="dc-dest-icon">
             <MarkdownIcon />
@@ -57,12 +58,20 @@ export function ProseMarkdownCard({
               Raw
             </button>
           </div>
-          <CopyButton
-            label="Copy"
-            getPayload={() => ({ text: code })}
-            disabled={code.length === 0}
-            onAnnounce={setAnnouncement}
-          />
+          <div className="dc-copy-group">
+            <CopyButton
+              label={DESTINATION_META.slack.copyLabel}
+              getPayload={() => buildSlackPayload(code, 'markdown')}
+              disabled={isStreaming || code.trim().length === 0}
+              onAnnounce={setAnnouncement}
+            />
+            <CopyButton
+              label="Copy"
+              getPayload={() => ({ text: code })}
+              disabled={code.length === 0}
+              onAnnounce={setAnnouncement}
+            />
+          </div>
         </div>
       </header>
 

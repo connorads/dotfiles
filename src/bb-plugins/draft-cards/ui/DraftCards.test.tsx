@@ -96,6 +96,159 @@ describe('prose-markdown slot', () => {
   });
 });
 
+describe('prose-markdown Copy for Slack', () => {
+  async function getProseSlot() {
+    const captured = await loadPluginApp(() => import('../app.tsx'));
+    const slot = captured.codeFenceRenderers.find(item => item.id === 'prose-markdown');
+    if (!slot) throw new Error('prose-markdown slot missing');
+    return slot;
+  }
+
+  it('copies the same Slack payload in every view mode', async () => {
+    const slot = await getProseSlot();
+    const rendered = renderSlot(
+      slot,
+      makeProps({ language: 'markdown', code: 'Deploy **done**, see [notes](https://example.com/rel).' }),
+    );
+    const slackBtn = rendered.getByRole('button', { name: 'Copy for Slack' });
+    expect(rendered.getAllByRole('button')).toEqual(
+      ['Preview', 'Wrapped', 'Raw', 'Copy for Slack', 'Copy'].map(name =>
+        rendered.getByRole('button', { name }),
+      ),
+    );
+    const expected = {
+      text: 'Deploy *done*, see <https://example.com/rel|notes>.',
+      html: '<p>Deploy <strong>done</strong>, see <a href="https://example.com/rel">notes</a>.</p>',
+    };
+
+    for (const [idx, mode] of ['Preview', 'Wrapped', 'Raw'].entries()) {
+      fireEvent.click(rendered.getByRole('button', { name: mode }));
+      fireEvent.click(slackBtn);
+      await waitFor(() => {
+        expect(rendered.inspection.experimental_clipboardWrites).toHaveLength(idx + 1);
+      });
+      expect(rendered.inspection.experimental_clipboardWrites[idx]).toEqual(expected);
+    }
+    await waitFor(() => {
+      expect(rendered.getByRole('status').textContent).toBe('Copy for Slack: Copied');
+    });
+  });
+
+  it('reads the fence as Markdown, matching Preview', async () => {
+    const slot = await getProseSlot();
+    const rendered = renderSlot(
+      slot,
+      makeProps({ language: 'markdown', code: '*soft* **loud** ***both***' }),
+    );
+
+    fireEvent.click(rendered.getByRole('button', { name: 'Copy for Slack' }));
+    await waitFor(() => {
+      expect(rendered.inspection.experimental_clipboardWrites).toEqual([
+        {
+          text: '_soft_ *loud* *_both_*',
+          html: '<p><em>soft</em> <strong>loud</strong> <strong><em>both</em></strong></p>',
+        },
+      ]);
+    });
+  });
+
+  it('keeps button names during feedback and announces a repeated copy again', async () => {
+    const slot = await getProseSlot();
+    const rendered = renderSlot(slot, makeProps({ language: 'markdown', code: 'Hello' }));
+    const status = rendered.getByRole('status');
+    const slackBtn = rendered.getByRole('button', { name: 'Copy for Slack' });
+    const announced: string[] = [];
+    const observer = new MutationObserver(() => announced.push(status.textContent ?? ''));
+    observer.observe(status, { childList: true, characterData: true, subtree: true });
+
+    fireEvent.click(slackBtn);
+    await waitFor(() => expect(announced).toEqual(['Copy for Slack: Copied']));
+    fireEvent.click(slackBtn);
+    await waitFor(() =>
+      expect(announced).toEqual(['Copy for Slack: Copied', '', 'Copy for Slack: Copied']),
+    );
+    observer.disconnect();
+
+    fireEvent.click(rendered.getByRole('button', { name: 'Copy' }));
+    await waitFor(() => expect(status.textContent).toBe('Copy: Copied'));
+    expect(slackBtn.getAttribute('data-copy-state')).toBe('copied');
+    expect(rendered.getByRole('button', { name: 'Copy for Slack' })).toBe(slackBtn);
+  });
+
+  it('clears earlier feedback when the fence has nothing to copy', async () => {
+    const slot = await getProseSlot();
+    const ProseComponent = slot.component;
+    const rendered = renderSlot(slot, makeProps({ language: 'markdown', code: 'Hello' }));
+
+    fireEvent.click(rendered.getByRole('button', { name: 'Copy for Slack' }));
+    await waitFor(() => {
+      expect(rendered.getByRole('status').textContent).toBe('Copy for Slack: Copied');
+    });
+    rendered.lifecycle.rerender(<ProseComponent {...makeProps({ language: 'markdown', code: '[]()' })} />);
+    fireEvent.click(rendered.getByRole('button', { name: 'Copy for Slack' }));
+
+    expect(rendered.getByRole('status').textContent).toBe('');
+    expect(rendered.inspection.experimental_clipboardWrites).toHaveLength(1);
+  });
+
+  it('announces Slack copy failure in the live region', async () => {
+    const slot = await getProseSlot();
+    const rendered = renderSlot(
+      slot,
+      makeProps({ language: 'md', code: '> Status: green' }),
+      { experimental_copyToClipboard: async () => false },
+    );
+
+    fireEvent.click(rendered.getByRole('button', { name: 'Copy for Slack' }));
+    await waitFor(() => {
+      expect(rendered.getByRole('status').textContent).toBe('Copy for Slack: Copy failed');
+    });
+  });
+
+  it('keeps quotes and header-like lines, because a prose fence has no draft syntax', async () => {
+    const slot = await getProseSlot();
+    const rendered = renderSlot(
+      slot,
+      makeProps({ language: 'md', code: '> Status: green' }),
+    );
+
+    fireEvent.click(rendered.getByRole('button', { name: 'Copy for Slack' }));
+    await waitFor(() => {
+      expect(rendered.inspection.experimental_clipboardWrites).toHaveLength(1);
+    });
+    expect(rendered.inspection.experimental_clipboardWrites[0]?.text).toBe('> Status: green');
+  });
+
+  it('enables Slack copy only once the fence has settled with content', async () => {
+    const slot = await getProseSlot();
+    const ProseComponent = slot.component;
+    const rendered = renderSlot(
+      slot,
+      makeProps({ language: 'markdown', status: 'streaming', code: '> Status: green' }),
+    );
+    const isDisabled = (name: string) =>
+      rendered.getByRole('button', { name }).hasAttribute('disabled');
+
+    expect(isDisabled('Copy for Slack')).toBe(true);
+    expect(isDisabled('Copy')).toBe(false);
+    fireEvent.click(rendered.getByRole('button', { name: 'Copy for Slack' }));
+    fireEvent.click(rendered.getByRole('button', { name: 'Copy' }));
+    await waitFor(() => {
+      expect(rendered.inspection.experimental_clipboardWrites).toEqual([{ text: '> Status: green' }]);
+    });
+
+    rendered.lifecycle.rerender(
+      <ProseComponent {...makeProps({ language: 'markdown', code: '> Status: green' })} />,
+    );
+    expect(isDisabled('Copy for Slack')).toBe(false);
+
+    rendered.lifecycle.rerender(
+      <ProseComponent {...makeProps({ language: 'markdown', code: ' \n ' })} />,
+    );
+    expect(isDisabled('Copy for Slack')).toBe(true);
+  });
+});
+
 describe('draft-cards destination previews and clipboard payloads', () => {
   async function getDraftSlot() {
     const captured = await loadPluginApp(() => import('../app.tsx'));

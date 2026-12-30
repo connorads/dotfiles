@@ -91,6 +91,43 @@ describe('parseMarkdownAst', () => {
     expect(inlines.filter(n => n.type === 'link')).toHaveLength(2);
   });
 
+  it.each([
+    ['***both***', [{ type: 'strong', children: [{ type: 'em', children: [{ type: 'text', value: 'both' }] }] }]],
+    [
+      '**bold *nested***',
+      [
+        {
+          type: 'strong',
+          children: [
+            { type: 'text', value: 'bold ' },
+            { type: 'em', children: [{ type: 'text', value: 'nested' }] },
+          ],
+        },
+      ],
+    ],
+    [
+      '*soft **nested***',
+      [
+        {
+          type: 'em',
+          children: [
+            { type: 'text', value: 'soft ' },
+            { type: 'strong', children: [{ type: 'text', value: 'nested' }] },
+          ],
+        },
+      ],
+    ],
+    [
+      '**one****two**',
+      [
+        { type: 'strong', children: [{ type: 'text', value: 'one' }] },
+        { type: 'strong', children: [{ type: 'text', value: 'two' }] },
+      ],
+    ],
+  ])('parses nested and adjacent emphasis in %s', (source, expected) => {
+    expect(parseInlines(source, 'markdown')).toEqual(expected);
+  });
+
   it('does not trigger @mention inside email addresses or italic inside snake_case', () => {
     const inlines = parseInlines('Email alex@example.com about max_retry_count.', 'markdown');
     expect(inlines.some(n => n.type === 'mention')).toBe(false);

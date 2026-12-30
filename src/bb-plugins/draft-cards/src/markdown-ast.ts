@@ -104,12 +104,24 @@ function findClosingDelimiter(
       continue;
     }
     if (text.startsWith(delimiter, i)) {
+      let runEnd = i + dLen;
+      while (text[runEnd] === delimiter[0]) {
+        runEnd += 1;
+      }
+      const runLen = runEnd - i;
+      // A `**` inside single-delimiter text belongs to nested bold.
+      if (dLen === 1 && runLen === 2) {
+        i += 1;
+        continue;
+      }
+      // A run of three closes nested emphasis first, as in `***both***`.
+      const close = runLen === 3 ? runEnd - dLen : i;
       // Do not close with whitespace right before the closing delimiter.
       if (i > from && !isWhitespace(text[i - 1])) {
-        if (requireNonWordAfter && isAlnum(text[i + dLen])) {
+        if (requireNonWordAfter && isAlnum(text[close + dLen])) {
           continue;
         }
-        return i;
+        return close;
       }
     }
   }
@@ -175,6 +187,8 @@ export function parseMarkdownLinkAt(
   if (titleSplit && titleSplit.index > 0) {
     rawUrl = rawUrl.slice(0, titleSplit.index).trim();
   }
+
+  rawUrl = rawUrl.replace(/\\([!-/:-@[-`{-~])/g, '$1');
 
   return { label, rawUrl, end: closeParen + 1 };
 }
@@ -458,7 +472,7 @@ const ATX_HEADING_RE = /^(#{1,6})[ \t]+(.+?)(?:[ \t]+#*)?\s*$/;
 const HR_RE = /^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const BLOCKQUOTE_RE = /^[ \t]*>[ \t]?(.*)$/;
 const UNORDERED_ITEM_RE = /^[ \t]*[-*+][ \t]+(.*)$/;
-const ORDERED_ITEM_RE = /^[ \t]*\d+\.[ \t]+(.*)$/;
+const ORDERED_ITEM_RE = /^[ \t]*(\d+)\.[ \t]+(.*)$/;
 const TASK_PREFIX_RE = /^\[([ xX])\][ \t]+(.*)$/;
 const TABLE_SEP_RE = /^\|?[ \t]*:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)+\|?[ \t]*$/;
 const SINGLE_COL_TABLE_SEP_RE = /^\|[ \t]*:?-{3,}:?[ \t]*\|[ \t]*$/;
@@ -531,13 +545,19 @@ function splitTableRow(line: string): string[] {
   return cells;
 }
 
-function isBlockStart(lines: readonly string[], index: number): boolean {
+function matchQuoteContent(line: string, mode: ParseMode): string | null {
+  // CommonMark quotes `>= 2 replicas`; a Slack draft means the comparison.
+  if (mode === 'slack' && /^[ \t]*>=/.test(line)) return null;
+  return BLOCKQUOTE_RE.exec(line)?.[1] ?? null;
+}
+
+function isBlockStart(lines: readonly string[], index: number, mode: ParseMode): boolean {
   const line = lines[index] ?? '';
   if (line.trim().length === 0) return true;
   if (parseFenceOpen(line) !== null) return true;
   if (ATX_HEADING_RE.test(line)) return true;
   if (HR_RE.test(line.trim())) return true;
-  if (BLOCKQUOTE_RE.test(line)) return true;
+  if (matchQuoteContent(line, mode) !== null) return true;
   if (UNORDERED_ITEM_RE.test(line) || ORDERED_ITEM_RE.test(line)) return true;
   const next = lines[index + 1];
   if (next !== undefined && line.includes('|') && isTableSeparator(next)) return true;
@@ -614,12 +634,12 @@ function parseBlocks(source: string, mode: ParseMode, depth: number): readonly B
     }
 
     // Blockquote (bounded recursion depth).
-    if (BLOCKQUOTE_RE.test(line)) {
+    if (matchQuoteContent(line, mode) !== null) {
       const quoteLines: string[] = [];
       while (i < lines.length) {
-        const qMatch = BLOCKQUOTE_RE.exec(lines[i] ?? '');
-        if (!qMatch) break;
-        quoteLines.push(qMatch[1] ?? '');
+        const content = matchQuoteContent(lines[i] ?? '', mode);
+        if (content === null) break;
+        quoteLines.push(content);
         i += 1;
       }
       const quoteContent = quoteLines.join('\n');
@@ -650,26 +670,29 @@ function parseBlocks(source: string, mode: ParseMode, depth: number): readonly B
     }
 
     // Unordered or ordered list.
-    const unorderedMatch = UNORDERED_ITEM_RE.exec(line);
-    const ordered = !unorderedMatch && ORDERED_ITEM_RE.test(line);
-    if (unorderedMatch || ordered) {
+    const orderedMatch = ORDERED_ITEM_RE.exec(line);
+    if (orderedMatch || UNORDERED_ITEM_RE.test(line)) {
       const items: ListItemNode[] = [];
-      const itemRe = ordered ? ORDERED_ITEM_RE : UNORDERED_ITEM_RE;
+      const itemRe = orderedMatch ? ORDERED_ITEM_RE : UNORDERED_ITEM_RE;
 
       while (i < lines.length) {
         const m = itemRe.exec(lines[i] ?? '');
         if (!m) break;
-        items.push(parseListItem(m[1] ?? '', ordered, mode));
+        items.push(parseListItem(m[m.length - 1] ?? '', orderedMatch !== null, mode));
         i += 1;
       }
-      blocks.push({ type: 'list', ordered, items });
+      blocks.push(
+        orderedMatch
+          ? { type: 'list', ordered: true, start: Number(orderedMatch[1]), items }
+          : { type: 'list', ordered: false, items },
+      );
       continue;
     }
 
     // Paragraph (gather consecutive non-block lines).
     const paraLines: string[] = [line];
     i += 1;
-    while (i < lines.length && !isBlockStart(lines, i)) {
+    while (i < lines.length && !isBlockStart(lines, i, mode)) {
       paraLines.push(lines[i] ?? '');
       i += 1;
     }

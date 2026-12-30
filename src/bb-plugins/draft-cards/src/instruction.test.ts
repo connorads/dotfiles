@@ -3,17 +3,33 @@ import { DRAFT_CARDS_INSTRUCTION } from '../server.ts';
 import { DRAFT_LANGUAGES } from './types.ts';
 
 describe('DRAFT_CARDS_INSTRUCTION', () => {
-  it('names every supported draft fence language verbatim', () => {
-    for (const language of DRAFT_LANGUAGES) {
-      expect(DRAFT_CARDS_INSTRUCTION).toContain(language);
-    }
+  it('limits the fence instruction to replies', () => {
+    expect(DRAFT_CARDS_INSTRUCTION).toMatch(/^In replies,/);
   });
 
-  it('stays strictly within the 45-token budget', () => {
-    const words = DRAFT_CARDS_INSTRUCTION.trim().split(/\s+/);
-    const worstCaseTokens = DRAFT_CARDS_INSTRUCTION.match(/[A-Za-z0-9]+|[^\sA-Za-z0-9]/g) ?? [];
+  it('names exactly the supported draft fence languages', () => {
+    const named = DRAFT_CARDS_INSTRUCTION.match(/\bdraft(?:\.[a-z]+)?(?=[\s,])/g) ?? [];
 
-    expect(words.length).toBeLessThanOrEqual(25);
-    expect(worstCaseTokens.length).toBeLessThanOrEqual(45);
+    expect(new Set(named)).toEqual(new Set(DRAFT_LANGUAGES));
+  });
+
+  it.each(['message', 'PR body', 'review comment', 'ticket'])('covers a drafted %s', kind => {
+    expect(DRAFT_CARDS_INSTRUCTION).toContain(kind);
+  });
+
+  it('rules out the wrappers that bypass draft cards', () => {
+    expect(DRAFT_CARDS_INSTRUCTION).toContain('never a markdown or text fence or a blockquote');
+  });
+
+  it('explains the optional headers', () => {
+    expect(DRAFT_CARDS_INSTRUCTION).toContain('key: value headers go above ---');
+  });
+
+  it('stays short', () => {
+    const words = DRAFT_CARDS_INSTRUCTION.trim().split(/\s+/);
+    const lexicalUnits = DRAFT_CARDS_INSTRUCTION.match(/[A-Za-z0-9]+|[^\sA-Za-z0-9]/g) ?? [];
+
+    expect(words.length).toBeLessThanOrEqual(40);
+    expect(lexicalUnits.length).toBeLessThanOrEqual(65);
   });
 });

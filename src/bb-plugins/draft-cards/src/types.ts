@@ -80,7 +80,13 @@ export type BlockNode =
   | { readonly type: 'paragraph'; readonly inlines: readonly InlineNode[] }
   | { readonly type: 'blockquote'; readonly blocks: readonly BlockNode[] }
   | { readonly type: 'code'; readonly value: string }
-  | { readonly type: 'list'; readonly ordered: boolean; readonly items: readonly ListItemNode[] }
+  | { readonly type: 'list'; readonly ordered: false; readonly items: readonly ListItemNode[] }
+  | {
+      readonly type: 'list';
+      readonly ordered: true;
+      readonly start: number;
+      readonly items: readonly ListItemNode[];
+    }
   | {
       readonly type: 'table';
       readonly headers: readonly (readonly InlineNode[])[];

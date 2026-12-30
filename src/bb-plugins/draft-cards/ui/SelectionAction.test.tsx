@@ -1,0 +1,129 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup } from '@testing-library/react';
+import { experimental_makeActionContext } from '@get-bb/plugin-sdk/testing';
+import {
+  loadPluginApp,
+  renderSlot,
+  type RenderSlotOptions,
+} from '@get-bb/plugin-sdk/testing/app';
+import {
+  experimental_MESSAGE_ACTION_GROUPS,
+  type ExperimentalMessageActionSelectionInput,
+} from '@get-bb/plugin-sdk/app';
+
+afterEach(() => {
+  cleanup();
+});
+
+type Selection = ExperimentalMessageActionSelectionInput<unknown>['selection'];
+
+function selectionInput(
+  selection: Selection,
+  settled = true,
+): ExperimentalMessageActionSelectionInput<unknown> {
+  return {
+    ...experimental_makeActionContext(),
+    message: {
+      id: 'msg_1',
+      threadId: 'thr_1',
+      role: 'assistant',
+      text: selection.markdown,
+      sourceSeqEnd: 1,
+      experimental_messageSeq: 1,
+      experimental_settled: settled,
+      experimental_attachments: [],
+      experimental_imageUrls: [],
+    },
+    requestEdit: null,
+    data: undefined,
+    selection,
+  };
+}
+
+async function setup(options: RenderSlotOptions = {}) {
+  const captured = await loadPluginApp(() => import('../app.tsx'));
+  const action = captured.messageActions.find(item => item.id === 'copy-selection-for-slack');
+  if (!action) throw new Error('message action missing');
+  // Clipboard writes and toasts are recorded on the most recently rendered slot.
+  const { inspection } = renderSlot({ component: () => null }, {}, options);
+  return { action, inspection };
+}
+
+async function runOn(action: Awaited<ReturnType<typeof setup>>['action'], selection: Selection) {
+  const item = action.experimental_selectionItem?.(selectionInput(selection));
+  if (!item) throw new Error('selection item missing');
+  await item.run({
+    invokedFrom: 'selection',
+    confirm: () => {
+      throw new Error('Selection menu actions cannot show inline confirmation');
+    },
+  });
+  return item;
+}
+
+describe('copy-selection-for-slack', () => {
+  it('registers a selection-only action in the compose group', async () => {
+    const { action } = await setup();
+
+    expect(action).toMatchObject({
+      title: 'Copy for Slack',
+      icon: 'Copy',
+      experimental_group: experimental_MESSAGE_ACTION_GROUPS.compose,
+    });
+    expect(action).not.toHaveProperty('experimental_item');
+    expect(action).not.toHaveProperty('run');
+  });
+
+  it('copies a quoted multi-paragraph draft as an unquoted Slack message', async () => {
+    const { action, inspection } = await setup();
+
+    const item = await runOn(action, {
+      text: 'Rollout complete.\nQueue drained\nAlerts quiet',
+      markdown: '> Rollout **complete**.\n> \n> - Queue drained\n> - Alerts quiet',
+    });
+
+    expect(item.label).toBe('Copy for Slack');
+    expect(inspection.experimental_clipboardWrites).toEqual([
+      {
+        text: 'Rollout *complete*.\n\n• Queue drained\n• Alerts quiet',
+        html: '<p>Rollout <strong>complete</strong>.</p><ul><li>Queue drained</li><li>Alerts quiet</li></ul>',
+      },
+    ]);
+    expect(inspection.experimental_errorToasts).toEqual([]);
+  });
+
+  it('copies text selected inside a text fence as written', async () => {
+    const { action, inspection } = await setup();
+    const source = 'Plain **text**\n>= 2 replicas';
+
+    await runOn(action, { text: source, markdown: source });
+
+    expect(inspection.experimental_clipboardWrites).toEqual([
+      {
+        text: 'Plain *text*\n>= 2 replicas',
+        html: '<p>Plain <strong>text</strong><br>&gt;= 2 replicas</p>',
+      },
+    ]);
+  });
+
+  it.each([
+    ['a streaming message', { text: 'Hello', markdown: '> Hello' }, false],
+    ['a blank selection', { text: '', markdown: ' \n ' }, true],
+    ['an empty quote', { text: '', markdown: '>\n>' }, true],
+    ['a selection with nothing to copy', { text: '[]()', markdown: '[]()' }, true],
+  ])('offers nothing for %s', async (_name, selection, settled) => {
+    const { action } = await setup();
+
+    expect(action.experimental_selectionItem?.(selectionInput(selection, settled))).toBeNull();
+  });
+
+  it('shows one error toast when the clipboard write fails', async () => {
+    const { action, inspection } = await setup({ experimental_copyToClipboard: async () => false });
+
+    await runOn(action, { text: 'Hello', markdown: '> Hello' });
+
+    expect(inspection.experimental_errorToasts).toHaveLength(1);
+    expect(inspection.experimental_errorToasts[0]?.fallbackMessage).toBe("Couldn't copy for Slack");
+  });
+});

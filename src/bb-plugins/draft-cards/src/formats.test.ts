@@ -45,6 +45,21 @@ describe('Slack serializer', () => {
     expect(payload.html).not.toContain('style=');
   });
 
+  it('continues numbering when other blocks interrupt an ordered list', () => {
+    const payload = buildClipboardPayload('slack', '1. Drain\n   - Check queue\n2. Deploy\n\n3. Watch');
+
+    expect(payload.text).toBe('1. Drain\n\n• Check queue\n\n2. Deploy\n\n3. Watch');
+    expect(payload.html).toBe(
+      '<ol><li>Drain</li></ol><ul><li>Check queue</li></ul><ol start="2"><li>Deploy</li></ol><ol start="3"><li>Watch</li></ol>',
+    );
+  });
+
+  it('reads a single asterisk as Slack bold and keeps a leading comparison', () => {
+    expect(buildClipboardPayload('slack', '*Ready*\n>= 2 replicas\n> Quoted').text).toBe(
+      '*Ready*\n>= 2 replicas\n\n> Quoted',
+    );
+  });
+
   it('escapes XSS payloads in Slack HTML output and Slack mrkdwn link labels', () => {
     const payload = buildClipboardPayload(
       'slack',

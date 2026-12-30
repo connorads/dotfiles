@@ -100,7 +100,11 @@ function renderBlockNodes(blocks: readonly BlockNode[], keyPrefix: string): Reac
           block.items.length > 0 &&
           block.items.every(item => item.checked !== null);
         return (
-          <ListTag key={key} className={isTaskList ? 'dc-list dc-task-list' : 'dc-list'}>
+          <ListTag
+            key={key}
+            className={isTaskList ? 'dc-list dc-task-list' : 'dc-list'}
+            start={block.ordered ? block.start : undefined}
+          >
             {block.items.map((item, itemIdx) => {
               const itemKey = `${key}-li-${itemIdx}`;
               return (

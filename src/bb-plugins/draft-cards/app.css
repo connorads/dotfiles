@@ -130,6 +130,23 @@
   flex: 0 0 auto;
 }
 
+/* Prose header: the controls drop to a second row instead of clipping the label */
+.dc-head-prose {
+  flex-wrap: wrap;
+}
+
+.dc-head-prose .dc-head-right {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+}
+
+.dc-copy-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 .dc-dest-icon {
   display: inline-flex;
   align-items: center;

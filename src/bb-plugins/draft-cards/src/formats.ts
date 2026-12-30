@@ -280,7 +280,7 @@ function blocksToText(blocks: readonly BlockNode[], mode: 'slack' | 'email'): st
           const text = inlineNodesToText(item.inlines, mrkdwn);
           if (item.checked === true) return mrkdwn ? `☑ ${text}` : `- [x] ${text}`;
           if (item.checked === false) return mrkdwn ? `☐ ${text}` : `- [ ] ${text}`;
-          if (block.ordered) return `${idx + 1}. ${text}`;
+          if (block.ordered) return `${block.start + idx}. ${text}`;
           return mrkdwn ? `• ${text}` : `- ${text}`;
         });
         parts.push(listLines.join('\n'));
@@ -329,6 +329,7 @@ function blocksToHtml(blocks: readonly BlockNode[], mode: 'slack' | 'email'): st
         break;
       case 'list': {
         const tag = block.ordered ? 'ol' : 'ul';
+        const start = block.ordered && block.start !== 1 ? ` start="${block.start}"` : '';
         const items = block.items
           .map(item => {
             const prefix =
@@ -344,7 +345,7 @@ function blocksToHtml(blocks: readonly BlockNode[], mode: 'slack' | 'email'): st
             return `<li>${prefix}${inlineNodesToHtml(item.inlines)}</li>`;
           })
           .join('');
-        parts.push(`<${tag}>${items}</${tag}>`);
+        parts.push(`<${tag}${start}>${items}</${tag}>`);
         break;
       }
       case 'table':
@@ -655,6 +656,15 @@ export function splitLinkedInFold(body: string): LinkedInFoldResult {
 
 // ---------- Clipboard Payload Builder ----------
 
+/** `syntax` decides what `*text*` means in the source: bold in Slack, emphasis in Markdown. */
+export function buildSlackPayload(source: string, syntax: 'slack' | 'markdown'): ClipboardPayload {
+  const blocks = parseMarkdownAst(source, syntax);
+  return {
+    text: blocksToText(blocks, 'slack'),
+    html: blocksToHtml(blocks, 'slack'),
+  };
+}
+
 export function buildClipboardPayload(
   destination: DraftDestination,
   body: string,
@@ -668,13 +678,8 @@ export function buildClipboardPayload(
       return { text: normalized };
     case 'whatsapp':
       return { text: toWhatsAppText(normalized) };
-    case 'slack': {
-      const blocks = parseMarkdownAst(normalized, 'slack');
-      return {
-        text: blocksToText(blocks, 'slack'),
-        html: blocksToHtml(blocks, 'slack'),
-      };
-    }
+    case 'slack':
+      return buildSlackPayload(normalized, 'slack');
     case 'email': {
       const blocks = parseMarkdownAst(normalized, 'markdown');
       return {

@@ -39,8 +39,12 @@ export function CopyButton({
     };
   }, []);
 
+  const accessibleName = ariaLabel ?? label;
+
   async function handleClick() {
     if (disabled) return;
+    // A live region stays silent when its text is unchanged, so clear it before each result.
+    onAnnounce?.('');
     const payload = getPayload();
     if (payload.text.length === 0) return;
 
@@ -55,7 +59,7 @@ export function CopyButton({
 
     const nextState: CopyFeedbackState = ok ? 'copied' : 'error';
     setState(nextState);
-    onAnnounce?.(`${ariaLabel ?? label}: ${ok ? 'Copied' : 'Copy failed'}`);
+    onAnnounce?.(`${accessibleName}: ${ok ? 'Copied' : 'Copy failed'}`);
 
     if (timerRef.current !== null) {
       clearTimeout(timerRef.current);
@@ -82,8 +86,8 @@ export function CopyButton({
         void handleClick();
       }}
       disabled={disabled}
-      aria-label={ariaLabel}
-      title={isField ? (ariaLabel ?? label) : undefined}
+      aria-label={accessibleName}
+      title={isField ? accessibleName : undefined}
       data-copy-state={state}
     >
       <span
