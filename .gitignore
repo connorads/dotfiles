@@ -156,6 +156,11 @@
 !/.config/hex/bun.lock
 !/.config/hex/tsconfig.json
 
+# switchblade: track portable config only; keep opencode.password and staging files untracked
+!/.config/switchblade/
+/.config/switchblade/**
+!/.config/switchblade/overrides.tsv
+
 # jj: track config only; ~/.config/jj/repos/ is machine-local per-repo state
 !/.config/jj/
 /.config/jj/**

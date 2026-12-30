@@ -309,7 +309,7 @@ consent.
 Static binary, bundle and upstream inspection found no active telemetry or
 analytics SDKs in the seven Nix-pinned GUI apps (`Switchblade`, `Hex`, `IINA`,
 `KeyCastr`, `Pi Roam`, `Screendrop`, `Skyfall`) or in `OpenCode`, `Rex`,
-`Superego`, `kitty`, `Tor Browser`, `Bitwarden`, `Telegram Desktop`, `Rectangle`,
+`Superego`, `kitty`, `Tor Browser`, `Bitwarden`, `Telegram Desktop`,
 `LinearMouse`, `Keka`, `KnockKnock`, `LuLu`, `Cyberduck`, `Blender`, `GIMP`,
 `HandBrake`, `LibreOffice`, `UTM` and `RetroArch`. Static inspection does not
 establish absence of runtime network traffic.
