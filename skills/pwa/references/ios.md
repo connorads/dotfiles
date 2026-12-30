@@ -34,6 +34,13 @@ Say so when it matters to the answer, and ask for a device check.
   `env(safe-area-inset-*)` padding, or not at all. (web.dev learn/pwa)
 - iOS builds no splash screen from the manifest; only
   `apple-touch-startup-image` per device size.
+- Safari 27.3 (2026-12-14) adds viewport meta `interactive-widget`
+  (`resizes-visual` default, `resizes-content`, `overlays-content`). Home
+  Screen standalone parity and `safe-area-inset-bottom` interaction are
+  documented, not observed. Enabling `resizes-content` shrinks the layout
+  viewport when the keyboard opens, which shifts `position: fixed` bars,
+  `100dvh`, and `@media (max-height)` queries, and older iOS releases still
+  need a `visualViewport` fallback. (WebKit blog 18661)
 
 ## Storage
 
