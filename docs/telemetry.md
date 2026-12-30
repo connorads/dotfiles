@@ -45,6 +45,17 @@ these opt-outs, so the explicit exception remains effective.
 
 ## Self-updaters
 
+Self-updaters follow a two-lane policy matching package ownership in
+[system platforms](./system-platforms.md).
+
+- Nix-pinned GUI apps (`Switchblade`, `Hex`, `IINA`, `KeyCastr`, `Pi Roam`,
+  `Screendrop`, `Skyfall`) and `mise`-owned CLIs keep self-updaters disabled.
+  Read-only `/nix/store` bundles cannot swap in place, and self-updates bypass
+  the 4-day quarantine soak.
+- Homebrew casks keep self-updaters enabled by default so `auto_updates` casks
+  and browsers patch promptly. Promote a cask to Nix pins when its permissions
+  require the 4-day soak.
+
 The module also carries `AGY_CLI_DISABLE_AUTO_UPDATE`. An `agy` self-update replaces
 the mise-installed binary in place, bypassing the lockfile and the isolated-profile
 version check. The variable must reach every launch path, so it lives here rather
@@ -86,6 +97,8 @@ defines the native controls.
 | Discord | Account-level improvement-data switch | Inspect Data & Privacy |
 | Android Studio | Native Data Sharing consent | Inspect application settings |
 | T3 Code | Launch environment variables | Inspect the desktop server's environment after relaunch |
+| Claude Desktop | Nix activation writes `disableEssentialTelemetry=true` and `disableNonessentialTelemetry=true` to `/Library/Managed Preferences/com.anthropic.claudefordesktop.plist` | Read the plist with `plutil -p` and relaunch Claude |
+| ChatGPT / Codex | [Codex base config](../.config/codex/base.toml) sets `analytics.enabled=false` and `otel.trace_exporter="none"` | Run `codex-config-apply` and inspect `~/.codex/config.toml` |
 | Raspberry Pi Imager | Nix native `com.raspberrypi.Raspberry Pi Imager` preference `telemetry=false` | Read only that boolean through CFPreferences |
 
 The desktop Nix module links VS Code's native settings path to its tracked file.
@@ -282,9 +295,24 @@ initialise Sentry regardless of consent. Their event filters anonymise events;
 they do not reject them. The saved switch reduces reporting but does not
 establish a complete opt-out from automatic SDK reporting.
 
-Slack desktop, Figma, Notion and OneDrive have no verified native
-telemetry opt-out in this audit. Website cookie consent and model-training
-controls do not establish desktop reporting consent.
+Slack desktop, Figma, Notion, OneDrive, Linear, Miro, WhatsApp, Native Access,
+Steam, Stremio (signed-in web events), Sublime Text, Sublime Merge, Ardia
+(unconditional daily active ping even with sharing off), calibre
+(`CALIBRE-INSTALL-UUID` on update checks unless launched with `--no-update-check`)
+and Virtual Desktop Streamer have no verified native desktop telemetry opt-out
+in this audit. ChatGPT / Codex disables first-party analytics and OpenTelemetry
+trace export via [base.toml](../.config/codex/base.toml), while its Sentry,
+Datadog and Statsig channels have no verified native desktop opt-out. Website
+cookie consent and model-training controls do not establish desktop reporting
+consent.
+
+Static binary, bundle and upstream inspection found no active telemetry or
+analytics SDKs in the seven Nix-pinned GUI apps (`Switchblade`, `Hex`, `IINA`,
+`KeyCastr`, `Pi Roam`, `Screendrop`, `Skyfall`) or in `OpenCode`, `Rex`,
+`Superego`, `kitty`, `Tor Browser`, `Bitwarden`, `Telegram Desktop`, `Rectangle`,
+`LinearMouse`, `Keka`, `KnockKnock`, `LuLu`, `Cyberduck`, `Blender`, `GIMP`,
+`HandBrake`, `LibreOffice`, `UTM` and `RetroArch`. Static inspection does not
+establish absence of runtime network traffic.
 
 ## Desktop policy delivery
 

@@ -231,6 +231,10 @@
         "skyfall.checksForUpdates" = false;
       };
 
+      "anomaly.hex" = {
+        DisableUpdates = true;
+      };
+
       "anomaly.switchblade" = {
         DisableUpdates = true;
       };
@@ -244,10 +248,21 @@
   #
   # lib.mkBefore (priority 500) sorts this ahead of shared's MagicDNS resolver,
   # reproducing today's Spotlight-then-MagicDNS postActivation order.
-  system.activationScripts.postActivation.text = lib.mkBefore ''
-    sudo -u ${config.system.primaryUser} -H /usr/bin/defaults write 'com.raspberrypi.Raspberry Pi Imager' telemetry -bool false
-    sudo -u ${config.system.primaryUser} -H /usr/bin/defaults -currentHost write com.apple.Spotlight MenuItemHidden -int 1
-  '';
+  system.activationScripts.postActivation.text =
+    let
+      claudeManagedPrefs = pkgs.writeText "com.anthropic.claudefordesktop.plist" (
+        lib.generators.toPlist { escape = true; } {
+          disableEssentialTelemetry = true;
+          disableNonessentialTelemetry = true;
+        }
+      );
+    in
+    lib.mkBefore ''
+      sudo -u ${config.system.primaryUser} -H /usr/bin/defaults write 'com.raspberrypi.Raspberry Pi Imager' telemetry -bool false
+      sudo -u ${config.system.primaryUser} -H /usr/bin/defaults -currentHost write com.apple.Spotlight MenuItemHidden -int 1
+      /usr/bin/install -d -m 755 -o root -g wheel '/Library/Managed Preferences'
+      /usr/bin/install -m 644 -o root -g wheel ${claudeManagedPrefs} '/Library/Managed Preferences/com.anthropic.claudefordesktop.plist'
+    '';
 
   # -- PAM / sudo authentication --
   # Touch ID + YubiKey (pam_u2f) sudo. Desktop-only: the headless server has no
