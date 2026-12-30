@@ -365,6 +365,17 @@
     RunAtLoad = true;
   };
 
+  launchd.user.agents.switchblade.serviceConfig = {
+    ProgramArguments = [
+      "/usr/bin/open"
+      "-g"
+      "/Applications/Nix Apps/Switchblade.app"
+      "--args"
+      "--background"
+    ];
+    RunAtLoad = true;
+  };
+
   # -- GPU wired-memory cap --
   # GPU allocations are wired memory: jetsam cannot reclaim them and memwatch's
   # compressor gauge never sees them. The sysctl resets to 0 (default) at boot.
