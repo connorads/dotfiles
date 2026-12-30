@@ -57,9 +57,7 @@ macOS-only via `os = ["macos"]` - its release assets are all Homebrew bottles)
 and let it manage versions side by side; that route authenticates against the
 developer portal rather than the App Store.
 
-`brew bundle cleanup` only uninstalls formulae, casks and taps, so `cleanup =
-"uninstall"` never removes a MAS app. An Xcode installed while it was a `masApps`
-entry stays on disk until deleted by hand.
+`brew bundle cleanup` calls `mas uninstall` on unlisted App Store apps whenever `masApps` is non-empty, and skips App Store apps completely when `masApps` is unset. `masApps` is commented out in [darwin-desktop.nix](../.config/nix/modules/darwin-desktop.nix) while Spotlight indexing stays off ([mas-cli/mas#1379](https://github.com/mas-cli/mas/pull/1379)) and macOS 27.4 `storedownloadd` rejects `mas` ([mas-cli/mas#1375](https://github.com/mas-cli/mas/issues/1375)), so App Store apps update through the App Store UI.
 
 The Command Line Tools stay installed as the baseline: `xcode-select -p` points
 at `/Library/Developer/CommandLineTools` until something moves it. Two

@@ -138,15 +138,18 @@
       "rex-app"
       "mikker/tap/superego"
     ];
-    # Requires an Apple Account signed in to the App Store; nothing here installs
-    # without it (nix-darwin puts pkgs.mas on PATH for the bundle run only, so
-    # `which mas` finding nothing on a normal shell says nothing either way).
-    # Xcode is deliberately absent: MAS serves latest only, so a masApps entry
-    # is a standing upgrade across majors with no way to hold one back. Install
-    # it via xcodes (mise) when a project needs a specific version.
-    masApps = {
-      RunCatNeo = 6757801838;
-    };
+    # Keep masApps commented out until both upstream blockers resolve:
+    # - mas 7.0 needs Spotlight indexing, which darwin-shared.nix disables
+    #   (fallback PR: https://github.com/mas-cli/mas/pull/1379).
+    # - macOS 27.4 storedownloadd rejects non-Apple binaries with -67050,
+    #   hanging mas install/update (https://github.com/mas-cli/mas/issues/1375).
+    # Non-empty masApps also triggers `mas uninstall` on unlisted App Store
+    # apps during `brew bundle --force-cleanup`. Xcode stays out even when
+    # re-enabled: MAS serves latest only; install via xcodes (mise).
+    # masApps = {
+    #   OktaVerify = 490179405;
+    #   RunCatNeo = 6757801838;
+    # };
   };
 
   # -- System Defaults (macOS preferences) --
