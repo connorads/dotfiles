@@ -1,0 +1,25 @@
+#!/bin/bash
+set -euo pipefail
+
+auto_close=0
+if [[ ${1:-} == "--auto-close" ]]; then
+	auto_close=1
+	shift
+fi
+
+if (($# < 2)); then
+	printf 'usage: kitty-run [--auto-close] <title> <cmd> [args...]\n' >&2
+	exit 2
+fi
+
+title=$1
+shift
+
+# shellcheck disable=SC2016
+runner='auto_close=$1; shift; "$@"; rc=$?; print; if (( rc == 0 )); then if (( auto_close )); then sleep 1.5; exit 0; fi; print "Done. Press Enter to close."; read -r; else print "Exited with $rc. Shell left open."; exec /bin/zsh -il; fi'
+
+/usr/bin/open -na /Applications/kitty.app --args \
+	--single-instance \
+	--directory "$HOME" \
+	--title "$title" \
+	/bin/zsh -lic "$runner" _ "$auto_close" "$@"

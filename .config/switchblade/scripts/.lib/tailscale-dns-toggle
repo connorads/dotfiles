@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+
+socket="/var/run/tailscale/tailscaled.sock"
+tailscale_bin=$(command -v tailscale)
+
+ts_args=()
+if [[ -S $socket ]]; then
+	ts_args=(--socket="$socket")
+fi
+
+prefs=$("$tailscale_bin" ${ts_args[@]+"${ts_args[@]}"} debug prefs)
+
+if grep -q '"CorpDNS": true' <<<"$prefs"; then
+	sudo "$tailscale_bin" ${ts_args[@]+"${ts_args[@]}"} set --accept-dns=false
+	printf 'Tailscale DNS: OFF (local DNS)\n'
+else
+	sudo "$tailscale_bin" ${ts_args[@]+"${ts_args[@]}"} set --accept-dns=true
+	printf 'Tailscale DNS: ON (AdGuard)\n'
+fi
