@@ -143,6 +143,12 @@ deploy them from GitHub Actions using an account-owned API token in GitHub
 Secrets. Pin `account_id` in each repo's `wrangler.jsonc` or
 `cloudflare.config.ts` as a failsafe.
 
+Durable Object Data Studio queries and offline `cf durable-objects export` require
+Worker Editor permission (`Workers Scripts: Edit`), so run them with `cf-as *-write`
+rather than `*-read` even though exports are read-only on the DO. Each export logs
+`DURABLE_OBJECT_DATA_STUDIO` audit events; keep `workers_scripts: edit` out of `*-read`
+presets.
+
 ## Additional services and machines
 
 Test each consumer with dummy credentials before moving its real credential.
