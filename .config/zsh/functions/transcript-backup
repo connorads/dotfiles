@@ -27,7 +27,6 @@ local bb_db=${TRANSCRIPT_BACKUP_BB_DB:-$HOME/.bb/bb.db}
 local agy_home=${ANTIGRAVITY_HOME:-$HOME/.gemini/antigravity-cli}
 local state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/transcript-backup
 local uuid_re='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-local codex_uuid_re='([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$'
 
 local tool
 for tool in age zstd rclone jq tar shasum; do
@@ -100,10 +99,23 @@ for f in $HOME/.claude/projects/*/*.jsonl(N.) $HOME/.claude-profiles/*/*/project
   files+=($unit)
   if [[ -d ${f:r} ]]; then sidecars+=(${f:r}); fi
 done
-for f in ${CODEX_HOME:-$HOME/.codex}/{sessions,archived_sessions}/**/rollout-*.jsonl(N.); do
-  if [[ ${f:t:r} =~ $codex_uuid_re ]] && ((${+protected[${match[1]:l}]})); then
-    continue
-  fi
+# Codex names a rollout rollout-<timestamp>-<thread>[_<rollout>].jsonl and
+# compresses it to .jsonl.zst after 7 idle days. BB pins name the thread. A
+# fork's history_base names the rollout it needs to resume, despite the key.
+local -a rollouts=(${CODEX_HOME:-$HOME/.codex}/{sessions,archived_sessions}/**/rollout-*.jsonl(|.zst)(N.))
+local -A fork_bases
+local bases ids
+if (($#rollouts)); then
+  bases=$(
+    for f in $rollouts; do
+      zstd -dcqf -- $f 2>/dev/null | head -n 1 || true
+    done | jq -rR 'fromjson? | .payload?.history_base?.thread_id? // empty'
+  ) || return 1
+  for id in ${(f)bases}; do fork_bases[${id:l}]=1; done
+fi
+for f in $rollouts; do
+  ids=${${${f:t:l}%.jsonl(|.zst)}#rollout-????-??-??t??-??-??-}
+  ((${+protected[${ids%%_*}]} || ${+fork_bases[${ids##*_}]})) && continue
   recent=($f(Nm-$days))
   (($#recent)) && continue
   files+=($f)

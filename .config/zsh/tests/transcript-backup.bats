@@ -478,3 +478,64 @@ EOF
   [ -e "$HOME/.gemini/antigravity-cli/conversations/$agy_id.db" ]
   [ -e "$HOME/.gemini/antigravity-cli/brain/$agy_id/walkthrough.md" ]
 }
+
+@test "backs up idle .jsonl.zst Codex rollouts while protecting live BB .jsonl.zst and forked-suffix names" {
+  local idle_id="77777777-7777-4777-8777-777777777771"
+  local live_id="77777777-7777-4777-8777-777777777772"
+  local live_fork_thread="77777777-7777-4777-8777-777777777773"
+  local live_fork_rollout="77777777-7777-4777-8777-777777777774"
+
+  local idle_f="$HOME/.codex/archived_sessions/rollout-2026-01-01T00-00-00-$idle_id.jsonl.zst"
+  local live_f="$HOME/.codex/archived_sessions/rollout-2026-01-01T00-00-00-$live_id.jsonl.zst"
+  local live_fork_f="$HOME/.codex/archived_sessions/rollout-2026-01-01T00-00-00-${live_fork_thread}_${live_fork_rollout}.jsonl.zst"
+
+  printf '{"type":"session_meta","payload":{"id":"%s"}}\n' "$idle_id" | zstd -q -o "$idle_f"
+  printf '{"type":"session_meta","payload":{"id":"%s"}}\n' "$live_id" | zstd -q -o "$live_f"
+  printf '{"type":"session_meta","payload":{"id":"%s"}}\n' "$live_fork_rollout" | zstd -q -o "$live_fork_f"
+  touch -t "$OLD" "$idle_f" "$live_f" "$live_fork_f"
+
+  create_bb_db \
+    "thr_live_zst:live:$live_id" \
+    "thr_live_fork:live:$live_fork_thread"
+
+  run "$TB"
+  [ "$status" -eq 0 ]
+
+  run restore_listing
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$idle_id.jsonl.zst"* ]]
+  [[ "$output" != *"$live_id.jsonl.zst"* ]]
+  [[ "$output" != *"$live_fork_thread"* ]]
+
+  [ ! -e "$idle_f" ]
+  [ -e "$live_f" ]
+  [ -e "$live_fork_f" ]
+}
+
+@test "protects an idle Codex rollout referenced by a fork's history_base until the fork is gone" {
+  local parent_id="88888888-8888-4888-8888-888888888881"
+  local fork_thread="88888888-8888-4888-8888-888888888882"
+  local parent_f="$HOME/.codex/archived_sessions/rollout-2026-01-01T00-00-00-$parent_id.jsonl.zst"
+  local fork_f="$HOME/.codex/sessions/rollout-2026-12-30T00-00-00-$fork_thread.jsonl"
+
+  mkdir -p "$HOME/.codex/sessions"
+  printf '{"type":"session_meta","payload":{"id":"%s"}}\n' "$parent_id" | zstd -q -o "$parent_f"
+  printf '{"type":"session_meta","payload":{"id":"%s","history_base":{"thread_id":"%s"}}}\n' \
+    "$fork_thread" "$parent_id" >"$fork_f"
+  touch -t "$OLD" "$parent_f"
+
+  # While the recent fork exists on disk, the idle parent must stay untouched.
+  run "$TB"
+  [ "$status" -eq 0 ]
+  [ -e "$parent_f" ]
+  [ -e "$fork_f" ]
+
+  # Once the fork is gone, the idle parent archives and prunes normally.
+  rm -f "$fork_f"
+  run "$TB"
+  [ "$status" -eq 0 ]
+  [ ! -e "$parent_f" ]
+  run restore_listing
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$parent_id.jsonl.zst"* ]]
+}
