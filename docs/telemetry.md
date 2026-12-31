@@ -98,6 +98,7 @@ defines the native controls.
 | Android Studio | Native Data Sharing consent | Inspect application settings |
 | T3 Code | Launch environment variables | Inspect the desktop server's environment after relaunch |
 | Claude Desktop | Nix activation writes `disableEssentialTelemetry=true` and `disableNonessentialTelemetry=true` to `/Library/Managed Preferences/com.anthropic.claudefordesktop.plist` | Read the plist with `plutil -p` and relaunch Claude |
+| Infinitary | Nix activation writes `disableDiagnostics=true`, `disableCardSharing=true` and `disableUsageConnection=true` to `/Library/Managed Preferences/com.getinfinitary.infinitary.plist` | Read the plist with `plutil -p` and check Settings > General > Set by your organization |
 | ChatGPT / Codex | [Codex base config](../.config/codex/base.toml) sets `analytics.enabled=false` and `otel.trace_exporter="none"` | Run `codex-config-apply` and inspect `~/.codex/config.toml` |
 | Raspberry Pi Imager | Nix native `com.raspberrypi.Raspberry Pi Imager` preference `telemetry=false` | Read only that boolean through CFPreferences |
 
@@ -174,6 +175,7 @@ replace them.
 | ONNX Runtime | `ORT_DISABLE_TELEMETRY=1` | [1.30.0 privacy controls](https://github.com/microsoft/onnxruntime/blob/v1.30.0/docs/Privacy.md) |
 | AWS CLI | `AWS_CLI_SESSION_ID_DISABLED=true` | [2.38.1 session gate](https://github.com/aws/aws-cli/blob/2.38.1/awscli/telemetry.py) |
 | Grok Bot / Sand | `SAND_DISABLE_TELEMETRY=1` | Installed 0.71.2 main and local-exec daemon readers |
+| Infinitary | `INFINITARY_TELEMETRY=0` | [Telemetry resolver](https://github.com/infinitary-labs/infinitary-apps/blob/main/src/core/telemetry.ts) |
 
 Comfy Desktop's variable disables its PostHog client at startup. Its native
 `telemetryEnabled=false` consent also gates Datadog tracking in 1.1.7.
@@ -195,6 +197,7 @@ disable API can leave an initial event. No model execution is needed to set the 
 AWS CLI 2.37.9 and 2.38.1 support session suppression; 2.34.32 does not.
 This control suppresses session identifiers in request metadata, not required AWS requests.
 Sand's telemetry flag also opts out of analytics. Grok CLI has separate native controls.
+Infinitary's variable clears its Umami destination before first launch while its managed plist locks Diagnostics, card link sharing and usage reporting off in Settings. Installing via the Homebrew cask also avoids the `Infinitary-Active` update header; the daily static GitHub registry fetch has no opt-out.
 
 Stored settings and fresh-child environment checks establish configuration only.
 They do not establish absence of outbound collection. Browser policies, account

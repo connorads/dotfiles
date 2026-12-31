@@ -75,6 +75,7 @@
   # -- Homebrew (desktop casks / MAS apps) --
   homebrew = {
     taps = [
+      "infinitary-labs/tap"
       "mikker/tap"
     ];
     casks = [
@@ -137,6 +138,7 @@
       "miro"
       "rex-app"
       "mikker/tap/superego"
+      "infinitary-labs/tap/infinitary"
     ];
     # Keep masApps commented out until both upstream blockers resolve:
     # - mas 7.0 needs Spotlight indexing, which darwin-shared.nix disables
@@ -262,6 +264,13 @@
           UrlKeyedAnonymizedDataCollectionEnabled = false;
         }
       );
+      infinitaryManagedPrefs = pkgs.writeText "com.getinfinitary.infinitary.plist" (
+        lib.generators.toPlist { escape = true; } {
+          disableDiagnostics = true;
+          disableCardSharing = true;
+          disableUsageConnection = true;
+        }
+      );
     in
     lib.mkBefore ''
       sudo -u ${config.system.primaryUser} -H /usr/bin/defaults write 'com.raspberrypi.Raspberry Pi Imager' telemetry -bool false
@@ -269,6 +278,7 @@
       /usr/bin/install -d -m 755 -o root -g wheel '/Library/Managed Preferences'
       /usr/bin/install -m 644 -o root -g wheel ${claudeManagedPrefs} '/Library/Managed Preferences/com.anthropic.claudefordesktop.plist'
       /usr/bin/install -m 644 -o root -g wheel ${chromeManagedPrefs} '/Library/Managed Preferences/com.google.Chrome.plist'
+      /usr/bin/install -m 644 -o root -g wheel ${infinitaryManagedPrefs} '/Library/Managed Preferences/com.getinfinitary.infinitary.plist'
     '';
 
   # -- PAM / sudo authentication --
