@@ -3,7 +3,10 @@
 emulate -L zsh
 
 local low_gb=${DISK_JANITOR_LOW_GB:-40}
+local critical_gb=${DISK_JANITOR_CRITICAL_GB:-15}
 local log_path=${DISK_JANITOR_LOG:-$HOME/.cache/disk-janitor.log}
+local state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/disk-janitor
+local state_file=$state_dir/last-alert
 local cleanup_bin=${DISK_JANITOR_CLEANUP_BIN:-cleanup}
 local backup_bin=${DISK_JANITOR_BACKUP_BIN:-transcript-backup}
 
@@ -15,6 +18,8 @@ _disk_janitor_notify() {
     /usr/bin/osascript -e 'on run argv' \
       -e 'display notification (item 2 of argv) with title (item 1 of argv)' \
       -e 'end run' -- "$title" "$body"
+  else
+    return 1
   fi
 }
 
@@ -31,22 +36,71 @@ local cleanup_rc=0 backup_rc=0
 "$cleanup_bin" --yes || cleanup_rc=$?
 "$backup_bin" || backup_rc=$?
 
-local avail_kb avail_gb
+local failed=0
+local -a fail_parts=()
+((cleanup_rc != 0)) && {
+  failed=1
+  fail_parts+=("cleanup=${cleanup_rc}")
+}
+((backup_rc != 0)) && {
+  failed=1
+  fail_parts+=("transcript-backup=${backup_rc}")
+}
+local codes=${(j:, :)fail_parts}
+
+local avail_kb avail_gb disk=unknown
 avail_kb=$(_disk_janitor_available_kb)
 if [[ $avail_kb == <-> ]]; then
   avail_gb=$((avail_kb / 1048576))
   print -r -- "disk-janitor: ${avail_gb}G free (cleanup=${cleanup_rc}, transcript-backup=${backup_rc})"
+  if ((avail_gb < critical_gb)); then
+    disk=critical
+  elif ((avail_gb < low_gb)); then
+    disk=low
+  else
+    disk=ok
+  fi
 else
   print -r -- "disk-janitor: free space unavailable (cleanup=${cleanup_rc}, transcript-backup=${backup_rc})"
 fi
 
-if ((cleanup_rc != 0 || backup_rc != 0)); then
-  _disk_janitor_notify "Disk janitor failed" "See $log_path"
-  return 1
+if [[ $disk == ok ]] && ((failed == 0)); then
+  rm -f "$state_file"
+  return 0
 fi
 
-if [[ $avail_kb == <-> ]] && ((avail_gb < low_gb)); then
-  _disk_janitor_notify "Low disk space" "${avail_gb}G free after cleanup"
+local alert="$disk $codes"
+local -a recent=($state_file(Nm-7))
+if [[ $disk != critical ]] && (($#recent)) && [[ $(<$state_file) == $alert ]]; then
+  return $failed
 fi
 
-return 0
+local title body
+case $disk in
+critical)
+  title="Critical disk space"
+  body=${codes:+"${avail_gb}G free (${codes}); see $log_path"}
+  body=${body:-"${avail_gb}G free after cleanup"}
+  ;;
+low)
+  title="Low disk space"
+  body=${codes:+"${avail_gb}G free (${codes}); see $log_path"}
+  body=${body:-"${avail_gb}G free after cleanup"}
+  ;;
+unknown)
+  title="Disk space unknown"
+  body=${codes:+"${codes}; see $log_path"}
+  body=${body:-"See $log_path"}
+  ;;
+*)
+  title="Disk janitor failed"
+  body="${codes}; see $log_path"
+  ;;
+esac
+
+if _disk_janitor_notify "$title" "$body"; then
+  mkdir -p "$state_dir"
+  print -r -- "$alert" >"$state_file"
+fi
+
+return $failed
