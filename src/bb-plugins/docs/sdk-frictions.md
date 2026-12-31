@@ -1112,18 +1112,14 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 
 ### Worktree teardown deletes uncommitted work
 
-- Found: 2026-10-11, worktree-reaper spike, BB 0.46.0
+- Found: 2026-10-11, worktree-reaper spike, BB 0.46.0. Reconfirmed 2026-12-31 in the desktop 0.52.1 bundle.
 - Wanted: archiving or removing a worktree environment never loses uncommitted work.
-- Gap: teardown runs `git worktree remove --force`, then `fs.rm` with
-  `{ recursive: true, force: true }` (`environment-git-worktree/host/worktree.ts:655-678`).
-  A dirty check exists only for abandoned provisioning. Auto-retire after archive uses
-  the same path. A UI confirm was not checked.
-- Workaround: worktree-reaper guards only its own removals.
-- Ask: refuse or confirm teardown when the worktree is dirty or unpushed, or add a
-  pre-teardown plugin hook.
-- Status: open
+- Gap: `removeWorktree` kills processes under the directory, then runs `git worktree remove --force` and ignores its exit code. It deletes the directory even when that command or `git rev-parse --git-common-dir` fails. Only abandoned provisioning checks for uncommitted files. Sibling worktrees go one by one, so a late failure leaves earlier ones deleted. The archive dialog opens only when the thread has child threads.
+- Workaround: commit before archiving. Unpushed commits survive on the local branch.
+- Ask: check for uncommitted files before killing processes, and never delete the directory unless `git worktree remove` succeeds. Show the refusal in the archive dialog, including for threads with no children.
+- Status: open, see [#5952](https://github.com/get-bb/bb/issues/5952)
 - Category: app-bug
-- Evidence: `spikes/tmux/worktree-reaper/SPIKE.md` (ignored research), `spikes/tmux/TRIAGE.md`
+- Evidence: `removeWorktree` and `environmentWorktreePaths` in the desktop 0.52.1 `environment-git-worktree/dist/host.js`
 
 ### Claude fork and side chat ignore the account config dir
 
