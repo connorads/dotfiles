@@ -529,3 +529,80 @@ def test_sparkle_appcast_supports_enclosure_attributes_and_bump_pins_dispatch(
     )
     assert saved["packages"]["pi-roam"]["hash"] == NEW_SRI
     assert saved["packages"]["pi-roam"]["publishedAt"] == "2026-12-08T10:00:00Z"
+
+
+def test_parse_prerelease_version_orders_semver_prereleases() -> None:
+    alpha9 = nix_pins.parse_prerelease_version("0.1.0-alpha.9")
+    alpha11 = nix_pins.parse_prerelease_version("0.1.0-alpha.11")
+    beta1 = nix_pins.parse_prerelease_version("0.1.0-beta.1")
+    ga = nix_pins.parse_prerelease_version("0.1.0")
+
+    assert alpha9 is not None
+    assert alpha11 is not None
+    assert beta1 is not None
+    assert ga is not None
+    assert alpha9 < alpha11 < beta1 < ga
+    assert nix_pins.parse_prerelease_version("v0.1.0-alpha.11") == alpha11
+    assert nix_pins.parse_prerelease_version("nightly") is None
+
+
+def test_hex_manifest_allow_prerelease_updates_across_alphas_and_to_ga() -> None:
+    entry: dict[str, Any] = {
+        "version": "0.1.0-alpha.9",
+        "url": f"https://anoma.ly/release/bleed/files/{HEX_SHA}/Bleed-0.1.0-alpha.9-macos-arm64.zip",
+        "hash": HEX_SRI,
+        "publishedAt": "2026-12-01T00:00:00Z",
+        "source": {
+            "kind": "hex-manifest",
+            "manifestUrl": "https://anoma.ly/release/bleed/desktop/stable.json",
+            "target": "macos-arm64",
+            "allowPrerelease": True,
+        },
+    }
+    alpha_manifest = {
+        "published_at": "2026-12-09T10:00:00Z",
+        "release": {
+            "version": "0.1.0-alpha.11",
+            "revoked_versions": [],
+            "targets": {
+                "macos-arm64": {
+                    "url": f"/release/bleed/files/{NEW_SHA}/Bleed-0.1.0-alpha.11-macos-arm64.zip",
+                    "sha256": NEW_SHA,
+                }
+            },
+        },
+    }
+
+    outcome = nix_pins.evaluate_hex_manifest("bleed", entry, alpha_manifest, 4, NOW)
+    assert outcome.status == "updated"
+    assert outcome.updated is not None
+    assert outcome.updated["version"] == "0.1.0-alpha.11"
+
+    ga_manifest = {
+        "published_at": "2026-12-09T10:00:00Z",
+        "release": {
+            "version": "0.1.0",
+            "revoked_versions": [],
+            "targets": {
+                "macos-arm64": {
+                    "url": f"/release/bleed/files/{NEW_SHA}/Bleed-0.1.0-macos-arm64.zip",
+                    "sha256": NEW_SHA,
+                }
+            },
+        },
+    }
+    ga_outcome = nix_pins.evaluate_hex_manifest("bleed", outcome.updated, ga_manifest, 4, NOW)
+    assert ga_outcome.status == "updated"
+    assert ga_outcome.updated is not None
+    assert ga_outcome.updated["version"] == "0.1.0"
+
+
+def test_hex_manifest_allow_prerelease_rejects_non_bool() -> None:
+    entry = _sample_pins()["packages"]["hex"]
+    entry["source"]["allowPrerelease"] = "yes"
+    manifest = {
+        "published_at": "2026-12-09T10:00:00Z",
+        "release": {"version": "3.9.0", "revoked_versions": [], "targets": {}},
+    }
+    with pytest.raises(ValueError, match="allowPrerelease"):
+        nix_pins.evaluate_hex_manifest("hex", entry, manifest, 4, NOW)

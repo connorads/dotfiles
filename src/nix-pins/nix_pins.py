@@ -30,7 +30,10 @@ DEFAULT_PINS_PATH = Path.home() / ".config/nix/packages/pins.json"
 HTTP_TIMEOUT_SECONDS = 20
 _HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _VERSION_RE = re.compile(r"^v?(\d+(?:\.\d+)*)$")
+_PRERELEASE_VERSION_RE = re.compile(r"^v?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$")
 _SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
+
+PrereleaseVersion = tuple[tuple[int, ...], int, tuple[tuple[int, int, str], ...]]
 
 Status = Literal["updated", "held", "unchanged", "skipped"]
 JsonObject = dict[str, object]
@@ -69,6 +72,21 @@ def parse_version(raw: str) -> tuple[int, ...] | None:
     if not match:
         return None
     return tuple(int(part) for part in match.group(1).split("."))
+
+
+def parse_prerelease_version(raw: str) -> PrereleaseVersion | None:
+    """Parse a numeric version with optional SemVer 2.0.0 prerelease identifiers."""
+    match = _PRERELEASE_VERSION_RE.fullmatch(raw.strip())
+    if not match:
+        return None
+    core = tuple(int(part) for part in match.group(1).split("."))
+    pre_raw = match.group(2)
+    if pre_raw is None:
+        return (core, 1, ())
+    pre_parts = tuple(
+        (0, int(part), "") if part.isdigit() else (1, 0, part) for part in pre_raw.split(".")
+    )
+    return (core, 0, pre_parts)
 
 
 def strip_v(raw: str) -> str:
@@ -147,26 +165,39 @@ def evaluate_hex_manifest(
     now: datetime,
 ) -> Outcome:
     """Evaluate a Hex desktop stable.json manifest against the current pin."""
-    current_ver_str = _require_str(entry, "version", name)
-    current_ver = parse_version(current_ver_str)
-    if current_ver is None:
-        raise ValueError(f"{name}: unparseable current version {current_ver_str!r}")
-
     source = _require_obj(entry.get("source"), f"{name}.source")
     manifest_url = _require_str(source, "manifestUrl", f"{name}.source")
     target_key = _require_str(source, "target", f"{name}.source")
+    allow_prerelease = source.get("allowPrerelease", False)
+    if not isinstance(allow_prerelease, bool):
+        raise ValueError(f"{name}.source: allowPrerelease must be a boolean")
 
+    current_ver_str = _require_str(entry, "version", name)
     doc = _require_obj(manifest, f"{name} manifest")
     published_raw = _require_str(doc, "published_at", f"{name} manifest")
     published_at = parse_iso_utc(published_raw)
 
     release = _require_obj(doc.get("release"), f"{name} manifest.release")
     candidate_ver_str = strip_v(_require_str(release, "version", f"{name} manifest.release"))
-    candidate_ver = parse_version(candidate_ver_str)
-    if candidate_ver is None:
-        return Outcome(name, "skipped", f"unparseable manifest version {candidate_ver_str!r}")
 
-    if candidate_ver <= current_ver:
+    if allow_prerelease:
+        current_pre = parse_prerelease_version(current_ver_str)
+        if current_pre is None:
+            raise ValueError(f"{name}: unparseable current version {current_ver_str!r}")
+        candidate_pre = parse_prerelease_version(candidate_ver_str)
+        if candidate_pre is None:
+            return Outcome(name, "skipped", f"unparseable manifest version {candidate_ver_str!r}")
+        is_up_to_date = candidate_pre <= current_pre
+    else:
+        current_ver = parse_version(current_ver_str)
+        if current_ver is None:
+            raise ValueError(f"{name}: unparseable current version {current_ver_str!r}")
+        candidate_ver = parse_version(candidate_ver_str)
+        if candidate_ver is None:
+            return Outcome(name, "skipped", f"unparseable manifest version {candidate_ver_str!r}")
+        is_up_to_date = candidate_ver <= current_ver
+
+    if is_up_to_date:
         return Outcome(name, "unchanged", f"{current_ver_str} (up to date)")
 
     revoked_raw = release.get("revoked_versions")
