@@ -39,7 +39,18 @@ import {
   shellSecretAsk,
   type SecretContext,
 } from "./secret-paths.ts";
-import { commandName, isLoneCommand, parseCommand, segmentFromArgv, type Segment } from "./shell.ts";
+import { gitRepoReader, type GitRepoReader } from "./git-repo.ts";
+import {
+  commandName,
+  isLoneCommand,
+  MAX_NESTING,
+  mergeEnv,
+  parseCommand,
+  segmentFromArgv,
+  shellQuote,
+  type Segment,
+} from "./shell.ts";
+import { checkStaleBase, createsBranch } from "./stale-base.ts";
 import { checkPreferPnpm, checkSupplyChain, scanRawSupplyChain } from "./supply-chain.ts";
 import { isLocalCurl } from "./claude-extras.ts";
 import { checkWhatsapp } from "./whatsapp.ts";
@@ -49,10 +60,12 @@ export type PolicyName =
   | "destructive"
   | "git_add_sweep"
   | "git_hook_bypass"
+  | "git_stale_base"
   | "worktree_wipe"
   | "github_mutation"
   | "github_merge"
   | "github_protection"
+  | "github_pr_draft"
   | "prefer_pnpm"
   | "supply_chain_bypass"
   | "email_egress"
@@ -98,6 +111,8 @@ export interface PolicyOptions {
   readonly cwd?: string;
   /** Secret paths to use instead of the live srt config. */
   readonly secretPaths?: readonly string[];
+  /** Git repository metadata reader; reads from the local filesystem when absent. */
+  readonly gitRepo?: GitRepoReader;
 }
 
 export const PASS: Pass = { kind: "pass" };
@@ -133,8 +148,6 @@ export function strongest(decisions: Iterable<Decision | undefined>): Decision {
   return deny ?? ask ?? PASS;
 }
 
-const MAX_NESTING = 8;
-
 interface Unit {
   readonly segment: Segment;
   readonly env: ReadonlyMap<string, string>;
@@ -144,12 +157,6 @@ interface Expansion {
   readonly units: Unit[];
   readonly incomplete: string[];
   tooDeep: boolean;
-}
-
-function mergeEnv(outer: ReadonlyMap<string, string>, inner: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
-  if (outer.size === 0) return inner;
-  if (inner.size === 0) return outer;
-  return new Map([...outer, ...inner]);
 }
 
 function addSegment(segment: Segment, inherited: ReadonlyMap<string, string>, depth: number, acc: Expansion): void {
@@ -195,17 +202,20 @@ function checkCommitFiles(argv: readonly string[], ctx: SecretContext): Ask | un
 
 interface Context {
   readonly secrets: SecretContext;
+  readonly gitRepo: GitRepoReader;
 }
 
 function context(options: PolicyOptions): Context {
   const index = options.secretPaths ? buildSecretIndex(options.secretPaths) : currentSecretIndex();
+  const secrets: SecretContext = {
+    index,
+    own: options.own ?? [],
+    home: options.home ?? homedir(),
+    ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+  };
   return {
-    secrets: {
-      index,
-      own: options.own ?? [],
-      home: options.home ?? homedir(),
-      ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-    },
+    secrets,
+    gitRepo: options.gitRepo ?? gitRepoReader((path) => matchSecret(path, { ...secrets, own: [] }) !== undefined),
   };
 }
 
@@ -245,6 +255,9 @@ function* shellDecisions(command: string, ctx: Context): Generator<Decision | un
     yield* unitDecisions(unit, ctx, priorText);
     priorText.push(...unit.segment.words, ...unit.segment.stdinBodies);
   }
+  if (acc.units.some((unit) => createsBranch(unit.segment.argv))) {
+    yield checkStaleBase(command, { cwd: ctx.secrets.cwd, home: ctx.secrets.home, readGitRepo: ctx.gitRepo });
+  }
   for (const source of acc.incomplete) {
     yield scanRawSecrets(source, ctx.secrets);
     yield scanRawGithub(source);
@@ -274,6 +287,7 @@ export type PromptSignal = "human" | "reviewer" | "none";
 
 export interface AdapterOptions {
   readonly home?: string;
+  readonly cwd?: string;
   readonly secretPaths?: readonly string[];
   /** Claude account addresses; loaded from the Claude configs under home when absent. */
   readonly emails?: readonly string[];
@@ -301,11 +315,12 @@ function str(value: unknown): string | undefined {
 
 function policyOptions(agent: AgentName, opts: AdapterOptions, cwd: string | undefined): PolicyOptions {
   const profile = AGENT_PROFILES[agent];
+  const effectiveCwd = cwd ?? opts.cwd;
   return {
     own: profile.own,
     ...(opts.home === undefined ? {} : { home: opts.home }),
     ...(opts.secretPaths === undefined ? {} : { secretPaths: opts.secretPaths }),
-    ...(cwd === undefined ? {} : { cwd }),
+    ...(effectiveCwd === undefined ? {} : { cwd: effectiveCwd }),
   };
 }
 
@@ -324,7 +339,7 @@ function shellCommand(value: unknown): string | Deny | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   if (typeof value === "string") return value;
   if (Array.isArray(value) && value.every((part) => typeof part === "string")) {
-    return value.map((part: string) => (/^[\w@%+=:,./-]+$/.test(part) ? part : `'${part.replace(/'/g, `'\\''`)}'`)).join(" ");
+    return value.map(shellQuote).join(" ");
   }
   return inputDeny("command is not a string");
 }
@@ -570,7 +585,8 @@ export function evaluateAntigravity(payload: unknown, opts: AdapterOptions = {})
   const name = str(toolCall?.["name"]);
   const args = record(toolCall?.["args"]);
   if (!toolCall || !name || !args) return reply(inputDeny("hook payload is missing toolCall name or args"));
-  const options = policyOptions("antigravity", opts, undefined);
+  const cwd = str(args["Cwd"]) ?? str(input["cwd"]);
+  const options = policyOptions("antigravity", opts, cwd);
   if (name === "run_command") {
     const parsed = shellCommand(args["CommandLine"]);
     if (typeof parsed === "object") return reply(parsed);

@@ -6,15 +6,19 @@ import { checkAws } from "../src/aws.ts";
 import { checkDestructive } from "../src/destructive.ts";
 import {
   checkGithub,
+  checkPrDraft,
   graphqlDocMutates,
   graphqlMutationFields,
   graphqlQueryDoc,
   IMPLICIT_WRITE,
   isPrMerge,
   MERGE,
+  PR_DRAFT_REQUIRED,
   PR_MERGE,
   PROTECTION,
+  READY_PR_BYPASS_VAR,
   scanRawGithub,
+  STACK_SUBMIT_OPEN,
   UNINSPECTED_GRAPHQL,
 } from "../src/github.ts";
 import { askAsDeny, decide, resolveAsk, strongest, type Ask, type Decision } from "../src/policy.ts";
@@ -610,5 +614,215 @@ describe("aws bypass", () => {
   test("direct checkAws returns undefined for ordinary commands", () => {
     assert.equal(checkAws(["aws", "sts", "get-caller-identity"]), undefined);
     assert.equal(checkAws(["bb", "plugin", "rpc", "aws", "state"]), undefined);
+  });
+});
+
+describe("github_pr_draft", () => {
+  const prCreateDenied = [
+    "gh pr create --title t --body b",
+    "gh pr new --title t --body b",
+    "gh -R example-org/example-repo pr create --title t",
+    "gh --repo example-org/example-repo pr create --title t",
+    "gh --repo=example-org/example-repo pr create --title t",
+    "gh pr create --draft=false --title t",
+    "gh pr create --draft=0 --title t",
+    "gh pr create --draft=f --title t",
+    "gh pr create --draft --draft=false",
+    "gh pr create -tdraft",
+    "gh pr create -b-d",
+    "gh pr create -t -d",
+    'gh pr create -ft "title"',
+    "gh pr create -Rexample-org/drepo",
+    "gh pr create --title --draft",
+    'gh pr create --title="--draft"',
+    "gh pr create -- --draft",
+    "READY_PR_OK=0 gh pr create --title t",
+    "READY_PR_OK=false gh pr create --title t",
+    "gh pr create --web=false",
+    "gh pr create --dry-run=false",
+    "gh pr create -d=0",
+    "gh pr create -fd=0",
+    "gh pr create -w=false --fill",
+    "gh pr create -h=f",
+    "gh pr create -d -d=false",
+    "gh pr create --fill # --draft",
+    "gh pr create --fill # it's --draft",
+    "# note\ngh pr create --fill",
+  ];
+
+  for (const command of prCreateDenied) {
+    test(`denies non-draft pr create: ${command}`, () => {
+      assert.equal(gh(command), PR_DRAFT_REQUIRED, command);
+      const d = decide({ kind: "shell", command }, fixtureOptions());
+      assert.equal(d.kind, "deny", command);
+      assert.equal(d.policy, "github_pr_draft", command);
+      assert.equal(d.bypass, READY_PR_BYPASS_VAR, command);
+    });
+  }
+
+  const stackOpenDenied = [
+    "gh stack submit --open",
+    "gh stack submit --auto --open",
+    "gh stack submit --open=true",
+    "gh stack submit --open=1",
+    "gh -R example-org/example-repo stack submit --open",
+    "READY_PR_OK=0 gh stack submit --open",
+    "gh stack submit --open -h=false",
+  ];
+
+  for (const command of stackOpenDenied) {
+    test(`denies stack submit --open: ${command}`, () => {
+      assert.equal(gh(command), STACK_SUBMIT_OPEN, command);
+      const d = decide({ kind: "shell", command }, fixtureOptions());
+      assert.equal(d.kind, "deny", command);
+      assert.equal(d.policy, "github_pr_draft", command);
+      assert.equal(d.bypass, READY_PR_BYPASS_VAR, command);
+    });
+  }
+
+  const allowed = [
+    "gh pr create --draft --title t",
+    "gh pr create -d --title t",
+    "gh pr create --draft=true --title t",
+    "gh pr create --draft=1 --title t",
+    "gh pr create --draft=t --title t",
+    "gh pr create --draft=false --draft",
+    "gh pr create -fd",
+    "gh pr create -fd=1",
+    "gh pr create -d=0 -d",
+    "gh pr create -t=x -d",
+    "gh pr create --draft --title '# x'",
+    "gh pr create --title a#b --draft",
+    "gh pr create --draft --body 'gh pr create --fill' | cat",
+    "echo 'gh pr create --fill' | cat",
+    "printf '%s' 'gh pr create --fill' | gh pr create --draft --body-file -",
+    "gh pr create -df",
+    'gh pr create -dt "title"',
+    'gh pr create -fdt"title"',
+    "READY_PR_OK=1 gh pr create --title t",
+    "READY_PR_OK=1 gh pr create --draft=false",
+    "gh pr create --web",
+    "gh pr create -w",
+    "gh pr create -fw",
+    "gh pr create --web=true",
+    "gh pr create --dry-run",
+    "gh pr create --dry-run=true",
+    "gh pr create --help",
+    "gh pr create -h",
+    "gh pr --help create",
+    "gh pr ready",
+    "gh pr ready 12",
+    "gh pr ready 12 --undo",
+    "gh stack submit",
+    "gh stack submit --auto",
+    "gh stack submit --open=false",
+    "gh stack submit --open --help",
+    "gh stack submit --remote --open",
+    "gh stack submit -- --open",
+    "READY_PR_OK=1 gh stack submit --open",
+  ];
+
+  for (const command of allowed) {
+    test(`allows: ${command}`, () => {
+      assert.equal(gh(command), undefined, command);
+      assert.equal(decide({ kind: "shell", command }, fixtureOptions()).kind, "pass", command);
+    });
+  }
+
+  test("scripts piped into a shell and function bodies are checked", () => {
+    for (const command of [
+      "printf '%s\\n' 'gh pr create --fill' | bash",
+      "echo 'gh pr create --fill' | sudo sh -s",
+      "(echo gh pr create --fill) | bash",
+      "function publish { gh pr create --fill; }; publish",
+    ]) {
+      const d = decide({ kind: "shell", command }, fixtureOptions());
+      assert.equal(d.kind === "deny" && d.policy, "github_pr_draft", command);
+    }
+  });
+
+  test("aliases that open PRs or stop at the noun deny", () => {
+    const verdict = (command: string) => decide({ kind: "shell", command }, fixtureOptions());
+    for (const command of [
+      "gh alias set publish 'pr create --fill' && gh publish",
+      "gh alias set publish 'pr create --draft'",
+      "gh alias set publish 'pr -R example-org/example-repo new'",
+      "gh alias set --shell publish '!gh pr create --fill'",
+      "gh alias set publish '!git push && gh pr create --fill'",
+      "gh alias set send 'stack submit --open'",
+    ]) {
+      const d = verdict(command);
+      assert.equal(d.kind === "deny" && d.policy, "github_pr_draft", command);
+      assert.equal(d.kind === "deny" && d.bypass, READY_PR_BYPASS_VAR, command);
+    }
+    assert.equal(verdict("READY_PR_OK=1 gh alias set publish 'pr create'").kind, "pass");
+    const noun = verdict("READY_PR_OK=1 gh alias set p pr");
+    assert.equal(noun.kind === "deny" && noun.policy, "github_merge");
+    for (const command of ["gh alias set pv 'pr view'", "gh alias set co 'pr checkout'", "gh alias list"]) {
+      assert.equal(verdict(command).kind, "pass", command);
+    }
+  });
+
+  test("raw scan stays linear on repeated options", () => {
+    for (const unit of ["-a ", "-a b ", "--x y ", "gh pr create ", "gh "]) {
+      const command = `gh ${unit.repeat(50_000)}'unclosed`;
+      const started = performance.now();
+      scanRawGithub(command);
+      assert.ok(performance.now() - started < 1000, unit);
+    }
+  });
+
+  test("precedence: unhatched denials win over github_pr_draft; github_pr_draft beats asks", () => {
+    const attr = decide({ kind: "shell", command: 'gh pr create --body "Generated with Claude Code"' }, fixtureOptions());
+    assert.equal(attr.kind, "deny");
+    assert.equal(attr.policy, "self_attribution");
+
+    const merge = decide(
+      { kind: "shell", command: "gh pr create --title t && gh api -X PUT repos/example-org/example-repo/pulls/1/merge" },
+      fixtureOptions(),
+    );
+    assert.equal(merge.kind, "deny");
+    assert.equal(merge.policy, "github_merge");
+
+    const implicit = decide(
+      { kind: "shell", command: "gh pr create --title t && gh api repos/example-org/example-repo/issues -f title=x" },
+      fixtureOptions(),
+    );
+    assert.equal(implicit.kind, "deny");
+    assert.equal(implicit.policy, "github_mutation");
+
+    const vsPrMerge = decide(
+      { kind: "shell", command: "gh pr create --title t && gh pr merge 1" },
+      fixtureOptions(),
+    );
+    assert.equal(vsPrMerge.kind, "deny");
+    assert.equal(vsPrMerge.policy, "github_pr_draft");
+  });
+
+  test("direct checkPrDraft and scanRawGithub handle incomplete commands", () => {
+    assert.equal(checkPrDraft(["gh", "pr", "create", "--title", "t"], new Map()), PR_DRAFT_REQUIRED);
+    assert.equal(checkPrDraft(["gh", "pr", "create", "--draft"], new Map()), undefined);
+    assert.equal(checkPrDraft(["gh", "stack", "submit", "--open"], new Map()), STACK_SUBMIT_OPEN);
+    assert.equal(checkPrDraft(["gh", "stack", "submit"], new Map()), undefined);
+
+    assert.equal(scanRawGithub("gh pr create --title 'unclosed"), PR_DRAFT_REQUIRED);
+    assert.equal(scanRawGithub("gh pr create --draft --title 'unclosed"), undefined);
+    assert.equal(scanRawGithub("READY_PR_OK=1 gh pr create --title 'unclosed"), undefined);
+    assert.equal(scanRawGithub("gh stack submit --open 'unclosed"), STACK_SUBMIT_OPEN);
+    assert.equal(scanRawGithub("gh stack submit --auto 'unclosed"), undefined);
+    assert.equal(
+      scanRawGithub("gh pr create --title 'unclosed; gh api -X PUT repos/example-org/example-repo/pulls/1/merge 'x"),
+      MERGE,
+    );
+
+    const incompleteDeny = decide({ kind: "shell", command: "gh pr create --title 'unclosed" }, fixtureOptions());
+    assert.equal(incompleteDeny.kind, "deny");
+    assert.equal(incompleteDeny.policy, "github_pr_draft");
+
+    const incompleteDraftPass = decide(
+      { kind: "shell", command: "gh pr create --draft --title 'unclosed" },
+      fixtureOptions(),
+    );
+    assert.equal(incompleteDraftPass.kind, "pass");
   });
 });

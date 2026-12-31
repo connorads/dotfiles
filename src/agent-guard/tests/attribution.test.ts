@@ -121,8 +121,8 @@ describe("self-attribution in gh bodies", () => {
 
   const allowed = [
     "gh pr view 123",
-    'gh pr create --body "just a normal PR"',
-    'gh pr create --title t --body "Mention Claude Code in docs"',
+    'gh pr create --draft --body "just a normal PR"',
+    'gh pr create --draft --title t --body "Mention Claude Code in docs"',
   ];
 
   for (const command of allowed) {

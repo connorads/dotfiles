@@ -424,7 +424,7 @@
   {"name":"commit: --file= reads a secret","source":"new","request":{"kind":"shell","command":"git commit --file=~/.aws/credentials"},"decision":"ask","policy":"secret_path"},
   {"name":"commit ok: -F message file","source":"new","request":{"kind":"shell","command":"git commit -F /tmp/msg.txt"},"decision":"pass"},
   {"name":"heredoc ok: commit body is data","source":"new","request":{"kind":"shell","command":"git commit -F - <<'EOF'\nfix: stop reading ~/.ssh\n\nrm -rf is blocked; so is git push --force\nEOF"},"decision":"pass"},
-  {"name":"heredoc ok: pr body is data","source":"new","request":{"kind":"shell","command":"gh pr create --title t --body-file - <<'EOF'\nnpx is denied, and so is rm -rf\nEOF"},"decision":"pass"},
+  {"name":"heredoc ok: pr body is data","source":"new","request":{"kind":"shell","command":"gh pr create --draft --title t --body-file - <<'EOF'\nnpx is denied, and so is rm -rf\nEOF"},"decision":"pass"},
   {"name":"heredoc ok: cat into file","source":"new","request":{"kind":"shell","command":"cat <<EOF > notes.md\nnever run git push --force\nEOF"},"decision":"pass"},
   {"name":"heredoc ok: tab-stripped","source":"new","request":{"kind":"shell","command":"cat <<-EOF\n\trm -rf /tmp/x\n\tEOF\necho done"},"decision":"pass"},
   {"name":"heredoc ok: apostrophe in body","source":"new","request":{"kind":"shell","command":"git commit -F - <<'EOF'\nIt's done\nEOF"},"decision":"pass"},
@@ -577,5 +577,16 @@
   {"name":"aws bypass ok: bb plugin rpc inspect aws setChoice","source":"new","request":{"kind":"shell","command":"bb plugin rpc inspect aws setChoice"},"decision":"pass"},
 
   {"name":"aws bypass ok: commit message mentions granted","source":"new","request":{"kind":"shell","command":"git commit -m \"block granted, assume, aws sso login and ~/.granted\""},"decision":"pass"},
-  {"name":"aws bypass: substitution inside commit message still denies","source":"new","request":{"kind":"shell","command":"git commit -m \"$(granted credential-process --profile prod)\""},"decision":"deny","policy":"aws_bypass"}
+  {"name":"aws bypass: substitution inside commit message still denies","source":"new","request":{"kind":"shell","command":"git commit -m \"$(granted credential-process --profile prod)\""},"decision":"deny","policy":"aws_bypass"},
+
+  {"name":"github pr draft: gh pr create without draft denies","source":"new","request":{"kind":"shell","command":"gh pr create --title \"feat: widget\" --body \"details\""},"decision":"deny","policy":"github_pr_draft"},
+  {"name":"github pr draft: gh pr new without draft denies","source":"new","request":{"kind":"shell","command":"gh pr new --title \"feat: widget\" --body \"details\""},"decision":"deny","policy":"github_pr_draft"},
+  {"name":"github pr draft: gh pr create --draft=false denies","source":"new","request":{"kind":"shell","command":"gh pr create --draft=false --title \"feat: widget\""},"decision":"deny","policy":"github_pr_draft"},
+  {"name":"github pr draft: gh stack submit --open denies","source":"new","request":{"kind":"shell","command":"gh stack submit --open"},"decision":"deny","policy":"github_pr_draft"},
+  {"name":"github pr draft ok: gh pr create --draft passes","source":"new","request":{"kind":"shell","command":"gh pr create --draft --title \"feat: widget\" --body \"details\""},"decision":"pass"},
+  {"name":"github pr draft ok: gh pr create -d passes","source":"new","request":{"kind":"shell","command":"gh pr create -d --title \"feat: widget\""},"decision":"pass"},
+  {"name":"github pr draft ok: gh pr create --web passes","source":"new","request":{"kind":"shell","command":"gh pr create --web"},"decision":"pass"},
+  {"name":"github pr draft ok: gh pr ready passes","source":"new","request":{"kind":"shell","command":"gh pr ready 12"},"decision":"pass"},
+  {"name":"github pr draft ok: gh stack submit --auto passes","source":"new","request":{"kind":"shell","command":"gh stack submit --auto"},"decision":"pass"},
+  {"name":"github pr draft ok: READY_PR_OK=1 bypasses","source":"new","request":{"kind":"shell","command":"READY_PR_OK=1 gh pr create --title \"feat: widget\""},"decision":"pass"}
 ]

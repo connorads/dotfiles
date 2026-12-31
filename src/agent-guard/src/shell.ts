@@ -3,6 +3,7 @@
 // Not a shell. It recovers enough structure for textual guards to reason per
 // command: typed tokens keep quoted separators literal, `<`/`>` split from
 // words so `cat<file` cannot hide a path, newlines and `( ) &` split commands,
+// `#` at a word boundary starts a comment,
 // heredoc bodies stay opaque data, and command substitutions (`$(...)`,
 // backticks, `<(...)`) are returned as nested sources to analyse on their own.
 //
@@ -19,6 +20,8 @@ export interface Token {
   readonly text: string;
   /** word: any part was quoted. heredoc: delimiter was quoted (body is literal). */
   readonly quoted: boolean;
+  /** Command substitutions this token runs, as source text. */
+  readonly substitutions: readonly string[];
 }
 
 export interface LexResult {
@@ -44,6 +47,10 @@ export interface Segment {
   readonly stdinBodies: readonly string[];
   /** Commands this one runs in turn: `bash -c`, `eval`, `find -exec`, `xargs`, a heredoc fed to a shell. */
   readonly nested: readonly NestedCommand[];
+  /** Directories a wrapper changes to first (`env -C`, `sudo -D`), in order. */
+  readonly chdir: readonly string[];
+  /** Command substitutions in this command's words and heredocs, as source text. */
+  readonly substitutions: readonly string[];
 }
 
 export interface ParsedCommand {
@@ -51,6 +58,9 @@ export interface ParsedCommand {
   readonly substitutions: readonly string[];
   readonly complete: boolean;
 }
+
+/** Levels of commands run by commands (`bash -c`, `$(...)`) that policies follow. */
+export const MAX_NESTING = 8;
 
 export const BB_COMMANDS: ReadonlySet<string> = new Set(["bb", "$BB_CLI", "${BB_CLI}"]);
 
@@ -64,6 +74,8 @@ interface LexState {
   /** >0 while scanning inside a substitution: nested ones are found when it is re-lexed. */
   substDepth: number;
   readonly substitutions: string[];
+  /** Count of `substitutions` already attached to a token. */
+  attached: number;
 }
 
 interface PendingHeredoc {
@@ -77,7 +89,20 @@ const ENV_ASSIGNMENT_RE = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
 const FD_PREFIX_RE = /^[0-9]+$/;
 
 function sep(text: string): Token {
-  return { kind: "sep", text, quoted: false };
+  return { kind: "sep", text, quoted: false, substitutions: [] };
+}
+
+function redir(text: string): Token {
+  return { kind: "redir", text, quoted: false, substitutions: [] };
+}
+
+/** Substitutions recorded since the last token that could hold them. */
+function takeSubstitutions(st: LexState): readonly string[] {
+  // Inside a substitution nothing is recorded, and what is pending belongs to the outer word.
+  if (st.substDepth > 0) return [];
+  const taken = st.substitutions.slice(st.attached);
+  st.attached = st.substitutions.length;
+  return taken;
 }
 
 function unterminated(st: LexState, what: string): void {
@@ -210,6 +235,7 @@ function scanExpansions(parent: LexState, body: string): void {
     incomplete: false,
     substDepth: 0,
     substitutions: parent.substitutions,
+    attached: 0,
   };
   while (st.i < body.length) {
     const ch = body[st.i]!;
@@ -239,7 +265,7 @@ function readHeredocs(st: LexState, pending: PendingHeredoc[], tokens: Token[]):
       body += line + "\n";
     }
     if (!doc.quoted) scanExpansions(st, body);
-    tokens.push({ kind: "heredoc", text: body, quoted: doc.quoted });
+    tokens.push({ kind: "heredoc", text: body, quoted: doc.quoted, substitutions: takeSubstitutions(st) });
   }
   pending.length = 0;
 }
@@ -264,7 +290,7 @@ function lexUntil(st: LexState, inSubst: boolean): { tokens: Token[]; closed: bo
       pending.push({ delimiter: word, quoted: wordQuoted, stripTabs: expectDelimiter.stripTabs });
       expectDelimiter = undefined;
     }
-    tokens.push({ kind: "word", text: word, quoted: wordQuoted });
+    tokens.push({ kind: "word", text: word, quoted: wordQuoted, substitutions: takeSubstitutions(st) });
     word = "";
     inWord = false;
     wordQuoted = false;
@@ -282,6 +308,9 @@ function lexUntil(st: LexState, inSubst: boolean): { tokens: Token[]; closed: bo
       st.i += 1;
       readHeredocs(st, pending, tokens);
       tokens.push(sep("\n"));
+    } else if (ch === "#" && !inWord) {
+      const end = src.indexOf("\n", st.i);
+      st.i = end === -1 ? src.length : end;
     } else if (ch === "\\") {
       if (next === "\n") st.i += 2;
       else if (next === undefined) st.i += 1;
@@ -324,7 +353,7 @@ function lexUntil(st: LexState, inSubst: boolean): { tokens: Token[]; closed: bo
       pushWord();
       st.i += 2;
       const inner = readSubstitution(st);
-      tokens.push({ kind: "word", text: `${ch}(${inner})`, quoted: false });
+      tokens.push({ kind: "word", text: `${ch}(${inner})`, quoted: false, substitutions: takeSubstitutions(st) });
     } else if (ch === "(" || ch === ")") {
       pushWord();
       st.i += 1;
@@ -347,7 +376,7 @@ function lexUntil(st: LexState, inSubst: boolean): { tokens: Token[]; closed: bo
       } else if (next === ">") {
         const op = src[st.i + 2] === ">" ? "&>>" : "&>";
         st.i += op.length;
-        tokens.push({ kind: "redir", text: op, quoted: false });
+        tokens.push(redir(op));
       } else {
         st.i += 1;
         tokens.push(sep("&"));
@@ -366,7 +395,7 @@ function lexUntil(st: LexState, inSubst: boolean): { tokens: Token[]; closed: bo
       } else pushWord();
       const op = REDIRECT_OPS.find((candidate) => src.startsWith(candidate, st.i))!;
       st.i += op.length;
-      tokens.push({ kind: "redir", text: prefix + op, quoted: false });
+      tokens.push(redir(prefix + op));
       if (op === "<<" || op === "<<-") expectDelimiter = { stripTabs: op === "<<-" };
     } else {
       word += ch;
@@ -390,6 +419,7 @@ export function lex(source: string, lenient = false): LexResult | undefined {
     incomplete: false,
     substDepth: 0,
     substitutions: [],
+    attached: 0,
   };
   try {
     const { tokens } = lexUntil(st, false);
@@ -398,20 +428,6 @@ export function lex(source: string, lenient = false): LexResult | undefined {
     if (error instanceof LexError) return undefined;
     throw error;
   }
-}
-
-/** Split tokens at command separators, dropping empty groups. */
-export function splitTokens(tokens: readonly Token[]): Token[][] {
-  const groups: Token[][] = [];
-  let current: Token[] = [];
-  for (const token of tokens) {
-    if (token.kind === "sep") {
-      if (current.length > 0) groups.push(current);
-      current = [];
-    } else current.push(token);
-  }
-  if (current.length > 0) groups.push(current);
-  return groups;
 }
 
 /** Final path component, so `/bin/rm` and `rm` name the same command. */
@@ -452,6 +468,21 @@ const WRAPPERS: ReadonlyMap<string, WrapperSpec> = new Map([
   ["exec", { short: new Set(["-a"]), long: new Set(), operands: 0 }],
 ]);
 
+const CHDIR_FLAGS: ReadonlyMap<string, readonly [string, string]> = new Map([
+  ["sudo", ["-D", "--chdir"]],
+  ["env", ["-C", "--chdir"]],
+]);
+
+/** Directory a wrapper's option word changes to: `-C dir`, `-Cdir`, `--chdir dir` or `--chdir=dir`. */
+function wrapperChdir(wrapper: string, word: string, next: string | undefined): string | undefined {
+  const flags = CHDIR_FLAGS.get(wrapper);
+  if (!flags) return undefined;
+  const [short, long] = flags;
+  if (word === short || word === long) return next;
+  if (word.startsWith(`${long}=`)) return word.slice(long.length + 1);
+  return word.startsWith(short) ? word.slice(short.length) : undefined;
+}
+
 const XARGS_SPEC: WrapperSpec = {
   short: new Set(["-a", "-d", "-E", "-I", "-J", "-L", "-n", "-P", "-R", "-S", "-s"]),
   long: new Set(["--arg-file", "--delimiter", "--max-lines", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"]),
@@ -477,12 +508,14 @@ interface Resolved {
   readonly nested: NestedCommand[];
   /** A shell with no -c string and no script operand: it runs its stdin. */
   readonly shellReadsStdin: boolean;
+  readonly chdir: readonly string[];
 }
 
 /** Strip env prefixes and known wrappers to reach the command that runs. */
 export function resolveCommand(words: readonly string[]): Resolved {
   const env = new Map<string, string>();
   const nested: NestedCommand[] = [];
+  const chdir: string[] = [];
   let i = 0;
   let shellReadsStdin = false;
 
@@ -498,7 +531,12 @@ export function resolveCommand(words: readonly string[]): Resolved {
     const wrapper = WRAPPERS.get(name);
 
     if (wrapper) {
-      i = skipOptions(words, i + 1, wrapper);
+      const end = skipOptions(words, i + 1, wrapper);
+      for (let j = i + 1; j < end; j += 1) {
+        const dir = wrapperChdir(name, words[j]!, words[j + 1]);
+        if (dir !== undefined) chdir.push(dir);
+      }
+      i = end;
     } else if (PREFIX_KEYWORDS.has(name)) {
       i += 1;
       while (i < words.length && words[i]!.startsWith("-") && words[i] !== "-") {
@@ -508,6 +546,9 @@ export function resolveCommand(words: readonly string[]): Resolved {
         }
         i += 1;
       }
+    } else if (name === "function") {
+      // `function name {`: the body's first command follows the name.
+      i += 2;
     } else if (name === "env") {
       i += 1;
       while (i < words.length) {
@@ -527,8 +568,10 @@ export function resolveCommand(words: readonly string[]): Resolved {
         if (split !== undefined) {
           const rest = words.slice(word === "-S" || word === "--split-string" ? i + 2 : i + 1);
           nested.push({ kind: "source", text: [split, ...rest].join(" ") });
-          return { argv: [], env, nested, shellReadsStdin };
+          return { argv: [], env, nested, shellReadsStdin, chdir };
         }
+        const dir = wrapperChdir(name, word, words[i + 1]);
+        if (dir !== undefined) chdir.push(dir);
         i += ["-u", "-C", "--unset", "--chdir"].includes(word) ? 2 : 1;
       }
     } else if (name === "xargs") {
@@ -587,7 +630,7 @@ export function resolveCommand(words: readonly string[]): Resolved {
 
   const argv = words.slice(i);
   if (commandName(argv[0]) === "find") nested.push(...findExecCommands(argv));
-  return { argv, env, nested, shellReadsStdin };
+  return { argv, env, nested, shellReadsStdin, chdir };
 }
 
 const FIND_EXEC = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
@@ -604,8 +647,35 @@ function findExecCommands(argv: readonly string[]): NestedCommand[] {
   return out;
 }
 
-/** Build a segment from one separator-free token group. */
-export function buildSegment(tokens: readonly Token[]): Segment {
+const MAX_LITERAL_OUTPUT = 1024 * 1024;
+
+function decodeEscapes(text: string): string {
+  return text.replace(/\\([nt\\])/g, (_, ch: string) => (ch === "n" ? "\n" : ch === "t" ? "\t" : "\\"));
+}
+
+/** What `echo`, `printf` or `cat <<EOF` writes, as far as its literal words show. */
+function literalOutput(segment: Segment): string | undefined {
+  const name = commandName(segment.argv[0]);
+  if (name === "cat") return segment.stdinBodies.length > 0 ? segment.stdinBodies.join("\n") : undefined;
+  if (name === "echo") {
+    let first = 1;
+    while (/^-[neE]+$/.test(segment.argv[first] ?? "")) first += 1;
+    return decodeEscapes(segment.argv.slice(first).join(" "));
+  }
+  if (name !== "printf") return undefined;
+  const [format = "", ...args] = segment.argv.slice(segment.argv[1] === "--" ? 2 : 1);
+  let out = "";
+  let used = 0;
+  let before: number;
+  do {
+    before = used;
+    out += format.replace(/%%|%[-+ #0-9.]*[A-Za-z]/g, (spec) => (spec === "%%" ? "%" : args[used++] ?? ""));
+  } while (used > before && used < args.length && out.length < MAX_LITERAL_OUTPUT);
+  return decodeEscapes([out, ...args.slice(used)].join("\n"));
+}
+
+/** Build a segment from one separator-free token group; `pipedFrom` is the command piped into it. */
+export function buildSegment(tokens: readonly Token[], pipedFrom?: Segment): Segment {
   const words: string[] = [];
   const plain: string[] = [];
   const stdinBodies: string[] = [];
@@ -626,27 +696,64 @@ export function buildSegment(tokens: readonly Token[]): Segment {
       }
     }
   }
-  const resolved = resolveCommand(plain);
+  const { shellReadsStdin, ...resolved } = resolveCommand(plain);
   const nested = [...resolved.nested];
-  if (resolved.shellReadsStdin) {
+  if (shellReadsStdin) {
     for (const body of stdinBodies) nested.push({ kind: "source", text: body });
+    const piped = pipedFrom && literalOutput(pipedFrom);
+    if (piped) nested.push({ kind: "source", text: piped });
   }
-  return { words, argv: resolved.argv, env: resolved.env, stdinBodies, nested };
+  return { ...resolved, words, stdinBodies, nested, substitutions: tokens.flatMap((token) => token.substitutions) };
 }
 
 /** Segment for an argv that a wrapper runs directly (find -exec). */
 export function segmentFromArgv(argv: readonly string[]): Segment {
-  return buildSegment(argv.map((text) => ({ kind: "word", text, quoted: true })));
+  return buildSegment(argv.map((text) => ({ kind: "word", text, quoted: true, substitutions: [] })));
 }
 
-/** Parse a command into segments, falling back to lenient lexing. */
+/** Lex a command, falling back to lenient lexing. */
+export function lexCommand(source: string): LexResult {
+  return lex(source) ?? lex(source, true)!;
+}
+
+export function isPipe(token: Token | undefined): boolean {
+  return token?.kind === "sep" && (token.text === "|" || token.text === "|&");
+}
+
+/** Parse a command into segments split at every separator. */
 export function parseCommand(source: string): ParsedCommand {
-  const lexed = lex(source) ?? lex(source, true)!;
-  return {
-    segments: splitTokens(lexed.tokens).map(buildSegment),
-    substitutions: lexed.substitutions,
-    complete: lexed.complete,
-  };
+  const { tokens, substitutions, complete } = lexCommand(source);
+  const segments: Segment[] = [];
+  let start = 0;
+  let piped = false;
+  for (let i = 0; i <= tokens.length; i += 1) {
+    const token = tokens[i];
+    if (token && token.kind !== "sep") continue;
+    if (i > start) {
+      const pipedFrom = piped ? segments.findLast((segment) => segment.argv.length > 0) : undefined;
+      segments.push(buildSegment(tokens.slice(start, i), pipedFrom));
+      piped = false;
+    }
+    // A newline or `(` after `|` keeps the next command on the pipe.
+    if (isPipe(token)) piped = true;
+    else if (token?.text !== "\n" && token?.text !== "(") piped = false;
+    start = i + 1;
+  }
+  return { segments, substitutions, complete };
+}
+
+export function mergeEnv(
+  outer: ReadonlyMap<string, string>,
+  inner: ReadonlyMap<string, string>,
+): ReadonlyMap<string, string> {
+  if (outer.size === 0) return inner;
+  if (inner.size === 0) return outer;
+  return new Map([...outer, ...inner]);
+}
+
+/** Quote a word so a POSIX shell reads it back unchanged. */
+export function shellQuote(word: string): string {
+  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
 }
 
 /**

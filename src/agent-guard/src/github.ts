@@ -18,15 +18,19 @@
 // `api` deny, and so does printing the token (`gh auth token`,
 // `gh auth status --show-token`).
 //
+// PRs open as drafts: `gh pr create` without `--draft`, `gh stack submit
+// --open` and aliases for either deny with a `READY_PR_OK=1` hatch.
+//
 // `gh api graphql` always POSTs. The read/write signal is the operation type
 // in the `query` document: query/subscription/fragment pass, a mutation must
 // state its method, and an uninspectable document denies without a hatch.
 
-import { BB_COMMANDS, commandName } from "./shell.ts";
+import { BB_COMMANDS, commandName, parseCommand } from "./shell.ts";
 import { BYPASS_FALSEY, isBypassed } from "./secret-paths.ts";
 import type { Ask, Deny } from "./policy.ts";
 
 export const MUTATE_BYPASS_VAR = "MUTATE_OK";
+export const READY_PR_BYPASS_VAR = "READY_PR_OK";
 const MUTATING_METHODS: ReadonlySet<string> = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const FIELD_FLAGS: ReadonlySet<string> = new Set(["-f", "-F", "--field", "--raw-field"]);
 const GH_API_OTHER_VALUE_FLAGS: ReadonlySet<string> = new Set([
@@ -91,7 +95,7 @@ export const ALIAS: Deny = {
   kind: "deny",
   policy: "github_merge",
   reason:
-    "Blocked `gh alias` whose expansion mentions `merge` or `api`, or reads from a file or stdin. An alias would "
+    "Blocked `gh alias` whose expansion mentions `merge` or `api`, is only `pr` or `stack`, or reads from a file or stdin. An alias would "
     + "hide a merge or API write behind a name the guard cannot read. Run the command itself, or ask the user to add the alias.",
 };
 
@@ -101,6 +105,36 @@ export const AUTH_TOKEN: Deny = {
   reason:
     "Blocked printing the GitHub token (`gh auth token`, `gh auth status --show-token`). It can merge PRs and edit "
     + "branch protection outside every guard. Run `gh` commands directly; they authenticate on their own.",
+};
+
+export const PR_DRAFT_REQUIRED: Deny = {
+  kind: "deny",
+  policy: "github_pr_draft",
+  reason:
+    "Blocked opening a non-draft PR (`gh pr create` without `--draft`). Open PRs as drafts with `--draft` (`-d`) "
+    + "first, then mark ready with `gh pr ready` once checks and review are done. If the user explicitly asked for a "
+    + `ready-for-review PR, re-run with a \`${READY_PR_BYPASS_VAR}=1\` prefix.`,
+  bypass: READY_PR_BYPASS_VAR,
+};
+
+export const STACK_SUBMIT_OPEN: Deny = {
+  kind: "deny",
+  policy: "github_pr_draft",
+  reason:
+    "Blocked `gh stack submit --open`, which marks stack PRs ready for review immediately. Omit `--open` (or pass "
+    + "`--auto`) to open stack PRs as drafts first. If the user explicitly asked for ready-for-review PRs, re-run "
+    + `with a \`${READY_PR_BYPASS_VAR}=1\` prefix.`,
+  bypass: READY_PR_BYPASS_VAR,
+};
+
+export const PR_ALIAS: Deny = {
+  kind: "deny",
+  policy: "github_pr_draft",
+  reason:
+    "Blocked `gh alias` that expands to `gh pr create` or `gh stack submit`. Its name would hide whether a PR opens as "
+    + "a draft. Run the command itself with `--draft`. If the user explicitly asked for the alias, re-run with a "
+    + `\`${READY_PR_BYPASS_VAR}=1\` prefix.`,
+  bypass: READY_PR_BYPASS_VAR,
 };
 
 function explicitWrite(methods: ReadonlySet<string>): Deny {
@@ -302,18 +336,117 @@ export function isPrMerge(argv: readonly string[]): boolean {
   return (noun === "pr" || noun === "stack") && verb === "merge";
 }
 
+interface FlagSpec {
+  /** Boolean flags the check reads, by name, with their shorthand if any. */
+  readonly bools: Readonly<Record<string, string>>;
+  /** Shorthands and long names that take a value. */
+  readonly values: ReadonlySet<string>;
+}
+
+const PR_CREATE_FLAGS: FlagSpec = {
+  bools: { "--help": "h", "--draft": "d", "--web": "w", "--dry-run": "" },
+  values: new Set([
+    "a", "B", "b", "F", "H", "l", "m", "p", "r", "T", "t", "R",
+    "--assignee", "--attach", "--base", "--body", "--body-file", "--head", "--label", "--milestone", "--project",
+    "--recover", "--reviewer", "--template", "--title", "--repo",
+  ]),
+};
+
+const STACK_SUBMIT_FLAGS: FlagSpec = {
+  bools: { "--help": "h", "--open": "" },
+  values: new Set(["R", "--remote", "--repo"]),
+};
+
+function isPflagTrue(raw: string): boolean {
+  return /^(?:true|t|1)$/i.test(raw);
+}
+
+/** The boolean flags left on after pflag reads the arguments; the last spelling of a flag wins. */
+function enabledFlags(args: readonly string[], spec: FlagSpec): ReadonlySet<string> {
+  const on = new Set<string>();
+  const set = (name: string, value: boolean): unknown => (value ? on.add(name) : on.delete(name));
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (arg === "--") break;
+    if (!arg.startsWith("-") || arg === "-") continue;
+    if (arg.startsWith("--")) {
+      const eq = arg.indexOf("=");
+      const name = eq === -1 ? arg : arg.slice(0, eq);
+      if (name in spec.bools) set(name, eq === -1 || isPflagTrue(arg.slice(eq + 1)));
+      else if (eq === -1 && spec.values.has(name)) i += 1;
+      continue;
+    }
+    for (let k = 1; k < arg.length; k += 1) {
+      const short = arg[k]!;
+      if (spec.values.has(short)) {
+        if (k === arg.length - 1) i += 1;
+        break;
+      }
+      const name = Object.keys(spec.bools).find((long) => spec.bools[long] === short);
+      // `-fd=0`: the rest of the cluster is this flag's value.
+      const explicit = arg[k + 1] === "=";
+      if (name) set(name, !explicit || isPflagTrue(arg.slice(k + 2)));
+      if (explicit) break;
+    }
+  }
+  return on;
+}
+
+function ghSubcommandArgs(
+  argv: readonly string[],
+): { readonly noun: string; readonly verb: string; readonly rest: readonly string[] } | undefined {
+  if (commandName(argv[0]) !== "gh") return undefined;
+  const positionals: string[] = [];
+  for (let i = 1; i < argv.length; i += 1) {
+    const arg = argv[i]!;
+    if (arg === "--") return undefined;
+    if (arg.startsWith("-") && arg !== "-") {
+      if (arg === "-h" || arg === "--help") return undefined;
+      if (arg.startsWith("--help=")) {
+        if (isPflagTrue(arg.slice("--help=".length))) return undefined;
+        continue;
+      }
+      if (GH_VALUE_FLAGS.has(arg)) i += 1;
+      continue;
+    }
+    positionals.push(arg);
+    if (positionals.length === 2) {
+      return { noun: positionals[0]!, verb: positionals[1]!, rest: argv.slice(i + 1) };
+    }
+  }
+  return undefined;
+}
+
+/** Require `--draft` on `gh pr create`/`new` and block `gh stack submit --open`. */
+export function checkPrDraft(argv: readonly string[], env: ReadonlyMap<string, string>): Deny | undefined {
+  const sub = ghSubcommandArgs(argv);
+  if (!sub || isBypassed(env, READY_PR_BYPASS_VAR)) return undefined;
+  if (sub.noun === "pr" && (sub.verb === "create" || sub.verb === "new")) {
+    // Every flag here either opens no PR yet or opens it as a draft.
+    return enabledFlags(sub.rest, PR_CREATE_FLAGS).size > 0 ? undefined : PR_DRAFT_REQUIRED;
+  }
+  if (sub.noun === "stack" && sub.verb === "submit") {
+    const on = enabledFlags(sub.rest, STACK_SUBMIT_FLAGS);
+    return on.has("--open") && !on.has("--help") ? STACK_SUBMIT_OPEN : undefined;
+  }
+  return undefined;
+}
+
 function isTokenPrint(argv: readonly string[]): boolean {
   const [noun, verb] = ghVerbs(argv);
   if (noun !== "auth") return false;
   return verb === "token" || (verb === "status" && argv.some((arg) => arg === "-t" || arg === "--show-token"));
 }
 
-/** `gh alias import`, or `gh alias set` whose expansion mentions merge/api or reads stdin. */
-function isRiskyAlias(argv: readonly string[]): boolean {
+/**
+ * `gh alias import`, or `gh alias set` whose expansion the guard cannot read,
+ * mentions merge/api, stops at `pr` or `stack`, or opens PRs.
+ */
+function checkAlias(argv: readonly string[], env: ReadonlyMap<string, string>): Deny | undefined {
   const [noun, verb] = ghVerbs(argv);
-  if (noun !== "alias") return false;
-  if (verb === "import") return true;
-  if (verb !== "set") return false;
+  if (noun !== "alias") return undefined;
+  if (verb === "import") return ALIAS;
+  if (verb !== "set") return undefined;
   const positionals: string[] = [];
   let options = true;
   for (let i = argv.indexOf("set") + 1; i < argv.length; i += 1) {
@@ -325,9 +458,21 @@ function isRiskyAlias(argv: readonly string[]): boolean {
     if (options && arg.startsWith("-") && arg !== "-") continue;
     positionals.push(arg);
   }
-  const expansion = positionals.slice(1);
-  if (expansion.length === 0 || expansion.includes("-")) return true;
-  return /\b(?:merge|api)\b/i.test(expansion.join(" ").replace(/["'\\]/g, ""));
+  const expansion = positionals.slice(1).join(" ");
+  if (expansion === "" || positionals.includes("-", 1)) return ALIAS;
+  if (/\b(?:merge|api)\b/i.test(expansion.replace(/["'\\]/g, ""))) return ALIAS;
+
+  let opensPr = false;
+  // `!` marks a shell alias; a plain one runs as `gh <expansion>`.
+  for (const segment of parseCommand(expansion.replace(/^!/, "")).segments) {
+    const gh = commandName(segment.argv[0]) === "gh" ? segment.argv : ["gh", ...segment.argv];
+    const [group, action] = ghVerbs(gh);
+    if (group !== "pr" && group !== "stack") continue;
+    if (action === undefined) return ALIAS;
+    // Later arguments such as `--draft=false` stay out of sight, so any PR-opening expansion counts.
+    if (group === "pr" ? action === "create" || action === "new" : action === "submit") opensPr = true;
+  }
+  return opensPr && !isBypassed(env, READY_PR_BYPASS_VAR) ? PR_ALIAS : undefined;
 }
 
 function unhatchedPath(endpoints: readonly string[]): Deny | undefined {
@@ -950,10 +1095,11 @@ export function checkGithub(argv: readonly string[], env: ReadonlyMap<string, st
   if (isPrMerge(argv)) return PR_MERGE;
   if (BB_COMMANDS.has(commandName(argv[0])) && (isBbPrMergeCli(argv) || isBbPrMergeRpc(argv))) return BB_PR_MERGE;
   if (isTokenPrint(argv)) return AUTH_TOKEN;
-  if (isRiskyAlias(argv)) return ALIAS;
+  const alias = checkAlias(argv, env);
+  if (alias) return alias;
   const raw = checkRawHttp(argv);
   if (raw) return raw;
-  let pending: Deny | undefined;
+  let pending: Deny | undefined = checkPrDraft(argv, env);
   for (const args of apiInvocations(argv)) {
     const decision = checkGhApiInvocation(parseGhApi(args), env);
     if (!decision) continue;
@@ -977,6 +1123,25 @@ const GQL_MERGE_RE = /\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePu
 const GQL_PROTECTION_RE = /\b(?:create|update|delete)(?:BranchProtectionRule|RepositoryRuleset)\b/;
 const GQL_UNINSPECTED_RE = /--input(?:[\s=]|$)|query=@/;
 const RAW_BYPASS_RE = new RegExp(`\\b${MUTATE_BYPASS_VAR}=(\\S*)`);
+const RAW_READY_PR_BYPASS_RE = new RegExp(`\\b${READY_PR_BYPASS_VAR}=(\\S*)`);
+
+/** checkPrDraft over the unquoted words from each `gh` to the next separator or `gh`, in one pass. */
+function scanRawPrDraft(command: string): Deny | undefined {
+  const hatch = RAW_READY_PR_BYPASS_RE.exec(command)?.[1];
+  const env = new Map(hatch === undefined ? [] : [[READY_PR_BYPASS_VAR, hatch]]);
+  let argv: string[] = [];
+  let found: Deny | undefined;
+  for (const [token] of command.matchAll(/[;|&()\n]|[^\s;|&()]+/g)) {
+    const word = token.replace(/["'`]/g, "");
+    const starts = commandName(word) === "gh";
+    if (starts || /^[;|&()\n]$/.test(token)) {
+      found ??= checkPrDraft(argv, env);
+      argv = [];
+    }
+    if (starts || argv.length > 0) argv.push(word);
+  }
+  return found ?? checkPrDraft(argv, env);
+}
 
 function rawDecision(args: string): Deny | undefined {
   if (GQL_MERGE_RE.test(args)) return MERGE;
@@ -1003,5 +1168,6 @@ export function scanRawGithub(command: string): Deny | Ask | undefined {
     if (decision.bypass === undefined) return decision;
     if (!hatched) pending ??= decision;
   }
+  pending ??= scanRawPrDraft(command);
   return pending ?? (GH_PR_MERGE_RE.test(command) ? PR_MERGE : undefined);
 }

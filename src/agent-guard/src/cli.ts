@@ -20,9 +20,11 @@ import {
   evaluateClaude,
   evaluateCodex,
   evaluateGrok,
+  type AdapterOptions,
   type AgentName,
   type Decision,
   type HookOutput,
+  type PolicyOptions,
 } from "./policy.ts";
 
 export const MAX_STDIN_BYTES = 4 * 1024 * 1024;
@@ -77,13 +79,19 @@ function evalReply(decision: Decision): HookOutput {
   return { exitCode: 0, stdout: JSON.stringify(body) + "\n", stderr: "" };
 }
 
-function evaluateEval(payload: unknown): HookOutput {
+function evaluateEval(payload: unknown, opts: AdapterOptions = {}): HookOutput {
   const input = typeof payload === "object" && payload !== null ? (payload as Record<string, unknown>) : {};
   const agent = typeof input["agent"] === "string" && input["agent"] in AGENT_PROFILES ? (input["agent"] as AgentName) : "eval";
   const own = Array.isArray(input["own"])
     ? input["own"].filter((item): item is string => typeof item === "string")
     : AGENT_PROFILES[agent].own;
-  const options = { own };
+  const cwd = typeof input["cwd"] === "string" ? input["cwd"] : opts.cwd;
+  const options: PolicyOptions = {
+    own,
+    ...(opts.home === undefined ? {} : { home: opts.home }),
+    ...(opts.secretPaths === undefined ? {} : { secretPaths: opts.secretPaths }),
+    ...(cwd === undefined ? {} : { cwd }),
+  };
   if (input["kind"] === "shell" && typeof input["command"] === "string") {
     return evalReply(decide({ kind: "shell", command: input["command"] }, options));
   }
@@ -93,7 +101,7 @@ function evaluateEval(payload: unknown): HookOutput {
   return failClosed("eval", 'expected {"kind":"shell","command":...} or {"kind":"path","path":...}');
 }
 
-export function run(mode: Mode, raw: ReadResult): HookOutput {
+export function run(mode: Mode, raw: ReadResult, opts: AdapterOptions = {}): HookOutput {
   if (!raw.ok) return failClosed(mode, raw.detail);
   let payload: unknown;
   try {
@@ -103,15 +111,15 @@ export function run(mode: Mode, raw: ReadResult): HookOutput {
   }
   switch (mode) {
     case "claude":
-      return evaluateClaude(payload);
+      return evaluateClaude(payload, opts);
     case "codex":
-      return evaluateCodex(payload);
+      return evaluateCodex(payload, opts);
     case "antigravity":
-      return evaluateAntigravity(payload);
+      return evaluateAntigravity(payload, opts);
     case "grok":
-      return evaluateGrok(payload);
+      return evaluateGrok(payload, opts);
     case "eval":
-      return evaluateEval(payload);
+      return evaluateEval(payload, opts);
   }
 }
 
@@ -123,7 +131,7 @@ function main(): number {
   }
   let output: HookOutput;
   try {
-    output = run(mode as Mode, readStdin());
+    output = run(mode as Mode, readStdin(), { cwd: process.cwd() });
   } catch (error) {
     output = failClosed(mode as Mode, `internal error: ${error instanceof Error ? error.name : "unknown"}`);
   }

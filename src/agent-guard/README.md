@@ -12,7 +12,7 @@ It is erasable TypeScript with only `node:` built-ins, so the same files run in 
 | OpenCode | `evaluateOpenCode()` in-process | The user (`promptSignal` option, default `human`). The `security-policy` plugin passes `none` in an ACP session unless `OPENCODE_PERMISSION` sets `bash` to `ask`, because BB's `full` mode auto-approves |
 | Pi | `piDecision()` / `evaluatePi()` in-process | The user through `ctx.ui.confirm` when a UI is attached (`promptSignal`); `evaluatePi` has nobody and blocks |
 
-`agent-guard eval` takes `{"kind":"shell","command":...}` or `{"kind":"path","path":...}`, with optional `agent` and `own`, and replies `{"decision","policy","reason"}`.
+`agent-guard eval` takes `{"kind":"shell","command":...}` or `{"kind":"path","path":...}`, with optional `agent`, `own` and `cwd`, and replies `{"decision","policy","reason"}`.
 
 ## Policies
 
@@ -27,17 +27,19 @@ It is erasable TypeScript with only `node:` built-ins, so the same files run in 
 | `cua_automation` (`cua-driver` live GUI calls, `test`, `permissions grant`/`vnc`, `mcp`, `serve`, `revoke`; `cua-driver stop` hard-denies with no bypass; read-only introspection, `call get_guide` and `call end_session` pass) | deny | `CUA_OK=1` (none for `cua-driver stop`) |
 | `git_add_sweep` (`add -A`, `--all`, `.`) | deny | none |
 | `git_hook_bypass` (`--no-verify`, `-n` on commit, `HK`/`HUSKY`/`LEFTHOOK`/`SKIP` hook-skip env, `core.hooksPath` flag/env/config mutation, `commit-tree`) | deny | none |
+| `git_stale_base` (`git checkout -b`/`-B`, `git switch -c`/`-C`, `git branch <name>`, `git worktree add` when it creates a branch; from local `main`/`master`/`dev`/`worktrunk.default-branch` in a repo with remotes, unless the start-point is a remote ref or another commit, or the same command first updated the local branch; see [Stale bases](#stale-bases)) | deny | `STALE_BASE_OK=1` |
 | `worktree_wipe` (`reset --hard`/`--merge`, `clean -f`/`-x`, tree-wide `checkout`/`restore`, `stash drop`/`clear`; `dotfiles clean -f`/`-x` hard-denies) | ask, tier 2 | `WIPE_OK=1` (none for `dotfiles clean`) |
+| `github_pr_draft` (`gh pr create`/`new` without `--draft`/`-d`/`--web`/`--dry-run`, `gh stack submit --open`, `gh alias set` that expands to `pr create`/`new` or `stack submit`; `gh pr ready` passes) | deny | `READY_PR_OK=1` |
 | `github_mutation` (explicit write) | deny | `MUTATE_OK=1` |
 | `github_mutation` (implicit POST) | deny with retry guidance | none |
 | `github_merge` (`gh pr merge`, `gh stack merge`) | ask, tier 3 | none |
-| `github_merge`, `github_protection` (`bb pull-request merge`, `bb plugin rpc [call] bb--github-pr-status merge`, raw HTTP writes to `/api/v1/plugins/bb--github-pr-status/rpc/merge`, REST paths through `gh api` or a raw HTTP client unless a plain GET; GraphQL merge, auto-merge, enqueue, branch-protection and ruleset mutations; `gh alias set`/`import` that could hide `merge` or `api`) | deny | none |
+| `github_merge`, `github_protection` (`bb pull-request merge`, `bb plugin rpc [call] bb--github-pr-status merge`, raw HTTP writes to `/api/v1/plugins/bb--github-pr-status/rpc/merge`, REST paths through `gh api` or a raw HTTP client unless a plain GET; GraphQL merge, auto-merge, enqueue, branch-protection and ruleset mutations; `gh alias set`/`import` that could hide `merge` or `api`, or that expands to only `pr` or `stack`) | deny | none |
 | `exposure` (`gh repo edit`, `cloudflared tunnel --url`) | ask, tier 3 | none |
 | `prefer_pnpm` | deny | `NPM_OK=1` |
 | `supply_chain_bypass` | ask, tier 3 | none |
 | `email_egress` (Claude, Codex, Grok) | deny | `EMAIL_OK=1` on shell calls only |
 | `self_attribution` (Claude/Anthropic `Co-Authored-By` in commits, `Generated with Claude` / `Claude Code` footers in `gh pr`/`issue` writes) | deny | none |
-| `policy_input` (unreadable call, nesting over 8 levels) | deny | none |
+| `policy_input` (unreadable call, nesting over 8 levels, branch creation after too many conditional steps to follow) | deny | none |
 
 Precedence is deny > ask > pass across every segment and rule.
 Among denials, one with no bypass wins, so the agent first sees the reason it cannot route around.
@@ -67,8 +69,9 @@ Any other ask denies with the canonical form to use.
 `src/shell.ts` lexes typed tokens, so a quoted `;` stays a literal word.
 It splits commands on `;`, `&&`, `||`, `|`, `&`, newlines and parentheses.
 It separates `<` and `>` from words, so `cat<file` exposes the path.
+An unquoted `#` at a word boundary starts a comment that runs to the end of the line.
 It strips env prefixes and wrappers (`sudo`, `env`, `command`, `nice`, `timeout`, `exec`, shell keywords) and reads `/bin/rm` as `rm`.
-These run as nested commands: `bash -c`, `eval`, `env -S`, `su -c`, `find -exec`, `xargs`, `$(...)`, backticks, `<(...)`, and a heredoc or here-string fed to a shell.
+These run as nested commands: `bash -c`, `eval`, `env -S`, `su -c`, `find -exec`, `xargs`, `$(...)`, backticks, `<(...)`, and a heredoc, here-string or literal `echo`/`printf` output fed to a shell.
 
 Heredoc bodies are opaque data, so a commit or PR body that mentions `rm -rf` passes.
 A git/dotfiles commit segment skips the textual rules, so its message can mention guarded paths and flags.
@@ -76,6 +79,28 @@ The exemption covers that segment only: substitutions inside the message and lat
 
 When a quote or substitution never closes, a real shell refuses the command.
 The lexer then closes it at end of input and also runs raw-text scans for secret paths, `gh` writes and `=`-glued supply-chain flags.
+
+## Stale bases
+
+`git_stale_base` depends on what ran earlier, so `src/stale-base.ts` walks the control-flow tree from `src/shell-tree.ts`.
+It follows every path the shell could take and denies when any of them creates a branch from a stale base.
+
+A fetch updates remote refs and leaves local `main` where it was.
+These commands update the local branch, and count only where they must have succeeded:
+
+- `git pull`
+- `git fetch origin main:main`
+- `git merge`, `git rebase` or `git reset` onto the branch's remote ref
+
+`git pull && git switch -c x` passes.
+`git pull; git switch -c x`, `git pull | tail && ...` and `git pull || ...` deny.
+
+The walk tracks `cd`, `-C`, `env -C`, `sudo -D`, `$PWD`, `$HOME`, subshells, functions and HEAD moves in each worktree.
+It assumes an ignored `cd` succeeded.
+A directory or branch held in any other variable is unknown, and an unknown directory passes.
+
+`src/git-repo.ts` reads HEAD, config and refs directly, without starting git.
+It opens only regular files up to 1 MiB, and never a path on the secret list.
 
 ## Live configuration
 
