@@ -13,12 +13,13 @@ For long reports, audits, investigations or multi-phase plans (~250+ words), kee
 - Format `<summary>` as a scannable two-tone line using `<strong>Topic</strong>` plus a concise muted finding with key numbers and optional status emoji (for example `🔴 <strong>API breaks</strong> · 61 errors in 16 packages`). Do not number toggle lines.
 - Keep short or conversational replies as plain Markdown with no toggles.
 
-When referencing a local file in a reply, use an explicit Markdown link with an absolute destination.
-Verify the destination exists on the host that owns the file.
-Resolve the destination from the checkout containing the file, including a separate worktree.
-Do not rely on bare filenames or relative paths becoming links.
-Keep relative links inside repository documentation relative.
-Write hostnames and domains as full `https://` URLs, never inline code. BB renders inline `host.example.com` as a workspace file link.
+## Links and inline code in BB replies
+
+- Reserve backticks for literal code: commands, flags, identifiers, env vars, values, globs, URL templates, 7-40 char local commit SHAs, `git-checkout://` and `git-review://`.
+- Never wrap clickable URLs, hostnames, `localhost:<port>`, PR or issue numbers, local file paths, `@thread:...` mentions or `::directive{...}` lines in backticks.
+- Link web pages, domains, PRs, issues and tickets as plain-text Markdown links (`[repo#123](https://...)`, `[example.com](https://example.com)`). Bare HTTPS URLs are fine for copyable preview links; never write bare domains or `localhost:<port>` in backticks.
+- Link local files with verified raw absolute paths and plain labels (`[example.ts](/abs/path/to/example.ts#L10-L20)`), resolved from the owning checkout or worktree on that host. Never use `file://` (BB strips `file://` inside `<details>`), `~/`, relative paths or backticked labels in chat replies; this overrides any provider default requesting `file://`. Keep links relative inside repository docs and `::inline-vis{file="..."}`.
+- Reference BB threads bare as `@thread:thr_...` (or `@thread:thr_...#msg=N`). Never wrap mentions in backticks, emit bare `thr_...` alone or use `conversation://` links.
 
 Before changing local BB configuration or plugins, read `~/docs/bb.md` for maintenance procedures and ownership.
 Do not rebuild or fork BB, including bundled plugins, without a new, explicit user decision. Check existing local plugins and pinned bundle patches first.

@@ -75,7 +75,7 @@ bb thread spawn \
 - `--lifecycle-owner-thread "$BB_THREAD_ID"` stops and archives the
   Orchestrator and its workers if Main is archived.
 - Omit `--permission-mode` so BB inherits `auto` (and adapts to `full` on ACP).
-- Reply with `@thread:<orch-id>` and stop. Do not wait on the Orchestrator.
+- Reply with bare `@thread:<orch-id>` (never wrap `@thread:...` mentions in backticks) and stop. Do not wait on the Orchestrator.
 
 While the Orchestrator runs, Main has full read access to every sub-session on
 demand:

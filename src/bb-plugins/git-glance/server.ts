@@ -13,7 +13,7 @@ const leaseTtlMs = 75_000;
 const runTimeoutMs = 10 * 60_000 + 10_000;
 
 export default function plugin(bb: BbPluginApi) {
-  bb.agents.contributeInstructions(() => 'When pointing the user to a Git checkout for review, emit an inline-code reference: git-checkout://HOST_ID/absolute/checkout/path. Replace HOST_ID with the checkout host ID. URI-encode spaces, #, ? and % in path segments. Verify the exact checkout root and host; do not infer it from a branch name. Git Glance opens that checkout without moving the thread or switching branches. Say whether the proposed changes are working files, commits or an unapplied patch. An unapplied patch is not visible in checkout status.');
+  bb.agents.contributeInstructions(() => 'When pointing the user to a Git checkout for review, emit an inline-code reference: `git-checkout://HOST_ID/absolute/checkout/path`. Replace HOST_ID with the checkout host ID. URI-encode spaces, #, ? and % in path segments. Verify the exact checkout root and host; do not infer it from a branch name. Git Glance opens that checkout without moving the thread or switching branches. Say whether the proposed changes are working files, commits or an unapplied patch. An unapplied patch is not visible in checkout status. Keep local 7-64 char hex commit SHAs in inline code so Git Glance opens their commit diff on click.');
   const settings = bb.settings.define({
     messageModel: { type: 'string', label: 'Commit message model', default: 'gpt-6-luna', experimental_schema: z.string().trim().min(1).max(200) },
     codexExecutable: { type: 'string', label: 'Codex executable', default: 'codex', experimental_schema: z.string().trim().min(1).max(4096) },

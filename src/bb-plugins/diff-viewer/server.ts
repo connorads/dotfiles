@@ -5,7 +5,7 @@ import { hostContract, rpcContract, type Review } from './contracts.ts';
 const hostTimeoutMs = 30_000;
 
 export default function plugin(bb: BbPluginApi) {
-  bb.agents.contributeInstructions(() => 'To open a continuous diff for a verified checkout, emit inline code: git-review://HOST_ID/absolute/checkout/path?scope=uncommitted. Scopes are uncommitted, unpushed or branch. URI-encode path segments. Verify the host and checkout root. State whether changes are working files, commits or an unapplied patch. An unapplied patch must first be applied to a separate review worktree to appear here.');
+  bb.agents.contributeInstructions(() => 'To open a continuous diff for a verified checkout, emit inline code: `git-review://HOST_ID/absolute/checkout/path?scope=uncommitted`. Scopes are uncommitted, unpushed or branch. URI-encode path segments. Verify the host and checkout root. State whether changes are working files, commits or an unapplied patch. An unapplied patch must first be applied to a separate review worktree to appear here.');
   const host = bb.hosts.experimental_client({ contract: hostContract });
 
   async function checkout(threadId: string, explicit?: Review['target']): Promise<{ hostId: string; root: string; exact?: boolean } | null> {
