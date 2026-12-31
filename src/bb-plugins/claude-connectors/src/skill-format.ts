@@ -1,4 +1,5 @@
 import { posix, relative, resolve, sep } from 'node:path';
+import { z } from 'zod';
 
 export type SkillOrigin =
   | { readonly kind: 'org-plugin'; readonly pluginId: string; readonly pluginName: string; readonly marketplace: string; readonly version: string }
@@ -22,6 +23,7 @@ export interface ExtractedSkill {
   /** Relative directory inside the bundle root, e.g. `skills/pr-review` or `.`. */
   readonly skillRelDir: string;
   readonly files: readonly { readonly relPath: string; readonly size: number }[];
+  readonly disableModelInvocation?: boolean;
 }
 
 export interface ExtractedBundle {
@@ -149,17 +151,52 @@ export interface PluginZipMeta {
   readonly version: string;
 }
 
+const RESERVED_PLUGIN_ROOTS = new Set([
+  'skills', 'agents', 'commands', 'hooks', '.claude-plugin', 'themes', 'output-styles', 'monitors', 'workflows',
+]);
+
+function detectPluginWrapper(entries: ReadonlyMap<string, Uint8Array>): string {
+  const skillWrappers = new Set<string>();
+  for (const path of entries.keys()) {
+    const match = path.match(/^(?:([^/]+)\/)?skills\/([^/]+)\/SKILL\.md$/);
+    if (match) skillWrappers.add(match[1] ? `${match[1]}/` : '');
+  }
+  if (skillWrappers.size === 1) return [...skillWrappers][0]!;
+  if (skillWrappers.size > 1) return '';
+
+  const componentWrappers = new Set<string>();
+  for (const path of entries.keys()) {
+    const match = path.match(
+      /^(?:([^/]+)\/)?(?:\.claude-plugin\/plugin\.json|hooks\/hooks\.json|\.mcp\.json|\.lsp\.json|(?:agents|commands|hooks|themes|output-styles|monitors|workflows)\/.+)$/,
+    );
+    if (match) componentWrappers.add(match[1] ? `${match[1]}/` : '');
+  }
+  if (componentWrappers.size === 1) return [...componentWrappers][0]!;
+  if (componentWrappers.size > 1) return '';
+
+  if (entries.size === 0) return '';
+  let sharedTop: string | null = null;
+  for (const path of entries.keys()) {
+    const slash = path.indexOf('/');
+    if (slash <= 0) return '';
+    const top = path.slice(0, slash);
+    if (RESERVED_PLUGIN_ROOTS.has(top)) return '';
+    if (sharedTop === null) sharedTop = top;
+    else if (sharedTop !== top) return '';
+  }
+  return sharedTop ? `${sharedTop}/` : '';
+}
+
 /**
  * Extracts a full org plugin archive (preserving `skills/<dir>/...` and plugin-level files)
  * along with discovered skill metadata.
  */
-export function extractPluginArchive(entries: ReadonlyMap<string, Uint8Array>, meta: PluginZipMeta): ExtractedBundle {
-  const wrappers = new Set<string>();
-  for (const path of entries.keys()) {
-    const match = path.match(/^(?:([^/]+)\/)?skills\/([^/]+)\/SKILL\.md$/);
-    if (match) wrappers.add(match[1] ? `${match[1]}/` : '');
-  }
-  const commonWrapper = wrappers.size === 1 ? [...wrappers][0]! : '';
+export function extractPluginArchive(
+  entries: ReadonlyMap<string, Uint8Array>,
+  meta: PluginZipMeta,
+  { includeModelDisabled = false }: { includeModelDisabled?: boolean } = {},
+): ExtractedBundle {
+  const commonWrapper = detectPluginWrapper(entries);
   const bundleFiles = stripWrapper(entries, commonWrapper);
 
   const skillRoots = new Map<string, string>();
@@ -173,7 +210,7 @@ export function extractPluginArchive(entries: ReadonlyMap<string, Uint8Array>, m
     const rawMd = bundleFiles.get(skillMdPath);
     if (!rawMd) continue;
     const fm = parseSkillFrontmatter(Buffer.from(rawMd).toString('utf8'));
-    if (fm.disableModelInvocation === true) continue;
+    if (!includeModelDisabled && fm.disableModelInvocation === true) continue;
 
     const name = fm.name || dirName;
     const prefix = `skills/${dirName}/`;
@@ -199,6 +236,7 @@ export function extractPluginArchive(entries: ReadonlyMap<string, Uint8Array>, m
       },
       skillRelDir: `skills/${dirName}`,
       files,
+      ...(fm.disableModelInvocation === true ? { disableModelInvocation: true } : {}),
     });
   }
 
@@ -213,7 +251,11 @@ export interface StandaloneSkillZipMeta {
 }
 
 /** Extracts a standalone custom skill archive (`SKILL.md` at archive root or one folder deep). */
-export function extractStandaloneArchive(entries: ReadonlyMap<string, Uint8Array>, meta: StandaloneSkillZipMeta): ExtractedBundle {
+export function extractStandaloneArchive(
+  entries: ReadonlyMap<string, Uint8Array>,
+  meta: StandaloneSkillZipMeta,
+  { includeModelDisabled = false }: { includeModelDisabled?: boolean } = {},
+): ExtractedBundle {
   let wrapper = '';
   let found = false;
   if (entries.has('SKILL.md')) {
@@ -235,7 +277,7 @@ export function extractStandaloneArchive(entries: ReadonlyMap<string, Uint8Array
   if (!rawMd) return { bundleFiles: new Map(), skills: [] };
 
   const fm = parseSkillFrontmatter(Buffer.from(rawMd).toString('utf8'));
-  if (fm.disableModelInvocation === true) return { bundleFiles: new Map(), skills: [] };
+  if (!includeModelDisabled && fm.disableModelInvocation === true) return { bundleFiles: new Map(), skills: [] };
 
   const name = fm.name || meta.name;
   const description = fm.description || meta.description;
@@ -252,6 +294,7 @@ export function extractStandaloneArchive(entries: ReadonlyMap<string, Uint8Array
       origin: { kind: 'custom-skill', skillId: meta.skillId, updatedAt: meta.updatedAt },
       skillRelDir: '.',
       files,
+      ...(fm.disableModelInvocation === true ? { disableModelInvocation: true } : {}),
     }],
   };
 }
@@ -360,4 +403,196 @@ export function formatSkillsInstruction(
     lines.push(`(${omitted} more skills omitted for prompt length; call claude_skills_list to see all.)`);
   }
   return lines.join('\n');
+}
+
+export type OrgPluginRef =
+  | { readonly kind: 'id'; readonly pluginId: string }
+  | { readonly kind: 'name'; readonly query: string };
+
+export type ParseRefResult<T> =
+  | { readonly ok: true; readonly ref: T }
+  | { readonly ok: false; readonly error: string };
+
+const PLUGIN_ID_RE = /^plugin_[A-Za-z0-9_-]+$/;
+const PLUGIN_URL_PATH_RE = /^\/plugins\/id\/(plugin_[A-Za-z0-9_-]+)\/?$/;
+const SKILL_ID_RE = /^skill_[A-Za-z0-9_-]+$/;
+
+/** Parses an org plugin ID, `https://claude.ai/plugins/id/plugin_...` URL, or plugin name. */
+export function parseOrgPluginRef(raw: string): ParseRefResult<OrgPluginRef> {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Plugin reference cannot be empty.' };
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    let url: URL;
+    try {
+      url = new URL(trimmed);
+    } catch {
+      return { ok: false, error: 'Unsupported plugin URL. Expected https://claude.ai/plugins/id/plugin_...' };
+    }
+    if (url.protocol !== 'https:' || (url.hostname !== 'claude.ai' && url.hostname !== 'www.claude.ai')) {
+      return { ok: false, error: 'Unsupported plugin URL. Expected https://claude.ai/plugins/id/plugin_...' };
+    }
+    const match = url.pathname.match(PLUGIN_URL_PATH_RE);
+    if (!match) {
+      return { ok: false, error: 'Unsupported plugin URL. Expected https://claude.ai/plugins/id/plugin_...' };
+    }
+    return { ok: true, ref: { kind: 'id', pluginId: match[1]! } };
+  }
+  if (trimmed.includes('://')) {
+    return { ok: false, error: 'Unsupported plugin URL. Expected https://claude.ai/plugins/id/plugin_...' };
+  }
+  if (PLUGIN_ID_RE.test(trimmed)) {
+    return { ok: true, ref: { kind: 'id', pluginId: trimmed } };
+  }
+  return { ok: true, ref: { kind: 'name', query: trimmed } };
+}
+
+export type StandaloneSkillRef =
+  | { readonly kind: 'id'; readonly skillId: string }
+  | { readonly kind: 'name'; readonly query: string };
+
+/** Parses a standalone org skill ID (`skill_...`) or skill name. */
+export function parseStandaloneSkillRef(raw: string): ParseRefResult<StandaloneSkillRef> {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Skill reference cannot be empty.' };
+  }
+  if (SKILL_ID_RE.test(trimmed)) {
+    return { ok: true, ref: { kind: 'id', skillId: trimmed } };
+  }
+  return { ok: true, ref: { kind: 'name', query: trimmed } };
+}
+
+function normaliseRelDir(dir: string): string {
+  const clean = dir.trim().replace(/^\/+|\/+$/g, '');
+  return clean === '.' ? '' : clean;
+}
+
+/**
+ * Resolves a requested file path inside an in-memory archive bundle, jailing it inside `jailDir`.
+ * Empty `baseDir`/`jailDir` represents the bundle root.
+ */
+export function resolveBundleFilePath(
+  baseDir: string,
+  requested?: string,
+  { jailDir = baseDir, defaultFile }: { jailDir?: string; defaultFile?: string } = {},
+): { readonly bundlePath: string; readonly displayPath: string } {
+  const trimmed = (requested ?? '').trim();
+  const rel = trimmed || defaultFile || '';
+  if (!rel) {
+    throw new Error('File path is required.');
+  }
+  if (rel.includes('\0') || rel.includes('\\') || rel.startsWith('/')) {
+    throw new Error(`Invalid file path "${requested}". Use a relative path inside the bundle.`);
+  }
+  const base = normaliseRelDir(baseDir);
+  const jail = normaliseRelDir(jailDir);
+  const combined = base ? `${base}/${rel}` : rel;
+  const normalized = posix.normalize(combined);
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../') || normalized.startsWith('/')) {
+    throw new Error(`Invalid file path "${requested}". Path escapes the allowed bundle boundary.`);
+  }
+  if (jail && !normalized.startsWith(`${jail}/`)) {
+    throw new Error(`Invalid file path "${requested}". Path escapes the allowed "${jail}" boundary.`);
+  }
+  const displayPath = base ? posix.relative(base, normalized) : normalized;
+  return { bundlePath: normalized, displayPath };
+}
+
+const pluginManifestSchema = z.object({
+  name: z.string().optional(),
+  description: z.string().optional(),
+  version: z.string().optional(),
+}).passthrough();
+
+export interface PluginManifestSummary {
+  readonly name?: string;
+  readonly description?: string;
+  readonly version?: string;
+}
+
+export interface PluginComponentsSummary {
+  readonly agents: readonly string[];
+  readonly commands: readonly string[];
+  readonly hooks: readonly string[];
+  readonly mcpConfigs: readonly string[];
+}
+
+export interface PluginBundleSummary {
+  readonly manifest?: PluginManifestSummary;
+  readonly components: PluginComponentsSummary;
+  readonly files: readonly string[];
+}
+
+/** Summarises manifest metadata, non-skill components, and file listing from an extracted plugin bundle. */
+export function summarizePluginBundle(bundle: ExtractedBundle): PluginBundleSummary {
+  const files = [...bundle.bundleFiles.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const agents: string[] = [];
+  const commands: string[] = [];
+  const hooks: string[] = [];
+  const mcpConfigs: string[] = [];
+
+  for (const path of files) {
+    if (path.startsWith('agents/')) agents.push(path);
+    else if (path.startsWith('commands/')) commands.push(path);
+    else if (path.startsWith('hooks/') || path === 'hooks.json') hooks.push(path);
+    else if (path === '.mcp.json' || path.endsWith('/.mcp.json')) mcpConfigs.push(path);
+  }
+
+  let manifest: PluginManifestSummary | undefined;
+  const manifestBytes = bundle.bundleFiles.get('.claude-plugin/plugin.json');
+  if (manifestBytes) {
+    const text = decodeTextFile(manifestBytes);
+    if (text !== null) {
+      try {
+        const parsed = pluginManifestSchema.safeParse(JSON.parse(text));
+        if (parsed.success) {
+          manifest = {
+            ...(parsed.data.name ? { name: parsed.data.name } : {}),
+            ...(parsed.data.description ? { description: parsed.data.description } : {}),
+            ...(parsed.data.version ? { version: parsed.data.version } : {}),
+          };
+        }
+      } catch { /* ignore malformed plugin.json */ }
+    }
+  }
+
+  return {
+    ...(manifest ? { manifest } : {}),
+    components: { agents, commands, hooks, mcpConfigs },
+    files,
+  };
+}
+
+export interface CatalogPluginEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly marketplace: string;
+  readonly description: string;
+}
+
+export interface CatalogSkillEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+}
+
+/** Multi-term case-insensitive filter across org plugins and standalone skills. */
+export function filterOrgCatalog<P extends CatalogPluginEntry, S extends CatalogSkillEntry>(
+  catalog: { readonly plugins: readonly P[]; readonly standaloneSkills: readonly S[] },
+  query?: string,
+): { readonly plugins: P[]; readonly standaloneSkills: S[] } {
+  const terms = (query ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) {
+    return { plugins: [...catalog.plugins], standaloneSkills: [...catalog.standaloneSkills] };
+  }
+  const matches = (haystack: string) => {
+    const lower = haystack.toLowerCase();
+    return terms.every(term => lower.includes(term));
+  };
+  return {
+    plugins: catalog.plugins.filter(p => matches(`${p.id} ${p.name} ${p.marketplace} ${p.description}`)),
+    standaloneSkills: catalog.standaloneSkills.filter(s => matches(`${s.id} ${s.name} ${s.description}`)),
+  };
 }

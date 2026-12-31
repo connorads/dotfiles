@@ -25,11 +25,14 @@ Call them in the turn, or use a BB workflow for workers that need connectors.
 | `bb claude-connectors skills [--profile <name>] [--refresh]` | List synced org skills for a profile. |
 | `bb claude-connectors skills-toggle <on\|off\|inherit>` | Turn profile org skills on, off or inherit for this thread. |
 | `bb claude-connectors skills-default <on\|off>` | Set the global default for including profile org skills. |
+| `bb claude-connectors catalog [query] [--profile <name>] [--plugins\|--skills] [--unenabled] [--refresh] [--json]` | Search all org plugins and standalone org skills (enabled and unenabled) without auto-loading them. |
+| `bb claude-connectors inspect <plugin-id\|url\|name\|skill-id> [--profile <name>] [--skill <name>] [--file <path>] [--json]` | Inspect or read files from an org plugin (including `https://claude.ai/plugins/id/plugin_...` links) or standalone skill in memory without enabling it. |
 
 Read-only tools are allowed by default. Write tools are off until the person
 allows them. Do not run `allow` yourself unless the person asks.
 A thread that was off gets the tools from its next turn.
 When profile org skills are on, the person can also mention them in the composer with `$` or `@` (for example `$pr-review`).
+On-demand org plugin and skill inspection (`catalog` / `inspect`, or `plugin` / `scope: "org"` on `claude_skills_list` and `claude_skills_read`) works whenever a Claude profile is active, even with **Org skills** off; use it only when the person asks to search the org catalogue or shares a plugin link, ID, or name.
 
 The profile must be signed in with a full claude.ai login in Claude Code.
 The plugin runs `claude mcp list` in that profile to renew the login. That

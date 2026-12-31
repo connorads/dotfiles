@@ -188,9 +188,21 @@ sync metadata in `bb.storage.database()`. Generic Anthropic built-in skills
   scope), extracts bundles atomically with zip-slip checks, and only re-downloads
   archives whose version or timestamp changed (or if `~/.cache` is cleared). Cached
   archives stay separate from Claude Code's `synced/` folders.
+- **On-demand org catalog discovery:** Unenabled organisation marketplace plugins
+  and org-library standalone skills never enter `bb.agents.configure`, system prompts,
+  composer mentions, or `~/.cache/bb-claude-connectors/skills/`. Discover and inspect
+  them passively in memory (bounded LRU cache) via `bb claude-connectors catalog` /
+  `inspect` or optional `scope: "org"`, `query`, and `plugin` parameters on
+  `claude_skills_list` and `claude_skills_read`. On-demand lookups work whenever a
+  Claude profile is active on the thread, even when **Org skills** (`s`) is off to
+  omit the auto-injected skill index from the system prompt. Only organisation
+  marketplaces and org-library items are admitted; public Anthropic directory plugins
+  are refused.
 
 ```sh
 bb claude-connectors skills --profile work --refresh
 bb claude-connectors skills-toggle off
 bb claude-connectors skills-default on
+bb claude-connectors catalog [query] --profile work [--unenabled] [--json]
+bb claude-connectors inspect <plugin-id|url|name> --profile work [--skill <name>] [--file <path>]
 ```

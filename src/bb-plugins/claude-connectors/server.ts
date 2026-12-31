@@ -457,16 +457,109 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
 
+  const formatBoundedCatalog = (
+    catalog: Awaited<ReturnType<typeof skillsService.discoverOrgCatalog>>,
+  ): string => {
+    const next = 'Call claude_skills_list with `plugin` (id, https://claude.ai/plugins/id/... URL, or name) to inspect a plugin bundle on demand, or claude_skills_read with `scope: "org"` and `skill` for a standalone org skill.';
+    const fullPayload = { ...catalog, next };
+    const pretty = JSON.stringify(fullPayload, null, 1);
+    if (pretty.length <= MAX_OUTPUT) return pretty;
+    const compact = JSON.stringify(fullPayload);
+    if (compact.length <= MAX_OUTPUT) return compact;
+
+    const keptPlugins: typeof catalog.plugins[number][] = [];
+    const keptSkills: typeof catalog.standaloneSkills[number][] = [];
+    const makePayload = () => JSON.stringify({
+      ...catalog,
+      truncated: true,
+      totalPlugins: catalog.plugins.length,
+      returnedPlugins: keptPlugins.length,
+      totalStandaloneSkills: catalog.standaloneSkills.length,
+      returnedStandaloneSkills: keptSkills.length,
+      plugins: keptPlugins,
+      standaloneSkills: keptSkills,
+      next,
+    });
+    // Interleave plugins and standalone skills so neither list starves the other under MAX_OUTPUT.
+    let pi = 0;
+    let si = 0;
+    let pluginsFull = false;
+    let skillsFull = false;
+    while ((!pluginsFull && pi < catalog.plugins.length) || (!skillsFull && si < catalog.standaloneSkills.length)) {
+      if (!pluginsFull && pi < catalog.plugins.length) {
+        keptPlugins.push(catalog.plugins[pi]!);
+        if (makePayload().length > MAX_OUTPUT) {
+          keptPlugins.pop();
+          pluginsFull = true;
+        } else {
+          pi++;
+        }
+      }
+      if (!skillsFull && si < catalog.standaloneSkills.length) {
+        keptSkills.push(catalog.standaloneSkills[si]!);
+        if (makePayload().length > MAX_OUTPUT) {
+          keptSkills.pop();
+          skillsFull = true;
+        } else {
+          si++;
+        }
+      }
+    }
+    return makePayload();
+  };
+
+  const formatBoundedInspectedPlugin = (
+    inspected: Awaited<ReturnType<typeof skillsService.inspectOrgPlugin>>,
+  ): string => {
+    const next = 'Call claude_skills_read with `plugin` and `skill` (or `file`) to read any file inside this bundle.';
+    const full = { ...inspected, next };
+    const pretty = JSON.stringify(full, null, 1);
+    if (pretty.length <= MAX_OUTPUT) return pretty;
+    const compact = JSON.stringify(full);
+    if (compact.length <= MAX_OUTPUT) return compact;
+
+    const keptFiles: string[] = [];
+    const makePayload = () => JSON.stringify({
+      ...inspected,
+      plugin: {
+        ...inspected.plugin,
+        filesTruncated: true,
+        totalFiles: inspected.plugin.files.length,
+        files: keptFiles,
+      },
+      next,
+    });
+    for (const file of inspected.plugin.files) {
+      keptFiles.push(file);
+      if (makePayload().length > MAX_OUTPUT) { keptFiles.pop(); break; }
+    }
+    const candidate = makePayload();
+    return candidate.length <= MAX_OUTPUT ? candidate : bounded(full);
+  };
+
   bb.agents.registerTool({
     name: 'claude_skills_list',
-    description: 'List synced organisation skills available from this thread\'s Claude profile, or pass `skill` to inspect one skill\'s bundled files. Off unless a Claude profile and profile skills are enabled for this thread.',
+    description: 'List synced org skills or inspect one skill\'s files. Only when the user asks to search the org catalogue or shares a claude.ai plugin link, ID, or name, pass `scope: "org"`, `query`, or `plugin` to inspect unenabled org items on demand; never proactively browse unenabled bundles.',
     presentation: { label: { pending: 'Listing Claude org skills', completed: 'Listed Claude org skills' } },
     parameters: z.object({
-      skill: z.string().min(1).optional().describe('Optional skill id (e.g. "org-eng:pr-review") to inspect its bundled files.'),
-      refresh: z.boolean().optional().describe('Set true to force a fresh sync from claude.ai.'),
+      skill: z.string().min(1).optional().describe('Synced skill id (e.g. "org-eng:pr-review") to inspect its bundled files.'),
+      scope: z.enum(['enabled', 'org']).optional().describe('"enabled" (default) lists synced skills; "org" searches all org plugins and standalone skills (including unenabled ones) when explicitly requested.'),
+      plugin: z.string().min(1).optional().describe('Org plugin id (plugin_...), https://claude.ai/plugins/id/plugin_... URL, or plugin name to inspect on demand without enabling it.'),
+      query: z.string().min(1).optional().describe('Filter org plugins and standalone skills by id, name, marketplace, or description (implies scope "org").'),
+      refresh: z.boolean().optional().describe('Set true to force a fresh fetch from claude.ai.'),
     }),
-    async execute({ skill, refresh }, ctx) {
+    async execute({ skill, scope, plugin, query, refresh }, ctx) {
       try {
+        if (plugin) {
+          const { profile } = accessOf(ctx.threadId, ctx.projectId);
+          const inspected = await skillsService.inspectOrgPlugin(profile, plugin, { refresh, signal: ctx.signal });
+          return formatBoundedInspectedPlugin(inspected);
+        }
+        if (scope === 'org' || query) {
+          const { profile } = accessOf(ctx.threadId, ctx.projectId);
+          const catalog = await skillsService.discoverOrgCatalog(profile, { query, refresh, signal: ctx.signal });
+          return formatBoundedCatalog(catalog);
+        }
         const { profile } = skillsAccessOf(ctx.threadId, ctx.projectId);
         const listed = await skillsService.list(profile, { refresh, signal: ctx.signal });
         if (skill) {
@@ -504,15 +597,29 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.agents.registerTool({
     name: 'claude_skills_read',
-    description: 'Read SKILL.md (or a relative reference/script file) from a synced organisation skill on this thread\'s Claude profile.',
+    description: 'Read SKILL.md or another file from a synced org skill, or when explicitly requested by the user, from an unenabled org plugin (`plugin` id, URL, or name) or standalone org skill (`scope: "org"`).',
     presentation: { label: { pending: 'Reading Claude org skill', completed: 'Read Claude org skill' } },
     parameters: z.object({
-      skill: z.string().min(1).describe('Skill id from the profile skills list, e.g. "org-eng:pr-review".'),
-      file: z.string().min(1).optional().describe('Relative path inside the skill directory. Defaults to "SKILL.md".'),
+      skill: z.string().min(1).optional().describe('Synced skill id (e.g. "org-eng:pr-review"), short skill name with `plugin`, or standalone org skill id/name with `scope: "org"`.'),
+      plugin: z.string().min(1).optional().describe('Org plugin id (plugin_...), https://claude.ai/plugins/id/plugin_... URL, or name to read from on demand without enabling it.'),
+      file: z.string().min(1).optional().describe('Relative path inside the skill directory (default "SKILL.md"), or relative to bundle root when `plugin` is set without `skill`.'),
+      scope: z.enum(['enabled', 'org']).optional().describe('Set "org" with `skill` (no `plugin`) to read an unenabled standalone org skill.'),
     }),
-    async execute({ skill, file }, ctx) {
+    async execute({ skill, plugin, file, scope }, ctx) {
       try {
+        if (plugin) {
+          const { profile } = accessOf(ctx.threadId, ctx.projectId);
+          const result = await skillsService.readOrgPluginFile(profile, plugin, { skill, file, signal: ctx.signal });
+          return bounded(result);
+        }
+        if (scope === 'org') {
+          const { profile } = accessOf(ctx.threadId, ctx.projectId);
+          if (!skill) throw new UserFacingError('Specify `skill` (id or name) when reading a standalone org skill with `scope: "org"`.');
+          const result = await skillsService.readStandaloneOrgSkillFile(profile, skill, file, { signal: ctx.signal });
+          return bounded(result);
+        }
         const { profile } = skillsAccessOf(ctx.threadId, ctx.projectId);
+        if (!skill) throw new UserFacingError('Specify `skill` to read a synced org skill, or `plugin` to read from an org plugin.');
         const result = await skillsService.read(profile, skill, file, { signal: ctx.signal });
         return bounded(result);
       } catch (error) { return failure(error); }
@@ -707,6 +814,8 @@ export default async function plugin(bb: BbPluginApi) {
     'bb claude-connectors skills [--profile <name>] [--refresh]',
     'bb claude-connectors skills-toggle <on|off|inherit> [--thread <id>]',
     'bb claude-connectors skills-default <on|off>',
+    'bb claude-connectors catalog [query] [--profile <name>] [--plugins|--skills] [--unenabled] [--refresh] [--json]',
+    'bb claude-connectors inspect <plugin-id|url|name|skill-id> [--profile <name>] [--skill <name>] [--file <path>] [--standalone] [--refresh] [--json]',
   ];
   const flag = (argv: string[], name: string) => {
     const i = argv.indexOf(name);
@@ -714,6 +823,12 @@ export default async function plugin(bb: BbPluginApi) {
     const value = argv[i + 1];
     argv.splice(i, value === undefined || value.startsWith('--') ? 1 : 2);
     return value === undefined || value.startsWith('--') ? '' : value;
+  };
+  const boolFlag = (argv: string[], name: string) => {
+    const i = argv.indexOf(name);
+    if (i < 0) return false;
+    argv.splice(i, 1);
+    return true;
   };
 
   bb.cli.register({
@@ -730,6 +845,8 @@ export default async function plugin(bb: BbPluginApi) {
       { name: 'skills', summary: 'List synced organisation skills for a profile', usage: usage[7] },
       { name: 'skills-toggle', summary: 'Turn profile org skills on, off or inherit for a thread', usage: usage[8] },
       { name: 'skills-default', summary: 'Set the global default for including profile org skills', usage: usage[9] },
+      { name: 'catalog', summary: 'Search all org plugins and standalone skills (enabled and unenabled)', usage: usage[10] },
+      { name: 'inspect', summary: 'Inspect or read files from an org plugin or standalone skill on demand', usage: usage[11] },
     ],
     async run(input, ctx) {
       const argv = [...input];
@@ -840,6 +957,123 @@ export default async function plugin(bb: BbPluginApi) {
             if (value !== 'on' && value !== 'off') throw new UserFacingError(`Usage: ${usage[9]}`);
             await setSkillsDefault(value === 'on');
             return out(`Global profile skills default set to ${value}.`);
+          }
+          case 'catalog': {
+            const profile = await profileArg();
+            const onlyPlugins = boolFlag(argv, '--plugins');
+            const onlySkills = boolFlag(argv, '--skills');
+            if (onlyPlugins && onlySkills) throw new UserFacingError('Choose either --plugins or --skills, not both.');
+            const unenabledOnly = boolFlag(argv, '--unenabled');
+            const refresh = boolFlag(argv, '--refresh');
+            const asJson = boolFlag(argv, '--json');
+            const unknownFlag = argv.find(a => a.startsWith('--'));
+            if (unknownFlag) throw new UserFacingError(`Unknown flag "${unknownFlag}". Usage: ${usage[10]}`);
+            const query = argv.join(' ').trim() || undefined;
+            const discovered = await skillsService.discoverOrgCatalog(profile, { query, refresh, signal: ctx.signal });
+            const plugins = onlySkills
+              ? []
+              : unenabledOnly
+                ? discovered.plugins.filter(p => !p.enabled)
+                : discovered.plugins;
+            const standaloneSkills = onlyPlugins
+              ? []
+              : unenabledOnly
+                ? discovered.standaloneSkills.filter(s => !s.enabled)
+                : discovered.standaloneSkills;
+            if (asJson) {
+              return out(JSON.stringify({
+                ...discovered,
+                plugins,
+                standaloneSkills,
+              }, null, 2));
+            }
+            const lines: string[] = [
+              `${profile}: ${plugins.length} org plugin${plugins.length === 1 ? '' : 's'}, ${standaloneSkills.length} standalone org skill${standaloneSkills.length === 1 ? '' : 's'}${discovered.truncated ? ' (plugin list truncated at page cap)' : ''}`,
+            ];
+            if (plugins.length > 0) {
+              lines.push('Plugins:');
+              for (const p of plugins) {
+                const mark = p.enabled ? '✓' : '·';
+                const mkt = p.marketplace ? ` [${p.marketplace}]` : '';
+                const desc = p.description ? ` - ${p.description.replace(/\s+/g, ' ').slice(0, 100)}` : '';
+                lines.push(`  ${mark} ${p.name} (${p.id}${mkt}, v${p.version})${desc}`);
+              }
+            }
+            if (standaloneSkills.length > 0) {
+              lines.push('Standalone skills:');
+              for (const s of standaloneSkills) {
+                const mark = s.enabled ? '✓' : '·';
+                const hidden = s.disableModelInvocation ? ' [disable-model-invocation]' : '';
+                const backing = s.backingPluginId ? `, plugin ${s.backingPluginId}` : '';
+                const desc = s.description ? ` - ${s.description.replace(/\s+/g, ' ').slice(0, 100)}` : '';
+                lines.push(`  ${mark} ${s.name} (${s.id}${backing})${hidden}${desc}`);
+              }
+            }
+            return out(lines.join('\n'));
+          }
+          case 'inspect': {
+            const profile = await profileArg();
+            const skillName = flag(argv, '--skill');
+            const filePath = flag(argv, '--file');
+            const standalone = boolFlag(argv, '--standalone');
+            const refresh = boolFlag(argv, '--refresh');
+            const asJson = boolFlag(argv, '--json');
+            const unknownFlag = argv.find(a => a.startsWith('--'));
+            if (unknownFlag) throw new UserFacingError(`Unknown flag "${unknownFlag}". Usage: ${usage[11]}`);
+            const target = argv[0];
+            if (!target) throw new UserFacingError(`Usage: ${usage[11]}`);
+
+            const formatReadOut = (
+              read: { readonly file: string; readonly size: number; readonly binary?: true; readonly content?: string },
+            ) => {
+              if (asJson) return out(JSON.stringify(read, null, 2));
+              if (read.binary) return out(`[binary file: ${read.file}, ${read.size} bytes]`);
+              return { exitCode: 0, stdout: read.content ?? '' };
+            };
+
+            const isStandalone = standalone || /^skill_[A-Za-z0-9_-]+$/.test(target.trim());
+            if (isStandalone) {
+              if (filePath !== undefined) {
+                const read = await skillsService.readStandaloneOrgSkillFile(profile, target, filePath || 'SKILL.md', { refresh, signal: ctx.signal });
+                return formatReadOut(read);
+              }
+              const inspected = await skillsService.inspectStandaloneOrgSkill(profile, target, { refresh, signal: ctx.signal });
+              if (asJson) return out(JSON.stringify(inspected, null, 2));
+              const s = inspected.skill;
+              const lines = [
+                `${s.name} (${s.id})`,
+                `Enabled: ${s.enabled ? 'yes' : 'no'}${s.disableModelInvocation ? ' (disable-model-invocation)' : ''}`,
+                `Updated: ${s.updatedAt}`,
+                ...(s.description ? [`Description: ${s.description}`] : []),
+                `Files (${s.files.length}): ${s.files.join(', ') || 'none'}`,
+              ];
+              return out(lines.join('\n'));
+            }
+
+            if (skillName !== undefined || filePath !== undefined) {
+              const read = await skillsService.readOrgPluginFile(profile, target, {
+                skill: skillName || undefined,
+                file: filePath || undefined,
+                refresh,
+                signal: ctx.signal,
+              });
+              return formatReadOut(read);
+            }
+
+            const inspected = await skillsService.inspectOrgPlugin(profile, target, { refresh, signal: ctx.signal });
+            if (asJson) return out(JSON.stringify(inspected, null, 2));
+            const p = inspected.plugin;
+            const kindTag = p.presentsAs ? `  Presents as: ${p.presentsAs}` : '';
+            const lines = [
+              `${p.name} (${p.id})`,
+              `Marketplace: ${p.marketplace || 'org'}${p.marketplaceKind ? ` (${p.marketplaceKind})` : ''}  Version: ${p.version}  Enabled: ${p.enabled ? 'yes' : 'no'}${kindTag}`,
+              ...(p.description ? [`Description: ${p.description}`] : []),
+              `Skills (${p.skills.length}): ${p.skills.map(s => `${s.id}${s.disableModelInvocation ? ' [disable-model-invocation]' : ''}`).join(', ') || 'none'}`,
+              `Components: agents=${p.components.agents.length}, commands=${p.components.commands.length}, hooks=${p.components.hooks.length}, mcp=${p.components.mcpConfigs.length}`,
+              `Files (${p.files.length}):`,
+              ...p.files.map(f => `  ${f}`),
+            ];
+            return out(lines.join('\n'));
           }
           default:
             return { exitCode: command ? 2 : 0, stdout: `${usage.join('\n')}\n` };
