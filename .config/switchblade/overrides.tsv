@@ -1,7 +1,4 @@
 # switchblade-overrides v2
-B	1
-F	0
-W	1
 H	cmd:window_left_half	12	123	⌃⌥←
 H	cmd:window_right_half	12	124	⌃⌥→
 H	cmd:window_top_half	12	126	⌃⌥↑
@@ -22,3 +19,7 @@ H	cmd:window_make_larger	12	24	⌃⌥=
 H	cmd:window_make_smaller	12	27	⌃⌥-
 H	cmd:window_next_display	13	124	✦→
 H	cmd:window_previous_display	13	123	✦←
+B	1
+AM	claude-agent/haiku
+F	0
+W	1
