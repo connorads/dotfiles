@@ -195,10 +195,12 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
   Skip inline code that parses as a hostname with a public suffix, or render it as an `https://` link.
   Offer an explicit checkout selection for repairing missing destinations; never silently choose a same-named file in another checkout.
   Explicit destinations remain necessary when a message does not identify a unique working directory.
-- Status: open. Document-preview recovery passes live click, keyboard, duplicate-choice and plugin-removal checks on BB 0.48.1.
-  The original message-link worktree case remains untested in the UI.
+- Status: partially fixed in BB 0.52.0/0.52.1; directory-stat and cwd gaps remain open.
+  - Update (2026-12-31, BB 0.52.0 web/daemon and 0.52.1 desktop): `Bj` now gates inline-code file autolinks on batched `hosts.pathsExist` (`Vc` -> `JYe`), so nonexistent hostnames stay plain `<code>` instead of becoming bogus file links. However, `JYe` in `daemon-bundle.mjs` runs `fs.stat(path)` without checking `stat.isFile()` and treats errors other than `ENOENT`/`ENOTDIR` (such as `EACCES`) as `true`, so any existing directory whose name matches the inline-code heuristic (for example a domain-named repository folder or `.config`) still renders as a broken file link. `localhost:4319` also parses as `<workspace>/localhost` line 4319 and probes `pathsExist`.
+  - Document-preview recovery passes live click, keyboard, duplicate-choice and plugin-removal checks on BB 0.48.1.
+  - The original message-link worktree case remains untested in the UI.
 - Category: app-bug
-- Evidence: Installed `ThreadTimelineNavigationContext-*.js` message routing and `markdown-preview-*.js` inline-code conversion.
+- Evidence: Installed `ThreadTimelineNavigationContext-*.js` message routing, `markdown-preview-*.js` (0.48.1), `thread-detail-*.js` (`Mj`/`Vj`), `thread-and-compose-*.js` (`pathsExist`) and `daemon-bundle.mjs` (`JYe`) in BB 0.52.0/0.52.1.
   BB file reads returned `ENOENT` for workspace-relative candidates and succeeded for the absolute worktree destination.
   Checked with a synthetic description here; private file names and workspace paths are omitted.
 
@@ -1774,3 +1776,25 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 - Status: open
 - Category: sdk-gap
 - Evidence: `@get-bb/plugin-sdk` `ExperimentalMessageActionRunInput.confirm` JSDoc and [SelectionAction.test.tsx](../draft-cards/ui/SelectionAction.test.tsx).
+
+### Embedded HTML sanitizer strips `file://` links inside `<details>` and HTML blocks
+
+- Found: 2026-12-31, installed BB 0.52.0 web and 0.52.1 desktop frontend
+- Wanted: Open local file Markdown links written with `file:///abs/path` when they appear inside `<details>...</details>` disclosures or other Markdown blocks containing raw HTML.
+- Gap: Blocks with raw HTML (and non-incremental documents containing `<`) route through `markdown-html` (`rehype-raw` + `rehype-sanitize` `Na`) before `react-markdown`'s `urlTransform`. `Ma.protocols.href` omits `'file'`, and `Na`'s application-URL helper `QY()` explicitly blocks `'file'` via `lde`. `rehype-sanitize` therefore strips `href` from every `file://` anchor, leaving `Ij` to render an unclickable `<span>label</span>` with no recovery possible in the DOM. Raw absolute destinations (`[label](/abs/path)`) survive sanitisation and are later normalised to `file://`.
+- Workaround: [Global BB instructions](../../../.bb/AGENTS.md) mandate raw absolute destinations (`[label](/abs/path#L10-L20)`) and explicitly forbid `file://` links in chat replies, overriding provider defaults that emit `file://`.
+- Ask: Allow `'file'` in `Ma.protocols.href` for trusted local-file routing, or run local-file destination normalisation before `rehype-sanitize` so `file://` links survive inside `<details>` and HTML blocks just as raw `/abs/path` links already do.
+- Status: open
+- Category: app-bug
+- Evidence: Installed BB 0.52.0 `markdown-html-*.js` (`Ma.protocols.href`, `Na`), `index-*.js` (`QY`, `lde`), and BB 0.52.1 desktop `markdown-html-*.js`.
+
+### Inline-code file autolinker creates nested anchors inside HTTPS Markdown links
+
+- Found: 2026-12-31, installed BB 0.52.0 web and 0.52.1 desktop frontend
+- Wanted: Render an HTTPS Markdown link whose label is inline code naming a file (such as `` [`package.json`](https://example.com/repo/blob/main/package.json) ``) as a single external link.
+- Gap: For `local-file` links, `Ij` wraps children through `Fj`, which turns the inner `<code>` child into a React Fragment so `typeof children === 'string'` is false inside `Bj` and inline-code file autolinking is skipped. For external `https://` links, `Ij` skips `Fj`, so `Bj` receives a plain string child without checking whether it is already inside an `<a>`. When that filename exists in the workspace root (`pathsExist === true`), `Vj` emits an invalid nested `<a href="file://...">` inside the outer `<a href="https://...">`. Because the local-file click handler calls `preventDefault()` without `stopPropagation()`, clicking fires both handlers and opens both the local file preview and the external URL.
+- Workaround: [Global BB instructions](../../../.bb/AGENTS.md) instruct agents to use plain link labels without inner backticks.
+- Ask: Track link-ancestor state (for example via React context or mdast ancestry) and skip inline-code file autolinking in `Bj` whenever inside an `<a>`.
+- Status: open
+- Category: app-bug
+- Evidence: Installed BB 0.52.0 `thread-detail-*.js` (`Ij`, `Fj`, `Bj`, `Mj`, `Vj`) and BB 0.52.1 desktop `thread-detail-*.js`.

@@ -1,6 +1,8 @@
 # External Links
 
 Chat web links have a separate arrow button that opens the system browser.
+Standalone inline-code `http://` and `https://` URLs (excluding code fences,
+links, commands and template placeholders) become clickable external links too.
 Ordinary link clicks follow BB's existing browser preference. File and relative
 app links retain their own actions. Default file links show a side-panel icon
 instead of an external-link arrow. Inline-vis preview headers use the same side-panel symbol. Labelled external-browser

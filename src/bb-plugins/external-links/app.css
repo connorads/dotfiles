@@ -16,6 +16,24 @@
 }
 .bb-external-link:hover { color: var(--primary); }
 .bb-external-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.bb-code-external-link {
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 2px;
+}
+.bb-code-external-link::after {
+  content: '\2060';
+  margin-left: 0.25em;
+  padding-left: 11px;
+  background: currentColor;
+  opacity: 0.7;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 3h6v6M10 14 21 3M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5'/%3E%3C/svg%3E") center / 11px 11px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 3h6v6M10 14 21 3M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5'/%3E%3C/svg%3E") center / 11px 11px no-repeat;
+}
+.bb-code-external-link:hover { color: var(--primary); text-decoration-color: currentColor; }
+.bb-code-external-link:hover::after { opacity: 1; }
+.bb-code-external-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .bb-file-preview-original { display: none !important; }
 .bb-destination-icon {
   fill: none;
