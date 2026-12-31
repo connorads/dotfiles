@@ -5,18 +5,17 @@
 # A worktree goes when it is clean, unlocked, older than --min-age, and either:
 #   - worktrunk proves its branch is integrated into the default branch
 #     (`wt step prune` criteria, so squash merges count), or
-#   - every commit is on a remote and its GitHub PR is closed or merged.
-# Merged local branches with no worktree go too, in every repo that owns a
-# tree under the root or sits under WT_SWEEP_REPOS (default ~/git, two levels).
-# Only worktrees under the root (WT_SWEEP_ROOT, default ~/.trees) are removed,
-# so BB- and Claude-managed worktrees elsewhere are left to their owners. One line per action; silent
-# when there is nothing to do.
+#   - every commit is on a remote and its GitHub PR is closed or merged at the
+#     exact local HEAD commit.
+# Branches are always kept. Only worktrees under the root (WT_SWEEP_ROOT,
+# default ~/.trees) are removed, so BB- and Claude-managed worktrees elsewhere
+# are left to their owners. One line per action; silent when idle.
 # Each `wt` and `gh` call gets WT_SWEEP_TIMEOUT seconds (default 30). A repo or
 # worktree it cannot judge is kept, named on stderr, and makes the exit status 1.
 emulate -L zsh
 setopt pipefail
 
-local dry=0 min_age=1d root=${WT_SWEEP_ROOT:-$HOME/.trees} repos_root=${WT_SWEEP_REPOS:-$HOME/git}
+local dry=0 min_age=1d root=${WT_SWEEP_ROOT:-$HOME/.trees}
 local -i limit=${WT_SWEEP_TIMEOUT:-30} skipped=0
 while (($#)); do
   case $1 in
@@ -25,8 +24,8 @@ while (($#)); do
     shift
     ;;
   --min-age)
-    min_age=$2
-    shift 2
+    min_age=${2:-}
+    shift $(($# >= 2 ? 2 : 1))
     ;;
   -h | --help)
     sed -n '2,3p' "$0" | sed 's/^# //'
@@ -39,105 +38,109 @@ while (($#)); do
   esac
 done
 
+if [[ $min_age != <->[smhd] ]]; then
+  print -u2 "wt-sweep: --min-age takes Ns, Nm, Nh or Nd"
+  return 2
+fi
 local -i min_secs
 case $min_age in
 <->s) min_secs=${min_age%s} ;;
 <->m) min_secs=$((${min_age%m} * 60)) ;;
 <->h) min_secs=$((${min_age%h} * 3600)) ;;
 <->d) min_secs=$((${min_age%d} * 86400)) ;;
-*)
-  print -u2 "wt-sweep: --min-age takes Ns, Nm, Nh or Nd"
-  return 2
-  ;;
 esac
 
 root=${root:A}
 
-# Main repos: owners of a worktree under the root, plus clones under repos_root.
-local -A repos
-local gitfile common gitdir
-for gitdir in $repos_root/.git(/N) $repos_root/*/.git(/N) $repos_root/*/*/.git(/N); do
-  repos[${gitdir:h:A}]=1
-done
+# Owner repos discovered strictly from worktrees under the sweep root.
+local -A repos gone
+local gitfile common
 for gitfile in $root/**/.git(.N); do
   common=$(git -C ${gitfile:h} rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || continue
   repos[${common:h:A}]=1
 done
 
-local -A gone
-# skip WHAT - keep WHAT and report it, because its state could not be read.
 skip() {
   print -u2 -r -- "skipped $1"
   skipped=1
 }
 
-# act DESCRIPTION CMD... - run CMD (or report it under --dry-run).
-act() {
-  local what=$1
-  shift
-  if ((dry)); then
-    print -r -- "would remove $what"
-  elif "$@" >/dev/null 2>&1; then
-    print -r -- "removed $what"
-  else
-    return 1
-  fi
-}
-
-# drop_tree MAIN TREE BRANCH REASON - remove a worktree, then its local branch.
-# `git worktree remove` without --force refuses a dirty tree: a second guard.
 drop_tree() {
-  local main=$1 tree=$2 branch=$3 reason=$4
-  act "${tree#$root/} ($reason)" git -C "$main" worktree remove "$tree" || return 0
+  local main=$1 tree=$2 reason=$3
+  local label="${tree#$root/} ($reason)"
+  if ((dry)); then
+    print -r -- "would remove $label"
+    gone[$tree]=1
+    return 0
+  fi
+  if ! git -C "$main" worktree remove "$tree" >/dev/null 2>&1; then
+    skip "${tree#$root/}: git worktree remove refused"
+    return 0
+  fi
+  print -r -- "removed $label"
   gone[$tree]=1
-  ((dry)) && return 0
-  [[ -z $branch ]] || git -C "$main" branch -D "$branch" >/dev/null 2>&1
-  # Parents left empty by a slash-named branch; stops at the first non-empty one.
   local dir=${tree:h}
   while [[ $dir == $root/* ]] && rmdir "$dir" 2>/dev/null; do dir=${dir:h}; done
 }
 
-# consider MAIN TREE BRANCH LOCKED - tier 2 for one worktree record.
 consider() {
-  local main=$1 tree=$2 branch=$3 locked=$4 state
+  local main=$1 tree=$2 branch=$3 locked=$4
   [[ -n $tree && $tree == $root/* && -n $branch && $locked == 0 && -z ${gone[$tree]} ]] || return 0
-  [[ -z $(git -C "$tree" status --porcelain 2>/dev/null) ]] || return 0
-  [[ -z $(git -C "$tree" rev-list -1 HEAD --not --remotes 2>/dev/null) ]] || return 0
-  ((now - $(git -C "$tree" log -1 --format=%ct) >= min_secs)) || return 0
-  state=$(cd "$main" && timeout $limit gh pr list --head "$branch" --state all --json state --limit 1 2>/dev/null) ||
-    {
-      skip "${tree#$root/}: gh pr list failed or timed out"; return 0
-    }
-  state=$(jq -r '.[0].state // empty' <<<"$state" 2>/dev/null)
-  case $state in
-  CLOSED | MERGED) drop_tree "$main" "$tree" "$branch" "PR ${(L)state}" ;;
-  esac
+  local st unpushed ct local_head pr_json pr_row state pr_oid
+  st=$(git -C "$tree" status --porcelain 2>/dev/null) || {
+    skip "${tree#$root/}: git status failed"; return 0
+  }
+  [[ -z $st ]] || return 0
+  unpushed=$(git -C "$tree" rev-list -1 HEAD --not --remotes 2>/dev/null) || {
+    skip "${tree#$root/}: git rev-list failed"; return 0
+  }
+  [[ -z $unpushed ]] || return 0
+  ct=$(git -C "$tree" log -1 --format=%ct 2>/dev/null) || {
+    skip "${tree#$root/}: git log failed"; return 0
+  }
+  [[ $ct == <-> ]] || {
+    skip "${tree#$root/}: unreadable commit time"; return 0
+  }
+  ((now - ct >= min_secs)) || return 0
+  local_head=$(git -C "$tree" rev-parse HEAD 2>/dev/null) || {
+    skip "${tree#$root/}: git rev-parse failed"; return 0
+  }
+  pr_json=$(cd "$main" && timeout $limit gh pr list --head "$branch" --state all --json state,headRefOid --limit 1 2>/dev/null) || {
+    skip "${tree#$root/}: gh pr list failed or timed out"
+    return 0
+  }
+  pr_row=$(jq -r 'if type == "array" then (.[0] // {} | [(.state // ""), (.headRefOid // "")] | @tsv) else error("bad") end' <<<"$pr_json" 2>/dev/null) || {
+    skip "${tree#$root/}: malformed gh output"
+    return 0
+  }
+  IFS=$'\t' read -r state pr_oid <<<"$pr_row"
+  if [[ ($state == CLOSED || $state == MERGED) && -n $pr_oid && $pr_oid == $local_head ]]; then
+    drop_tree "$main" "$tree" "PR ${(L)state}"
+  fi
 }
 
-local main row kind branch tree line wpath wbranch locked json now=$(date +%s)
+local main paths tree line wpath wbranch locked now=$(date +%s)
 for main in ${(k)repos}; do
   # Tier 1: content integrated into the default branch, per worktrunk.
-  json=$(timeout $limit wt -C "$main" step prune --dry-run --min-age "$min_age" --format=json 2>/dev/null) ||
-    {
-      skip "${main:t}: wt step prune failed or timed out"
-      json='[]'
-    }
-  for row in ${(f)"$(jq -r '.[] | [.kind, .branch, (.path // "")] | @tsv' <<<"$json" 2>/dev/null)"}; do
-    IFS=$'\t' read -r kind branch tree <<<"$row"
-    case $kind in
-    worktree)
-      [[ ${tree:A} == $root/* ]] || continue
-      drop_tree "$main" "${tree:A}" "$branch" merged
-      ;;
-    branch_only)
-      act "branch ${main:t}:$branch (merged)" git -C "$main" branch -D "$branch"
-      ;;
-    esac
+  if ! paths=$(timeout $limit wt -C "$main" step prune --dry-run --min-age "$min_age" --format=json 2>/dev/null |
+    jq -r 'if type == "array" then .[] | select(.kind == "worktree" and (.branch // "") != "") | .path // empty else error("bad") end' 2>/dev/null); then
+    skip "${main:t}: wt step prune failed or timed out"
+    continue
+  fi
+  for tree in ${(f)paths}; do
+    [[ -n $tree ]] || continue
+    tree=${tree:A}
+    [[ $tree == $root/* ]] || continue
+    drop_tree "$main" "$tree" merged
   done
 
-  # Tier 2: clean, fully pushed, and the PR is closed or merged.
+  # Tier 2: clean, fully pushed, and PR closed or merged at exact local HEAD.
   wpath="" wbranch="" locked=0
-  for line in ${(f)"$(git -C "$main" worktree list --porcelain)"}; do
+  if ! line=$(git -C "$main" worktree list --porcelain 2>/dev/null); then
+    skip "${main:t}: git worktree list failed"
+    continue
+  fi
+  for line in ${(f)line}; do
     case $line in
     worktree\ *)
       consider "$main" "$wpath" "$wbranch" $locked

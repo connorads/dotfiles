@@ -39,7 +39,7 @@ svc <sub>              # agent services: ls, up, down, restart, ui
 wt new <branch>        # worktrunk: fetch, branch from the remote default, run rs, under ~/.trees (agent-callable)
 wt list | wt switch    # worktree status | switch to (or create with -c) a worktree
 wt remove [branch]     # remove a worktree; deletes its branch when merged
-wt-sweep [--dry-run]   # remove provably safe worktrees and merged branches (weekly automation)
+wt-sweep [--dry-run]   # remove provably safe worktrees under ~/.trees and keep branches (weekly automation)
 lwt                    # lazyworktree TUI
 gh-attach [-R repo] [--md] <file>...  # upload images/videos to GitHub user-attachments (`gh attach`)
 ghcl [owner]           # fzf clone from GitHub
