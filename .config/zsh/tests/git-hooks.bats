@@ -283,6 +283,7 @@ write_hook() {
 
   [ "$status" -eq 0 ]
   [[ "$output" == *"guard: identity-guard NOT firing"* ]]
+  [[ "$output" == *"guard: base-conflict-guard NOT firing"* ]]
 
   local guard="$BATS_TEST_TMPDIR/identity-guard"
   write_hook "$guard" 'exit 0'
@@ -293,6 +294,86 @@ write_hook() {
 
   [ "$status" -eq 0 ]
   [[ "$output" == *"guard: identity-guard fires (hook.identity-guard.command)"* ]]
+  [[ "$output" == *"guard: base-conflict-guard NOT firing"* ]]
+}
+
+@test "git-hooks reports base-conflict-guard in text and --json without unknown-manager noise" {
+  local repo="$BATS_TEST_TMPDIR/repo"
+  make_repo "$repo"
+
+  local guard="$BATS_TEST_TMPDIR/base-conflict-guard"
+  write_hook "$guard" 'exit 0'
+  git -C "$repo" config hook.base-conflict-guard.command "$guard"
+  git -C "$repo" config hook.base-conflict-guard.event pre-push
+
+  run_hooks "$repo" status
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"guard: base-conflict-guard fires (hook.base-conflict-guard.command)"* ]]
+  [[ "$output" == *"guard: identity-guard NOT firing"* ]]
+  [[ "$output" != *"unrecognised manager"* ]]
+
+  run_hooks "$repo" status --json
+
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s' "$output" | jq -r '.guard.armed')" = "false" ]
+  [ "$(printf '%s' "$output" | jq -r '.guards["identity-guard"].armed')" = "false" ]
+  [ "$(printf '%s' "$output" | jq -r '.guards["base-conflict-guard"].armed')" = "true" ]
+  [ "$(printf '%s' "$output" | jq -r '.guards["base-conflict-guard"].via[0]')" = "hook.base-conflict-guard.command" ]
+  [ "$(printf '%s' "$output" | jq -r '.fires | any(.manager == "base-conflict-guard" and .event == "pre-push")')" = "true" ]
+
+  local id_guard="$BATS_TEST_TMPDIR/identity-guard"
+  write_hook "$id_guard" 'exit 0'
+  git -C "$repo" config hook.identity-guard.command "$id_guard"
+  git -C "$repo" config hook.identity-guard.event pre-commit
+
+  run_hooks "$repo" status --json
+
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s' "$output" | jq -r '.guard.armed')" = "true" ]
+  [ "$(printf '%s' "$output" | jq -r '.guards["identity-guard"].armed')" = "true" ]
+  [ "$(printf '%s' "$output" | jq -r '.guards["base-conflict-guard"].armed')" = "true" ]
+}
+
+@test "git-hooks counts a guard only when git runs that exact hook on its own event" {
+  local repo="$BATS_TEST_TMPDIR/repo"
+  make_repo "$repo"
+
+  # Right name, wrong event.
+  git -C "$repo" config hook.base-conflict-guard.command true
+  git -C "$repo" config hook.base-conflict-guard.event pre-commit
+  # Right event, similar name.
+  git -C "$repo" config hook.base-conflict-guard-old.command true
+  git -C "$repo" config hook.base-conflict-guard-old.event pre-push
+  # Right name and event, switched off.
+  git -C "$repo" config hook.identity-guard.command true
+  git -C "$repo" config hook.identity-guard.event pre-commit
+  git -C "$repo" config hook.identity-guard.enabled false
+  # Mentions only.
+  write_hook "$repo/.git/hooks/pre-commit" '# see ~/.config/git/hooks/identity-guard'
+  write_hook "$repo/.git/hooks/pre-push" '# replaced by base-conflict-guard'
+
+  run_hooks "$repo" status
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"guard: identity-guard NOT firing"* ]]
+  [[ "$output" == *"guard: base-conflict-guard NOT firing"* ]]
+
+  run_hooks "$repo" status --json
+
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s' "$output" | jq -c '[.guard, .guards[]] | map(.armed) | unique')" = "[false]" ]
+}
+
+@test "git-hooks credits a legacy hookdir stub that runs the identity guard" {
+  local repo="$BATS_TEST_TMPDIR/repo"
+  make_repo "$repo"
+  write_hook "$repo/.git/hooks/pre-commit" 'exec "$HOME/.config/git/hooks/identity-guard" "$@"'
+
+  run_hooks "$repo" status
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"guard: identity-guard fires (.git/hooks)"* ]]
 }
 
 @test "git-hooks leaks no variable dumps when its names exist in the environment" {

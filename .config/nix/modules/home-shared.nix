@@ -60,6 +60,8 @@
       # script below.
       hook.identity-guard.command = "${config.xdg.configHome}/git/hooks/identity-guard";
       hook.identity-guard.event = "pre-commit";
+      hook.base-conflict-guard.command = "${config.xdg.configHome}/git/hooks/base-conflict-guard";
+      hook.base-conflict-guard.event = "pre-push";
       filter.claude-settings.clean = "claude-settings-clean";
       filter.claude-settings.smudge = "cat";
       filter.claude-settings.required = true;
@@ -113,6 +115,139 @@
         git config guard.allowNonGithubEmail true
       MSG
       exit 1
+    '';
+  };
+
+  xdg.configFile."git/hooks/base-conflict-guard" = {
+    executable = true;
+    text = ''
+      #!/bin/sh
+      # Block pushing a brand-new remote branch that conflicts with the remote default branch.
+      # Runs in every repo as a global pre-push config hook (see programs.git above).
+
+      if [ "$ALLOW_BASE_CONFLICT" = "1" ]; then
+        exit 0
+      fi
+
+      if [ "$(git config --bool guard.allowBaseConflict 2>/dev/null)" = "true" ]; then
+        exit 0
+      fi
+
+      remote=$1
+      default_branch=""
+      base_oid=""
+      blocked=0
+
+      # A private ref, because a concurrent fetch can replace FETCH_HEAD.
+      base_ref="refs/base-conflict-guard/$$"
+      trap 'git update-ref -d "$base_ref" 2>/dev/null' EXIT
+      trap 'exit 1' HUP INT TERM
+
+      ssh_command=''${GIT_SSH_COMMAND:-$(git config --get core.sshCommand || echo ssh)}
+
+      # The push connection stays open while this hook runs, so anything that may
+      # use the network (merge-tree does in a partial clone) gets a deadline and
+      # cannot prompt.
+      bounded_git() {
+        GIT_SSH_COMMAND="$ssh_command -o BatchMode=yes" \
+          ${pkgs.coreutils}/bin/timeout -k 1 15 \
+          git -c credential.interactive=false "$@" </dev/null 2>/dev/null
+      }
+
+      resolve_default_branch() {
+        git config --get "remote.$remote.url" >/dev/null 2>&1 || return 1
+
+        base_remote=$remote
+        case "$remote" in
+          origin|fork|connorads)
+            if git config --get remote.upstream.url >/dev/null 2>&1; then
+              base_remote=upstream
+            fi
+            ;;
+        esac
+
+        head_ref=$(git symbolic-ref --quiet "refs/remotes/$base_remote/HEAD" 2>/dev/null)
+        case "$head_ref" in
+          "refs/remotes/$base_remote/"*)
+            default_branch=''${head_ref#"refs/remotes/$base_remote/"}
+            return 0
+            ;;
+        esac
+
+        default_branch=$(git config --get worktrunk.default-branch 2>/dev/null)
+        default_branch=''${default_branch#refs/heads/}
+        [ -z "$default_branch" ] || return 0
+
+        for default_branch in main master dev; do
+          git show-ref --verify --quiet "refs/remotes/$base_remote/$default_branch" && return 0
+        done
+        return 1
+      }
+
+      fetch_base() {
+        if ! bounded_git fetch --no-tags --no-prune --no-recurse-submodules --no-write-fetch-head \
+          --quiet "$base_remote" "+refs/heads/$default_branch:$base_ref"; then
+          printf 'base-conflict-guard: could not fetch %s/%s; conflict check skipped.\n' \
+            "$base_remote" "$default_branch" >&2
+          return 1
+        fi
+        base_oid=$(git rev-parse --verify --quiet "$base_ref")
+      }
+
+      while IFS= read -r line; do
+        # Split from the right: the source is whatever was typed, so it can
+        # contain spaces, as in "HEAD@{1 hour ago}".
+        remote_oid=''${line##* }
+        line=''${line% *}
+        remote_ref=''${line##* }
+        line=''${line% *}
+        local_oid=''${line##* }
+        local_ref=''${line% *}
+
+        # Only creations: the remote side is all zeros and the local side is not.
+        case "$remote_oid" in *[!0]*) continue ;; esac
+        case "$local_oid" in *[!0]*) ;; *) continue ;; esac
+        case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac
+
+        [ -n "$default_branch" ] || resolve_default_branch || exit 0
+        [ "$remote_ref" != "refs/heads/$default_branch" ] || continue
+        [ -n "$base_oid" ] || fetch_base || exit 0
+
+        # Exit 1 means conflicts. Anything higher is an error, such as unrelated histories.
+        merge_out=$(bounded_git -c core.quotePath=false merge-tree --write-tree --name-only --no-messages "$base_oid" "$local_oid")
+        [ "$?" -eq 1 ] || continue
+        blocked=1
+        conflict_files=$(printf '%s\n' "$merge_out" | sed '1d')
+
+        {
+          printf 'push blocked: new branch "%s" conflicts with %s/%s.\n\n' \
+            "''${remote_ref#refs/heads/}" "$base_remote" "$default_branch"
+          printf 'Conflicting files:\n'
+          if [ -n "$conflict_files" ]; then
+            printf '%s\n' "$conflict_files" | sed 's/^/  /'
+          else
+            printf '  (tree/rename conflict; run rebase for details)\n'
+          fi
+          # Commands name the checked commit: names can hold shell syntax, and a
+          # narrow refspec leaves the remote-tracking ref stale.
+          if [ "$local_ref" = HEAD ] || [ "$local_ref" = "$(git symbolic-ref --quiet HEAD)" ]; then
+            printf '\nRebase the current checkout onto the latest base before pushing:\n'
+            printf '  git rebase %s\n\n' "$base_oid"
+          else
+            printf '\nThe pushed source "%s" is not the current checkout.\n' "$local_ref"
+            printf 'Check it out, then rebase it onto %s before pushing.\n\n' "$base_oid"
+          fi
+        } >&2
+      done
+
+      if [ "$blocked" -eq 1 ]; then
+        {
+          printf 'Escape hatches:\n'
+          printf '  - one-off push:  ALLOW_BASE_CONFLICT=1 git push ...\n'
+          printf '  - per-repo opt-out: git config guard.allowBaseConflict true\n'
+        } >&2
+      fi
+      exit "$blocked"
     '';
   };
 
