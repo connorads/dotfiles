@@ -42,6 +42,7 @@ Workflow workers are hidden threads, so nobody sees their approval prompts and a
 Keep steps that need approval out of workers: archiving, deleting, merging, and pushing to repos other than the one being built.
 Run those steps from the origin thread after the workflow ends, or in a `bb thread spawn --parent-self` child thread.
 The `worker-attention` plugin sends a push notification and tells the origin thread when a worker blocks anyway.
+Verify any current-state claim or warning extrapolated from dated logs or incidental worker notes before relaying it.
 
 For BB SDK gaps, app bugs, provider issues and CLI problems, read `~/src/bb-plugins/docs/sdk-frictions.md`.
 Search for an existing entry and extend it rather than adding a duplicate.
