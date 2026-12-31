@@ -12,6 +12,18 @@
         "asset": "atuin-aarch64-apple-darwin.tar.gz"
       }
     },
+    "bleed": {
+      "version": "0.1.0-alpha.11",
+      "url": "https://anoma.ly/release/bleed/files/3e39631fca96c3e87e4afdd72d0d6888ad735a8a0aec2c535ac944707ef1a8f0/Bleed-0.1.0-alpha.11-macos-arm64.zip",
+      "hash": "sha256-PjljH8qWw+h+Sv3XLQ1oiK1zWooK7CxTWslEcH7xqPA=",
+      "publishedAt": "2026-12-30T16:24:33Z",
+      "source": {
+        "kind": "hex-manifest",
+        "manifestUrl": "https://anoma.ly/release/bleed/desktop/stable.json",
+        "target": "macos-arm64",
+        "allowPrerelease": true
+      }
+    },
     "bloodshot-aarch64-darwin": {
       "version": "0.1.1",
       "url": "https://anoma.ly/release/bloodshot/files/e75da3d380bf8b440f13800d7ad7148d3d218822aa512d0309d42650c94c9486/bloodshot-0.1.1-macos-arm64.tar.gz",

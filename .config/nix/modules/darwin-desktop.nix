@@ -69,6 +69,7 @@
       })
     )
     (pkgs.callPackage ../packages/skyfall.nix { })
+    (pkgs.callPackage ../packages/bleed.nix { })
   ];
 
   # -- Homebrew (desktop casks / MAS apps) --

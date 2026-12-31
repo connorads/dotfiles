@@ -30,6 +30,7 @@ let
     AWS_CLI_SESSION_ID_DISABLED = "true";
     SAND_DISABLE_TELEMETRY = "1";
     AGY_CLI_DISABLE_AUTO_UPDATE = "true";
+    BLEED_NO_UPDATE_CHECK = "1";
   }
   // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
     HOMEBREW_NO_ANALYTICS = "1";

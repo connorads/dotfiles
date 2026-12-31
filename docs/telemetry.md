@@ -48,7 +48,7 @@ these opt-outs, so the explicit exception remains effective.
 Self-updaters follow a two-lane policy matching package ownership in
 [system platforms](./system-platforms.md).
 
-- Nix-pinned GUI apps (`Switchblade`, `Hex`, `IINA`, `KeyCastr`, `Pi Roam`,
+- Nix-pinned GUI apps (`Bleed`, `Switchblade`, `Hex`, `IINA`, `KeyCastr`, `Pi Roam`,
   `Screendrop`, `Skyfall`) and `mise`-owned CLIs keep self-updaters disabled.
   Read-only `/nix/store` bundles cannot swap in place, and self-updates bypass
   the 4-day quarantine soak.
