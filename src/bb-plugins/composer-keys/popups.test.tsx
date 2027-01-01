@@ -10,7 +10,7 @@ afterEach(() => { slot?.lifecycle.unmount(); slot = undefined; vi.useRealTimers(
 const NOW = Date.now();
 const resource = { kind: 'thread' as const, threadId: 'thr_sample', label: 'Sample thread' };
 const file = { type: 'localFile' as const, path: 'uploads/notes.txt', name: 'notes.txt' };
-const scope = { kind: 'thread' as const, threadId: 'thr_here' };
+const scope = { kind: 'thread' as const, threadId: 'thr_here', projectId: 'proj_sample', environmentId: null };
 const said = (id: string, text: string, extra: object[] = []) =>
   ({ id, createdAt: NOW - 120_000, projectId: 'proj_sample', threadId: 'thr_other', scope: 'thread', input: [{ type: 'text', text, mentions: [] }, ...extra] });
 

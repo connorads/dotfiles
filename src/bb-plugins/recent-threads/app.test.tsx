@@ -26,7 +26,7 @@ function footerButton(itemId: string) {
 }
 
 const activate = (item: typeof footer) => {
-  if (item.kind === 'action') act(() => { void item.onActivate({ openPluginDetails: () => {} }); });
+  if (item.kind === 'action') act(() => { void item.onActivate({ openPluginDetails: () => {} } as never); });
 };
 
 it('registers Alt+R recent command, archived command and both footer actions', () => {

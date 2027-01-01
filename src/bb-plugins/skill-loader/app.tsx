@@ -16,7 +16,7 @@ const message = (cause: unknown) => (cause instanceof Error ? cause.message : St
 function SklPopup() {
   const composer = useComposer();
   const rpc = useRpc<typeof rpcContract>();
-  const threadId = composer.scope.kind === 'new-thread' ? null : composer.scope.threadId;
+  const threadId = composer.scope.kind === 'thread' || composer.scope.kind === 'queued-message' ? composer.scope.threadId : null;
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
   const [catalogueError, setCatalogueError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);

@@ -128,7 +128,7 @@ describe('QuoteToolbar', () => {
   });
 
   it('adds the quote with its source to the composer on a click', async () => {
-    const slot = render({ composer: { scope: { kind: 'thread', threadId: 'thr_synthetic' } } });
+    const slot = render({ composer: { scope: { kind: 'thread', threadId: 'thr_synthetic', projectId: 'proj_synthetic', environmentId: null } } });
     select('first');
     await wait(150);
     fireEvent.click(screen.getByRole('button', { name: 'Quote' }));
@@ -142,7 +142,7 @@ describe('QuoteToolbar', () => {
   });
 
   it('adds only the quote on an Alt+click, after what is already typed', async () => {
-    const slot = render({ composer: { text: 'Compare this', scope: { kind: 'thread', threadId: 'thr_synthetic' } } });
+    const slot = render({ composer: { text: 'Compare this', scope: { kind: 'thread', threadId: 'thr_synthetic', projectId: 'proj_synthetic', environmentId: null } } });
     select('second');
     await wait(150);
     fireEvent.click(screen.getByRole('button', { name: 'Quote' }), { altKey: true });
@@ -151,7 +151,7 @@ describe('QuoteToolbar', () => {
   });
 
   describe('when the selection changes just before a click', () => {
-    const composer = { scope: { kind: 'thread', threadId: 'thr_synthetic' } } as const;
+    const composer = { scope: { kind: 'thread', threadId: 'thr_synthetic', projectId: 'proj_synthetic', environmentId: null } } as const;
 
     it('offers nothing until the new selection settles, then quotes only that', async () => {
       const slot = render({ composer });
@@ -186,7 +186,7 @@ describe('QuoteToolbar', () => {
 
   describe('beside an embedded note', () => {
     it('names the embedded note as the source of its own text', async () => {
-      const slot = render({ composer: { scope: { kind: 'thread', threadId: 'thr_synthetic' } } });
+      const slot = render({ composer: { scope: { kind: 'thread', threadId: 'thr_synthetic', projectId: 'proj_synthetic', environmentId: null } } });
       select('embedded');
       await wait(150);
       fireEvent.click(screen.getByRole('button', { name: 'Quote' }));

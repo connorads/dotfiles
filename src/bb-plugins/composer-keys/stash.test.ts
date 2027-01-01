@@ -116,7 +116,7 @@ test('other windows hear about each change', async () => {
 test('only a turn refused by a limit is announced', async () => {
   const { harness } = await host();
   const failed = (category: 'rate-limit' | 'overloaded') => ({
-    threadId: 'thr_sample', requestId: 'req_sample', turnId: null, inputAccepted: true, rateLimits: null, attemptNumber: 1,
+    threadId: 'thr_sample', requestId: 'req_sample', turnId: null, originPluginId: null, inputAccepted: true, rateLimits: null, attemptNumber: 1,
     errorInfo: { category, httpStatusCode: null, providerCode: null },
   });
   await harness.behavior.emitThreadEvent('turn.failed', failed('overloaded'));

@@ -17,7 +17,7 @@ export function OutlinePopup() {
   const navigate = useBbNavigate();
   const [query, setQuery] = useState('');
   const [wanted, setWanted] = useState<string | null>(null);
-  const threadId = composer.scope.kind === 'new-thread' ? null : composer.scope.threadId;
+  const threadId = composer.scope.kind === 'thread' || composer.scope.kind === 'queued-message' ? composer.scope.threadId : null;
   const load = useCallback(async () => threadId === null ? [] : loadPrompts(sdk, threadId), [sdk, threadId]);
   const [state, reload] = useLoad(load);
   const prompts = state.kind === 'ready' ? state.value : [];

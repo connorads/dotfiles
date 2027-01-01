@@ -47,7 +47,7 @@ async function mount({ rows = [], queued = [], composer = {}, push, decision, ge
   const pushed: Draft[] = [];
   const stash = push ?? (async ({ draft }: { draft: Draft }): Promise<{ entry: StashEntry }> => { pushed.push(draft); return { entry: { id: 's', createdAt: 1, draft } }; });
   const rendered = renderSlot({ component: Shell }, {}, {
-    composer: { scope: { kind: 'thread', threadId: 'thr_here' }, ...composer },
+    composer: { scope: { kind: 'thread', threadId: 'thr_here', projectId: 'proj_sample', environmentId: null }, ...composer },
     rpc: { stash_push: stash } as never,
     sdk: { threads: {
       events: { list: async () => state.rows }, queuedMessages: { list: async () => state.queued },
@@ -197,7 +197,7 @@ test('the command and the menu row stash in a composer without banners, such as 
   expect(draft().text).toBe('');
   await slot.behavior.setComposerText('second');
   const row = app.composerCustomizations.flatMap(item => item.plusMenu ?? []).find(item => item.id === 'stash')!;
-  await act(async () => { await row.run({ composer: captured! }); });
+  await act(async () => { await row.run({ composer: captured! } as never); });
   expect(pushed.map(entry => entry.text)).toEqual(['edited message', 'second']);
 });
 

@@ -8,7 +8,7 @@ afterEach(() => { slot?.lifecycle.unmount(); });
 test('visible mark, preview, load and group confirmation controls work without picker keys', async () => {
   const app = await loadPluginApp(() => import('./app.tsx'));
   slot = renderSlot(app.composerCustomizations[0]!.experimental_popups![0]!, {}, {
-    composer: { scope: { kind: 'thread', threadId: 'thread-test' } },
+    composer: { scope: { kind: 'thread', threadId: 'thread-test', projectId: 'proj-test', environmentId: null } },
     rpc: {
       catalogue: () => ({ hostId: 'host-test', canInstall: true, rows: [{ kind: 'folder', ref: 'sample/', count: 1 }, { kind: 'skill', ref: 'sample/design', description: 'Synthetic design skill' }] }),
       preview: () => ({ text: 'Synthetic preview' }),
@@ -37,7 +37,7 @@ test('a failed catalogue says so and Retry or Enter loads it again', async () =>
   const app = await loadPluginApp(() => import('./app.tsx'));
   let calls = 0;
   slot = renderSlot(app.composerCustomizations[0]!.experimental_popups![0]!, {}, {
-    composer: { scope: { kind: 'thread', threadId: 'thread-test' } },
+    composer: { scope: { kind: 'thread', threadId: 'thread-test', projectId: 'proj-test', environmentId: null } },
     rpc: {
       catalogue: () => {
         calls += 1;
@@ -62,7 +62,7 @@ test('a failed catalogue says so and Retry or Enter loads it again', async () =>
 test('marks hidden by the filter are counted next to the marks', async () => {
   const app = await loadPluginApp(() => import('./app.tsx'));
   slot = renderSlot(app.composerCustomizations[0]!.experimental_popups![0]!, {}, {
-    composer: { scope: { kind: 'thread', threadId: 'thread-test' } },
+    composer: { scope: { kind: 'thread', threadId: 'thread-test', projectId: 'proj-test', environmentId: null } },
     rpc: { catalogue: () => ({ hostId: 'host-test', canInstall: true, rows }) },
   });
   fireEvent.click(await slot.findByRole('checkbox', { name: 'Mark sample/design' }));
@@ -75,7 +75,7 @@ test('marks hidden by the filter are counted next to the marks', async () => {
 test('a failed preview shows as an error, not as skill text', async () => {
   const app = await loadPluginApp(() => import('./app.tsx'));
   slot = renderSlot(app.composerCustomizations[0]!.experimental_popups![0]!, {}, {
-    composer: { scope: { kind: 'thread', threadId: 'thread-test' } },
+    composer: { scope: { kind: 'thread', threadId: 'thread-test', projectId: 'proj-test', environmentId: null } },
     rpc: {
       catalogue: () => ({ hostId: 'host-test', canInstall: true, rows }),
       preview: () => { throw new Error('preview failed'); },
@@ -91,7 +91,7 @@ test('a new copy attempt clears the previous error', async () => {
   const app = await loadPluginApp(() => import('./app.tsx'));
   let calls = 0;
   slot = renderSlot(app.composerCustomizations[0]!.experimental_popups![0]!, {}, {
-    composer: { scope: { kind: 'thread', threadId: 'thread-test' } },
+    composer: { scope: { kind: 'thread', threadId: 'thread-test', projectId: 'proj-test', environmentId: null } },
     rpc: {
       catalogue: () => ({ hostId: 'host-test', canInstall: true, rows }),
       pointers: () => {

@@ -11,7 +11,7 @@ test('formats output without breaking indentation or nested Markdown fences', ()
 test('quotes only into the terminal’s own thread draft, as a new block', async () => {
   const writes: unknown[] = [];
   const drafts = ['other', 'source'].map(threadId => ({
-    scope: { kind: 'thread' as const, threadId },
+    scope: { kind: 'thread' as const, threadId, projectId: 'proj-test', environmentId: null },
     insert: (text: string, options: unknown) => { writes.push([threadId, text, options]); },
   }));
   assert.equal(await deliverQuote('source', 'log', drafts, () => assert.fail()), 'draft');
@@ -19,7 +19,7 @@ test('quotes only into the terminal’s own thread draft, as a new block', async
 });
 
 test('missing or closed drafts fall back to the clipboard and report errors', async () => {
-  const closed = { scope: { kind: 'thread' as const, threadId: 'source' }, insert() { throw Error('closed'); } };
+  const closed = { scope: { kind: 'thread' as const, threadId: 'source', projectId: 'proj-test', environmentId: null }, insert() { throw Error('closed'); } };
   const copied: string[] = [];
   for (const id of [null, 'missing', 'source']) {
     assert.equal(await deliverQuote(id, 'log', [closed], async text => { copied.push(text); return true; }), 'clipboard');

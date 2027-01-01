@@ -39,7 +39,7 @@ describe('NoteView quotes', () => {
       environmentId: null,
       sourceKind: 'host',
     }, {
-      composer: { scope: { kind: 'thread', threadId: 'thr_synthetic' } },
+      composer: { scope: { kind: 'thread', threadId: 'thr_synthetic', projectId: 'proj_synthetic', environmentId: null } },
       rpc: {
         inspectNote: () => ({
           hostId: 'host_synthetic',
