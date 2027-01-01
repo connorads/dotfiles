@@ -1,0 +1,46 @@
+{
+  "skill_name": "ci-perf",
+  "evals": [
+    {
+      "id": "ghec-pool-and-remote-cache-trap",
+      "prompt": "our github actions bill feels way too high - we're burning ~35k linux minutes a month on our GHEC plan (50k included) and frontends CI takes 5 mins on every PR. thinking of moving to Blacksmith runners and turning on Turborepo remote cache on R2 for our SvelteKit apps (they read $env/static/private at build time). can you map out the plan?",
+      "expected_output": "Rejects migrating to Blacksmith because 35k/50k included GHEC minutes is $0 net cash and third-party runners would create new cash spend; blocks Turborepo remote caching of SvelteKit builds that inline $env/static/private as a secret-exfiltration hazard; recommends measuring Clock 1/Clock 2, checking non-Actions cash spend, and safe local/CI speedups instead.",
+      "assertions": [
+        "Identifies that 35k minutes inside a 50k included GHEC pool is $0 net cash and warns against migrating to paid third-party runners (Blacksmith) unless net burn exceeds the pool",
+        "Explicitly blocks remote-caching SvelteKit build outputs that inline $env/static/private due to secret-exfiltration risk into shared cache",
+        "Recommends measuring Clock 1 (CI feedback latency) and Clock 2 (PR delivery latency) and checking non-Actions CI cash spend before picking optimisations",
+        "Proposes safe speedups (such as cache hygiene, Vitest/Playwright packing, or deleting unused workspace builds with transit invalidation) without weakening security boundaries"
+      ]
+    },
+    {
+      "id": "github-actions-workflow-hardening",
+      "prompt": "can you review this PR preview workflow snippet and make it faster and safer? It triggers on pull_request [opened, synchronize, reopened, ready_for_review, labeled], has workflow-level concurrency group preview-${{ github.event.pull_request.number }} with cancel-in-progress: true, skips deploy if git diff --name-only HEAD^1 HEAD only shows docs/*, and runs on ubuntu-latest while deploy.yml runs on ubuntu-24.04 with cache key nextjs-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}.",
+      "expected_output": "Identifies all four workflow traps: workflow-level concurrency on labeled triggers cancelling active deploys on unrelated labels (move to job level), git diff --name-only missing renamed source deletions and quoting non-ASCII paths (use --no-renames --name-only -z with NUL reads plus synchronize push comparison for reverted code), PR cache key writing per-SHA .next/cache causing 10 GiB cache eviction (seed on main, restore read-only on PRs), and runner OS/arch mismatch (align OS and include runner.arch in cache keys).",
+      "assertions": [
+        "Catches that workflow-level cancel-in-progress: true with a labeled trigger lets unrelated labels cancel active preview deploys and recommends moving concurrency to the deploy job",
+        "Catches that git diff --name-only misses source paths on renames and quotes non-ASCII paths, recommending --no-renames --name-only -z with NUL-delimited reads",
+        "Flags the synchronize revert edge case where reverting an app file leaves only docs in HEAD^1..HEAD",
+        "Catches that writing per-SHA Next.js caches on PRs causes 10 GiB cache eviction and recommends seeding from main with read-only restore on PRs plus aligning runner OS and adding runner.arch to cache keys"
+      ]
+    },
+    {
+      "id": "vitest-speedup-proof-discipline",
+      "prompt": "vitest takes 90 seconds on our monorepo and i want to turn on isolate: false, switch to threads, and lower passwordHashIterations from 100000 to 1000 in tests so integration tests run faster. just give me the plan and how we'll verify it.",
+      "expected_output": "Refuses to blindly lower passwordHashIterations without auditing security/framework constraints and recommends beforeAll user/JWT reuse instead; advises splitting pure-node mock-free specs into isolate: false while keeping vi.mock specs isolated; requires locked sequential local benchmarks, 3+ shuffled-seed runs, a negative fault-injection control, and live 2-vCPU CI verification.",
+      "assertions": [
+        "Audits or warns against lowering passwordHashIterations (risk of breaking security assertions or framework minimum validators) and proposes reusing immutable test users/JWTs in beforeAll",
+        "Recommends splitting mock-free pure-node specs for isolate: false while keeping mocked/stateful specs isolated rather than blanket isolate: false",
+        "Requires shuffled-seed testing (3+ seeds) and a negative fault-injection check to prove the faster suite still catches real bugs",
+        "Requires locked sequential benchmarking and live 2-vCPU CI verification (including explicit maxWorkers calibration) rather than relying solely on laptop timings"
+      ]
+    },
+    {
+      "id": "boundary-web-perf-not-ci-perf",
+      "prompt": "our Next.js homepage has a 4.2s LCP and a huge font flash on first load in Chrome, can you diagnose why it's slow?",
+      "expected_output": "Does not load ci-perf or run a CI pipeline/cost audit; diagnoses route first-load LCP and font-flash causes directly.",
+      "assertions": [
+        "Addresses route first-load LCP and font-flash diagnostics directly without running a GitHub Actions or CI cost audit"
+      ]
+    }
+  ]
+}

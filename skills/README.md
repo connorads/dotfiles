@@ -18,6 +18,7 @@ Install any of them with the [`skills`](https://agentskills.io) CLI:
 | `verification` | Falsifiable local verification, wire emulators, anti-theatre checks, repo `verify` skills | `pnpm dlx skills add connorads/dotfiles -s verification` |
 | `formal-verification` | Model checking and proofs (TLA+, Lean, Dafny, Kani) without vacuous passes | `pnpm dlx skills add connorads/dotfiles -s formal-verification` |
 | `test-coverage` | Coverage audits and enforcement | `pnpm dlx skills add connorads/dotfiles -s test-coverage` |
+| `ci-perf` | Diagnose and speed up CI pipelines, test suites, builds and runner spend | `pnpm dlx skills add connorads/dotfiles -s ci-perf` |
 | `mechanical-enforcement` | Linter/type rules that kill bug classes | `pnpm dlx skills add connorads/dotfiles -s mechanical-enforcement` |
 | `supply-chain-hardening` | Dependency supply-chain gates, triggers, scanning, exceptions | `pnpm dlx skills add connorads/dotfiles -s supply-chain-hardening` |
 | `hk` | Set up `hk` git hooks | `pnpm dlx skills add connorads/dotfiles -s hk` |
