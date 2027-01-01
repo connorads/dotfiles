@@ -115,9 +115,11 @@ type and an unmapped step is a type error: `"A | B" is not a subtype of "A"`.
 ### Fail fast or accumulate
 
 Fail fast for dependent steps: step two needs step one's value, so there is
-nothing to accumulate. Independent validations are the schema's job -
-`Err(InvalidSignUp(tuple(e.errors())))` under `except ValidationError` carries
-every bad field from one pass - so reach for the parser (`parsing.md`) instead.
+nothing to accumulate. Independent validations are the schema's job - under
+`except ValidationError`, project safe fields (such as `e.errors(include_input=False)`
+or `(err["loc"], err["type"])` rather than raw `e.errors()`, which retains raw
+input values including secrets) into `Err(InvalidSignUp(...))` - so reach for
+the parser (`parsing.md`) instead.
 
 ### Raise inside a module, translate at its seam
 

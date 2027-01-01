@@ -123,8 +123,9 @@ and warns nothing there. The 1.10.24 wheel and below import the same model on 3.
 `UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or
 greater`, then drop every annotation-only field, required ones included - construction
 succeeds, no rule runs, and unvalidated data reaches the core instead of a crash. It is
-intact on 3.13. A repo on V1 raising its floor to 3.14 pins `pydantic>=1.10.25` in the
-same change; the `pydantic.v1` module inside V2 works on 3.14.
+intact on 3.13. A repo staying on V1 root imports while raising its floor to
+3.14 pins `pydantic>=1.10.25,<2` in the same change (an uncapped `>=1.10.25`
+admits V2); the `pydantic.v1` module inside V2 works on 3.14.
 
 **Result libraries.** `returns` 0.29.0 (2026-08-02, Development Status 4 - Beta,
 `>=3.11`) carries a **mypy plugin** delivering `curry`, `do_notation`, `flow`, `kind`,

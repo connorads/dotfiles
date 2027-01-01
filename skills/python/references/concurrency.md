@@ -52,8 +52,23 @@ async def place_order(
             raise unexpected                       # a defect is not an outcome
         if expected is None:
             raise
-        return Err(OrderRejected(tuple(expected.exceptions)))
+        # `split()` preserves nested ExceptionGroup structure; walk leaves recursively.
+        leaves = tuple(_flatten(expected))
+        return Err(OrderRejected(leaves))
     return Ok(OrderPlaced(order))
+```
+
+Where `_flatten` walks nested groups:
+
+```python
+def _flatten[E: Exception](group: ExceptionGroup[E]) -> list[E]:
+    out: list[E] = []
+    for exc in group.exceptions:
+        if isinstance(exc, ExceptionGroup):
+            out.extend(_flatten(exc))
+        else:
+            out.append(exc)
+    return out
 ```
 
 Unwrap once, at the shell, and translate the leaves into domain errors there

@@ -78,7 +78,9 @@ async def build(settings: Settings) -> AsyncIterator[App]:
     async with AsyncExitStack() as stack:
         engine = create_async_engine(settings.database_url)
         stack.push_async_callback(engine.dispose)   # no __aenter__; register the closer
-        http = await stack.enter_async_context(httpx.AsyncClient(timeout=settings.request_timeout))
+        http = await stack.enter_async_context(
+            httpx.AsyncClient(base_url=str(settings.stripe_base_url), timeout=settings.request_timeout)
+        )
         tg = await stack.enter_async_context(asyncio.TaskGroup())   # background work
         yield App(orders=SqlOrders(engine=engine), spawn=tg.create_task,
                   payments=StripePayments(http=http, key=settings.stripe_key))

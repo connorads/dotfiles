@@ -85,8 +85,8 @@ is simultaneously the static type and the runtime parser:
 ```python
 type Slug = Annotated[
     str,
-    BeforeValidator(lambda s: s.strip().lower()),   # normalise FIRST
-    StringConstraints(pattern=r"^[a-z0-9-]+$"),     # then constrain
+    BeforeValidator(lambda s: s.strip().lower() if isinstance(s, str) else s),  # normalise strings only; let schema reject non-strings
+    StringConstraints(pattern=r"^[a-z0-9-]+$"),                                # then constrain
 ]
 ```
 
