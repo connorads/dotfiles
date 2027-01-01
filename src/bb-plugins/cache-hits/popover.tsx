@@ -2,7 +2,7 @@ import { Fragment, memo, useLayoutEffect, useRef, useState, type MouseEvent } fr
 import { ChipPopover } from '@bb-plugins/chip';
 import type { DotTone } from '@bb-plugins/chip';
 import { expiresAt, hitRatio, missCauses, prefixStats, reportsWrites, type CacheState, type HistoryEntry } from './src/cache.ts';
-import { causeLabels, clock, gap, lifetime, missReason, percent, staleNote, timeOfDay, tokens, writeMultiplier } from './src/format.ts';
+import { age, approxTokens, causeLabels, clock, gap, lifetime, missReason, percent, timeOfDay, tokens, writeMultiplier } from './src/format.ts';
 
 export type Warmth = {
   /** Share of the lifetime left, or null when the provider reports none (Codex, Pi). */
@@ -45,17 +45,17 @@ function Status({ state, now, view, stale }: { state: CacheState; now: number; v
   const multiplier = `${writeMultiplier(state.ttlMs)}×`;
   if (view.left <= 0) return <header className="ch-status" data-level="danger" data-stale={stale || undefined}>
     <div className="ch-headline"><strong>Cold</strong>
-      <span>{expiry === state.invalidatedAt ? 'Claude account switched' : `expired ${gap(now - expiry)} ago`}</span></div>
+      <span>{expiry === state.invalidatedAt ? 'Claude account switched' : `expired ~${gap(now - expiry)} ago`}</span></div>
     <Meter fraction={0} tone="danger" stale={stale} label="Cache lifetime left" valueText="Cold" />
-    <p className="ch-note">The next request rewrites <span className="ch-chunk"><b>{tokens(rebuild)}</b> tokens</span> at <span className="ch-chunk">{multiplier} input.</span></p>
+    <p className="ch-note">The next request rewrites <span className="ch-chunk"><b>{approxTokens(rebuild)}</b> tokens</span> at <span className="ch-chunk">{multiplier} input.</span></p>
   </header>;
   const remaining = clock(Math.min(expiry - now, state.ttlMs));
   return <header className="ch-status" data-level={view.level} data-stale={stale || undefined}>
     {/* Time left never shows above the lifetime, as in `warmth`. */}
     <div className="ch-headline"><strong>{remaining}</strong>
-      <span>left of {ttl} · <span className="ch-chunk">cold at {timeOfDay(expiry)}</span></span></div>
-    <Meter fraction={view.left} tone={view.level} stale={stale} label="Cache lifetime left" valueText={`${remaining} left of ${ttl}`} />
-    <p className="ch-note">If it goes cold, <span className="ch-chunk"><b>{tokens(rebuild)}</b> tokens</span> rewrite at <span className="ch-chunk">{multiplier} input.</span></p>
+      <span>left of {ttl} (est.) · <span className="ch-chunk">cold at ~{timeOfDay(expiry)}</span></span></div>
+    <Meter fraction={view.left} tone={view.level} stale={stale} label="Cache lifetime left" valueText={`about ${remaining} left of ${ttl}`} />
+    <p className="ch-note">If it goes cold, <span className="ch-chunk"><b>{approxTokens(rebuild)}</b> tokens</span> rewrite at <span className="ch-chunk">{multiplier} input.</span></p>
   </header>;
 }
 
@@ -75,14 +75,14 @@ const Summary = memo(function Summary({ state }: { state: CacheState }) {
   return <p className="ch-summary">
     {thread !== null && <><span className="ch-chunk"><b>{percent(thread)}</b> cached</span> across the thread</>}
     {thread !== null && state.misses > 0 && ' · '}
-    {state.misses > 0 && <><span className="ch-chunk"><b>{state.misses}</b> miss{state.misses === 1 ? '' : 'es'},</span> <span className="ch-chunk">{tokens(state.missedTokens)} re-sent</span></>}
+    {state.misses > 0 && <><span className="ch-chunk"><b>{state.misses}</b> miss{state.misses === 1 ? '' : 'es'},</span> <span className="ch-chunk">{approxTokens(state.missedTokens)} re-sent</span></>}
   </p>;
 });
 
 function describeEntry(entry: HistoryEntry, showWrites: boolean) {
   const parts = [`${timeOfDay(entry.at)} · ${tokens(entry.prompt)} prompt`, `read ${tokens(entry.read)}`];
   if (showWrites) parts.push(`wrote ${tokens(entry.write)}`);
-  if (entry.miss) parts.push(`miss: ${tokens(entry.miss.tokens)} re-sent, ${missReason(entry.miss)}`);
+  if (entry.miss) parts.push(`miss: ${approxTokens(entry.miss.tokens)} re-sent, ${missReason(entry.miss)}`);
   if (entry.afterReset) parts.push('after compaction');
   return parts.join('\n');
 }
@@ -95,7 +95,7 @@ function RequestDetail({ entry, showWrites }: { entry: HistoryEntry; showWrites:
   ];
   if (showWrites) chunks.push(`wrote ${tokens(entry.write)}`);
   const extras: string[] = [];
-  if (entry.miss) extras.push(`miss: ${tokens(entry.miss.tokens)} re-sent, ${missReason(entry.miss)}`);
+  if (entry.miss) extras.push(`miss: ${approxTokens(entry.miss.tokens)} re-sent, ${missReason(entry.miss)}`);
   if (entry.afterReset) extras.push('after compaction');
   return <>
     {chunks.map((chunk, index) => <Fragment key={chunk}>
@@ -236,11 +236,19 @@ const Misses = memo(function Misses({ history }: { history: HistoryEntry[] }) {
     <h3>Recent misses</h3>
     <ul>{misses.map((entry, index) => <li key={`${entry.at}-${index}`}>
       <span className="ch-time">{timeOfDay(entry.at)}</span>
-      <b>{tokens(entry.miss!.tokens)}</b>
+      <b>{approxTokens(entry.miss!.tokens)}</b>
       <span>{missReason(entry.miss!)}</span>
     </li>)}</ul>
   </section>;
 });
+
+/** The age sits outside the accessible text, so its minute ticks do not repeat the alert. */
+function StaleNote({ since, now }: { since: number; now: number }) {
+  const old = age(since, now);
+  return <p className="ch-stale-note" role="alert">
+    Not updated since {timeOfDay(since)}{old && <span aria-hidden="true"> · {old}</span>}: the last refresh failed
+  </p>;
+}
 
 export function CachePopover({ state, now, view, stale, trigger, onClose }: {
   state: CacheState; now: number; view: Warmth; stale: number | null; trigger: () => HTMLElement | null; onClose: () => void;
@@ -258,7 +266,7 @@ export function CachePopover({ state, now, view, stale, trigger, onClose }: {
   }, []);
   const showWrites = reportsWrites(state);
   return <ChipPopover ref={dialog} aria-label="Prompt cache" panelClassName="ch-panel" trigger={trigger} anchor={null} width={380} onClose={onClose}>
-    {stale !== null && <p className="ch-stale-note" role="alert">{staleNote(stale)}</p>}
+    {stale !== null && <StaleNote since={stale} now={now} />}
     <Status state={state} now={now} view={view} stale={stale !== null} />
     {view.coldStart
       ? view.left !== null && <p className="ch-summary">{coldStartLabel}</p>

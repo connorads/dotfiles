@@ -9,6 +9,10 @@ const savedSchema = z.object({
   // Claude Code only: the transcript session, bytes read so far and the last request folded.
   sessionId: z.string().nullable(), turnId: z.string().optional(), offset: z.number(), lastId: z.string().nullable(),
   state: cacheStateSchema,
+  // When a sync last saved this reading. Readings saved by versions without it fall back to their last request.
+  updatedAt: z.number().optional(),
+  // The newest sync failed, so the reading may miss later requests. Kept in storage so a plugin reload cannot hide it.
+  stale: z.boolean().default(false),
 });
 type Saved = z.infer<typeof savedSchema>;
 const pageSize = 100;
@@ -36,12 +40,13 @@ export default function plugin(bb: BbPluginApi) {
   }
 
   // Claude Code: BB sums usage per turn, so read per-request usage and cache lifetimes from its transcript.
-  async function fromTranscript(threadId: string, environmentId: string | null, saved: Saved): Promise<Saved> {
+  // Null when the thread names no session or environment, so there is no transcript to look for.
+  async function fromTranscript(threadId: string, environmentId: string | null, saved: Saved): Promise<Saved | null> {
     const [[identity], [resolved]] = await Promise.all([
       bb.sdk.threads.events.list({ threadId, types: ['thread/identity'], order: 'desc', limit: '1' }),
       bb.sdk.threads.events.list({ threadId, types: ['provider.env-resolved'], order: 'desc', limit: '1' }),
     ]);
-    if (identity?.type !== 'thread/identity' || !environmentId) return saved;
+    if (identity?.type !== 'thread/identity' || !environmentId) return null;
     const entry = resolved?.type === 'provider.env-resolved'
       ? resolved.data.entries.find(value => value.name === 'CLAUDE_CONFIG_DIR') : undefined;
     if (entry && typeof entry.value !== 'string') throw new Error('CLAUDE_CONFIG_DIR is masked, so the transcript cannot be found.');
@@ -61,23 +66,39 @@ export default function plugin(bb: BbPluginApi) {
     return { ...saved, sessionId, turnId, offset: result.offset, lastId, state };
   }
 
-  async function sync(threadId: string) {
-    const thread = await bb.sdk.threads.get({ threadId });
-    const stored = savedSchema.safeParse(await bb.storage.kv.get(key(threadId)));
-    const saved: Saved = stored.success ? stored.data
-      : { sequence: 0, sessionId: null, offset: 0, lastId: null, state: initialState() };
-    const next = thread.providerId === 'claude-code'
-      ? await fromTranscript(threadId, thread.environmentId, saved)
-      : await fromEvents(threadId, thread.providerId, saved);
-    if (stored.success && JSON.stringify(next) === JSON.stringify(saved)) return;
-    await bb.storage.kv.set(key(threadId), next);
+  const load = async (threadId: string) => savedSchema.safeParse(await bb.storage.kv.get(key(threadId))).data;
+  async function save(threadId: string, saved: Saved) {
+    await bb.storage.kv.set(key(threadId), saved);
     bb.realtime.publish('cache-changed', { threadId });
   }
+
+  /** Keeps the reading and its time, and says that later requests may be missing. */
+  async function markStale(threadId: string) {
+    const kept = await load(threadId);
+    if (kept && !kept.stale) await save(threadId, { ...kept, stale: true });
+  }
+
+  async function sync(threadId: string) {
+    try {
+      const thread = await bb.sdk.threads.get({ threadId });
+      const stored = await load(threadId);
+      const saved: Saved = stored ?? { sequence: 0, sessionId: null, offset: 0, lastId: null, state: initialState(), stale: false };
+      const next = thread.providerId === 'claude-code'
+        ? await fromTranscript(threadId, thread.environmentId, saved)
+        : await fromEvents(threadId, thread.providerId, saved);
+      if (!next) return await markStale(threadId);
+      if (stored && !stored.stale && JSON.stringify(next) === JSON.stringify(saved)) return;
+      await save(threadId, { ...next, stale: false, updatedAt: Date.now() });
+    } catch (error) {
+      // This reads storage again, because the thread may have been deleted meanwhile.
+      await markStale(threadId);
+      throw error;
+    }
+  }
   async function invalidate(threadId: string) {
-    const stored = savedSchema.safeParse(await bb.storage.kv.get(key(threadId)));
-    if (!stored.success) return false;
-    await bb.storage.kv.set(key(threadId), { ...stored.data, state: observe(stored.data.state, { kind: 'invalidate', at: Date.now() }) });
-    bb.realtime.publish('cache-changed', { threadId });
+    const stored = await load(threadId);
+    if (!stored) return false;
+    await save(threadId, { ...stored, state: observe(stored.state, { kind: 'invalidate', at: Date.now() }) });
     return true;
   }
   // One queue per thread, so a sync and an invalidation never overwrite each other's state.
@@ -98,10 +119,12 @@ export default function plugin(bb: BbPluginApi) {
   bb.events.on('thread.deleted', ({ thread }) => bb.storage.kv.delete(key(thread.id)));
   bb.rpc.register(rpcContract, {
     thread: async ({ threadId }) => {
-      const state = savedSchema.safeParse(await bb.storage.kv.get(key(threadId))).data?.state;
-      if (!state?.last) return null;
+      const saved = await load(threadId);
+      if (!saved?.state.last) return null;
+      const { state, stale, updatedAt = saved.state.last.at } = saved;
       // Only an all-zero cache history needs a provider lookup, including readings saved before this distinction.
-      return hasCacheEvidence(state) || reportsCache((await bb.sdk.threads.get({ threadId })).providerId) ? state : null;
+      return hasCacheEvidence(state) || reportsCache((await bb.sdk.threads.get({ threadId })).providerId)
+        ? { ...state, stale, updatedAt } : null;
     },
     invalidate: async input => ({ invalidated: await enqueue(input.threadId, () => invalidate(input.threadId)) }),
   });

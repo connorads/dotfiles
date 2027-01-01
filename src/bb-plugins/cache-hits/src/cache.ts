@@ -23,6 +23,7 @@ export type Signal = 'tools' | 'account' | 'prefix';
 /** `idle` is the fallback: the idle gap gives context for an unexplained miss. */
 export const missCauses = ['idle', 'expired', 'model', 'account', 'tools', 'prefix'] as const;
 export type MissCause = typeof missCauses[number];
+/** `tokens` estimates the prefix sent again, from token counts alone. No provider reports it. */
 const missSchema = z.object({ tokens: z.number(), idleMs: z.number(), cause: z.enum(missCauses).default('idle') });
 const entrySchema = z.object({
   turnId: z.string().optional(),
@@ -96,7 +97,10 @@ function missCause(state: CacheState, previous: Sample, sample: Sample): MissCau
   return 'idle';
 }
 
-/** Anthropic refreshes a cache entry's lifetime each time a request reads it. */
+/**
+ * An estimate: Anthropic refreshes a cache entry's lifetime each time a request reads it, but reports no expiry.
+ * The sample is stamped at the response, so this runs a few seconds late, and the provider can evict an entry early.
+ */
 export function expiresAt(state: CacheState) {
   if (!state.last || state.ttlMs === null) return null;
   const expiry = state.last.at + state.ttlMs;

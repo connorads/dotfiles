@@ -44,8 +44,17 @@ Threads keep history from the first request after installation.
 If loading a thread's cache state fails, the chip keeps what it last showed
 and tries again after 2, 4, 8 and 16 seconds, then on the thread's next
 request or when you open the popover. Until a load succeeds, the chip has a dashed border (warning-coloured unless
-the reading is critical, which stays red), and the popover alerts with when the
-figures arrived, greys the lead, and stripes any remaining meter fill.
+the reading is critical, which stays red), and the popover alerts with the time
+and age of the figures, greys the lead, and stripes any remaining meter fill.
+
+The same marks show when the server cannot sync a thread, such as when its host
+is offline, the transcript is missing or the thread no longer names its session
+or environment. The server keeps the last reading and
+returns it with `stale: true` and `updatedAt`, the time a sync last saved it.
+The next sync that succeeds clears the flag.
+
+A `~` or `est.` marks a figure no provider reports: expiry, the size of the next
+rewrite and re-sent tokens. Read, written and prompt tokens are provider counts.
 
 ## How it reads usage
 
@@ -111,6 +120,7 @@ RPC. The chip shows `cold` at once.
 Expiry is the last request time plus its cache lifetime, because Anthropic
 refreshes a cache entry each time a request reads it. The transcript stamps
 the response, not the request start, so the countdown runs a few seconds long.
+Anthropic can also evict an entry early, so the countdown is an estimate.
 
 BB keeps only recent usage events, so Codex and Pi turns from before
 installation are not counted.

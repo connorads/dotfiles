@@ -2,21 +2,23 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { definePluginApp, experimental_Icon as Icon, useRealtime, useRpc } from '@get-bb/plugin-sdk/app';
 import { Chip, ChipDot, ChipValue, type ChipTone } from '@bb-plugins/chip';
 import type { PluginThreadHeaderActionProps } from '@get-bb/plugin-sdk';
-import type { rpcContract } from './contracts.ts';
+import type { CacheReading, rpcContract } from './contracts.ts';
 import { expiresAt, hitRatio, reportsWrites, type CacheState } from './src/cache.ts';
-import { clock, countdown, gap, lifetime, missReason, percent, staleNote, tokens } from './src/format.ts';
+import { age, approxTokens, clock, countdown, gap, lifetime, missReason, percent, staleNote, tokens } from './src/format.ts';
 import { CachePopover, coldStartLabel, warmth, type Warmth } from './popover.tsx';
 import './app.css';
 
 function describe(state: CacheState, view: Warmth, { now, stale, exact }: { now: number; stale: number | null; exact: boolean }) {
   const lines: string[] = [];
-  if (stale !== null) lines.push(staleNote(stale));
+  // The accessible name leaves the age out and says "about", so it stays steady and reads aloud.
+  if (stale !== null) lines.push(staleNote(stale, exact ? age(stale, now) : null));
+  const about = exact ? '~' : 'about ';
   const expiry = expiresAt(state);
-  const rebuild = tokens(state.last?.prompt ?? 0);
+  const rebuild = approxTokens(state.last?.prompt ?? 0);
   if (expiry !== null && state.ttlMs !== null) lines.push(expiry > now
-    ? `Cache expires in ${(exact ? clock : countdown)(Math.min(expiry - now, state.ttlMs))} (${lifetime(state.ttlMs)} lifetime)`
+    ? `Cache expires in ${about}${(exact ? clock : countdown)(Math.min(expiry - now, state.ttlMs))} (${lifetime(state.ttlMs)} lifetime)`
     : expiry === state.invalidatedAt ? `Claude account switched; the next request rebuilds ${rebuild}`
-    : `Cache expired ${gap(now - expiry)} ago; the next request rebuilds ${rebuild}`);
+    : `Cache expired ${about}${gap(now - expiry)} ago; the next request rebuilds ${rebuild}`);
   if (state.last) {
     const breakdown = reportsWrites(state)
       ? `read ${tokens(state.last.read)}, wrote ${tokens(state.last.write)} of ${tokens(state.last.prompt)}`
@@ -26,8 +28,8 @@ function describe(state: CacheState, view: Warmth, { now, stale, exact }: { now:
   }
   const thread = hitRatio(state.read, state.prompt);
   if (thread !== null) lines.push(`Thread: ${percent(thread)} cached`);
-  if (state.lastMiss) lines.push(`${state.misses} miss${state.misses === 1 ? '' : 'es'}, ${tokens(state.missedTokens)} re-sent; `
-    + `last ${tokens(state.lastMiss.tokens)}, ${missReason(state.lastMiss)}`);
+  if (state.lastMiss) lines.push(`${state.misses} miss${state.misses === 1 ? '' : 'es'}, ${approxTokens(state.missedTokens)} re-sent; `
+    + `last ${approxTokens(state.lastMiss.tokens)}, ${missReason(state.lastMiss)}`);
   return lines.join('\n');
 }
 
@@ -36,11 +38,11 @@ const RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000];
 
 function CacheChip({ threadId, isCompactViewport }: PluginThreadHeaderActionProps) {
   const rpc = useRpc<typeof rpcContract>();
-  const [state, setState] = useState<CacheState | null>(null);
+  const [state, setState] = useState<CacheReading | null>(null);
   const [now, setNow] = useState(Date.now);
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
-  // When the newest call failed: the time of the last reply shown, so the chip and popover say how old their figures are.
-  const [stale, setStale] = useState<number | null>(null);
+  // When the newest call failed: the time of the last reply shown.
+  const [unanswered, setUnanswered] = useState<number | null>(null);
   const updated = useRef(0);
   // Calls are numbered. A reply sets state only when its call is newer than the one on screen, so a slow
   // reply never overwrites a newer one, yet still lands when a newer call failed. A thread switch or unmount
@@ -60,31 +62,35 @@ function CacheChip({ threadId, isCompactViewport }: PluginThreadHeaderActionProp
       const at = Date.now();
       shown.current = call; updated.current = at; setState(next);
       // An older reply that lands while the newest call has failed is still behind that call.
-      setStale(call !== latest.current && failed.current === latest.current ? at : null);
+      setUnanswered(call !== latest.current && failed.current === latest.current ? at : null);
     }, () => {
       if (call !== latest.current) return;
       failed.current = call;
-      setStale(updated.current);
+      setUnanswered(updated.current);
       if (failures < RETRY_DELAYS_MS.length) retry.current = setTimeout(() => attempt(failures + 1), RETRY_DELAYS_MS[failures]);
     });
     void attempt(0);
   }, [rpc, threadId]);
   useEffect(() => {
-    setState(null); setTrigger(null); setStale(null); load();
+    setState(null); setTrigger(null); setUnanswered(null); load();
     return () => { clearTimeout(retry.current); shown.current = ++latest.current; };
   }, [load]);
   useRealtime('cache-changed', (payload: unknown) => {
     if ((payload as { threadId?: unknown } | null)?.threadId === threadId) load();
   });
+  // How old the figures are when they may be out of date. A sync the server could not finish outranks a failed
+  // call, because its reading was already old when it arrived.
+  const stale = state?.stale ? state.updatedAt : unanswered;
   const expiry = state ? expiresAt(state) : null;
   // Once expired for at least a minute, the displayed age moves in whole minutes so 1 Hz ticking is unnecessary.
   const coldOverMinute = expiry !== null && now - expiry >= 60_000;
+  const ticking = expiry !== null || stale !== null;
   useEffect(() => {
-    if (expiry === null) return;
+    if (!ticking) return;
     setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), coldOverMinute ? 60_000 : 1000);
+    const timer = setInterval(() => setNow(Date.now()), expiry === null || coldOverMinute ? 60_000 : 1000);
     return () => clearInterval(timer);
-  }, [expiry, coldOverMinute]);
+  }, [ticking, expiry, coldOverMinute]);
   const view = state && warmth(state, now);
   if (!state || !view) {
     // A chip hidden by compaction must not reopen its popover when the next request brings it back.

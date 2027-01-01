@@ -6,6 +6,8 @@ export function tokens(value: number) {
   if (value < 999_500) return `${Math.round(value / 1000)}k`;
   return value < 9_950_000 ? `${(value / 1_000_000).toFixed(1)}M` : `${Math.round(value / 1_000_000)}M`;
 }
+/** Tokens the provider does not report, worked out from neighbouring requests. */
+export const approxTokens = (value: number) => `~${tokens(value)}`;
 export const percent = (ratio: number) => `${Math.round(ratio * 100)}%`;
 export function clock(ms: number) {
   const seconds = Math.ceil(ms / 1000);
@@ -28,8 +30,11 @@ export function gap(ms: number) {
   return remHours ? `${days}d ${remHours}h` : `${days}d`;
 }
 export const timeOfDay = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-/** Shown while the newest load has failed; `updated` is when the figures on screen arrived. */
-export const staleNote = (updated: number) => `Not updated since ${timeOfDay(updated)}: the last refresh failed`;
+/** How long ago, or null under a minute, when the time of day says enough. */
+export const age = (at: number, now: number) => now - at < 60_000 ? null : `${gap(now - at)} ago`;
+/** Shown while the newest refresh has failed. `updated` is when the figures on screen were last known current. */
+export const staleNote = (updated: number, age: string | null) =>
+  `Not updated since ${timeOfDay(updated)}${age ? ` · ${age}` : ''}: the last refresh failed`;
 /**
  * Anthropic bills cache writes at 1.25x base input for the 5-minute lifetime and 2x for the 1-hour one.
  * Read prices vary by model (0.1x or less), so only the write rate is quoted.
