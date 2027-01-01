@@ -9,14 +9,16 @@ Subscription plans do not bill these amounts. The figures show usage in API term
   Hover for the split by thread, token type and model. Amounts below one cent read `<$0.01`.
   With sub-thread spend, click for the breakdown and choose **Open Usage** for the thread's own requests.
   The thread card shows sub-thread cost or tokens separately, even when the parent has no requests.
-  Otherwise, click to open Usage directly. A failed refresh keeps the last estimate on the chip.
+  Otherwise, click to open Usage directly. A failed refresh keeps the last estimate, gives the chip a dashed border
+  and adds when it last updated to the hover text and breakdown.
 - The **Usage** page in the navigation rail shows the last 7, 30 or 90 days. Pick the period and measure (**Cost** or **Tokens**) in the page header.
-  - **Cost** shows the API-price total, daily average across recorded history days, request count, token total and this month (with the plan multiple when plans are configured). When nothing in the period is priced, the hero reads `no price` and omits daily and plan figures. An unpriced warning appears only when unpriced tokens are above zero and names every unpriced model inline.
+  - **Cost** shows the API-price total, daily average across recorded history days, request count, token total and this month (with the plan multiple when plans are configured). When nothing in the period is priced, the hero reads `no price` and omits daily and plan figures. When some usage has no list price, a line under the total reads `Excludes N unpriced models`, with their share of tokens and names. A month total reads `(partial pricing)` when it excludes more than that line covers, such as a model last used before a seven-day period.
   - **Tokens** switches every view to total tokens (input, cache read, cache write and output), including unpriced models. The summary shows daily average, requests, prompt cache share with non-cached tokens, and monthly totals.
   - While a new period or grouping loads, the previous figures stay, dimmed and labelled with their own period.
     The thread card loads independently of the summary and stays at full strength.
     A status pill names the period that is loading without shifting the page or covering the switches. A failed load keeps them on screen with a **Retry** button.
     A retry that fails again says how many retries have failed.
+    Figures kept after a failed load or refresh show when they last updated. This covers the summary, thread card, growth chart and Insights.
     Insights follows the figures on screen, not a period still loading or one that failed.
   - Daily columns stacked by provider, with provider shares in the chart caption and responsive x-axis spacing. Hover over or focus a column for its split (`Today so far` on the partial current day). The chart is one tab stop;
     Left, Right, Home and End move between days. Header switches use arrow keys, Home and End; tabs use Left, Right, Home and End so Up and Down keep scrolling. Modifier keys are ignored.

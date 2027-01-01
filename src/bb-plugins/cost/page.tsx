@@ -7,6 +7,7 @@ import { DailyChart, moveRoving } from './chart.tsx';
 import { Insights } from './insights-view.tsx';
 import { subThreadUsage } from './thread-summary.tsx';
 import { Retry } from './retry.tsx';
+import { LastUpdated } from './stale.tsx';
 import { localDay, sumTokens, type Cost, type ModelCost, type ProjectLine, type ThreadLine, type Unit } from './src/report.ts';
 import { ago, count, dateLabel, dayLabel, folder, percent, providerName, shortModel, tokens, usd } from './src/format.ts';
 import { periods, setGrouped, setPeriod, setUnit, useGrouped, usePeriod, useUnit, type Days } from './src/period.ts';
@@ -97,8 +98,8 @@ export function UsagePage({ subPath }: PluginNavPanelProps) {
   const unit = useUnit();
   const wanted: UsageWindow = { days, grouped };
   const [tab, setTab] = useState<Tab>('threads');
-  // The summary on screen and the window it covers: a newer period's reply replaces it only when it lands.
-  const [shown, setShown] = useState<UsageWindow & { view: SummaryView } | null>(null);
+  // The summary on screen, when it loaded and the window it covers: a newer period's reply replaces it only when it lands.
+  const [shown, setShown] = useState<UsageWindow & { view: SummaryView; at: number } | null>(null);
   // A failure belongs to the window it asked for, so it never speaks for a window picked after it.
   const [error, setError] = useState<UsageWindow & { message: string } | null>(null);
   const latest = useRef(0);
@@ -108,7 +109,7 @@ export function UsagePage({ subPath }: PluginNavPanelProps) {
     const request = ++latest.current;
     setError(current => current && sameWindow(current, { days, grouped }) ? current : null);
     return rpc.call('summary', { days, group: grouped }).then(
-      view => { if (request === latest.current) { setShown({ days, grouped, view }); setError(null); } return false; },
+      view => { if (request === latest.current) { setShown({ days, grouped, view, at: Date.now() }); setError(null); } return false; },
       (reason: unknown) => {
         if (request !== latest.current) return false;
         const message = (reason instanceof Error ? reason.message : String(reason)).replace(/\.+$/, '');
@@ -139,7 +140,7 @@ export function UsagePage({ subPath }: PluginNavPanelProps) {
   return <Shell pending={pending}>
     {banner}
     {focused}
-    <Summary data={data} days={shown.days} grouped={shown.grouped} unit={unit} />
+    <Summary data={data} days={shown.days} grouped={shown.grouped} unit={unit} staleSince={failed ? shown.at : null} />
     <section className="cost-card cost-reveal" style={{ '--i': 2 } as React.CSSProperties}>
       <DailyChart days={data.days} today={data.lastDay} unit={unit}
         byProvider={unit === 'tokens' ? data.tokensByProvider : data.byProvider}
@@ -186,7 +187,10 @@ function LoadError({ wanted, showing, error, onRetry }: { wanted: UsageWindow; s
   </div>;
 }
 
-function Summary({ data, days, grouped, unit }: { data: SummaryView; days: number; grouped: boolean; unit: Unit }) {
+/** `staleSince` is when the figures loaded, set while the newest load has failed. */
+function Summary({ data, days, grouped, unit, staleSince }: {
+  data: SummaryView; days: number; grouped: boolean; unit: Unit; staleSince: number | null;
+}) {
   const plans = data.plans.reduce((sum, plan) => sum + plan.usd, 0);
   const { tokens: tokenCounts } = data.total;
   const allTokens = sumTokens(tokenCounts);
@@ -196,7 +200,11 @@ function Summary({ data, days, grouped, unit }: { data: SummaryView; days: numbe
   const unpriced = allTokens ? data.total.unpricedTokens / allTokens : 0;
   const periodUnpriced = unit === 'cost' && data.total.usd === 0 && data.total.unpricedTokens > 0;
   const monthUnpriced = data.monthUsd === 0 && data.monthTokens > 0;
-  const unpricedModels = data.models.filter(model => !model.priced);
+  // One model can run under several providers, so names count once.
+  const unpricedModels = [...new Set(data.models.filter(model => model.unpricedTokens > 0).map(model => model.model))];
+  // The unpriced line covers only the period, and Tokens mode has no such line. Both windows end today, so a month
+  // with more unpriced tokens than the period holds some from before it.
+  const monthPartial = data.monthUnpricedTokens > (unit === 'tokens' ? 0 : data.total.unpricedTokens) && ' (partial pricing)';
   // Divide only by days since recorded history began, using the server's day boundary when provided.
   const historyDay = data.historyDay ?? (data.firstAt ? localDay(new Date(data.firstAt)) : null);
   const dayCount = Math.max(1, historyDay ? data.days.filter(day => day.day >= historyDay).length : data.days.length);
@@ -208,6 +216,7 @@ function Summary({ data, days, grouped, unit }: { data: SummaryView; days: numbe
     <div className="cost-hero">
       <span className="cost-eyebrow">Last {days} days{grouped && ' with sub-threads'}{unit === 'cost' && ' at API prices'}</span>
       <strong><Amount cost={data.total} unit={unit} /></strong>
+      {staleSince !== null && <LastUpdated at={staleSince} />}
       <p className="cost-summary-line">
         {unit === 'tokens'
           ? <>
@@ -224,20 +233,20 @@ function Summary({ data, days, grouped, unit }: { data: SummaryView; days: numbe
       {unit === 'tokens'
         ? <p className="cost-summary-plan">
           This month <b>{tokens(data.monthTokens)}</b>
-          {!monthUnpriced && <> · <span className="cost-fig">{usd(data.monthUsd)}</span> at API prices</>}
+          {!monthUnpriced && <> · <span className="cost-fig">{usd(data.monthUsd)}</span> at API prices{monthPartial}</>}
         </p>
         : showCostPlanLine && <p className="cost-summary-plan">
           {plans > 0
-            ? <>This month <b>{usd(data.monthUsd)}</b> · <b>{(data.monthUsd / plans).toFixed(1)}×</b> your <span className="cost-fig">{planTotal}</span> of plans</>
-            : <>This month <b>{usd(data.monthUsd)}</b></>}
+            ? <>This month <b>{usd(data.monthUsd)}</b>{monthPartial} · <b>{(data.monthUsd / plans).toFixed(1)}×</b> your <span className="cost-fig">{planTotal}</span> of plans</>
+            : <>This month <b>{usd(data.monthUsd)}</b>{monthPartial}</>}
         </p>}
       {unit === 'cost' && data.total.unpricedTokens > 0 && <p className="cost-unpriced">
         <WarningGlyph />
         <span>
-          Unpriced <b className="cost-fig">{percent(unpriced)}</b> of tokens
-          {unpricedModels.length > 0 && <>
-            {' · '}<span className="cost-mono">{unpricedModels.map(model => shortModel(model.model)).join(', ')}</span>
-          </>}
+          {/* With no priced usage there is no total to exclude anything from. */}
+          {periodUnpriced ? 'Unpriced ' : `Excludes ${count(unpricedModels.length)} unpriced ${unpricedModels.length === 1 ? 'model' : 'models'} · `}
+          <b className="cost-fig">{percent(unpriced)}</b> of tokens
+          {' · '}<span className="cost-mono">{unpricedModels.map(shortModel).join(', ')}</span>
         </span>
       </p>}
     </div>
@@ -407,22 +416,24 @@ function DayTable({ data, unit }: { data: SummaryView; unit: Unit }) {
 function FocusedThread({ threadId, unit }: { threadId: string; unit: Unit }) {
   const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
-  const [view, setView] = useState<ThreadView | null | undefined>(undefined);
-  const [series, setSeries] = useState<SeriesView | null>(null);
+  const [loaded, setLoaded] = useState<{ view: ThreadView | null; at: number } | null>(null);
+  const [series, setSeries] = useState<{ view: SeriesView; at: number } | null>(null);
   const [failed, setFailed] = useState(false);
+  const [seriesFailed, setSeriesFailed] = useState(false);
   const latest = useRef(0);
   // Fetch thread summary and per-request series in parallel; only the newest reply may land.
   const load = useCallback(() => {
     const request = ++latest.current;
     rpc.call('series', { threadId }).then(
-      value => { if (request === latest.current) setSeries(value); },
-      () => {});
+      view => { if (request === latest.current) { setSeries({ view, at: Date.now() }); setSeriesFailed(false); } },
+      () => { if (request === latest.current) setSeriesFailed(true); });
     return rpc.call('thread', { threadId }).then(
-      value => { if (request === latest.current) { setView(value); setFailed(false); } return false; },
+      view => { if (request === latest.current) { setLoaded({ view, at: Date.now() }); setFailed(false); } return false; },
       () => { if (request !== latest.current) return false; setFailed(true); return true; });
   }, [rpc, threadId]);
-  useEffect(() => { setView(undefined); setSeries(null); setFailed(false); void load(); }, [load]);
+  useEffect(() => { setLoaded(null); setSeries(null); setFailed(false); setSeriesFailed(false); void load(); }, [load]);
   useRealtime('usage-changed', load);
+  const view = loaded?.view;
   const models = useMemo(
     () => view ? [...view.models].sort((a, b) => amountOf(b, unit) - amountOf(a, unit) || b.requests - a.requests) : [],
     [view, unit]);
@@ -432,6 +443,7 @@ function FocusedThread({ threadId, unit }: { threadId: string; unit: Unit }) {
   return <section className="cost-card cost-focus cost-reveal" style={{ '--i': 0 } as React.CSSProperties} data-retry-home>
     <header>
       <span className="cost-eyebrow">This thread, all time</span>
+      {failed && view && <LastUpdated at={loaded.at} />}
       <button type="button" className="bbp-icon-button" aria-label="Show all usage" title="Show all usage"
         onClick={() => navigate.toPluginPanel('usage', { subPath: '' })}>
         <CloseGlyph />
@@ -455,7 +467,7 @@ function FocusedThread({ threadId, unit }: { threadId: string; unit: Unit }) {
         </div>
       </div>
       <Mix cost={view} unit={unit} labelled />
-      <Growth series={series} unit={unit} showCount={models.length > 1} />
+      <Growth series={series?.view ?? null} unit={unit} showCount={models.length > 1} staleSince={series && seriesFailed ? series.at : null} />
       {models.length > 1 && <ul className="cost-focus-models">
         {models.map(model => <li key={`${model.provider}:${model.model}`}>
           <span className="cost-mono" title={model.model}>{shortModel(model.model)}</span>
@@ -465,7 +477,7 @@ function FocusedThread({ threadId, unit }: { threadId: string; unit: Unit }) {
       </ul>}
     </> : failed
       ? <div className="cost-blank" role="alert">This thread's usage could not load. <Retry onRetry={load} /></div>
-      : view === undefined
+      : loaded === null
         ? <div className="cost-focus-loading" aria-busy="true" aria-label="Loading thread usage" />
         : <p className="cost-blank">No usage recorded for this thread yet.</p>}
   </section>;
@@ -474,7 +486,7 @@ function FocusedThread({ threadId, unit }: { threadId: string; unit: Unit }) {
 const growthHeight = 96;
 
 /** Each request's cost or tokens over the thread's life: context grows, so later requests usually run larger. */
-function Growth({ series, unit, showCount }: { series: SeriesView | null; unit: Unit; showCount: boolean }) {
+function Growth({ series, unit, showCount, staleSince }: { series: SeriesView | null; unit: Unit; showCount: boolean; staleSince: number | null }) {
   if (!series || series.points.length < 2) return null;
   const value = (point: SeriesView['points'][number]) => unit === 'tokens' ? point.tokens : point.usd;
   const peak = Math.max(0, ...series.points.map(value));
@@ -496,6 +508,7 @@ function Growth({ series, unit, showCount }: { series: SeriesView | null; unit: 
       {ratio !== null && <b className="cost-fig">{ratio >= 1.15 ? `The last tenth ${verb} ${ratio.toFixed(1)}× the first`
         : ratio <= 0.87 ? `The last tenth ${verb} ${percent(ratio)} of the first` : `Steady ${unit === 'tokens' ? 'tokens' : 'cost'} per request`}</b>}
       {rightCaption && <span className="cost-fig">{rightCaption}</span>}
+      {staleSince !== null && <LastUpdated at={staleSince} />}
     </figcaption>
     <div className="cost-growth-plot">
       <span className="cost-growth-max">Peak {unit === 'tokens' ? tokens(peak) : usd(peak)}</span>

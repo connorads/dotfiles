@@ -257,7 +257,7 @@ export default function plugin(bb: BbPluginApi) {
       threadInfo: Object.fromEntries([...info].filter(([id]) => shown.has(id)).map(([id, value]) => [id,
         { title: value.title, projectName: value.projectId ? projects.get(value.projectId) ?? null : null, provider: value.provider }])),
       projects: groupProjects(view.threads, projectOf, projectAt),
-      plans: parsePlans((await settings.get()).plans), monthUsd, monthTokens, firstAt,
+      plans: parsePlans((await settings.get()).plans), monthUsd, monthTokens, monthUnpricedTokens: monthTotal.unpricedTokens, firstAt,
       historyDay: firstAt ? localDay(new Date(firstAt)) : null };
   }
 

@@ -22,7 +22,7 @@ function summary(days: Days): SummaryView {
       day: day(index), usd: 1, byProvider: { 'claude-code': 1 }, tokens: 1000, tokensByProvider: { 'claude-code': 1000 },
     })),
     pricesAt: null, firstDay: day(0), lastDay: day(days - 1), threadInfo: {}, threadCount: 0, projects: [],
-    plans: [], monthUsd: 0, monthTokens: 0, firstAt: 1,
+    plans: [], monthUsd: 0, monthTokens: 0, monthUnpricedTokens: 0, firstAt: 1,
   };
 }
 
@@ -388,6 +388,7 @@ test('switching between cost and tokens updates summary, chart, tables and insig
     lastDay: day(0),
     monthUsd: 12.5,
     monthTokens: 10_200_000,
+    monthUnpricedTokens: 4_000_000,
     firstAt: 1,
   };
   const slot = await usagePage(async () => { summaryCalls += 1; return view; }, {
@@ -408,8 +409,7 @@ test('switching between cost and tokens updates summary, chart, tables and insig
     expect(slot.container.querySelector('.cost-split')).toBeNull();
     expect(slot.container.querySelector('.cost-summary-line')?.textContent).toBe('$12.50 a day · 100 requests · 10.2M tokens');
     expect(slot.container.querySelector('.cost-summary-plan')?.textContent).toContain('This month $12.50');
-    expect(slot.container.querySelector('.cost-unpriced')?.textContent).toContain('Unpriced');
-    expect(slot.container.querySelector('.cost-unpriced')?.textContent).toContain('gemini-internal');
+    expect(slot.container.querySelector('.cost-unpriced')?.textContent).toBe('Excludes 1 unpriced model · 39% of tokens · gemini-internal');
     expect(slot.container.querySelector('.cost-legend')?.textContent).toContain('Claude Code 100%');
     expect(slot.container.querySelector('tbody .bbp-meter[data-size="sm"]')).not.toBeNull();
     const firstRowCost = () => slot.container.querySelector('tbody tr .cost-title')?.textContent;
@@ -812,6 +812,27 @@ test('scatter dots, radio groups and tabs support keyboard navigation, and model
   } finally { emptyModels.lifecycle.unmount(); }
 });
 
+test.each([
+  ['more unpriced usage than the period', 9_000, 'This month $40.00 (partial pricing)'],
+  ['only the unpriced usage the period already names', 5_000, 'This month $40.00'],
+  ['less unpriced usage than a period that began last month', 2_000, 'This month $40.00'],
+])('a month with %s says so beside its own amount', async (_, monthUnpricedTokens, line) => {
+  const base = summary(30);
+  const slot = await usagePage(async () => ({
+    ...base, monthUsd: 40, monthTokens: 100_000, monthUnpricedTokens,
+    total: { ...base.total, unpricedTokens: 5_000, tokens: { input: 50_000, cacheRead: 0, cacheWrite: 0, output: 0 } },
+    models: [{ ...emptyCost(), provider: 'antigravity', model: 'model-a', priced: false, unpricedTokens: 5_000, requests: 1, lastAt: 1000 }],
+  }));
+  const month = () => slot.container.querySelector('.cost-summary-plan')?.textContent;
+  try {
+    await waitFor(() => expect(month()).toBe(line));
+    expect(slot.container.querySelector('.cost-unpriced')?.textContent).toContain('model-a');
+    // Tokens mode has no line that names unpriced models, so any exclusion shows.
+    act(() => setUnit('tokens'));
+    expect(month()).toBe('This month 100k · $40.00 at API prices (partial pricing)');
+  } finally { slot.lifecycle.unmount(); }
+});
+
 test('all-unpriced summary shows no price and omits daily and plan figures, and unconfigured plans omit the settings prompt', async () => {
   const base = summary(30);
   const unpriced: SummaryView = {
@@ -1088,5 +1109,118 @@ test('the total includes both shares and hover flags unpriced tokens without tre
     expect(chip.textContent).toBe('$3.25');
     expect(chip.title).toContain('$1.25 this thread · $2.00 sub-threads');
     expect(chip.title).toContain('700 tokens without a list price');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+const minute = 60_000;
+
+test('after a failed refresh the chip and its breakdown say when the estimate last updated, until a refresh succeeds', async () => {
+  vi.useFakeTimers({ now: Date.UTC(2026, 2, 30, 12) });
+  const view = { ...own, subThreads: children };
+  let fail = false;
+  const slot = await costChip(() => { if (fail) throw new Error('Database busy'); return view; });
+  const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  try {
+    await settle();
+    const chip = slot.getByRole('button');
+    expect(chip.hasAttribute('data-stale')).toBe(false);
+    expect(chip.title).not.toContain('updated');
+    fireEvent.click(chip);
+    await settle(12 * minute);
+    fail = true;
+    await slot.emitRealtime('usage-changed', {});
+    await settle();
+    expect(chip.textContent).toBe('$1.25');
+    expect(chip.hasAttribute('data-stale')).toBe(true);
+    expect(chip.title).toMatch(/^Refresh failed · last updated 12m ago\n\$1\.25 at API prices/);
+    expect(chip.getAttribute('aria-label')).toContain('Refresh failed · last updated 12m ago');
+    expect(slot.getByRole('dialog').querySelector('.cost-stale')?.textContent).toBe('Refresh failed · last updated 12m ago');
+    // A second failure keeps the time of the figures, and the age keeps counting.
+    await slot.emitRealtime('usage-changed', {});
+    await settle(3 * minute);
+    expect(chip.title).toContain('last updated 15m ago');
+    fail = false;
+    await slot.emitRealtime('usage-changed', {});
+    await settle();
+    expect(chip.hasAttribute('data-stale')).toBe(false);
+    expect(slot.getByRole('dialog').querySelector('.cost-stale')).toBeNull();
+  } finally { slot.lifecycle.unmount(); vi.useRealTimers(); }
+});
+
+test('the chip drops its out-of-date mark when it moves to another thread', async () => {
+  const replies = [() => own, () => { throw new Error('Database busy'); }, () => own];
+  let calls = 0;
+  const slot = await costChip(() => replies[calls++]!());
+  try {
+    await slot.findByRole('button');
+    await slot.emitRealtime('usage-changed', {});
+    await waitFor(() => expect(slot.getByRole('button').hasAttribute('data-stale')).toBe(true));
+    const app = await loadPluginApp(() => import('./app.tsx'));
+    const Component = app.threadHeaderActions[0]!.component;
+    slot.lifecycle.rerender(<Component threadId="thread-other" projectId="project-sample" isCompactViewport={false} />);
+    await waitFor(() => expect(calls).toBe(3));
+    expect((await slot.findByRole('button')).hasAttribute('data-stale')).toBe(false);
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('Usage dates the summary, thread card, growth chart and insights it keeps after a failed refresh', async () => {
+  vi.useFakeTimers({ now: Date.UTC(2026, 2, 30, 12) });
+  let fail = false;
+  const reply = <T,>(value: T) => { if (fail) throw new Error('Database busy'); return value; };
+  const app = await loadPluginApp(() => import('./app.tsx'));
+  const slot = renderSlot<PluginNavPanelProps, typeof rpcContract>(app.navPanels[0]!, { subPath: 'thread/thread-sample' } as PluginNavPanelProps, {
+    rpc: {
+      summary: ({ days }) => reply(summary(days)), progress: () => idle, thread: () => reply({ ...own, title: 'Build sample' }),
+      series: () => reply({ requests: 2, growth: null, tokenGrowth: null, points: [{ index: 1, usd: 1, tokens: 10 }, { index: 2, usd: 0.25, tokens: 5 }] }),
+      insights: () => reply({ points: [
+        { threadId: 'thread-sample', title: 'Build sample', provider: 'claude-code', usd: 1.25, tokens: 15, requests: 2, turns: 1, peakContext: 10, subThreads: 0 }] }),
+    },
+  });
+  const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const ages = () => ['.cost-hero', '.cost-focus header', '.cost-growth', '.cost-insights'].map(selector =>
+    slot.container.querySelector(`${selector} .cost-stale`)?.textContent ?? null);
+  try {
+    await settle();
+    fireEvent.click(slot.getByRole('tab', { name: 'Insights' }));
+    await settle(8 * minute);
+    expect(ages()).toEqual([null, null, null, null]);
+    fail = true;
+    await slot.emitRealtime('usage-changed', {});
+    await settle();
+    expect(ages()).toEqual(Array(4).fill('Last updated 8m ago'));
+    // The age ticks outside the alerts, so they are not announced again each minute.
+    for (const alert of slot.getAllByRole('alert')) expect(alert.textContent).not.toContain('updated');
+    await settle(2 * minute);
+    expect(ages()).toEqual(Array(4).fill('Last updated 10m ago'));
+    fail = false;
+    await slot.emitRealtime('usage-changed', {});
+    await settle();
+    expect(ages()).toEqual([null, null, null, null]);
+  } finally { slot.lifecycle.unmount(); vi.useRealTimers(); }
+});
+
+test('totals name how many models they exclude, and a month with unpriced usage the period lacks says it is partial', async () => {
+  const model = (name: string, priced: boolean, used: number) => ({
+    ...emptyCost(), provider: 'codex' as const, model: name, priced, requests: 1, usd: priced ? 10 : 0,
+    unpricedTokens: priced ? 0 : used, tokens: { input: used, cacheRead: 0, cacheWrite: 0, output: 0 } });
+  const base = summary(30);
+  const partial: SummaryView = { ...base, monthUsd: 10, monthTokens: 1000, monthUnpricedTokens: 50,
+    total: { ...base.total, usd: 10, unpricedTokens: 50, tokens: { input: 1000, cacheRead: 0, cacheWrite: 0, output: 0 } },
+    // A model that used no tokens excludes nothing.
+    models: [model('sample-large', true, 950), model('sample-beta', false, 30), model('sample-nano', false, 20), model('sample-idle', false, 0)] };
+  let view = partial;
+  const slot = await usagePage(async () => view);
+  const text = (selector: string) => slot.container.querySelector(selector)?.textContent;
+  try {
+    await waitFor(() => expect(text('.cost-unpriced')).toBe('Excludes 2 unpriced models · 5% of tokens · sample-beta, sample-nano'));
+    expect(text('.cost-summary-plan')).toBe('This month $10.00');
+    act(() => setUnit('tokens'));
+    expect(text('.cost-unpriced')).toBeUndefined();
+    expect(text('.cost-summary-plan')).toBe('This month 1.0k · $10.00 at API prices (partial pricing)');
+    act(() => setUnit('cost'));
+    view = { ...partial, total: { ...partial.total, unpricedTokens: 0 }, models: partial.models.slice(0, 1) };
+    await slot.emitRealtime('usage-changed', {});
+    await waitFor(() => expect(text('.cost-unpriced')).toBeUndefined());
+    expect(text('.cost-summary-plan')).toBe('This month $10.00 (partial pricing)');
   } finally { slot.lifecycle.unmount(); }
 });

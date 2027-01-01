@@ -53,10 +53,13 @@ export function describeThread(view: ThreadView, spend = threadSpend(view)): str
   ].filter(Boolean).join('\n');
 }
 
-export function ThreadCostSummary({ spend, onOpenUsage }: { spend: ReturnType<typeof threadSpend>; onOpenUsage: () => void }) {
+export function ThreadCostSummary({ spend, stale, onOpenUsage }: {
+  spend: ReturnType<typeof threadSpend>; stale: string | null; onOpenUsage: () => void;
+}) {
   const { headline, requests, split, parts, note } = spend;
   return <div className="cost-thread-summary">
     <div className="cost-thread-total"><strong>{headline}</strong><span>{requests}</span></div>
+    {stale && <span className="cost-stale">{stale}</span>}
     <div>{split}</div>
     {note && <span>{note}</span>}
     {parts.length > 0 && <dl>{parts.map(part => <div key={part.label}><dt>{part.label}</dt><dd>{part.amount}</dd></div>)}</dl>}

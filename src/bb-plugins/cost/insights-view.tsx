@@ -7,6 +7,7 @@ import type { Unit } from './src/report.ts';
 import { count, percent, providerName, tokens, tokensShort, usd, usdShort } from './src/format.ts';
 import { providers } from './src/records.ts';
 import { Retry } from './retry.tsx';
+import { LastUpdated } from './stale.tsx';
 
 const metrics: { id: Metric; label: string }[] = [
   { id: 'requests', label: 'Requests' },
@@ -39,7 +40,7 @@ export function nearestScatterPoint(
 export function Insights({ days, grouped, unit }: { days: 7 | 30 | 90; grouped: boolean; unit: Unit }) {
   const rpc = useRpc<typeof rpcContract>();
   // Points with the window they cover, so another period's points never show under this one.
-  const [loaded, setLoaded] = useState<{ key: string; points: InsightPoint[] } | null>(null);
+  const [loaded, setLoaded] = useState<{ key: string; points: InsightPoint[]; at: number } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [metric, setMetric] = useState<Metric>('requests');
   const key = `${days}:${grouped}`;
@@ -47,25 +48,30 @@ export function Insights({ days, grouped, unit }: { days: 7 | 30 | 90; grouped: 
   const load = useCallback(() => {
     const request = ++latest.current;
     return rpc.call('insights', { days, group: grouped }).then(
-      value => { if (request === latest.current) { setLoaded({ key, points: value.points }); setFailed(null); } return false; },
+      value => { if (request === latest.current) { setLoaded({ key, points: value.points, at: Date.now() }); setFailed(null); } return false; },
       () => { if (request !== latest.current) return false; setFailed(key); return true; });
   }, [rpc, days, grouped, key]);
   useEffect(() => { void load(); }, [load]);
   useRealtime('usage-changed', load);
-  const points = loaded?.key === key ? loaded.points : null;
+  const current = loaded?.key === key ? loaded : null;
+  const points = current?.points ?? null;
   // In Cost mode, exclude unpriced ($0) threads so averages and bins match the priced scatter.
   const activePoints = useMemo(
     () => points ? (unit === 'cost' ? points.filter(point => point.usd > 0) : points) : null,
     [points, unit]);
   const summary = useMemo(() => activePoints && stats(activePoints.map(point => pointValue(point, unit))), [activePoints, unit]);
   if (failed === key && !points) return <div className="cost-blank" role="alert">Insights could not load. <Retry onRetry={load} /></div>;
-  if (!points || !activePoints || !summary) return <p className="cost-blank">Loading…</p>;
+  if (!current || !points || !activePoints || !summary) return <p className="cost-blank">Loading…</p>;
+  const stale = failed === key && <>
+    <div className="cost-alert" role="alert"><span>Insights could not refresh.</span><Retry onRetry={load} /></div>
+    <LastUpdated at={current.at} />
+  </>;
   if (!points.length) return <>
-    {failed === key && <div className="cost-alert" role="alert"><span>Insights could not refresh.</span><Retry onRetry={load} /></div>}
+    {stale}
     <p className="cost-blank">No BB threads used a model in this period.</p>
   </>;
   if (!activePoints.length) return <>
-    {failed === key && <div className="cost-alert" role="alert"><span>Insights could not refresh.</span><Retry onRetry={load} /></div>}
+    {stale}
     <p className="cost-blank">No priced BB threads in this period. Switch to Tokens to inspect them.</p>
   </>;
   const unpricedCount = points.length - activePoints.length;
@@ -73,7 +79,7 @@ export function Insights({ days, grouped, unit }: { days: 7 | 30 | 90; grouped: 
   const format = unit === 'tokens' ? tokens : usd;
   const floor = unit === 'tokens' ? 1 : 0.01;
   return <div className="cost-insights">
-    {failed === key && <div className="cost-alert" role="alert"><span>Insights could not refresh.</span><Retry onRetry={load} /></div>}
+    {stale}
     <dl className="cost-tiles cost-tiles-five">
       <div><dt>Median thread</dt><dd>{format(summary.median)}</dd></div>
       <div><dt>Mean thread</dt><dd>{format(summary.mean)}</dd><dd className="cost-sub">{(summary.mean / Math.max(summary.median, floor)).toFixed(1)}× the median</dd></div>
