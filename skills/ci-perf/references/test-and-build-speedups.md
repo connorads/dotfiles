@@ -9,6 +9,7 @@ up JavaScript, TypeScript, Playwright, and Python test and build pipelines.
 - [Playwright E2E and browser setup](#playwright-e2e-and-browser-setup)
 - [Monorepo builds, Turborepo, and frameworks](#monorepo-builds-turborepo-and-frameworks)
 - [Linting, typechecking, and pre-commit hooks](#linting-typechecking-and-pre-commit-hooks)
+- [Docker and throwaway test databases](#docker-and-throwaway-test-databases)
 - [Python and local service stand-ins](#python-and-local-service-stand-ins)
 - [Mandatory proof checks](#mandatory-proof-checks)
 
@@ -26,9 +27,13 @@ up JavaScript, TypeScript, Playwright, and Python test and build pipelines.
   module-mutating files in a separate `isolate: true` project so shared state
   never leaks.
 - **Set `maxWorkers: 2` explicitly on 2-vCPU CI.** Recent Vitest defaults can
-  drop to 1 worker on 2-core runners, leaving half the VM idle. Verify thread
-  pool safety per package; if a dependency exhibits thread-worker bleed, keep
-  `forks` for that package only.
+  drop to 1 worker on 2-core runners, leaving half the VM idle, while too many
+  Jest or Vitest workers on small runners trigger OOM kills (workers dying with
+  no failed assertion). Verify thread pool safety per package; if a dependency
+  exhibits thread-worker bleed, keep `forks` for that package only.
+- **Check barrel-file import tax.** Large `index.ts` re-export barrels pull the
+  whole app into every spec; measure import time separately from assertion time
+  and import concrete modules where barrel loading dominates.
 - **Eliminate real sleeps and repeated expensive setup.** Replace real
   debounce timers with tightly scoped fake-timer windows and
   `userEvent.setup({ delay: null })`. Reuse immutable auth users/JWTs in
@@ -106,13 +111,34 @@ up JavaScript, TypeScript, Playwright, and Python test and build pipelines.
 - **Skip duplicate `tsc` only after a faster checker has already passed.**
   Keep typechecking enabled locally by default; opt in via an explicit env var
   (such as `SKIP_NEXT_TYPECHECK=1`) only inside CI jobs that follow a passing
-  `tsgo` or `tsc --noEmit` gate.
+  `tsgo` or `tsc --noEmit` gate. Profile slow TypeScript builds with
+  `tsc --extendedDiagnostics` and `--generateTrace` to catch huge inferred
+  types.
 - **Keep pre-commit hooks fast and scoped.** Scan staged changes
   (`gitleaks git --staged`), not full repo history, and scope code test gates
   off docs-only commits.
 
+## Docker and throwaway test databases
+
+- **Export BuildKit caches explicitly on hosted runners.** `RUN --mount=type=cache`
+  lives on the builder and starts empty on throwaway VMs unless persisted via
+  `--cache-to` and `--cache-from` (`mode=max` for intermediate stages).
+- **Keep secrets out of Docker build args and avoid QEMU emulation.** Pass
+  build secrets with `--mount=type=secret` (build args leak into layer history
+  and caches), use `docker compose up --wait` with health checks instead of
+  fixed sleeps, and build ARM images on native runners rather than x86 QEMU
+  emulation.
+- **Migrate once, then clone throwaway test databases.** In Postgres, create a
+  template once and clone per worker (`CREATE DATABASE test_1 TEMPLATE base`,
+  requiring zero active connections to `base`). For throwaway test databases
+  only, disable durability (`fsync=off`, `synchronous_commit=off`,
+  `full_page_writes=off`) and count `CREATE/DROP DATABASE` and full-truncate
+  cycles per run.
+
 ## Python and local service stand-ins
 
+- **Profile before parallelising.** Locate slow tests with
+  `pytest --durations=25` and slow imports with `python -X importtime`.
 - **Warm `.venv` caches from `main`.** Without a `main` cache warmer, every
   PR's Push #1 suffers a 0% `.venv` cache hit rate.
 - **Replace heavy emulators where fidelity holds.** Swapping 60s LocalStack
@@ -121,8 +147,9 @@ up JavaScript, TypeScript, Playwright, and Python test and build pipelines.
   parity before rolling out.
 - **Pack fine-grained pytest matrices and clear credentials.** Packing 10+
   sub-minute test legs into 3-4 balanced legs with `pytest-xdist` (`-n 2` on
-  2-vCPU CI) slashes rounding tax; drop empty legs and clear temporary AWS
-  credentials after infra steps.
+  2-vCPU CI; try `--dist worksteal`, or `--dist loadscope` when module fixtures
+  are expensive) or duration-based `pytest-split` slashes rounding tax; drop
+  empty legs and clear temporary AWS credentials after infra steps.
 
 ## Mandatory proof checks
 

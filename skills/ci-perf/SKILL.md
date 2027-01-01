@@ -48,11 +48,18 @@ Establish three separate numbers before recommending any change:
   databases, and external SaaS runners often dominate real cash spend.
 - **Clock 1 (CI feedback latency).** Median and p90 wall-clock from push to
   green checks on the critical path, plus per-step setup, install, cache, and
-  test shares.
+  test shares. For each large job category, calculate push-to-green time if
+  that category cost zero so you do not optimise parallel work off the critical
+  path.
 - **Clock 2 (PR delivery latency).** Ready-for-review to first human review
   and merge. If human review takes 8+ working hours, cutting 20s from a
   background lint job does not speed up delivery; focus on repos where CI sits
   directly on the critical path or blocks fast merges.
+- **Failure history and flake cost.** Check recent failed runs for what caught
+  each break, how long it took, and the earliest stage that could have caught
+  it. Move cheap, frequently failing checks earlier; flag tests that merely
+  scan source files as lint candidates (`mechanical-enforcement`); rank flakes
+  by `failure rate x rerun cost` (any quarantine needs an owner and deadline).
 
 Verify your telemetry channel before trusting totals: read
 [references/github-actions-traps.md](references/github-actions-traps.md) when
@@ -109,7 +116,12 @@ For every speed change that touches test execution, isolation, or selection:
   cross-test state leaks when disabling isolation or sharing fixtures.
 - **Negative fault-injection control.** Plant a deliberate defect in a covered
   code path (such as breaking an access-control or redirect rule) and confirm
-  the sped-up suite still fails loudly. Revert the planted defect immediately.
+  the sped-up suite still fails loudly. When removing or replacing a test, have
+  a separate agent plant hidden bugs so author blind spots do not slip through.
+  Revert every planted defect immediately.
+- **Partial-selection honesty.** Whenever test selection skips tests, print
+  what was skipped and fail on zero selected tests so an empty selection never
+  passes green.
 - **Workflow static validation.** Run the repo's workflow linters (`arbitre`,
   `actionlint`, `yamllint`, `zizmor` where available) and audit secret/env
   mappings 1:1 after refactoring reusable workflows or composite actions.
@@ -144,6 +156,6 @@ Local benchmarks establish what *could* speed up; live CI runs establish what
 | When the task involves... | Read |
 |---|---|
 | GitHub Actions billing math, rerun deduplication, cache caps, concurrency, path classifiers, or runner/arch sizing | [references/github-actions-traps.md](references/github-actions-traps.md) |
-| Speeding up Vitest, Playwright E2E, Next.js/SvelteKit/Turbo builds, Python/LocalStack/Floci suites, or running shuffled/fault-injection proofs | [references/test-and-build-speedups.md](references/test-and-build-speedups.md) |
+| Speeding up Vitest, Playwright E2E, Next.js/SvelteKit/Turbo builds, Docker, test databases, Python/LocalStack/Floci suites, or running shuffled/fault-injection proofs | [references/test-and-build-speedups.md](references/test-and-build-speedups.md) |
 
 `evals/` holds realistic test prompts and assertions for evaluating this skill.
