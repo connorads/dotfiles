@@ -115,8 +115,8 @@ index. Neither is an equivalent replacement for a history scan.
 Requires `rumdl = "latest"` in `mise.toml`. Configure in `.rumdl.toml`:
 
 ```toml
-[default]
-extend_rule_off = ["MD013", "MD033"]  # disable line-length and inline HTML rules
+[global]
+disable = ["MD013", "MD033"]  # disable line-length and inline HTML rules
 ```
 
 ---
@@ -351,7 +351,8 @@ Custom glob for specific shell file patterns:
 ```pkl
 ["zsh-syntax"] {
     glob = List(".zshrc", ".zprofile", ".config/zsh/functions/**")
-    check = "zsh -n {{files}}"
+    // Loop per file: `zsh -n a.zsh b.zsh` checks only the first path and ignores later errors.
+    check = "sh -c 'for f do zsh -n \"$f\" || exit 1; done' _ {{files}}"
 }
 ```
 

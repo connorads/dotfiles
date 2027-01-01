@@ -19,9 +19,8 @@
 // Why not ask pnpm: `pnpm ignored-builds` and `node_modules/.modules.yaml`'s
 // `ignoredBuilds`/`pendingBuilds` are computed under the machine's own
 // ignoreScripts setting, so on a masked machine they report the mask, not the
-// missing decision. Verified on pnpm 11.20.0: `.modules.yaml` carries no
-// merged `allowBuilds` view at all, so the decisions are read from
-// pnpm-workspace.yaml directly.
+// missing decision. Reading pnpm-workspace.yaml directly keeps the check
+// independent of the machine's mask across pnpm 10, 11, and 12.
 //
 // Known limit: this reads the *installed* tree, so it sees the optional
 // dependencies resolved for this platform. A postinstall that only exists in a
@@ -57,14 +56,34 @@ function parseArgs(argv) {
 }
 
 // --- pnpm-workspace.yaml -----------------------------------------------------
-// A hand-rolled reader for two shapes, so the check has no dependencies of its
-// own (a supply-chain check that pulls in a YAML parser is its own joke):
+// A hand-rolled reader for pnpm workspace decision shapes, so the check has no
+// dependencies of its own (a supply-chain check that pulls in a YAML parser is
+// its own joke):
 //
 //   allowBuilds:            allowBuilds: { esbuild: false }
 //     esbuild: false
+//     "nx@21.6.4 || 21.6.5": true
+//
+//   permissions:            # pnpm 12.11+ (outranks allowBuilds)
+//     esbuild:
+//       build: false
 //
 // plus pnpm 10's list-shaped onlyBuiltDependencies / ignoredBuiltDependencies,
-// which are decisions too on a repo that hasn't migrated.
+// counted ONLY when package.json pins `packageManager` to pnpm <11 (pnpm 11
+// removed both settings, so accepting them on pnpm 11+ would false-pass).
+
+function allowsLegacyBuildLists(projectDir) {
+	const pkgPath = join(projectDir, "package.json");
+	if (!existsSync(pkgPath)) return false;
+	try {
+		const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+		if (typeof pkg.packageManager !== "string") return false;
+		const m = pkg.packageManager.match(/^pnpm@(\d+)\./);
+		return m ? Number(m[1]) < 11 : false;
+	} catch {
+		return false;
+	}
+}
 
 function stripComment(line) {
 	const m = line.match(/(^|\s)#/);
@@ -82,51 +101,113 @@ function unquote(s) {
 	return t;
 }
 
-function readDecisions(yamlPath) {
+function isBooleanDecision(val) {
+	const v = val.trim();
+	return v === "true" || v === "false";
+}
+
+function parseFlowEntries(rest, isMap, decided) {
+	if (!rest.startsWith(isMap ? "{" : "[")) return;
+	const flow = isMap
+		? rest.replace(/^\{|\}\s*$/g, "")
+		: rest.replace(/^\[|\]\s*$/g, "");
+	for (const entry of flow.split(",")) {
+		if (isMap) {
+			const em = entry.match(/^(.+?)\s*:\s*(.+?)\s*$/);
+			if (em && isBooleanDecision(em[2])) decided.add(unquote(em[1]));
+		} else if (entry.trim()) {
+			decided.add(unquote(entry));
+		}
+	}
+}
+
+function readDecisions(yamlPath, allowLegacyLists) {
 	if (!existsSync(yamlPath)) return /** @type {Set<string>} */ (new Set());
 	const decided = /** @type {Set<string>} */ (new Set());
 	const lines = readFileSync(yamlPath, "utf8").split("\n");
 
-	let block = null; // "map" | "list"
+	let block = null; // "map" | "list" | "permissions"
+	let permPkg = null;
+	let permPkgIndent = -1;
 	for (const raw of lines) {
 		const line = stripComment(raw).replace(/\s+$/, "");
 		if (!line.trim()) continue;
 
-		const indented = /^\s/.test(line);
-		if (!indented) {
+		const indentMatch = line.match(/^(\s*)/);
+		const indent = indentMatch ? indentMatch[1].length : 0;
+		if (indent === 0) {
 			block = null;
+			permPkg = null;
+			permPkgIndent = -1;
 			const m = line.match(/^([A-Za-z][\w-]*)\s*:\s*(.*)$/);
 			if (!m) continue;
 			const [, key, rest] = m;
 			const isMap = key === "allowBuilds";
+			const isPerms = key === "permissions";
 			const isList =
-				key === "onlyBuiltDependencies" ||
-				key === "ignoredBuiltDependencies";
-			if (!isMap && !isList) continue;
+				allowLegacyLists &&
+				(key === "onlyBuiltDependencies" ||
+					key === "ignoredBuiltDependencies");
+			if (!isMap && !isList && !isPerms) continue;
 			if (!rest) {
-				block = isMap ? "map" : "list";
+				block = isMap ? "map" : isPerms ? "permissions" : "list";
 				continue;
 			}
-			if (!rest.startsWith(isMap ? "{" : "[")) continue;
-			const flow = isMap
-				? rest.replace(/^\{|\}\s*$/g, "")
-				: rest.replace(/^\[|\]\s*$/g, "");
-			for (const entry of flow.split(",")) {
-				const name = isMap ? entry.split(":")[0] : entry;
-				if (name.trim()) decided.add(unquote(name));
-			}
+			if (!isPerms) parseFlowEntries(rest, isMap, decided);
 			continue;
 		}
 
 		if (block === "map") {
-			const m = line.match(/^\s+(.+?)\s*:\s*\S*\s*$/);
-			if (m) decided.add(unquote(m[1]));
+			const m = line.match(/^\s+(.+?)\s*:\s*(.+?)\s*$/);
+			if (m && isBooleanDecision(m[2])) decided.add(unquote(m[1]));
 		} else if (block === "list") {
 			const m = line.match(/^\s+-\s*(.+?)\s*$/);
 			if (m) decided.add(unquote(m[1]));
+		} else if (block === "permissions") {
+			const kv = line.match(/^\s+(.+?)\s*:\s*(.*)$/);
+			if (!kv) continue;
+			const k = unquote(kv[1]);
+			const v = kv[2].trim();
+			if (permPkg && indent > permPkgIndent) {
+				if (k === "build" && isBooleanDecision(v)) decided.add(permPkg);
+				continue;
+			}
+			if (k === "rules" && !v) {
+				permPkg = null;
+				permPkgIndent = -1;
+				continue;
+			}
+			if (!v) {
+				permPkg = k;
+				permPkgIndent = indent;
+			} else if (v.startsWith("{") && /\bbuild\s*:\s*(true|false)\b/.test(v)) {
+				decided.add(k);
+			}
 		}
 	}
 	return decided;
+}
+
+function matchesDecision(pkg, selector) {
+	if (selector === pkg.name) return true;
+	const at = selector.startsWith("@")
+		? selector.indexOf("@", 1)
+		: selector.indexOf("@");
+	if (at === -1) return false;
+	const selName = selector.slice(0, at);
+	if (selName !== pkg.name || !pkg.version) return false;
+	const versions = selector
+		.slice(at + 1)
+		.split("||")
+		.map((v) => v.trim());
+	return versions.includes(pkg.version);
+}
+
+function isDecided(pkg, decided) {
+	for (const selector of decided) {
+		if (matchesDecision(pkg, selector)) return true;
+	}
+	return false;
 }
 
 // --- installed tree ----------------------------------------------------------
@@ -251,10 +332,11 @@ if (!existsSync(join(opts.dir, "node_modules"))) {
 
 const decided = readDecisions(
 	workspaceYaml ?? join(opts.dir, "pnpm-workspace.yaml"),
+	allowsLegacyBuildLists(opts.dir),
 );
 const packages = collectPackages(opts.dir);
 const undeclared = packages
-	.filter((p) => !decided.has(p.name))
+	.filter((p) => !isDecided(p, decided))
 	.sort((a, b) => label(a).localeCompare(label(b)));
 
 if (opts.json) {

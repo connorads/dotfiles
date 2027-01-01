@@ -197,3 +197,68 @@ check() {
 	[ "$status" -eq 1 ]
 	[[ "$output" == *'"buildScriptPackages":1'* ]]
 }
+
+@test "rejects removed pnpm 10 legacy lists on pnpm 11+ repos" {
+	dep esbuild 0.28.2 postinstall
+	printf 'onlyBuiltDependencies:\n  - esbuild\n' >"$PROJ/pnpm-workspace.yaml"
+
+	check
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"esbuild@0.28.2"* ]]
+}
+
+@test "accepts legacy lists only when packageManager pins pnpm 10 or older" {
+	dep esbuild 0.28.2 postinstall
+	printf '{ "name": "app", "version": "1.0.0", "packageManager": "pnpm@10.28.0" }\n' >"$PROJ/package.json"
+	printf 'onlyBuiltDependencies:\n  - esbuild\n' >"$PROJ/pnpm-workspace.yaml"
+
+	check
+	[ "$status" -eq 0 ]
+}
+
+@test "matches exact-version and union allowBuilds selectors" {
+	dep esbuild 0.28.2 postinstall
+	dep "@scope/native" 2.0.0 postinstall
+	cat >"$PROJ/pnpm-workspace.yaml" <<-'YAML'
+		allowBuilds:
+		  "esbuild@0.28.1 || 0.28.2": false
+		  "@scope/native@2.0.0": false
+	YAML
+
+	check
+	[ "$status" -eq 0 ]
+}
+
+@test "fails when an exact-version allowBuilds selector targets another version" {
+	dep esbuild 0.28.2 postinstall
+	printf 'allowBuilds:\n  "esbuild@0.28.1": false\n' >"$PROJ/pnpm-workspace.yaml"
+
+	check
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"esbuild@0.28.2"* ]]
+}
+
+@test "rejects undecided placeholders in block and flow allowBuilds" {
+	dep esbuild 0.28.2 postinstall
+	printf 'allowBuilds:\n  esbuild: set this to true or false\n' >"$PROJ/pnpm-workspace.yaml"
+
+	check
+	[ "$status" -eq 1 ]
+
+	printf 'allowBuilds: { esbuild: set this to true or false }\n' >"$PROJ/pnpm-workspace.yaml"
+
+	check
+	[ "$status" -eq 1 ]
+}
+
+@test "recognises pnpm 12 permissions build decisions" {
+	dep esbuild 0.28.2 postinstall
+	cat >"$PROJ/pnpm-workspace.yaml" <<-'YAML'
+		permissions:
+		  esbuild:
+		    build: false
+	YAML
+
+	check
+	[ "$status" -eq 0 ]
+}
