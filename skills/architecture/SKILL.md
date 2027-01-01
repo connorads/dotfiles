@@ -98,7 +98,7 @@ days), rather than a smell to design away. Two things the journal does not buy:
 steps are at-least-once, so a step with an external side effect still needs its
 own idempotency key, and changing the step sequence breaks in-flight executions,
 so pin an execution to the build that started it. Adoption is not one price
-either - DBOS is a library over your own Postgres, Restate a sidecar, Temporal a
+either - DBOS is a library over your own Postgres, Restate is a server/proxy in front of your services, Temporal a
 cluster, Effect Cluster / Cloudflare Durable Objects pair workflow state with
 single-writer actor mailboxes (pure-function stateful actors), and Step Functions
 has no user workflow code at all: the state machine is data, so no determinism
@@ -119,7 +119,7 @@ Ports are two-sided. **Driven** ports are what the application needs - `Orders`,
 `EmailDelivery`, `Clock` - and adapters implement them. **Driving** ports are
 what it offers: the use cases, implemented by the application and called by
 adapters - HTTP controller, CLI, queue consumer, batch job, test harness.
-Cockburn's intent is an application "driven equally by users, programs,
+Cockburn's intent is to "Allow an application to equally be driven by users, programs,
 automated test or batch scripts", so the test harness is a first-class driver,
 not a testing trick - it is what makes the walking skeleton checkable on day
 one. A port is a purposeful conversation, not one method: group the use cases
@@ -194,7 +194,7 @@ calls on explicit interfaces so a module can later be deployed separately
 without rewiring. Default to a modular monolith with enforced
 boundaries; split out a deployable only when scaling, deploy cadence, or team
 ownership forces it. When a split is forced, cut on a fracture plane rather
-than convenience (Skeleton & Pais): bounded context first, then change cadence,
+than convenience (Skelton & Pais, Team Topologies): bounded context first, then change cadence,
 regulatory scope, performance isolation, or team location - the litmus test is
 cognitive load: could one team own this and offer it to the others as a
 service? If several teams must hold the same semantics to ship anything, the
