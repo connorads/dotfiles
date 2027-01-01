@@ -13,6 +13,8 @@ For long reports, audits, investigations or multi-phase plans (~250+ words), kee
 - Format `<summary>` as a scannable two-tone line using `<strong>Topic</strong>` plus a concise muted finding with key numbers and optional status emoji (for example `🔴 <strong>API breaks</strong> · 61 errors in 16 packages`). Do not number toggle lines.
 - Keep short or conversational replies as plain Markdown with no toggles.
 
+When using a question tool, give each question at most four options. Split longer lists into separate questions.
+
 ## Links and inline code in BB replies
 
 - Reserve backticks for literal code: commands, flags, identifiers, env vars, values, globs, URL templates, 7-40 char local commit SHAs, `git-checkout://` and `git-review://`.
