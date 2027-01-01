@@ -387,7 +387,10 @@ def clean_label(value: str) -> str:
     if text.startswith("`") and text.endswith("`"):
         text = text[1:-1]
     text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
-    text = re.sub(r"<[^>]+>", "", text)
+    # No tag can end after the last ">", so avoid rescanning unterminated "<" runs.
+    end = text.rfind(">") + 1
+    if end:
+        text = re.sub(r"<[^>]+>", "", text[:end]) + text[end:]
     text = re.sub(r"\*\*(.*?)\*\*", r"\1", text)
     text = re.sub(r"__(.*?)__", r"\1", text)
     text = re.sub(r"(?<!\w)[*_](.*?)[*_](?!\w)", r"\1", text)
@@ -894,6 +897,24 @@ def _operator_style(token: str) -> tuple[str, str, bool, bool]:
     return style, arrowhead, bidirectional, undirected
 
 
+# Only the end of the prefix matters: any longer operator also ends in one of
+# these, so a short window avoids rescanning a long dash run for every link.
+_TRAILING_OPERATOR = re.compile(
+    r"(?:\.-+[>xo]|\.-+|-{2,}>|--[xo]|=+>|={2,}|-{3,}|~{3,})\Z"
+)
+
+
+def _ends_with_operator(prefix: str) -> bool:
+    """Return whether ``prefix`` ends in a link operator and optional |label|."""
+    tail = prefix.rstrip()
+    if tail.endswith("|"):
+        opening = tail.rfind("|", 0, -1)
+        if opening == -1 or "\n" in tail[opening:]:
+            return False
+        tail = tail[:opening]
+    return _TRAILING_OPERATOR.search(tail[-16:]) is not None
+
+
 def _edge_operators(text: str) -> list[_Operator]:
     mask = _top_level_mask(text)
     operators: list[_Operator] = []
@@ -940,17 +961,13 @@ def _edge_operators(text: str) -> list[_Operator]:
         r"(?:\s(?P<spaced>.+?)\s|(?![-=.\s])(?P<compact>[^\n|<>]+?))"
         r"(?P<closing>\.-+[>xo]|\.-+)"
     )
-    trailing_operator = re.compile(
-        r"(?:\.-+[>xo]|\.-+|-{2,}>|--[xo]|=+>|={2,}|-{3,}|~{3,})"
-        r"(?:\|[^|\n]*\|)?\s*$"
-    )
     for edge_pattern in (text_edge, dotted_edge):
         for match in edge_pattern.finditer(mask):
             opening = match.group("opening")
             operator_start = match.start()
             if opening.startswith(("x", "o")):
                 prefix = mask[:operator_start]
-                if not prefix.strip() or trailing_operator.search(prefix):
+                if not prefix.strip() or _ends_with_operator(prefix):
                     # Here x/o is the endpoint before a regular opening
                     # operator, not a left marker: `x--yes-->B` or
                     # `A-->x--go-->B`.
@@ -1558,7 +1575,8 @@ def _quadrant_label(value: str) -> str:
 def _unit_coordinate(raw: str, line_number: int) -> float:
     text = raw.strip()
     try:
-        value = float(text)
+        # float() also reads `0.1_5` and non-ASCII digits, which Mermaid rejects.
+        value = float(text if text.isascii() and "_" not in text else "")
     except ValueError:
         _fail(f"non-numeric point coordinate at line {line_number}")
     if value != value or value < 0.0 or value > 1.0:
@@ -1570,7 +1588,7 @@ _QUADRANT_ACC = re.compile(r"^(?:accTitle|accDescr)\b", re.I)
 _QUADRANT_ACC_BLOCK = re.compile(r"^accDescr\b\s*\{[^}]*$", re.I)
 _QUADRANT_POINT_SEPARATOR = re.compile(r":\s*\[")
 _QUADRANT_CLASS_SUFFIX = re.compile(r":::[^\s:]+$")
-_QUADRANT_AXIS_ARROW = re.compile(r"--+>")
+_QUADRANT_AXIS_ARROW = re.compile(r"(?<!-)--+>")
 
 
 def _mask_double_quotes(text: str) -> str:
@@ -1620,6 +1638,34 @@ def _quadrant_point(text: str) -> tuple[str, str, str, str] | None:
     return label, suffix, after[:close], after[close + 1 :]
 
 
+def _quadrant_parse_point(
+    line_number: int, parsed: tuple[str, str, str, str]
+) -> tuple[str, float, float, bool]:
+    label_text, suffix, body, style = parsed
+    coords = [part.strip() for part in body.split(",")]
+    if len(coords) != 2:
+        _fail(f"non-numeric point coordinate at line {line_number}")
+    x_value = _unit_coordinate(coords[0], line_number)
+    y_value = _unit_coordinate(coords[1], line_number)
+    label = _quadrant_label(label_text)
+    if not label:
+        _fail(f"non-numeric point coordinate at line {line_number}")
+    return label, x_value, y_value, bool(suffix or style.strip())
+
+
+def _quadrant_commit_point(
+    diagram: Diagram, line_number: int, point: tuple[str, float, float, bool]
+) -> None:
+    label, x_value, y_value, styled = point
+    if any(existing["label"] == label for existing in diagram.points):
+        _fail(f"duplicate point label at line {line_number}")
+    if len(diagram.points) >= MAX_POINTS:
+        _fail(f"point limit exceeded (max {MAX_POINTS})")
+    if styled:
+        diagram.discarded["style_directives"] += 1
+    diagram.points.append({"label": label, "x": x_value, "y": y_value})
+
+
 def _parse_quadrant_statement(
     diagram: Diagram, line_number: int, raw: str
 ) -> None:
@@ -1628,15 +1674,10 @@ def _parse_quadrant_statement(
         return
     if len(text) > MAX_STATEMENT_CHARS:
         _statement_too_long(line_number)
-    # Point names may themselves be style or click keywords (`Class A: [0.2, 0.3]`,
-    # `click here: [0.1, 0.2]`). Keywords and points are recognized first; a
-    # discard applies only to a statement that is not a point.
-    if _QUADRANT_ACC.match(text):
-        return
-    title = re.match(r"^title(?:\s+(.*))?$", text, re.I)
-    if title:
-        diagram.title = _quadrant_label(title.group(1) or "")
-        return
+    # Structural axis and quadrant keywords always take precedence over point
+    # syntax (matching Mermaid's lexer), so axis or quadrant labels containing
+    # `[x, y]` are never misread as points; quoted point names such as
+    # `"x-axis": [0.2, 0.4]` do not match the unquoted keyword prefixes.
     axis = re.match(r"^(x-axis|y-axis)\b\s*(.*)$", text, re.I)
     if axis:
         target = diagram.x_axis if axis.group(1).casefold() == "x-axis" else diagram.y_axis
@@ -1652,24 +1693,31 @@ def _parse_quadrant_statement(
     if quadrant:
         diagram.quadrants[quadrant.group(1)] = _quadrant_label(quadrant.group(2))
         return
+    # Point names may themselves start with style, click, or title/accessibility
+    # words (`Class A: [0.2, 0.3]`, `click here: [0.1, 0.2]`, `Title of X: [0.1, 0.2]`),
+    # so a statement is offered to the point syntax parser before `title` and
+    # `accTitle`/`accDescr`. Only syntactic/coordinate failures fall through, so
+    # keyword statements such as `accTitle: Phase: [beta]` keep their meaning,
+    # while semantic point errors (duplicate labels, point limits) propagate.
     parsed = _quadrant_point(text)
     if parsed is not None:
-        label_text, suffix, body, style = parsed
-        coords = [part.strip() for part in body.split(",")]
-        if len(coords) != 2:
-            _fail(f"non-numeric point coordinate at line {line_number}")
-        x_value = _unit_coordinate(coords[0], line_number)
-        y_value = _unit_coordinate(coords[1], line_number)
-        label = _quadrant_label(label_text)
-        if not label:
-            _fail(f"non-numeric point coordinate at line {line_number}")
-        if any(point["label"] == label for point in diagram.points):
-            _fail(f"duplicate point label at line {line_number}")
-        if suffix or style.strip():
-            diagram.discarded["style_directives"] += 1
-        if len(diagram.points) >= MAX_POINTS:
-            _fail(f"point limit exceeded (max {MAX_POINTS})")
-        diagram.points.append({"label": label, "x": x_value, "y": y_value})
+        try:
+            point = _quadrant_parse_point(line_number, parsed)
+        except ExtractError:
+            point = None
+        if point is not None:
+            _quadrant_commit_point(diagram, line_number, point)
+            return
+    if _QUADRANT_ACC.match(text):
+        return
+    title = re.match(r"^title(?:\s+(.*))?$", text, re.I)
+    if title:
+        diagram.title = _quadrant_label(title.group(1) or "")
+        return
+    if parsed is not None:
+        _quadrant_commit_point(
+            diagram, line_number, _quadrant_parse_point(line_number, parsed)
+        )
         return
     if _discard_nonsemantic(diagram, text):
         return

@@ -11,7 +11,7 @@
       "source": "callstack/agent-device",
       "sourceType": "github",
       "skillPath": "skills/agent-device/SKILL.md",
-      "computedHash": "019b0afcf14197ea1eaf2f16d2dc214a088cb1a00302383912e18cd507d0f906"
+      "computedHash": "38a829e851030c1a98a22cdc5fa9e132307b5062afdf4086b8038f9c8e879508"
     },
     "blood": {
       "source": "anomalyco/blood",
@@ -57,7 +57,7 @@
       "source": "cathrynlavery/diagram-design",
       "sourceType": "github",
       "skillPath": "skills/diagram-design/SKILL.md",
-      "computedHash": "e8038c3df481eb3088bc161179258626e20122eaa26b1600fa121705fe7a6cbe"
+      "computedHash": "29dbc78c121c8597f802ef0850f5aff5151c0c9daba7312abf39089c9dc57e7d"
     },
     "emulate": {
       "source": "vercel-labs/emulate",
@@ -95,7 +95,7 @@
       "source": "dmtrKovalenko/fframes",
       "sourceType": "github",
       "skillPath": "skills/fframes-video/SKILL.md",
-      "computedHash": "df512a593cf99581d60edc709a0cceaec602d94762e5cc5e6dd88f561bbc8a6d"
+      "computedHash": "a9fcbb96ce8ed07649b78df2776e2cd579d3c5878e81395f3510c281d3ee04c5"
     },
     "firecrawl": {
       "source": "firecrawl/cli",
@@ -133,7 +133,7 @@
       "source": "blader/humanizer",
       "sourceType": "github",
       "skillPath": "SKILL.md",
-      "computedHash": "5ecbacbfa039a4549479be8cf2e9c52ad051d6d8b615be862aa706e3d9c5c380"
+      "computedHash": "84d58620a9efa3a0d8aff5b6f85cad725658b687d609d4d08150421a118a1c8e"
     },
     "i-have-adhd": {
       "source": "ayghri/i-have-adhd",
@@ -250,7 +250,7 @@
       "source": "remotion-dev/skills",
       "sourceType": "github",
       "skillPath": "skills/remotion-best-practices/SKILL.md",
-      "computedHash": "ec90bf764e7a4235eceb114157d9fec15c030527bf9dd238c83a74e9ae04c6d9"
+      "computedHash": "efe98df6c3eb5318daf292eb989fa6bb53f0ab5d76022b6adcb53fe330d1871e"
     },
     "reverse-engineer-anything": {
       "source": "morluto/rea",

@@ -166,7 +166,17 @@ Three rules follow from Han metrics, mirroring the Hangul ones:
 - **Floor of 12px.** Han packs more strokes than Hangul into the same em box, so the 12px floor binds at least as hard here. If a Chinese name doesn't fit at 12px, cut the name — don't shrink the type.
 - **Arrow labels, eyebrows, and legend text switch register.** Those slots are 7–8px Geist Mono, uppercase and tracked, which Han has neither a face nor legibility for. A Chinese label in one of those slots becomes 12px sans at weight 500 with no tracking and no uppercase transform, and its mask rect grows to match (16px tall, width from the budget above, still rounded to a multiple of 4). Latin labels in the same diagram keep the mono treatment.
 
-Simplified Chinese takes the same three rules with the Simplified stack (`'Noto Sans SC'`, `'PingFang SC'`, `'Microsoft YaHei'`). That face does not ship in the link, so Simplified labels still resolve through whatever the viewer has locally.
+### Simplified Chinese labels (opt-in)
+
+Simplified Chinese takes the same three rules and per-character width budget as Traditional Chinese, with the Simplified sans stack (`'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif`) and serif title stack (`'Instrument Serif', 'Noto Serif', 'Noto Serif SC', serif`).
+
+The shared template link deliberately omits `Noto Sans SC` and `Noto Serif SC` because declaring their `unicode-range` slices would add ~124 KB compressed to the `css2` stylesheet loaded by every diagram, including Latin-only ones. For a diagram with Simplified Chinese labels that needs consistent cross-machine web-font rendering, opt in by adding this second `<link>` right after the shared font link:
+
+```html
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600&family=Noto+Serif+SC:wght@400&display=swap" rel="stylesheet">
+```
+
+With the opt-in link present, both Noto SC faces resolve before local fallbacks and `scripts/export_svg.py` automatically carries the matching Simplified Chinese `@import` into standalone SVG exports (omitted under `--system-fonts`). Offline or without the opt-in link, the stack falls through to the platform's installed SC face — `'PingFang SC'` on macOS, `'Microsoft YaHei'` on Windows — then generic `sans-serif`.
 
 ### Cyrillic labels
 
@@ -229,6 +239,6 @@ Four options:
 - **One accent**: pick one color for `accent`. Two accents erases the focal signal.
 - **No rainbow palette**: if your brand ships 8 colors, pick 3 (paper, ink, accent). The rest become `muted` variants.
 - **Font families**: use at most three families. For an all-sans brand, retain Instrument Serif for `title` and `callout` unless the user requested a brand match. For a requested match, use the brand's heading family for both roles, its body family for body labels, and one mono family for technical labels.
-- **Paper is warm-neutral, not pure white**: pure white turns the design sterile. Pick a cream, bone, or light grey with a hint of warmth.
+- **Paper is not pure white**: pure white turns the design sterile. Pick a light grey or soft off-white that fits the brand; the shipped default is the cool `#f5f5f5` (white-smoke).
 - **Dot pattern is optional, not default**: the 22×22 dot pattern is an opt-in "dotted paper" variant (good for long-form editorial hero diagrams). The default background is a clean `paper` fill, no pattern. When the pattern is enabled, it should sit at ~10% opacity of `ink` on `paper` — visible but quiet.
 - **Container is clean by default**: the diagram sits directly on the page paper, no secondary container background or border. A framed variant (`paper-2` bg + `rule` border + 8px radius + padding) is available as an opt-in for card-heavy layouts, but don't reach for it by default — the extra chrome fights the figure.

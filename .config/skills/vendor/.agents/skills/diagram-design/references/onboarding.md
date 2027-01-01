@@ -144,7 +144,7 @@ Before writing, validate:
 
 - **AA contrast**: `ink` on `paper` ≥ 4.5:1. `muted` on `paper` ≥ 4.5:1 for body text.
 - **Accent is the most saturated color**: not muted-ish, not near-grey.
-- **paper ≠ pure white**: if the site uses `#ffffff`, fall back to `#fafaf7` to preserve Diagram Design's warm-neutral feel — or ask the user to confirm pure-white is intentional.
+- **paper ≠ pure white**: if the site uses `#ffffff`, fall back to `#f5f5f5` (the shipped white-smoke paper) — or ask the user to confirm pure-white is intentional.
 
 If any check fails, propose an adjusted value and explain why.
 
@@ -155,15 +155,15 @@ If any check fails, propose an adjusted value and explain why.
 Show the proposed changes to the semantic-role and typography rows in `style-guide.md`. Keep the current values for roles the user has not approved changing.
 
 ```diff
--| `paper`  | `#f5f4ed` | `#1c1a17` |
--| `ink`    | `#0b0d0b` | `#f1efe7` |
--| `accent` | `#f7591f` | `#ff6a30` |
-+| `paper`  | `#f8f6f0` | `#1a1815` |
-+| `ink`    | `#111111` | `#efeee7` |
-+| `accent` | `#c73a2b` | `#e05440` |
+-| `paper` | Page background, default node fill | `#f5f5f5` (white-smoke) | `#2d3142` (jet-black) |
+-| `ink` | Primary text, primary stroke | `#2d3142` (jet-black) | `#f5f5f5` (white-smoke) |
+-| `accent` | Focal / 1–2 max per diagram | `#bf4520` (burnt-tangerine) | `#f08a59` |
++| `paper` | Page background, default node fill | `#f8f6f0` | `#1a1815` |
++| `ink` | Primary text, primary stroke | `#111111` | `#efeee7` |
++| `accent` | Focal / 1–2 max per diagram | `#c73a2b` | `#e05440` |
 ```
 
-Also regenerate the dark variant via the inversion rule (`rgba(11,13,11, X)` → `rgba(ink-rgb, X)`).
+Also regenerate the dark variant via the inversion rule (`rgba(45,49,66, X)` → `rgba(ink-rgb, X)`).
 
 Include a compact **brand fidelity receipt** with the preview:
 
@@ -183,7 +183,7 @@ Before overwriting a still-pristine guide, create or refresh the recoverable `de
 
 <!-- LOCAL PATCH (connorads dotfiles): onboarding writes brand tokens to a ~/.diagram-design profile plus a project marker, not to the read-only installed style-guide.md -->
 
-Write the new tokens to `~/.diagram-design/profiles/<slug>.md` per [`profiles.md`](profiles.md), then write a `<project-root>/.diagram-design` marker naming that slug. **Do not write the installed `style-guide.md`**: this install is a vendored copy under version control that `skills update` refreshes in place. Rebuild one example to verify the new skin reads cleanly.
+Write the new tokens to `~/.diagram-design/profiles/<slug>.md` per [`profiles.md`](profiles.md), then write a `<project-root>/.diagram-design` marker naming that slug. **Do not write the installed `style-guide.md`**: this install is a vendored copy under version control that `skills update` refreshes in place. Rebuild one example (see **Verify the output** below) to verify the new skin reads cleanly.
 
 After onboarding, the user should:
 
