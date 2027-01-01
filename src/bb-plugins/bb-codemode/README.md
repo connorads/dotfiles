@@ -33,6 +33,52 @@ Ask any agent in BB to run a multi-step script, parallel review, or worktree edi
 | `bb_code_result` tool | Internal structured-output tool exposed only to schema-constrained workers. |
 | `::bb-codemode-run{id="<runId>"}` | Inline chat directive rendering the live run card backed by `rpcContract` and `bb-codemode-changed`. |
 
+## Run card
+
+Expand **Tool repair** to compare inputs before and after schema-guided repairs.
+Successful repairs prepend a short `<tool-repair>` tip to the result.
+Validation and permissions still apply.
+
+File rows show line counts. Select a file to load its patch.
+An open patch refreshes when its revision changes.
+Code Mode samples isolated session worktrees during edits.
+In the shared workspace, automatic collection covers only explicit writes.
+Each run keeps up to 100 files and 200,000 patch bytes. Partial patches show an ellipsis.
+
+The first unfiltered `mcp.search()` sets a baseline for this thread.
+Later unfiltered searches compare namespace names with the previous result.
+The card and foreground result report additions and removals without changing the tool description or including tool counts.
+
+Executor results with MCP Apps share one deck. Use the arrows or press `[` and `]` on its controls.
+**Hide** collapses the deck. **Pop out** opens a thread panel.
+Use **Return** or press Escape in the panel to restore the inline view.
+Save drafts first if the deck warns that switching panels reloads the app.
+App requests use the original Executor connection and its approval checks.
+
+## Warm scratch
+
+QuickJS runs start fresh by default. Pass `scratch: "warm"` to share a JSON object across successful runs in the same thread.
+
+```js
+// First bb_code input
+{ "scratch": "warm", "code": "scratch.items = [1, 2]; return scratch.items.length;" }
+
+// Next bb_code input
+{ "scratch": "warm", "code": "return scratch.items;" }
+```
+
+Expand **Warm QuickJS** for binding names, types, size and time left.
+Select **Evict** on the latest snapshot to clear it. Pass `scratch: "clear"` to reset before running.
+The next warm run reports a reset, eviction or expiry.
+
+Keep scratch under 256 KiB and 128 bindings. Avoid secrets.
+Code Mode retains snapshots for up to 32 threads. Active runs hold their snapshot until they finish.
+Each save starts a fresh 30-minute expiry period.
+An oversized or superseded snapshot leaves the script result intact.
+The card, log and `scratchNotice` report the failed save.
+Concurrent saves reject stale snapshots. Archiving or deleting the thread clears its bindings.
+Plugin reloads discard scratch and recent card details. The SQLite run history remains available.
+
 ## Settings
 
 Configure defaults under **Settings -> Code Mode** (plugin settings):

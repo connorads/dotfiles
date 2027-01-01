@@ -77,6 +77,7 @@ import {
   type WorkspaceTarget,
   type WorktreeLease,
 } from './ports.ts';
+import { makeRunEvidence, type EvidenceConfig, type RunEvidence } from './run-evidence.ts';
 import {
   formatHostError,
   runSandbox,
@@ -108,7 +109,7 @@ export const MAX_CONCURRENT_EXEC_CALLS = 4;
 export const MAX_LOG_LINE_BYTES = 4096;
 export const MAX_LOG_LINES = 1000;
 
-export interface EngineConfigValue {
+export interface EngineConfigValue extends EvidenceConfig {
   readonly aliases?: Readonly<Record<string, string>>;
   readonly maxConcurrency?: number;
   readonly returnBudgetBytes?: number;
@@ -137,6 +138,7 @@ export const defaultEngineConfig: EngineConfigValue = {
 export const defaultEngineConfigLayer = Layer.succeed(EngineConfig, defaultEngineConfig);
 
 export interface StartRunInput {
+  readonly scratch?: 'warm' | 'clear';
   readonly runId?: string;
   readonly originThreadId: string;
   readonly code?: string;
@@ -324,11 +326,13 @@ interface RunContext {
 }
 
 interface RunScopes {
+  readonly evidence: RunEvidence;
   readonly worktreesScope: Scope.Closeable;
   readonly sessionsScope: Scope.Closeable;
 }
 
 interface SessionHandleContext {
+  readonly refresh: RunEvidence['sharedWrite'];
   readonly ctx: RunContext;
   readonly opts: NormalizedWorkerOptions;
   readonly resolved: ResolvedWorkerTarget;
@@ -972,8 +976,9 @@ function succeedCall(
   ctx: RunContext,
   seq: number,
   result: unknown,
-  threadId?: string | null,
+  extra: { threadId?: string | null; afterSuccess?: Effect.Effect<void> } = {},
 ): Effect.Effect<void> {
+  const { threadId, afterSuccess } = extra;
   return Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const thread = threadId !== undefined ? { threadId } : {};
@@ -982,6 +987,7 @@ function succeedCall(
       event: { type: 'settle' },
       journal: { status: 'succeeded', resultJson: serializeJournalResult(result), error: null, ...thread },
     });
+    if (afterSuccess) yield* afterSuccess;
   });
 }
 
@@ -1448,7 +1454,7 @@ function runAgentBody(
       clampedFull: resolved.clampedFull,
     };
 
-    yield* succeedCall(ctx, call.seq, resultValue, turnResult.threadId);
+    yield* succeedCall(ctx, call.seq, resultValue, { threadId: turnResult.threadId });
     return resultValue;
   });
 }
@@ -1577,7 +1583,7 @@ function sessionSendEffect(
       model: sh.resolved.model,
     };
 
-    yield* succeedCall(sh.ctx, call.seq, resultValue, turn.threadId);
+    yield* succeedCall(sh.ctx, call.seq, resultValue, { threadId: turn.threadId, afterSuccess: sh.refresh() });
     return resultValue;
   });
 }
@@ -1586,6 +1592,7 @@ function runSessionWorkspaceCall<A, E>(
   sh: SessionHandleContext,
   spec: {
     readonly op: string;
+    readonly afterSuccess?: Effect.Effect<void>;
     readonly durability: CallDurability;
     readonly payload: unknown;
   },
@@ -1608,7 +1615,7 @@ function runSessionWorkspaceCall<A, E>(
       Effect.tapError((err) => failCallWithError(sh.ctx, call.seq, err)),
       Effect.onInterrupt(() => interruptCall(sh.ctx, call.seq, spec.durability)),
     );
-    yield* succeedCall(sh.ctx, call.seq, res, sh.threadId);
+    yield* succeedCall(sh.ctx, call.seq, res, { threadId: sh.threadId, afterSuccess: spec.afterSuccess });
     return res;
   });
 }
@@ -1645,7 +1652,12 @@ function makeSessionHandle(sh: SessionHandleContext): SandboxSessionHandle {
       return sh.runHostPromise(
         runSessionWorkspaceCall(
           sh,
-          { op: 'exec', durability: 'mutation', payload: { op: 'exec', cmd, opts: parsed ?? null } },
+          {
+            op: 'exec',
+            durability: 'mutation',
+            payload: { op: 'exec', cmd, opts: parsed ?? null },
+            afterSuccess: sh.refresh(),
+          },
           sh.ctx.execSemaphore.withPermit(sh.ctx.deps.workspaceHost.exec(sh.sessionTarget, cmd, parsed)),
         ),
       );
@@ -1662,7 +1674,12 @@ function makeSessionHandle(sh: SessionHandleContext): SandboxSessionHandle {
       sh.runHostPromise(
         runSessionWorkspaceCall(
           sh,
-          { op: 'write', durability: 'mutation', payload: { op: 'write', relPath, content } },
+          {
+            op: 'write',
+            durability: 'mutation',
+            payload: { op: 'write', relPath, content },
+            afterSuccess: sh.refresh(relPath),
+          },
           sh.ctx.deps.workspaceHost.write(sh.sessionTarget, relPath, content),
         ),
       ),
@@ -1704,12 +1721,14 @@ function openSessionBody(
     readonly opts: NormalizedWorkerOptions;
     readonly compiled: CompiledStructuredSchema | null;
     readonly resources: SessionOpenResources;
+    readonly evidence: RunEvidence;
     readonly runHostPromise: RunHostPromise;
   },
 ) {
   const { seq, argsHash, opts, compiled, resources, runHostPromise } = args;
   return Effect.gen(function* () {
     let sessionTarget: WorkspaceTarget;
+    let refresh = (...callArgs: Parameters<RunEvidence['sharedWrite']>) => args.evidence.sharedWrite(...callArgs);
     if (opts.isolation === 'worktree') {
       if (ctx.defaults.projectId === null || ctx.defaults.hostId === null) {
         const wtErr = new WorktreeFailed({
@@ -1748,6 +1767,12 @@ function openSessionBody(
         rootPath: resources.lease.path,
         environmentId: resources.lease.environmentId,
       };
+      refresh = yield* args.evidence.watch(
+        sessionTarget,
+        resources.lease.branchName,
+        resources.sessionThreadScope,
+        resources.sessionWorktreeScope,
+      );
     } else {
       sessionTarget = yield* requireOriginTarget(ctx, 'session').pipe(
         Effect.tapError((err) =>
@@ -1824,7 +1849,7 @@ function openSessionBody(
         threadId: spawned.threadId,
         worktreeBranch: resources.lease?.branchName ?? null,
       },
-      spawned.threadId,
+      { threadId: spawned.threadId },
     );
 
     const closedRef = yield* Ref.make(false);
@@ -1832,6 +1857,7 @@ function openSessionBody(
 
     return makeSessionHandle({
       ctx,
+      refresh,
       opts,
       resolved,
       lease: resources.lease,
@@ -1863,6 +1889,7 @@ function openSessionEffect(
     };
     const rollback = rollbackSessionOpen(ctx, resources);
     return yield* openSessionBody(ctx, {
+      evidence: scopes.evidence,
       seq,
       argsHash,
       opts,
@@ -1949,12 +1976,13 @@ function runLlmEffect(ctx: RunContext, first: unknown, second: unknown) {
       output = validation.value;
     }
 
-    yield* succeedCall(ctx, call.seq, output, synthThreadId);
+    yield* succeedCall(ctx, call.seq, output, { threadId: synthThreadId });
     return output;
   });
 }
 
 interface HostCallMeta {
+  readonly afterSuccess?: Effect.Effect<void>;
   readonly kind: CallKind;
   readonly durability: CallDurability;
   readonly label: string;
@@ -1983,7 +2011,7 @@ function wrapHostCall<A, E>(
         Effect.tapError((err) => failCallWithError(ctx, call.seq, err)),
         Effect.onInterrupt(() => interruptCall(ctx, call.seq, meta.durability)),
       );
-      yield* succeedCall(ctx, call.seq, result);
+      yield* succeedCall(ctx, call.seq, result, { afterSuccess: meta.afterSuccess });
       return result;
     }),
   );
@@ -2174,6 +2202,12 @@ function admitLogLine(ctx: RunContext, line: string): string | null {
 
 function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBindings {
   const { ctx, scopes, runHostPromise, enqueueMeta } = bindingOpts;
+  const { evidence } = scopes;
+  const mcpContext = {
+    onView: evidence.onView,
+    originThreadId: ctx.originThreadId,
+    projectId: ctx.defaults.projectId,
+  };
   return {
     agent: (first, second) => runHostPromise(runAgentEffect(ctx, scopes, first, second)),
     session: (opts) => runHostPromise(openSessionEffect(ctx, scopes, runHostPromise, opts)),
@@ -2204,6 +2238,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             durability: 'mutation',
             label: `workspace.write:${relPath}`,
             payload: { op: 'write', relPath, content },
+            afterSuccess: evidence.sharedWrite(relPath),
           },
           Effect.flatMap(requireOriginTarget(ctx, 'workspace.write'), (target) =>
             ctx.deps.workspaceHost.write(target, relPath, content),
@@ -2269,7 +2304,8 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
         ),
     },
     mcp: {
-      search: (opts) => {
+      search: (raw) => {
+        const opts = evidence.repairOptions('search', raw);
         const query = isPlainRecord(opts) ? asOptionalString(opts['query']) : undefined;
         const namespace = isPlainRecord(opts) ? asOptionalString(opts['namespace']) : undefined;
         const limit = isPlainRecord(opts) ? asOptionalNumber(opts['limit']) : undefined;
@@ -2288,15 +2324,17 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             },
           },
           ctx.deps.mcpBridge.search({
-            originThreadId: ctx.originThreadId,
-            projectId: ctx.defaults.projectId,
+            ...mcpContext,
             ...(query !== undefined ? { query } : {}),
             ...(namespace !== undefined ? { namespace } : {}),
             ...(limit !== undefined ? { limit } : {}),
-          }),
+          }).pipe(Effect.tap((value) => Effect.sync(() => {
+            if (!query && !namespace) ctx.deps.config.extras?.catalogue(ctx.runId, ctx.originThreadId, value);
+          }))),
         );
       },
-      describe: (opts) => {
+      describe: (raw) => {
+        const opts = Array.isArray(raw) ? raw : evidence.repairOptions('describe', raw);
         const paths = Array.isArray(opts)
           ? opts.map(String)
           : isPlainRecord(opts)
@@ -2312,8 +2350,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             payload: { op: 'describe', paths },
           },
           ctx.deps.mcpBridge.describe({
-            originThreadId: ctx.originThreadId,
-            projectId: ctx.defaults.projectId,
+            ...mcpContext,
             paths,
           }),
         );
@@ -2329,8 +2366,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             payload: { op: 'call', path, input: callInput ?? null },
           },
           ctx.deps.mcpBridge.call({
-            originThreadId: ctx.originThreadId,
-            projectId: ctx.defaults.projectId,
+            ...mcpContext,
             path,
             input: callInput ?? null,
           }),
@@ -2346,8 +2382,7 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
             payload: { op: 'execute', code: scriptCode },
           },
           ctx.deps.mcpBridge.execute({
-            originThreadId: ctx.originThreadId,
-            projectId: ctx.defaults.projectId,
+            ...mcpContext,
             code: scriptCode,
           }),
         ),
@@ -2371,13 +2406,13 @@ function executeRunBody(
 ): Effect.Effect<JsonValue, ScriptExecutionError> {
   return Effect.scoped(
     Effect.gen(function* () {
+      const { extras } = ctx.deps.config;
+      extras?.start(ctx.runId);
       const runScope = yield* Effect.scope;
-      // Registration order on runScope is critical (LIFO on close):
-      // 1. worktreesScope closes LAST -> deletes worktrees only after all sessions archive.
-      // 2. sessionsScope closes SECOND -> stops & archives every spawned session/worker thread.
-      // 3. runHostPromise (FiberSet) closes FIRST -> interrupts in-flight QuickJS host calls.
+      // LIFO teardown stops host calls and shared diffs, then archives threads before releasing worktrees.
       const worktreesScope = yield* Scope.fork(runScope);
       const sessionsScope = yield* Scope.fork(runScope);
+      const evidence = yield* makeRunEvidence(ctx.deps.config, ctx.deps.workspaceHost, ctx);
       const runHostPromise = yield* FiberSet.makeRuntimePromise();
 
       let metaChain: Promise<void> = Promise.resolve();
@@ -2387,17 +2422,20 @@ function executeRunBody(
 
       const bindings = makeSandboxBindings({
         ctx,
-        scopes: { worktreesScope, sessionsScope },
+        scopes: { worktreesScope, sessionsScope, evidence },
         runHostPromise,
         enqueueMeta,
         workflowDepth: 0,
       });
 
+      const scratch = input.scratch ? extras?.open(ctx.runId, ctx.originThreadId, input.scratch) : undefined;
+      if (scratch?.notice) yield* recordLogLine(ctx, scratch.notice);
       const sandboxEffect = Effect.tryPromise({
         try: (signal) =>
           runSandbox({
             code: extractedCode,
             args: input.args ?? null,
+            scratch,
             inputs: mergedInputs,
             bindings,
             signal,
@@ -2426,6 +2464,8 @@ function executeRunBody(
           : yield* sandboxEffect;
 
       yield* Effect.promise(() => metaChain);
+      if (scratch?.failure) yield* recordLogLine(ctx, scratch.failure);
+      yield* evidence.drain;
       return rawResult;
     }),
   );
@@ -2460,6 +2500,7 @@ function finalizeRun(
   exit: Exit.Exit<JsonValue, ScriptExecutionError>,
 ): Effect.Effect<void> {
   return Effect.gen(function* () {
+    ctx.deps.config.extras?.finish(ctx.runId);
     const finishedAt = yield* Clock.currentTimeMillis;
 
     yield* Ref.update(ctx.deps.stopFlagsRef, (map) => {

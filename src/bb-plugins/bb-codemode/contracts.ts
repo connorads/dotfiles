@@ -1,3 +1,4 @@
+import { appSchema, requestSchema, viewSchema } from './src/embedded/src/apps.ts';
 import { defineRpcContract } from '@get-bb/plugin-sdk';
 import { z } from 'zod';
 
@@ -77,7 +78,31 @@ export const journalEntrySchema = z.object({
 });
 export type JournalEntryRecord = z.infer<typeof journalEntrySchema>;
 
+const fileSchema = z.object({
+  branch: z.string(),
+  path: z.string(),
+  revision: z.number(),
+  added: z.number(),
+  removed: z.number(),
+  partial: z.boolean(),
+});
+const scratchSchema = z.object({
+  state: z.enum(['pending', 'warm', 'unsaved', 'expired', 'cleared', 'evicted']),
+  expires: z.number(),
+  bytes: z.number(),
+  bindings: z.array(z.object({ name: z.string(), type: z.string() })),
+  notice: z.string().optional(),
+});
+export const extrasSchema = viewSchema.extend({
+  apps: z.array(appSchema.pick({ id: true })),
+  files: z.array(fileSchema),
+  delta: z.array(z.string()),
+  scratch: scratchSchema.optional(),
+});
+export type Extras = z.infer<typeof extrasSchema>;
+
 export const runViewSchema = z.object({
+  extras: extrasSchema.optional(),
   id: z.string(),
   originThreadId: z.string(),
   projectId: z.string().nullable(),
@@ -165,6 +190,7 @@ export const hostContract = defineRpcContract({
   },
   diff: {
     input: z.object({
+      onlyPath: z.string().min(1).optional(),
       rootPath: z.string().min(1),
     }),
     output: z.object({
@@ -175,6 +201,7 @@ export const hostContract = defineRpcContract({
         }),
       ),
       patch: z.string(),
+      onlyPath: z.string().min(1).optional(),
     }),
   },
   listFiles: {
@@ -199,10 +226,20 @@ export const runJournalRpcMethod = {
   }),
 } as const;
 
+const runKey = z.object({ runId: z.string().min(1), threadId: z.string().min(1) });
+
 export const rpcContract = defineRpcContract({
+  runPatch: {
+    input: runKey.extend({ branch: z.string(), path: z.string() }),
+    output: z.string().nullable(),
+  },
+  runApps: { input: runKey, output: z.array(appSchema) },
+  evictScratch: { input: runKey, output: z.boolean() },
+  appRequest: { input: requestSchema.and(z.object({ runId: z.string().min(1) })), output: z.json() },
   runView: {
     input: z.object({
       runId: z.string().min(1),
+      threadId: z.string().min(1).optional(),
     }),
     output: z.object({
       run: runViewSchema.nullable(),

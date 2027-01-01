@@ -1,3 +1,5 @@
+import { viewSchema } from './embedded/src/apps.ts';
+import { coaching, type Repair } from './embedded/src/repair.ts';
 import { posix } from 'node:path';
 import type { BbPluginApi, ExperimentalHostClient, JsonValue as SdkJsonValue } from '@get-bb/plugin-sdk';
 import { Cache, Clock, Deferred, Duration, Effect, Exit, Layer, Schedule } from 'effect';
@@ -29,7 +31,7 @@ import {
   Workers,
   WorkspaceHost,
   type JsonValue,
-  type McpBridgeInterface,
+  type McpCallContext,
   type ProviderCapabilities,
   type RetryDecision,
   type SpawnedWorker,
@@ -266,7 +268,7 @@ export interface ResultEntry {
 }
 
 export type ResultSubmission =
-  | { readonly kind: 'accepted'; readonly value: JsonValue }
+  | { readonly kind: 'accepted'; readonly value: JsonValue; readonly repair?: Repair }
   | { readonly kind: 'rejected'; readonly issues: ReadonlyArray<string> }
   | { readonly kind: 'not-registered' };
 
@@ -336,7 +338,7 @@ export function makeResultRegistry(): ResultRegistryInterface {
       if (result.ok) {
         slot.entry.resolveResult(result.value);
         slot.lastIssues = [];
-        return { kind: 'accepted', value: result.value };
+        return { kind: 'accepted', value: result.value, ...(result.repair ? { repair: result.repair } : {}) };
       }
       slot.lastIssues = result.issues;
       return { kind: 'rejected', issues: result.issues };
@@ -357,7 +359,7 @@ export function makeResultRegistry(): ResultRegistryInterface {
 export function formatResultReply(submission: ResultSubmission): { readonly text: string; readonly isError: boolean } {
   switch (submission.kind) {
     case 'accepted':
-      return { text: 'Result accepted. End your turn now.', isError: false };
+      return { text: (submission.repair ? coaching(submission.repair) : '') + 'Result accepted. End your turn now.', isError: false };
     case 'rejected':
       return {
         text: `Result rejected. Fix these and call ${RESULT_TOOL_NAME} again:\n${submission.issues.map((i) => `- ${i}`).join('\n')}`,
@@ -1036,9 +1038,13 @@ export const makeWorkspaceHostLayer = (
         });
       };
 
-      const diff: WorkspaceHostInterface['diff'] = (target) =>
+      const diff: WorkspaceHostInterface['diff'] = (target, onlyPath) =>
         Effect.tryPromise({
-          try: (signal) => hostClient().call('diff', { rootPath: target.rootPath }, { hostId: target.hostId, signal }),
+          try: (signal) => hostClient().call(
+            'diff',
+            { rootPath: target.rootPath, ...(onlyPath ? { onlyPath } : {}) },
+            { hostId: target.hostId, signal },
+          ),
           catch: hostFailed('diff'),
         });
 
@@ -1590,7 +1596,12 @@ const scriptInteractionSchema = z.object({
 });
 
 const scriptCallOutcomeSchema = z.union([
-  z.object({ status: z.literal('done'), ok: z.literal(true), value: jsonValueSchema.optional() }),
+  z.object({
+    status: z.literal('done'),
+    ok: z.literal(true),
+    value: jsonValueSchema.optional(),
+    view: viewSchema.optional(),
+  }),
   z.object({ status: z.literal('done'), ok: z.literal(false), error: z.string() }),
   z.object({ status: z.literal('needs-input'), callId: z.string(), interaction: scriptInteractionSchema }),
   z.object({ status: z.literal('running'), callId: z.string() }),
@@ -1703,7 +1714,11 @@ export const makeMcpBridgeLayer = (bb: BbPluginApi, options: McpBridgeOptions = 
           }),
         ).pipe(Effect.ignore);
 
-      const run = (operation: string, originThreadId: string, projectId: string | null, args: Record<string, unknown>) => {
+      const run = (
+        operation: string,
+        { originThreadId, projectId, onView }: McpCallContext,
+        args: Record<string, unknown>,
+      ) => {
         let activeCallId: string | null = null;
         return Effect.gen(function* () {
           let outcome: ScriptCallOutcome = yield* rpc(operation, 'scriptCallStart', {
@@ -1716,7 +1731,10 @@ export const makeMcpBridgeLayer = (bb: BbPluginApi, options: McpBridgeOptions = 
             switch (outcome.status) {
               case 'done':
                 activeCallId = null;
-                if (outcome.ok) return outcome.value ?? null;
+                if (outcome.ok) {
+                  if (outcome.view) onView?.(outcome.view);
+                  return outcome.value ?? null;
+                }
                 return yield* Effect.fail(new ExecutorBridgeError({ operation, reason: outcome.error }));
               case 'running':
                 activeCallId = outcome.callId;
@@ -1742,22 +1760,16 @@ export const makeMcpBridgeLayer = (bb: BbPluginApi, options: McpBridgeOptions = 
         );
       };
 
-      const search: McpBridgeInterface['search'] = ({ originThreadId, projectId, query, namespace, limit }) =>
-        run('search', originThreadId, projectId, {
-          ...(query !== undefined ? { query } : {}),
-          ...(namespace !== undefined ? { namespace } : {}),
-          ...(limit !== undefined ? { limit } : {}),
-        });
-
-      const describe: McpBridgeInterface['describe'] = ({ originThreadId, projectId, paths }) =>
-        run('describe', originThreadId, projectId, { paths: [...paths] });
-
-      const call: McpBridgeInterface['call'] = ({ originThreadId, projectId, path, input }) =>
-        run('call', originThreadId, projectId, { calls: { path, input } });
-
-      const execute: McpBridgeInterface['execute'] = ({ originThreadId, projectId, code }) =>
-        run('execute', originThreadId, projectId, { code });
-
-      return McpBridge.of({ search, describe, call, execute });
+      return McpBridge.of({
+        search: ({ query, namespace, limit, ...context }) =>
+          run('search', context, {
+            ...(query !== undefined ? { query } : {}),
+            ...(namespace !== undefined ? { namespace } : {}),
+            ...(limit !== undefined ? { limit } : {}),
+          }),
+        describe: ({ paths, ...context }) => run('describe', context, { paths: [...paths] }),
+        call: ({ path, input, ...context }) => run('call', context, { calls: { path, input } }),
+        execute: ({ code, ...context }) => run('execute', context, { code }),
+      });
     },
   );

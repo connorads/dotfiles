@@ -33,7 +33,10 @@ The tests check external write counts, stored results, notification cancellation
 ## Browser and live checks
 
 The browser check uses mise-installed Playwright and Chromium.
-It exercises the built app at 375 and 1280 pixels in both themes.
+Set `CHROMIUM_PATH` to an installed Chromium executable to use a different local browser.
+The check exercises the built app at 375 and 1280 pixels in both themes.
+It verifies app input delivery, panel focus, draft retention and lazy patch requests.
+A loopback endpoint receives a control request. The app's navigation to the same endpoint must be blocked.
 
 For runtime changes, the coordinator runs these steps with BB running and the local plugin installed.
 

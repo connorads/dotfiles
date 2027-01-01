@@ -1,3 +1,4 @@
+import { repairInput, type Repair } from './embedded/src/repair.ts';
 import { Ajv, type ErrorObject } from 'ajv';
 import { z } from 'zod';
 import type { JsonValue } from './ports.ts';
@@ -68,7 +69,7 @@ export function stripRegexPatterns(schema: Record<string, unknown>): Record<stri
 }
 
 export type StructuredValidation =
-  | { readonly ok: true; readonly value: JsonValue }
+  | { readonly ok: true; readonly value: JsonValue; readonly repair?: Repair }
   | { readonly ok: false; readonly issues: string[] };
 
 export interface CompiledStructuredSchema {
@@ -145,7 +146,7 @@ export function compileStructuredSchema(rawSchema: Record<string, unknown>): Com
     issues: (check.errors ?? []).map((e) => formatIssue(e, wrapped)),
   });
 
-  const validate = (raw: unknown): StructuredValidation => {
+  const checkValue = (raw: unknown): StructuredValidation => {
     if (!wrapped) return check(raw) ? acceptJson(raw) : failure();
     if (isWrapperShape(raw)) {
       if (check(raw)) return acceptJson(raw.value);
@@ -153,6 +154,16 @@ export function compileStructuredSchema(rawSchema: Record<string, unknown>): Com
       return check({ value: raw }) ? acceptJson(raw) : asWrapper;
     }
     return check({ value: raw }) ? acceptJson(raw) : failure();
+  };
+
+  const validate = (raw: unknown): StructuredValidation => {
+    const original = checkValue(raw);
+    if (original.ok) return original;
+    const repair = repairInput(wrapped && isWrapperShape(raw) ? toolSchema : sanitized, raw);
+    if (!repair.rulesApplied.length) return original;
+    const result = checkValue(repair.after);
+    // A partial repair must not hide the original validation errors.
+    return result.ok ? { ...result, repair } : original;
   };
 
   return { wrapped, toolSchema, validate };

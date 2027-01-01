@@ -126,6 +126,11 @@ const harness = {
   handleRpc(method, input) {
     this.rpcCounts[method] = (this.rpcCounts[method] || 0) + 1;
     this.rpcLog.push({ method, input });
+    if (method === 'runPatch') return Promise.resolve('@@ -1 +1 @@' + String.fromCharCode(10) + '+revision ' + this.revision);
+    if (method === 'runApps') return Promise.resolve([this.app]);
+    if (method === 'appRequest' && input.method === 'resources/read') {
+      return Promise.resolve({ contents: [{ uri: this.app.uri, mimeType: 'text/html;profile=mcp-app', text: this.html }] });
+    }
     if (method === 'runView') {
       const run = this.runsById.get(input.runId) ?? null;
       return Promise.resolve({ run: run ? structuredClone(run) : null });
@@ -185,6 +190,13 @@ const harness = {
     const RunDetailPanel = this.slots.tabs.get('codemode-run');
     const ScriptApproval = this.slots.interactions.get('executor-approval');
 
+    if (mode === 'evidence') {
+      this.root.render(React.createElement('main', { className: 'harness-grid' },
+        React.createElement(RunDirective, { message: { threadId: this.threadId }, attributes: { id: 'run_live' } }),
+        React.createElement(this.slots.tabs.get('codemode-app'), { threadId: this.threadId }),
+      ));
+      return;
+    }
     if (mode === 'interactive') {
       const tree = React.createElement(
         'div',
@@ -198,6 +210,7 @@ const harness = {
           'div',
           { id: 'slot-card', className: 'harness-slot' },
           React.createElement(RunDirective, {
+            message: { threadId: this.threadId },
             attributes: { id: config.cardRunId },
             source: '::bb-codemode-run{id="' + config.cardRunId + '"}',
           }),
@@ -221,6 +234,7 @@ const harness = {
           'div',
           { id: 'slot-prune', className: 'harness-slot' },
           React.createElement(RunDirective, {
+            message: { threadId: this.threadId },
             attributes: { id: config.runId },
             source: '::bb-codemode-run{id="' + config.runId + '"}',
           }),
@@ -242,6 +256,7 @@ const harness = {
           'div',
           { id: 'slot-card-main', className: 'harness-slot' },
           React.createElement(RunDirective, {
+            message: { threadId: this.threadId },
             attributes: { id: config.mainRunId },
             source: '::bb-codemode-run{id="' + config.mainRunId + '"}',
           }),
@@ -250,6 +265,7 @@ const harness = {
           'div',
           { id: 'slot-card-err', className: 'harness-slot' },
           React.createElement(RunDirective, {
+            message: { threadId: this.threadId },
             attributes: { id: config.errRunId },
             source: '::bb-codemode-run{id="' + config.errRunId + '"}',
           }),
@@ -301,6 +317,7 @@ const pluginSdkApp = {
     return {
       openTab(req) {
         harness.openedTabs.push(req);
+        return true;
       },
     };
   },
@@ -381,6 +398,7 @@ function buildIndexHtml() {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="data:,">
   <title>bb-codemode UI verification harness</title>
   <style>
     html[data-theme='light'] {
@@ -475,8 +493,15 @@ async function startHarnessServer() {
   const appJs = fs.readFileSync(DIST_APP_JS, 'utf8');
   const appCss = fs.readFileSync(DIST_APP_CSS, 'utf8');
 
+  const probes = [];
   const server = http.createServer((req, res) => {
     const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (reqUrl.pathname === '/probe') {
+      probes.push(reqUrl.search);
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<script>parent.postMessage({jsonrpc:"2.0",id:2,method:"ui/initialize"}, "*")</script>');
+      return;
+    }
     if (reqUrl.pathname === '/' || reqUrl.pathname === '/index.html') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(indexHtml);
@@ -513,13 +538,13 @@ async function startHarnessServer() {
 
   const addr = server.address();
   assert.ok(addr && typeof addr === 'object', 'Expected bound HTTP server address');
-  return { server, baseUrl: `http://127.0.0.1:${addr.port}` };
+  return { server, probes, baseUrl: `http://127.0.0.1:${addr.port}` };
 }
 
 function makeFixtures() {
   const now = Date.now();
   const longCwd =
-    '/Users/connorads/workspace/very-deeply-nested/unbroken-segment-alpha/beta/gamma/delta/epsilon/project-checkout-0123456789';
+    '/example/workspace/very-deeply-nested/unbroken-segment-alpha/beta/gamma/delta/epsilon/project-checkout-0123456789';
   const longUrlError =
     'https://internal.example.invalid/api/v1/runs/cm_very_long_unbroken_error_segment_without_whitespace_0123456789abcdef0123456789abcdef/journal?trace=98765432109876543210';
 
@@ -1138,11 +1163,11 @@ async function assertShowcaseViewportAndTheme(page, viewport, theme) {
 
 async function main() {
   const chromium = loadPlaywrightChromium();
-  const { server, baseUrl } = await startHarnessServer();
+  const { server, baseUrl, probes } = await startHarnessServer();
   let browser = null;
 
   try {
-    browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
     const page = await browser.newPage();
     const consoleErrors = [];
     const pageErrors = [];
@@ -1159,6 +1184,7 @@ async function main() {
     await seedPageHarness(page, fixtures);
 
     await assertInteractiveBehaviour(page, fixtures);
+    await assertEvidence(browser, baseUrl, probes, fixtures);
 
     const desktopLightBg = await assertShowcaseViewportAndTheme(
       page,
@@ -1185,6 +1211,76 @@ async function main() {
     if (browser) await browser.close();
     await new Promise(resolve => server.close(resolve));
   }
+}
+
+async function assertEvidence(browser, baseUrl, probes, fixtures) {
+  const page = await browser.newPage();
+  await page.goto(baseUrl);
+  await seedPageHarness(page, fixtures);
+  await page.evaluate(async () => {
+    await fetch('/probe?control');
+    const h = globalThis.__harness;
+    h.app = {
+      id: 'sample', uri: 'ui://example/view', name: 'Review draft', tools: ['action'],
+      input: { count: 2 }, result: { content: [{ type: 'text', text: 'Ready' }] },
+    };
+    h.html = `<label>Draft <input></label><p></p><button>Navigate</button><script>
+      const send = (method, id, params) => parent.postMessage({ jsonrpc: '2.0', method, id, params }, '*');
+      addEventListener('message', ({ data, source }) => {
+        if (source !== parent) return;
+        if (data.id === 1) send('ui/notifications/initialized');
+        if (data.method === 'ui/notifications/tool-input') document.querySelector('p').textContent = data.params.arguments.count;
+        if (data.method === 'ui/notifications/tool-result') document.querySelector('p').textContent += data.params.content[0].text;
+      });
+      send('ui/initialize', 1, {});
+      document.querySelector('button').onclick = () => { location.href = '${location.origin}/probe?app'; };
+    </script>`;
+    h.revision = 1;
+    const run = h.runsById.get('run_live');
+    run.extras = {
+      apps: [{ id: h.app.id }], delta: [],
+      files: [{ branch: 'workspace', path: 'example.ts', added: 1, removed: 1, partial: false, revision: 1 }],
+    };
+    h.mount('evidence');
+  });
+  const inner = selector => page.frameLocator(selector + ' iframe').frameLocator('iframe');
+  const inline = inner('.ea-deck');
+  await inline.getByText('2Ready').waitFor();
+  await inline.getByRole('textbox').fill('Keep draft');
+  await page.getByText('Pop out', { exact: true }).click();
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Return');
+  const popped = inner('.ea-panel');
+  assert.equal(await popped.getByRole('textbox').inputValue(), 'Keep draft');
+  await popped.getByRole('textbox').press('Escape');
+  await page.getByText('Pop out', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Pop out');
+  assert.equal(await inline.getByRole('textbox').inputValue(), 'Keep draft');
+  const counts = () => page.evaluate(() => globalThis.__harness.rpcCounts);
+  assert.equal((await counts()).runPatch ?? 0, 0);
+  const file = page.locator('.cm-files button');
+  await file.click();
+  const patch = page.getByRole('region', { name: 'example.ts patch' });
+  await patch.getByText('+revision 1').waitFor();
+  assert.equal(await file.getAttribute('aria-controls'), await patch.getAttribute('id'));
+  const update = revision => page.evaluate(value => {
+    const h = globalThis.__harness;
+    h.runsById.get('run_live').extras.files[0].revision = h.revision = value;
+    h.emitRealtime('bb-codemode-changed', { runId: 'run_live' });
+  }, revision);
+  await update(1);
+  await page.waitForTimeout(1100);
+  assert.equal((await counts()).runPatch, 1);
+  assert.equal((await counts()).runApps, 1);
+  await update(2);
+  await patch.getByText('+revision 2').waitFor();
+  assert.equal((await counts()).runPatch, 2);
+  const blocked = page.waitForEvent('console', message => message.text().includes("frame-src 'none'"));
+  await inline.getByRole('button', { name: 'Navigate' }).press('Enter');
+  await blocked;
+  assert.deepEqual(probes, ['?control']);
+  assert.equal((await counts()).appRequest, 1);
+  await page.close();
+  console.log('PASS app handshake, input before result, panel draft and focus, lazy patches, blocked frame navigation');
 }
 
 await main();

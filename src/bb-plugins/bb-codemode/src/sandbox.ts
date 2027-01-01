@@ -90,6 +90,11 @@ export interface SandboxHostBindings {
 }
 
 export interface RunSandboxOptions {
+  readonly scratch?: {
+    values: Record<string, JsonValue>;
+    save: (snapshot: JsonValue) => void;
+    failed?: (message: string) => void;
+  };
   readonly code: string;
   readonly args?: JsonValue;
   readonly inputs?: Readonly<Record<string, JsonValue>>;
@@ -660,6 +665,15 @@ export async function runSandbox(options: RunSandboxOptions): Promise<JsonValue>
       }
       const dumped: unknown = state.value.consume((handle) => vm.dump(handle));
       resolveRun(sanitizeJsonValue(dumped));
+      if (options.scratch) {
+        try {
+          const snapshot: unknown = vm.getProp(vm.global, 'scratch').consume(h => vm.dump(h));
+          options.scratch.save(sanitizeJsonValue(snapshot));
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : 'invalid snapshot.';
+          options.scratch.failed?.('Scratch not saved: ' + reason);
+        }
+      }
     } catch (error) {
       rejectRun(interruptedReason === null ? error : new SandboxError(interruptedReason));
     } finally {
@@ -788,7 +802,7 @@ export async function runSandbox(options: RunSandboxOptions): Promise<JsonValue>
     });
 
   try {
-    for (const [key, data] of Object.entries({ args, inputs })) {
+    for (const [key, data] of Object.entries({ args, inputs, ...(options.scratch ? {scratch:options.scratch.values} : {}) })) {
       const value = marshal(data);
       vm.defineProp(vm.global, key, { value, enumerable: true, configurable: false });
       value.dispose();

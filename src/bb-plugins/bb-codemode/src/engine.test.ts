@@ -23,6 +23,7 @@ import {
   SynthToolUse,
   WorkerFailed,
 } from './errors.ts';
+import { RunExtras } from './extras.ts';
 import { createSqliteLedger, type LedgerSql } from './ledger.ts';
 import {
   type JsonValue,
@@ -452,6 +453,7 @@ type ExecResult = {
 type WorkspaceExecHandler = (target: WorkspaceTarget, cmd: string) => Effect.Effect<ExecResult, HostExecFailed>;
 
 type WorkspaceDiff = {
+  readonly onlyPath?: string;
   readonly files: ReadonlyArray<{ readonly path: string; readonly status: string }>;
   readonly patch: string;
 };
@@ -459,6 +461,7 @@ type WorkspaceDiff = {
 interface WorkspaceHostTestInterface extends WorkspaceHostInterface {
   readonly setFile: (rootPath: string, relPath: string, content: string) => Effect.Effect<void>;
   readonly setDiff: (rootPath: string, diff: WorkspaceDiff) => Effect.Effect<void>;
+  readonly setDiffGate: (gate: Effect.Effect<void>) => Effect.Effect<void>;
   readonly setWriteHandler: (handler: WorkspaceWriteHandler) => Effect.Effect<void>;
   readonly setExecHandler: (handler: WorkspaceExecHandler) => Effect.Effect<void>;
   /** Runs after a worktree is created and before it is ready, like the adapter's readiness poll. */
@@ -583,6 +586,7 @@ const workspaceHostTestLayer = Layer.effectContext(
     const diffCallsRef = yield* Ref.make<ReadonlyArray<WorkspaceTarget>>([]);
     const wtSeqRef = yield* Ref.make(0);
     const spilledRef = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
+    const diffGateRef = yield* Ref.make<Effect.Effect<void>>(Effect.void);
     const readyGateRef = yield* Ref.make<Effect.Effect<void>>(Effect.void);
 
     const fileKey = (rootPath: string, relPath: string) => `${rootPath}::${relPath}`;
@@ -648,12 +652,13 @@ const workspaceHostTestLayer = Layer.effectContext(
           const handler = yield* Ref.get(execHandlerRef);
           return yield* handler(target, cmd);
         }),
-      diff: (target) =>
+      diff: (target, onlyPath) =>
         Effect.gen(function* () {
           yield* Ref.update(diffCallsRef, (list) => [...list, target]);
+          yield* Effect.flatten(Ref.get(diffGateRef));
           const diffs = yield* Ref.get(diffsRef);
           return (
-            diffs.get(target.rootPath) ?? {
+            diffs.get(fileKey(target.rootPath, onlyPath ?? '')) ?? {
               files: [{ path: 'src/patched.ts', status: 'M' }],
               patch: `diff --git a/src/patched.ts b/src/patched.ts (${target.rootPath})`,
             }
@@ -676,9 +681,11 @@ const workspaceHostTestLayer = Layer.effectContext(
         }),
       setFile: (rootPath, relPath, content) =>
         Ref.update(filesRef, (map) => new Map(map).set(fileKey(rootPath, relPath), content)),
-      setDiff: (rootPath, diff) => Ref.update(diffsRef, (map) => new Map(map).set(rootPath, diff)),
+      setDiff: (rootPath, diff) =>
+        Ref.update(diffsRef, (map) => new Map(map).set(fileKey(rootPath, diff.onlyPath ?? ''), diff)),
       setWriteHandler: (handler) => Ref.set(writeHandlerRef, handler),
       setExecHandler: (handler) => Ref.set(execHandlerRef, handler),
+      setDiffGate: (gate) => Ref.set(diffGateRef, gate),
       setReadyGate: (gate) => Ref.set(readyGateRef, gate),
       readCalls: () => Ref.get(readCallsRef),
       writeCalls: () => Ref.get(writeCallsRef),
@@ -3166,4 +3173,135 @@ describe('hardening regressions', () => {
   it.effect('P1 history recovers completed call results by seq after failed runs', testHistoryRecoversCompletedResultsAfterFailureAndCrash);
   it('backgrounded run interrupted by disposal notifies its origin with a history link', testBackgroundDisposeNotifiesOrigin);
   it.effect('reconcileOnBoot notifies interrupted backgrounded runs without notifying foreground runs', testReconcileNotifiesBackgroundRuns);
+});
+
+it.effect('keeps a completed write in history when stopped during its diff', () =>
+  Effect.gen(function* () {
+    const { workspace, gates, engine, ledger } = yield* probe;
+    yield* workspace.setDiffGate(gates.block('snapshot'));
+    yield* workspace.setExecHandler(() => gates.block('next'));
+    const run = yield* engine.startRun({
+      originThreadId: 'sample',
+      depth: 0,
+      background: true,
+      code: `
+        await workspace.write('./a', 'x');
+        const shared = await session({ label: 'shared' });
+        await shared.write('b', 'y');
+        const isolated = await session({ label: 'isolated', isolation: 'worktree' });
+        await isolated.write('c', 'z');
+        await isolated.send('review');
+        await workspace.exec('next');
+      `,
+    });
+    yield* gates.entered('snapshot');
+    yield* gates.entered('next');
+    // Let the final worktree snapshot finish while the four live snapshots remain blocked.
+    yield* workspace.setDiffGate(Effect.void);
+    yield* engine.stopRun(run.runId);
+    expect(yield* ledger.listJournalEntries(run.runId)).toMatchObject([
+      { label: 'workspace.write:./a', status: 'succeeded', resultJson: '{"bytes":1}' },
+      { label: 'shared', status: 'succeeded' },
+      { label: 'shared:write', status: 'succeeded', resultJson: '{"bytes":1}' },
+      { label: 'isolated', status: 'succeeded' },
+      { label: 'isolated:write', status: 'succeeded', resultJson: '{"bytes":1}' },
+      { label: 'isolated:send', status: 'succeeded' },
+      { status: 'unknown', resultJson: null },
+    ]);
+  }).pipe(Effect.provide(makeTestEnv({ extras: new RunExtras() }))));
+
+it.effect('captures scoped writes and shares only committed bindings across fresh VMs', () => {
+  const extras = new RunExtras();
+  return Effect.gen(function* () {
+    const { workspace, engine } = yield* probe;
+    for (const onlyPath of ['a', 'b']) {
+      yield* workspace.setDiff('/workspace/origin', {
+        onlyPath,
+        files: [{ path: onlyPath, status: 'M' }],
+        patch: `diff --git a/${onlyPath} b/${onlyPath}\n@@ -0 +1 @@\n+x\n`,
+      });
+    }
+    const first = yield* engine.startRun({
+      originThreadId: 'sample',
+      depth: 0,
+      scratch: 'warm',
+      code: "scratch.n = 7; await workspace.write('a', 'x'); return 1",
+    });
+    expect(extras.view(first.runId)?.files.map(f => f.path)).toEqual(['a']);
+    const second = yield* engine.startRun({
+      originThreadId: 'sample',
+      depth: 0,
+      scratch: 'warm',
+      code: 'return scratch.n',
+    });
+    expect(second).toMatchObject({ value: 7 });
+  }).pipe(Effect.provide(makeTestEnv({ extras })));
+});
+
+it.effect('logs scratch persistence failures without losing a successful run', () =>
+  Effect.gen(function* () {
+    const { engine, ledger } = yield* probe;
+    const run = yield* engine.startRun({
+      originThreadId: 'sample',
+      depth: 0,
+      scratch: 'warm',
+      code: "scratch.large = 'x'.repeat(262145); return 42",
+    });
+    expect(run).toMatchObject({ value: 42 });
+    expect((yield* ledger.getRun(run.runId))?.logs.join(' ')).toMatch(/not saved.*256 KiB/i);
+  }).pipe(Effect.provide(makeTestEnv({ extras: new RunExtras() }))));
+
+it.effect('takes a final snapshot before releasing a short-lived worktree', () => {
+  const extras = new RunExtras();
+  return Effect.gen(function* () {
+    const { workspace, engine } = yield* probe;
+    const counts: number[] = [];
+    yield* workspace.setDiffGate(Effect.gen(function* () {
+      counts.push((yield* workspace.activeWorktrees()).size);
+    }));
+    const run = yield* engine.startRun({
+      originThreadId: 'sample',
+      depth: 0,
+      code: "const s = await session({ isolation: 'worktree', label: 'sample' }); await s.close()",
+    });
+    expect(counts).toEqual([1]);
+    expect(extras.view(run.runId)?.files).toHaveLength(1);
+    expect((yield* workspace.activeWorktrees()).size).toBe(0);
+  }).pipe(Effect.provide(makeTestEnv({ extras })));
+});
+
+it.effect('streams isolated patches during a worker turn and stops polling after cancellation', () => {
+  const extras = new RunExtras();
+  return Effect.gen(function* () {
+    const { workers, gates, workspace, engine } = yield* probe;
+    yield* workers.setSendHandler(() => gates.block('editing'));
+    const run = yield* engine.startRun({
+      originThreadId: 'sample',
+      depth: 0,
+      background: true,
+      code: "const s = await session({ isolation: 'worktree', label: 'sample' }); await s.send('edit')",
+    });
+    yield* gates.entered('editing');
+    yield* TestClock.adjust(Duration.seconds(4));
+    expect(extras.view(run.runId)?.files).toHaveLength(1);
+    yield* engine.stopRun(run.runId);
+    const calls = (yield* workspace.diffCalls()).length;
+    yield* TestClock.adjust(Duration.seconds(8));
+    expect((yield* workspace.diffCalls()).length).toBe(calls);
+  }).pipe(Effect.provide(makeTestEnv({ extras })));
+});
+
+it.effect('repairs MCP options before the QuickJS bridge extracts typed fields', () => {
+  const extras = new RunExtras();
+  return Effect.gen(function* () {
+    const engine = yield* CodemodeEngine.Service;
+    const search = yield* engine.startRun({
+      originThreadId: 'example', depth: 0, code: 'return mcp.search({limit:"4"})',
+    });
+    expect(extras.view(search.runId)?.repair?.after).toEqual({ limit: 4 });
+    const describe = yield* engine.startRun({
+      originThreadId: 'example', depth: 0, code: 'return mcp.describe({paths:"tools.tasks.list"})',
+    });
+    expect(describe).toMatchObject({value: {paths: ['tools.tasks.list']}});
+  }).pipe(Effect.provide(makeTestEnv({ extras })));
 });

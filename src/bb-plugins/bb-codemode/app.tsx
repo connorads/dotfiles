@@ -1,3 +1,7 @@
+import type { AppRequest } from './src/embedded/src/apps.ts';
+import { RunCard, formatBytes, formatElapsed, statusDisplayLabel } from './src/run-card.tsx';
+import { AppPanel } from './src/embedded/deck.tsx';
+import { ApprovalClock } from './src/embedded/approval-clock.tsx';
 import {
   useCallback,
   useEffect,
@@ -84,16 +88,7 @@ function pruneSeqs(
 
 /* ------------------------------- formatting ------------------------------- */
 
-function formatElapsed(ms: number): string {
-  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-  if (totalSeconds < 60) return `${totalSeconds}s`;
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  if (minutes < 60) return `${minutes}m ${String(seconds).padStart(2, '0')}s`;
-  const hours = Math.floor(minutes / 60);
-  const remMinutes = minutes % 60;
-  return `${hours}h ${String(remMinutes).padStart(2, '0')}m`;
-}
+
 
 function formatCallDuration(ms: number, running: boolean): string {
   const clamped = Math.max(0, ms);
@@ -102,11 +97,7 @@ function formatCallDuration(ms: number, running: boolean): string {
   return formatElapsed(clamped);
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
-}
+
 
 function shortModelName(model: string): string {
   return model.replace(/^claude-/, '').replace(/-\d{8}$/, '');
@@ -137,20 +128,7 @@ function formatPrettyJson(raw: string): string {
   }
 }
 
-function statusDisplayLabel(status: RunStatus): string {
-  switch (status) {
-    case 'running':
-      return 'Running';
-    case 'succeeded':
-      return 'Completed';
-    case 'failed':
-      return 'Failed';
-    case 'stopped':
-      return 'Stopped';
-    case 'interrupted':
-      return 'Interrupted';
-  }
-}
+
 
 function kindIconName(kind: CallKind): string {
   switch (kind) {
@@ -300,7 +278,7 @@ function progressSegmentsFor(
 
 /* ---------------------------------- hooks --------------------------------- */
 
-function useRun(runId: string) {
+function useRun(runId: string, threadId?: string) {
   const rpc = useRpc<typeof rpcContract>();
   const rpcRef = useRef(rpc);
   rpcRef.current = rpc;
@@ -311,7 +289,7 @@ function useRun(runId: string) {
 
   const load = useCallback(() => {
     const seq = ++latest.current;
-    rpcRef.current.call('runView', { runId }).then(
+    rpcRef.current.call('runView', { runId, threadId }).then(
       result => {
         if (seq !== latest.current) return;
         setRun(result.run);
@@ -322,7 +300,7 @@ function useRun(runId: string) {
         setError(cause instanceof Error ? cause.message : String(cause));
       },
     );
-  }, [runId]);
+  }, [runId, threadId]);
 
   useEffect(() => {
     setRun(undefined);
@@ -1583,18 +1561,28 @@ function ResultPreviewBlock({
 
 /* ---------------------------- inline run card ----------------------------- */
 
-function LoadedRunCard({ runId }: { runId: string }) {
-  const { run, error, rpcRef, reload } = useRun(runId);
+function LoadedRunCard({ runId, threadId }: { runId: string; threadId: string }) {
+  const { run, error, rpcRef, reload } = useRun(runId, threadId);
   const { stoppingIds, stopError, stopNotice, stop } = useStopRun(rpcRef, reload, runId);
   const navigate = useBbNavigate();
   const panel = useAppPanel();
+  const panelRef = useRef(panel);
+  panelRef.current = panel;
+  const actions = useMemo(() => ({
+    evict: () => rpcRef.current.call('evictScratch', { runId, threadId }),
+    loadPatch: (branch: string, path: string) => rpcRef.current.call('runPatch', { runId, threadId, branch, path }),
+    loadApps: () => rpcRef.current.call('runApps', { runId, threadId }),
+    openPanel: () => panelRef.current.openTab({
+      tab: { id: 'codemode-app', context: { kind: 'thread' }, availability: 'action' },
+      title: 'MCP App',
+      params: {},
+    }),
+    request: (id: string, request: AppRequest) => rpcRef.current.call('appRequest', { ...request, id, runId, threadId }),
+  }), [rpcRef, runId, threadId]);
   const providerMap = useProviderMap();
   const { copyState, copy } = useCopyState();
 
-  const [expanded, setExpanded] = useState(true);
   const [activeDrawer, setActiveDrawer] = useState<'none' | 'result' | 'logs'>('none');
-  const bodyId = useId();
-  const headingId = useId();
   const resultDrawerId = useId();
   const logsDrawerId = useId();
 
@@ -1652,82 +1640,14 @@ function LoadedRunCard({ runId }: { runId: string }) {
     );
   }
 
-  const succeededCalls = run.calls.filter(c => c.status === 'succeeded').length;
-  const elapsedMs = (run.finishedAt ?? (isRunning ? now : run.updatedAt)) - run.startedAt;
   const bannerError = run.error ?? (isRunning ? stopError : null);
   const visibleStopNotice = isRunning && stopNotice?.runId === run.id ? stopNotice.message : null;
   const hasResult = Boolean(run.resultJson || run.spilledPath);
   const stopping = stoppingIds.has(run.id);
 
   return (
-    <section className="cm-card" data-status={run.status} aria-label={`Code Mode: ${run.label}`}>
-      <div className="cm-card-top">
-        <button
-          type="button"
-          id={headingId}
-          className="cm-card-head-btn"
-          aria-expanded={expanded}
-          aria-controls={bodyId}
-          onClick={() => setExpanded(v => !v)}
-        >
-          <span className="cm-head-row-primary">
-            <Icon name="Code2" className="cm-brand-icon" data-status={run.status} aria-hidden />
-            <span className="cm-title" title={run.label}>
-              {run.label}
-            </span>
-          </span>
-          <span className="cm-head-row-meta">
-            <span className="cm-head-stats">
-              {run.calls.length > 0 && (
-                <span>
-                  {isRunning ? `${succeededCalls}/${run.calls.length}` : `${run.calls.length}`}{' '}
-                  {run.calls.length === 1 ? 'call' : 'calls'}
-                </span>
-              )}
-              <span>{formatElapsed(elapsedMs)}</span>
-            </span>
-            {!isRunning && (
-              <span className="cm-status-badge" data-status={run.status}>
-                {statusDisplayLabel(run.status)}
-              </span>
-            )}
-          </span>
-          <Icon
-            name="ChevronDown"
-            className={
-              expanded ? 'cm-chevron cm-head-chevron cm-chevron-open' : 'cm-chevron cm-head-chevron'
-            }
-            aria-hidden
-          />
-        </button>
-        <div className="cm-card-bar-wrap">
-          <SegmentedProgressBar segments={segments} />
-        </div>
-      </div>
-
-      <section
-        id={bodyId}
-        role="region"
-        aria-labelledby={headingId}
-        className="cm-collapse cm-card-body-wrap"
-        data-open={expanded ? 'true' : 'false'}
-        aria-hidden={!expanded}
-        inert={!expanded}
-      >
-        <div className="cm-collapse-inner">
-          <div className="cm-card-body">
-            <PhaseCallTree
-              run={run}
-              groups={groups}
-              now={now}
-              providerMap={providerMap}
-              onOpenThread={handleOpenThread}
-              maxHeight={320}
-            />
-          </div>
-        </div>
-      </section>
-
+    <RunCard {...actions} run={run} now={now} progress={<SegmentedProgressBar segments={segments} />}
+      footer={<>
       {error && (
         <div className="cm-refresh-banner" role="status">
           <span>Could not refresh: {error}</span>
@@ -1818,16 +1738,25 @@ function LoadedRunCard({ runId }: { runId: string }) {
           </button>
         </div>
       </footer>
-    </section>
+      </>}>
+            <PhaseCallTree
+              run={run}
+              groups={groups}
+              now={now}
+              providerMap={providerMap}
+              onOpenThread={handleOpenThread}
+              maxHeight={320}
+            />
+    </RunCard>
   );
 }
 
-function RunDirective({ attributes, source }: PluginMessageDirectiveProps) {
+function RunDirective({ attributes, source, message }: PluginMessageDirectiveProps) {
   const runId = (attributes.id ?? attributes.runId ?? '').trim();
   if (!RUN_ID_PATTERN.test(runId)) {
     return <code>{source}</code>;
   }
-  return <LoadedRunCard key={runId} runId={runId} />;
+  return <LoadedRunCard key={message?.threadId + '/' + runId} runId={runId} threadId={message?.threadId} />;
 }
 
 /* ------------------------- composer active banner ------------------------- */
@@ -2415,6 +2344,7 @@ function ScriptApprovalInteraction(props: PluginPendingInteractionProps) {
     void send({ kind: 'submit', values: out });
   };
 
+  const displayedArgs=payload['arguments'] ?? payload['args'];
   const summary =
     typeof payload['message'] === 'string'
       ? payload['message']
@@ -2439,9 +2369,10 @@ function ScriptApprovalInteraction(props: PluginPendingInteractionProps) {
       </header>
 
       <div className="cm-approval-body">
+        <ApprovalClock createdAt={interaction.createdAt} expiresAt={interaction.expiresAt}/>
         <p className="cm-approval-summary">{summary}</p>
-        {payload['args'] !== undefined && (
-          <pre className="cm-code-block">{JSON.stringify(payload['args'], null, 2)}</pre>
+        {displayedArgs !== undefined && (
+          <pre className="cm-code-block">{JSON.stringify(displayedArgs, null, 2)}</pre>
         )}
         {error && (
           <div className="cm-error-banner cm-approval-err" role="alert">
@@ -2542,6 +2473,7 @@ export default definePluginApp(app => {
     scopes: ['thread'],
     banners: [{ id: 'active-runs', chrome: 'bare', component: ActiveRunsBanner }],
   });
+  app.slots.experimental_tab({context:{kind:'thread'}, availability:'action',id:'codemode-app',title:'MCP App',icon:'Plug',component:AppPanel,layout:'flush'});
   app.slots.messageDirective({ id: RUN_DIRECTIVE, component: RunDirective });
   app.slots.experimental_tab({
     context: { kind: 'thread' },

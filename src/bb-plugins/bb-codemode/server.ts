@@ -1,7 +1,10 @@
+import { RunExtras } from './src/extras.ts';
+import { displayRepair } from './src/embedded/src/apps.ts';
+import { coaching, repairInput, type Repair } from './src/embedded/src/repair.ts';
 import { cliCommand, defineCli, type BbPluginApi } from '@get-bb/plugin-sdk';
 import { Cause, Effect, Exit, Layer, ManagedRuntime, Option } from 'effect';
 import { z } from 'zod';
-import { rpcContract, RUN_DIRECTIVE, type RunView } from './contracts.ts';
+import { rpcContract, RUN_CHANGED_CHANNEL, RUN_DIRECTIVE, type RunView } from './contracts.ts';
 import {
   deleteWorktreeEnvironment,
   formatResultReply,
@@ -55,6 +58,7 @@ const bbCodeInputSchema = z.object({
     .optional()
     .describe('run | validate: Workspace-relative path to a script file.'),
   label: z.string().max(80).optional().describe('run: Short display title for the run card.'),
+  scratch: z.enum(['warm','clear']).optional().describe('Expose per-thread JSON scratch for 30 minutes. Use clear to reset first.'),
   args: z.unknown().optional().describe('run: JSON value exposed as global `args` verbatim.'),
   wait: z
     .number()
@@ -81,6 +85,7 @@ const bbCodeInputSchema = z.object({
     .describe('history: Fetch one call entry by seq with expanded resultJson (up to 64 KiB) to recover completed call outputs after crashes or failures.'),
 });
 
+const codeParameters = z.toJSONSchema(bbCodeInputSchema,{io:'input'});
 const bbCodeResultSchema = z.object({
   value: z.unknown().describe('Structured JSON value matching the requested schema.'),
 });
@@ -277,7 +282,15 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
     currentDepthLimit = depthLimitOf(next);
   });
   // The engine reloads settings for every run and the synth reads them for every call.
+  const extras = new RunExtras();
+  const sweep = setInterval(()=>extras.expire(),60_000);
+  sweep.unref();
+  bb.onDispose(()=>clearInterval(sweep));
+  bb.events.on('thread.deleted',({thread})=>extras.clear(thread.id));
+  bb.events.on('thread.archived',({thread})=>extras.clear(thread.id));
   const engineConfig: EngineConfigValue = {
+    extras,
+    onDiff: (runId,threadId) => bb.realtime.publish(RUN_CHANGED_CHANNEL,{runId,threadId}),
     ...toEngineConfig(initialSettings),
     loadConfig: async () => toEngineConfig(await settings.get()),
   };
@@ -394,14 +407,17 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
     await runtime.dispose();
   });
 
-  const handleCodeTool = async (raw: z.infer<typeof bbCodeInputSchema>, threadId: string) => {
+  const handleCodeTool = async (raw: z.infer<typeof bbCodeInputSchema>, threadId: string, repair: Repair) => {
+    const success = (text: string, nested?: Repair) =>
+      textResult(coaching(repair.rulesApplied.length ? repair : nested ?? repair) + text);
     const action = raw.action ?? 'run';
     if (action === 'status') {
       if (!raw.runId) return textResult('status requires `runId`.', true);
       const readable = await readableRun(raw.runId, threadId);
       if ('error' in readable) return textResult(readable.error, true);
       await acknowledgeIfOrigin(readable.run, threadId);
-      return textResult(JSON.stringify(readable.run));
+      const notice = readable.run.originThreadId === threadId ? extras.view(raw.runId)?.scratch?.notice : undefined;
+      return success(JSON.stringify({ ...readable.run, ...(notice ? { scratchNotice: notice } : {}) }));
     }
 
     if (action === 'stop') {
@@ -412,12 +428,12 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
         return textResult(`Run "${raw.runId}" was started by another thread. Only its origin thread can stop it.`, true);
       }
       const stopped = await stopRunById(raw.runId);
-      return textResult(JSON.stringify({ runId: raw.runId, stopped }));
+      return success(JSON.stringify({ runId: raw.runId, stopped }));
     }
 
     if (action === 'list') {
       const runs = await listRuns(threadId);
-      return textResult(JSON.stringify({ runs }));
+      return success(JSON.stringify({ runs }));
     }
 
     if (action === 'history') {
@@ -432,7 +448,7 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
       });
       if (!page) return textResult(`Run "${raw.runId}" not found.`, true);
       await acknowledgeIfOrigin(readable.run, threadId);
-      return textResult(page.lines.join('\n'));
+      return success(page.lines.join('\n'));
     }
 
     if (action === 'validate') {
@@ -452,7 +468,8 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
       if (Exit.isFailure(exit)) {
         return textResult(JSON.stringify(formatExitFailure(exit.cause)), true);
       }
-      return textResult(JSON.stringify(exit.value), !exit.value.valid);
+      const text = JSON.stringify(exit.value);
+      return exit.value.valid ? success(text) : textResult(text, true);
     }
 
     if (countSelectors(raw) !== 1) {
@@ -471,6 +488,7 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
           ...(raw.code !== undefined ? { code: raw.code } : {}),
           ...(raw.name !== undefined ? { name: raw.name } : {}),
           ...(raw.scriptPath !== undefined ? { scriptPath: raw.scriptPath } : {}),
+          ...(raw.scratch ? {scratch:raw.scratch} : {}),
           ...(raw.label ? { label: raw.label } : {}),
           ...(args !== undefined ? { args } : {}),
           ...(raw.wait !== undefined ? { waitMs: Math.round(raw.wait * 1000) } : {}),
@@ -483,7 +501,13 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
     if (Exit.isFailure(exit)) {
       return textResult(JSON.stringify(formatExitFailure(exit.cause)), true);
     }
-    return textResult(JSON.stringify(exit.value));
+    const info = extras.view(exit.value.runId);
+    if (repair.rulesApplied.length) extras.capture(exit.value.runId, { apps: [], repair: displayRepair(repair) });
+    return success(JSON.stringify({
+      ...exit.value,
+      ...(info?.delta.length ? { catalogueDelta: info.delta } : {}),
+      ...(info?.scratch?.notice ? { scratchNotice: info.scratch.notice } : {}),
+    }), info?.repair);
   };
 
   bb.agents.registerTool({
@@ -493,13 +517,14 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
       + 'Accepts inline `code`, saved `name`, or `scriptPath`. '
       + 'Fast scripts return inline; runs exceeding `wait` seconds auto-background and return `{ mode: "background", runId, directive }`. '
       + 'Supports action="run" (default), "status", "stop", "list", "validate", or "history".',
-    parameters: bbCodeInputSchema,
+    parameters: codeParameters,
     presentation: {
       label: { pending: 'Running bb-codemode script', completed: 'Ran bb-codemode script' },
     },
     execute: async (raw, ctx) => {
       try {
-        return await handleCodeTool(raw, ctx.threadId);
+        const repair = repairInput(codeParameters, raw);
+        return await handleCodeTool(bbCodeInputSchema.parse(repair.after), ctx.threadId, repair);
       } catch (cause) {
         return textResult(JSON.stringify(formatUnknownFailure(cause)), true);
       }
@@ -516,6 +541,10 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
     },
     execute: async (params, ctx) => {
       const submission = resultRegistry.submit({ threadId: ctx.threadId }, params);
+      if (submission.kind==='accepted' && submission.repair) {
+        const owner=await readThreadMetadata(ctx.threadId);
+        if (owner.kind==='worker') extras.capture(owner.meta.runId,{apps:[],repair:displayRepair(submission.repair)});
+      }
       const reply = formatResultReply(submission);
       return textResult(reply.text, reply.isError);
     },
@@ -547,7 +576,28 @@ async function load(bb: BbPluginApi, options: PluginOptions) {
   });
 
   bb.rpc.register(rpcContract, {
-    runView: async ({ runId }) => ({ run: await getRun(runId) }),
+    runPatch: async ({ runId, threadId, branch, path }) =>
+      (await getRun(runId))?.originThreadId === threadId ? extras.patch(runId, branch, path) : null,
+    runApps: async ({ runId, threadId }) =>
+      (await getRun(runId))?.originThreadId === threadId ? extras.apps(runId) : [],
+    evictScratch: async ({ runId, threadId }) => {
+      const run=await getRun(runId);
+      if (run?.originThreadId !== threadId || !extras.evict(runId, threadId)) return false;
+      bb.realtime.publish(RUN_CHANGED_CHANNEL,{runId,threadId:run.originThreadId});
+      return true;
+    },
+    appRequest: async ({ runId, ...input }) => {
+      const run = await getRun(runId);
+      if (run?.originThreadId !== input.threadId || !extras.apps(runId).some(app => app.id === input.id)) {
+        throw new Error('App unavailable for this run.');
+      }
+      return bb.sdk.plugins.callRpc({ pluginId: 'executor', method: 'appRequest', input, outputSchema: z.json() });
+    },
+    runView: async ({ runId, threadId }) => {
+      const run = await getRun(runId);
+      const info = run && run.originThreadId === threadId ? extras.view(runId) : undefined;
+      return { run: run && info ? { ...run, extras: info } : run };
+    },
     threadRuns: async ({ threadId }) => ({ runs: [...(await listRuns(threadId))] }),
     stopRun: async ({ runId }) => ({ stopped: await stopRunById(runId) }),
     runJournal: async ({ runId }) => ({ entries: [...(await listJournal(runId))] }),

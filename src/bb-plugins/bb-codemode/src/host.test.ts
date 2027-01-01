@@ -575,6 +575,38 @@ describe('host entry and handlers', () => {
   });
 
   describe('diff', () => {
+    it('restricts a shared write snapshot to the literal path', async () => {
+      await git(rootDir, ['init']);
+      await fsWriteFile(join(rootDir, 'a[1]'), 'one');
+      await fsWriteFile(join(rootDir, 'a1'), 'two');
+      const result = await harness.experimental_call('diff', { rootPath: rootDir, onlyPath: 'a[1]' });
+      expect(result.patch).toContain('+one');
+      expect(result.patch).not.toContain('+two');
+    });
+
+    it('returns canonical workspace paths and patches inside a larger repository', async () => {
+      await git(sandboxDir, ['init']);
+      await fsWriteFile(join(outsideDir, 'elsewhere.ts'), 'unrelated');
+      const file = join(rootDir, 'src/a.ts');
+      await mkdir(join(rootDir, 'src'));
+      await fsWriteFile(file, 'a');
+      await git(rootDir, ['add', 'src/a.ts']);
+      await fsWriteFile(join(rootDir, 'src/b.ts'), 'b');
+
+      for (const onlyPath of ['./src/a.ts', 'src//a.ts', file]) {
+        const result = await harness.experimental_call('diff', { rootPath: rootDir, onlyPath });
+        expect(result.onlyPath).toBe('src/a.ts');
+        expect(result.files).toEqual([{ path: 'src/a.ts', status: 'A' }]);
+        expect(result.patch).toContain('+++ b/src/a.ts');
+        expect(result.patch).not.toContain('b.ts');
+      }
+
+      const all = await harness.experimental_call('diff', { rootPath: rootDir });
+      expect(all.files.map(matchPath)).toEqual(['src/a.ts', 'src/b.ts']);
+      expect(all.patch).toContain('+++ b/src/b.ts');
+      expect(all.patch).not.toContain('unrelated');
+    });
+
     it('includes staged, unstaged, untracked, and binary file changes against HEAD', async () => {
       await git(rootDir, ['init']);
       await mkdir(join(rootDir, 'src'), { recursive: true });

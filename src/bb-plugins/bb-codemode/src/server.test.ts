@@ -9,6 +9,7 @@ import {
 } from '@get-bb/plugin-sdk/testing';
 import { Effect, Layer } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { RunExtras } from './extras.ts';
 import type { RunView } from '../contracts.ts';
 import { createPlugin } from '../server.ts';
 import type { ResultRegistryInterface } from './adapters.ts';
@@ -165,7 +166,7 @@ afterEach(async () => {
 });
 
 const loadRig = async (
-  options: { readonly engine?: Partial<CodemodeEngine.Interface>; readonly sdk?: TypedSdkStubs } = {},
+  options: { readonly engine?: Partial<CodemodeEngine.Interface>; readonly sdk?: TypedSdkStubs; seed?: (extras: RunExtras) => void } = {},
 ): Promise<Rig> => {
   const graph: ThreadGraph = { metadata: new Map(), parents: new Map() };
   const host = createTypedHost({ sdk: { ...graphStubs(graph), ...options.sdk }, settings: { depthLimit: 2 } });
@@ -175,6 +176,7 @@ const loadRig = async (
   await createPlugin({
     makeLayers: (args) => {
       registry = args.resultRegistry;
+      if (args.engineConfig.extras) options.seed?.(args.engineConfig.extras);
       return Layer.merge(
         Layer.succeed(CodemodeEngine.Service, stubEngine(spy, options.engine ?? {})),
         Layer.succeed(Ledger, ledger),
@@ -261,7 +263,10 @@ describe('bb-codemode server: bb_code run', () => {
     const ok = await callCode(rig, { code: 'return 1', timeoutMs: 14_400_000 }, ORIGIN);
     expect(isErrorResult(ok)).toBe(false);
     expect(rig.spy.started[0]).toMatchObject({ timeoutMs: 14_400_000 });
-    await expect(callCode(rig, { code: 'return 1', timeoutMs: 14_400_001 }, ORIGIN)).rejects.toThrow();
+    const invalid = await callCode(rig, { code: 'return 1', timeoutMs: 14_400_001 }, ORIGIN);
+    expect(isErrorResult(invalid)).toBe(true);
+    expect(textOf(invalid)).toContain('timeoutMs');
+    expect(rig.spy.started).toHaveLength(1);
   });
 
   it('fails closed on corrupt, synth or unreadable metadata and never starts a run', async () => {
@@ -440,4 +445,63 @@ describe('bb-codemode package', () => {
     expect(scan.violations.filter((violation) => !isTestSupportImport(violation))).toEqual([]);
     expect(scan.privateDependencies).toEqual([]);
   });
+});
+
+it('repairs bb_code options before parsing and propagates warm opt-in', async () => {
+  const rig = await loadRig();
+  const result = await callCode(rig,{code:'return 2',wait:'5',background:'false',scratch:'warm'},ORIGIN);
+  expect(textOf(result)).toMatch(/^<tool-repair>/);
+  expect(rig.spy.started[0]).toMatchObject({waitMs:5000,background:false,scratch:'warm'});
+});
+
+it('only sends transient card evidence to directives in the run thread', async () => {
+  const rig = await loadRig({ engine: { startRun: () => Effect.succeed({ ...inlineOutcome, runId: DONE_RUN }) } });
+  await callCode(rig, { code: 'return 1', wait: '2' }, ORIGIN);
+  const load = (threadId: string) => rig.harness.callRpc('runView', { runId: DONE_RUN, threadId });
+  expect(await load(ORIGIN)).toHaveProperty('run.extras.repair.after.wait', 2);
+  expect(await load('other')).not.toHaveProperty('run.extras');
+});
+
+it('formats invalid options before starting a run', async () => {
+  const rig = await loadRig();
+  const result = await callCode(rig, { code: 'return 1', wait: '121' }, ORIGIN);
+  expect(isErrorResult(result)).toBe(true);
+  expect(JSON.parse(textOf(result))).toMatchObject({ error: 'ZodError', reason: expect.stringContaining('wait') });
+  expect(rig.spy.started).toHaveLength(0);
+});
+
+it('scopes lazy evidence to the run thread and keeps app data and patch text out of refreshes', async () => {
+  const patch = 'diff --git a/example b/example\n@@ -1 +1 @@\n-x\n+y\n';
+  const app = {
+    id: '00000000-0000-4000-8000-000000000001', name: 'example', uri: 'ui://example',
+    input: { count: 2 }, tools: ['action'], result: { content: [] },
+  };
+  const { harness } = await loadRig({ seed(extras) {
+    extras.diff(DONE_RUN, 'workspace', patch);
+    extras.capture(DONE_RUN, { apps: [app] });
+  } });
+  const key = { runId: DONE_RUN, threadId: ORIGIN };
+  const file = { ...key, branch: 'workspace', path: 'example' };
+  const response = await harness.callRpc('runView', key);
+  expect(response).toHaveProperty('run.extras.apps', [{ id: app.id }]);
+  expect(response).not.toHaveProperty('run.extras.files.0.patch');
+  expect(await harness.callRpc('runPatch', file)).toBe(patch);
+  expect(await harness.callRpc('runApps', key)).toEqual([app]);
+  expect(await harness.callRpc('runPatch', { ...file, threadId: 'other' })).toBeNull();
+  expect(await harness.callRpc('runApps', { ...key, threadId: 'other' })).toEqual([]);
+  expect(await harness.callRpc('runPatch', { ...file, branch: 'other' })).toBeNull();
+});
+
+it('returns scratchNotice alongside successful values and on subsequent status requests', async () => {
+  const rig = await loadRig({
+    engine: { startRun: () => Effect.succeed({ ...inlineOutcome, runId: DONE_RUN }) },
+    seed(extras) {
+      extras.open(DONE_RUN, ORIGIN, 'warm').failed('Scratch not saved: exceeds 256 KiB.');
+    },
+  });
+  for (const input of [{ code: 'return 1' }, { action: 'status', runId: DONE_RUN }]) {
+    const reply = await callCode(rig, input, ORIGIN);
+    expect(isErrorResult(reply)).toBe(false);
+    expect(JSON.parse(textOf(reply))).toMatchObject({ scratchNotice: 'Scratch not saved: exceeds 256 KiB.' });
+  }
 });

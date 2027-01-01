@@ -1231,13 +1231,14 @@ async function hasGitHead(options: {
 }
 
 async function collectTrackedDiff(options: {
+  readonly paths: readonly string[];
   readonly cwd: string;
   readonly signal?: AbortSignal;
   readonly killEscalationMs?: number;
 }): Promise<{ readonly patch: string; readonly truncated: boolean }> {
   const headDiff = await runGitCommand({
     cwd: options.cwd,
-    args: ['diff', 'HEAD', '--'],
+    args: ['diff', '--relative', 'HEAD', '--', ...options.paths],
     maxStdoutBytes: MAX_DIFF_PATCH_BYTES,
     signal: options.signal,
     killEscalationMs: options.killEscalationMs,
@@ -1259,7 +1260,7 @@ async function collectTrackedDiff(options: {
 
   const cachedDiff = await runGitCommand({
     cwd: options.cwd,
-    args: ['diff', '--cached', '--'],
+    args: ['diff', '--relative', '--cached', '--', ...options.paths],
     maxStdoutBytes: MAX_DIFF_PATCH_BYTES,
     signal: options.signal,
     killEscalationMs: options.killEscalationMs,
@@ -1279,7 +1280,7 @@ async function collectTrackedDiff(options: {
   if (!truncated && remaining > 0) {
     const unstagedDiff = await runGitCommand({
       cwd: options.cwd,
-      args: ['diff', '--'],
+      args: ['diff', '--relative', '--', ...options.paths],
       maxStdoutBytes: remaining,
       signal: options.signal,
       killEscalationMs: options.killEscalationMs,
@@ -1357,9 +1358,21 @@ export async function diff(
     throw new Error(`Workspace root is not a directory: ${input.rootPath}`);
   }
 
+  let onlyPath: string | undefined;
+  if (input.onlyPath) {
+    const target = await resolveConfinedPath(rootReal, input.onlyPath);
+    if (!(await lstat(target)).isFile()) throw new Error('Expected a file for the diff snapshot');
+    onlyPath = toPosixRelPath(rootReal, target);
+  }
+  const paths = [onlyPath ? `:(literal)${onlyPath}` : '.'];
+
+  // Porcelain v1 ignores status.relativePaths. Short status honours the workspace root.
   const statusResult = await runGitCommand({
     cwd: rootReal,
-    args: ['status', '--porcelain=v1', '-uall'],
+    args: [
+      '-c', 'status.relativePaths=true', '-c', 'color.status=false', '-c', 'status.showStash=false',
+      'status', '--short', '--no-branch', '-uall', '--', ...paths,
+    ],
     maxStdoutBytes: MAX_DIFF_PATCH_BYTES,
     signal: options?.signal,
     killEscalationMs: options?.killEscalationMs,
@@ -1375,6 +1388,7 @@ export async function diff(
   }
 
   const tracked = await collectTrackedDiff({
+    paths,
     cwd: rootReal,
     signal: options?.signal,
     killEscalationMs: options?.killEscalationMs,
@@ -1389,7 +1403,7 @@ export async function diff(
     signal: options?.signal,
     killEscalationMs: options?.killEscalationMs,
   });
-  return { files, patch };
+  return { files, patch, ...(onlyPath ? { onlyPath } : {}) };
 }
 
 function toPosixRelPath(rootReal: string, fullPath: string): string {

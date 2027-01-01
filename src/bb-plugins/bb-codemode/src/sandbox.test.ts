@@ -1,3 +1,4 @@
+import { RunExtras } from './extras.ts';
 import { setImmediate } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import type { JsonValue } from './ports.ts';
@@ -280,4 +281,41 @@ describe('script boundary', () => {
     `, { args: { list: [1] }, inputs: { data: { text: 'initial' } } }))
       .resolves.toEqual([false, false, false, false, 1, 'initial']);
   });
+});
+
+it('only exposes opt-in scratch bindings and snapshots successful QuickJS turns', async () => {
+  expect(await run('return typeof scratch')).toBe('undefined');
+  let saved:JsonValue = null;
+  const scratch = {values:{count:2}, save:(value:JsonValue) => { saved=value; }};
+  expect(await run('return ++scratch.count',{scratch})).toBe(3);
+  expect(saved).toEqual({count:3});
+  await expect(run('scratch.count=9;throw Error("failed")',{scratch})).rejects.toThrow();
+  expect(saved).toEqual({count:3});
+});
+
+it.each([[0, 31], [29, 2]])('leases scratch across expiry after %i idle and %i active minutes', async (idle, active) => {
+  let now = 0;
+  const extras = new RunExtras(() => now);
+  if (idle) extras.open('seed', 'thread', 'warm').save({ count: 1 });
+  now = idle * 60_000;
+  const scratch = extras.open('active', 'thread', 'warm');
+  now += active * 60_000;
+  extras.expire();
+  expect(await run('scratch.count = (scratch.count ?? 0) + 1; return 42', { scratch })).toBe(42);
+  expect(extras.view('active')?.scratch?.expires).toBe(now + 1_800_000);
+  expect(extras.open('next', 'thread', 'warm').values.count).toBe(idle ? 2 : 1);
+});
+
+it('keeps the result and prior values when a snapshot is oversized or superseded', async () => {
+  const extras = new RunExtras();
+  extras.open('seed', 'thread', 'warm').save({ value: 1 });
+  const scratch = extras.open('large', 'thread', 'warm');
+  expect(await run('scratch.value = "x".repeat(262145); return 42', { scratch })).toBe(42);
+  expect(extras.view('large')?.scratch?.notice).toMatch(/not saved.*256 KiB/i);
+  const stale = extras.open('old', 'thread', 'warm');
+  expect(stale.values.value).toBe(1);
+  extras.open('new', 'thread', 'warm').save({ value: 2 });
+  expect(await run('scratch.value = 3; return 43', { scratch: stale })).toBe(43);
+  expect(extras.view('old')?.scratch?.notice).toMatch(/not saved.*changed/i);
+  expect(extras.open('last', 'thread', 'warm').values.value).toBe(2);
 });

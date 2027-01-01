@@ -1,3 +1,4 @@
+import type { View } from './embedded/src/apps.ts';
 import { Context, type Effect, type Scope } from 'effect';
 import type { CallView, JournalEntryRecord, PermissionMode, RunStatus, RunSummary, RunView } from '../contracts.ts';
 import type {
@@ -167,8 +168,13 @@ export interface WorkspaceHostInterface {
   >;
   readonly diff: (
     target: WorkspaceTarget,
+    onlyPath?: string,
   ) => Effect.Effect<
-    { readonly files: ReadonlyArray<{ readonly path: string; readonly status: string }>; readonly patch: string },
+    {
+      readonly files: ReadonlyArray<{ readonly path: string; readonly status: string }>;
+      readonly patch: string;
+      readonly onlyPath?: string;
+    },
     HostExecFailed
   >;
   readonly acquireWorktree: (args: {
@@ -215,28 +221,26 @@ export class Synth extends Context.Service<Synth, SynthInterface>()(
   '@bb-codemode/Synth',
 ) {}
 
+export interface McpCallContext {
+  readonly originThreadId: string;
+  readonly onView?: (view: View) => void;
+  readonly projectId: string | null;
+}
+
 export interface McpBridgeInterface {
-  readonly search: (args: {
-    readonly originThreadId: string;
-    readonly projectId: string | null;
+  readonly search: (args: McpCallContext & {
     readonly query?: string;
     readonly namespace?: string;
     readonly limit?: number;
   }) => Effect.Effect<JsonValue, ExecutorBridgeError>;
-  readonly describe: (args: {
-    readonly originThreadId: string;
-    readonly projectId: string | null;
+  readonly describe: (args: McpCallContext & {
     readonly paths: ReadonlyArray<string>;
   }) => Effect.Effect<JsonValue, ExecutorBridgeError>;
-  readonly call: (args: {
-    readonly originThreadId: string;
-    readonly projectId: string | null;
+  readonly call: (args: McpCallContext & {
     readonly path: string;
     readonly input: JsonValue;
   }) => Effect.Effect<JsonValue, ExecutorBridgeError>;
-  readonly execute: (args: {
-    readonly originThreadId: string;
-    readonly projectId: string | null;
+  readonly execute: (args: McpCallContext & {
     readonly code: string;
   }) => Effect.Effect<JsonValue, ExecutorBridgeError>;
 }
