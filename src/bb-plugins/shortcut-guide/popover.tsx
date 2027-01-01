@@ -14,7 +14,10 @@ function Keys({ row, platform }: { row: Command; platform: Platform }) {
     : <span className="sg-unassigned">Unassigned</span>;
 }
 
-export function ShortcutPopover({ returnFocus, instant, onClose }: { returnFocus: HTMLElement | null; instant: boolean; onClose: () => void }) {
+export function ShortcutPopover({ returnFocus, instant, onClose }: {
+  /** Focus returns to the first of these still on the page. */
+  returnFocus: readonly HTMLElement[]; instant: boolean; onClose: () => void;
+}) {
   const sdk = useSdk();
   const [environment] = useState(client);
   const [rows, setRows] = useState<Command[] | null>(null);
@@ -84,7 +87,7 @@ export function ShortcutPopover({ returnFocus, instant, onClose }: { returnFocus
     }
   }
   const closeLabel = environment.platform === 'mac' ? '⌘S' : 'Ctrl+S';
-  return <ChipPopover ref={dialog} aria-label="Shortcut guide" trigger={() => returnFocus?.isConnected ? returnFocus : null}
+  return <ChipPopover ref={dialog} aria-label="Shortcut guide" trigger={() => returnFocus.find(element => element.isConnected) ?? null}
     anchor={null} width={600} instant={instant} panelClassName="sg-panel" onClose={onClose} onKeyDown={keyboard}
     place={() => { const width = Math.min(600, window.innerWidth - 24); return { top: Math.max(12, Math.round(window.innerHeight * .1)), left: (window.innerWidth - width) / 2, width, origin: 'top center' }; }}>
     <header className="sg-header">

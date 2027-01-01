@@ -1,8 +1,9 @@
 # Shortcut Guide
 
-Press `Alt+/` or click the keyboard chip in a thread header to open the guide.
+Press `Alt+/` or click **Shortcuts** in a thread header to open the guide.
+On phones and in narrow split panes the button sits at the top of the thread menu.
 The shortcut also works on the New thread screen. Rebind **Show shortcut guide**
-in Settings → Keyboard.
+in Settings → Keyboard. The header button needs BB 0.51.
 
 The guide uses the shared popover from [Chip](../chip/README.md), as Git Glance does.
 It follows BB's theme and respects reduced motion.
@@ -17,7 +18,7 @@ It follows BB's theme and respects reduced motion.
 
 ```mermaid
 flowchart LR
-  Open[Alt+/ or keyboard chip] --> Search[Search or browse groups]
+  Open[Alt+/ or Shortcuts button] --> Search[Search or browse groups]
   Search --> Favourite[Star a shortcut]
   Favourite --> Search
   Search --> Close[Escape restores previous focus]

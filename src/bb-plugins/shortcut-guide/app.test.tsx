@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import { useState } from 'react';
-import { cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { loadPluginApp, renderSlot } from '@get-bb/plugin-sdk/testing/app';
 import type { PluginBrowserBbSdk, PluginCommandRegistration } from '@get-bb/plugin-sdk/app';
 import { ShortcutPopover } from './popover.tsx';
@@ -31,7 +31,7 @@ function render(fail = false, load: () => Promise<typeof config> = async () => {
   draft.focus();
   function Surface() {
     const [closed, setClosed] = useState(false);
-    return closed ? null : <ShortcutPopover returnFocus={draft} instant onClose={() => setClosed(true)} />;
+    return closed ? null : <ShortcutPopover returnFocus={[draft]} instant onClose={() => setClosed(true)} />;
   }
   const slot = renderSlot({ component: Surface }, {}, {
     sdk: { system: { config: load }, plugins: { list: async () => list } },
@@ -156,10 +156,53 @@ test('failed loading is visible and the close button remains usable', async () =
 test('the registered guide is available on the new-thread screen', async () => {
   const app = await loadPluginApp(() => import('./app.tsx'));
   expect(app.appOverlays).toHaveLength(1);
-  expect(app.threadHeaderActions).toHaveLength(1);
   // SAFETY: the collector includes commands at runtime but omits them from CapturedPluginApp's declared Pick.
   const commands = (app as unknown as { commandPaletteActions: PluginCommandRegistration[] }).commandPaletteActions;
   const command = commands.find(row => row.id === 'toggle');
   expect(command?.defaultShortcut).toMatchObject({ key: '/', alt: true });
   expect(command).not.toHaveProperty('isAvailable');
+});
+
+async function renderHeaderButton() {
+  const app = await loadPluginApp(() => import('./app.tsx'));
+  expect(app.threadHeaderActions).toEqual([]);
+  const overlay = app.appOverlays[0];
+  const registration = app.threadActions[0];
+  if (!overlay || !registration) throw new Error('Missing guide registrations.');
+  // SAFETY: the action reads nothing from its input.
+  const button = registration.item({} as Parameters<typeof registration.item>[0]);
+  expect(button).toMatchObject({ label: 'Shortcuts', detail: 'Shortcut guide (⌥/)', icon: 'Keyboard' });
+  const slot = renderSlot(overlay, {}, { sdk: { system: { config: async () => config }, plugins: { list: async () => plugins } } });
+  return { slot, press: () => act(async () => { await button?.run({ requestRename: () => {} }); }) };
+}
+
+test('the header button opens the guide and returns focus to the draft on close', async () => {
+  const draft = document.createElement('textarea');
+  document.body.append(draft);
+  const { slot, press } = await renderHeaderButton();
+  draft.focus();
+  expect(slot.queryByRole('dialog')).toBeNull();
+  await press();
+  expect(slot.getByRole('dialog', { name: 'Shortcut guide' })).toBeTruthy();
+  fireEvent.click(slot.getByRole('button', { name: 'Close shortcut guide' }));
+  await waitFor(() => expect(slot.queryByRole('dialog')).toBeNull());
+  expect(document.activeElement).toBe(draft);
+  draft.remove();
+});
+
+test('opened from a menu item that unmounts, Escape returns focus to the button that opened the menu', async () => {
+  const page = document.createElement('div');
+  // The markup BB's open menus carry: each trigger names its menu, and a submenu's trigger sits in another menu.
+  page.innerHTML = `<button aria-controls="thread-menu">Thread actions</button>
+    <div role="menu" id="thread-menu"><div role="menuitem" tabindex="-1" aria-controls="more-menu">More</div></div>
+    <div role="menu" id="more-menu"><div role="menuitem" tabindex="-1">Shortcuts</div></div>`;
+  document.body.append(page);
+  const { slot, press } = await renderHeaderButton();
+  page.querySelector<HTMLElement>('#more-menu [role="menuitem"]')?.focus();
+  await press();
+  page.querySelectorAll('[role="menu"]').forEach(menu => menu.remove());
+  fireEvent.keyDown(slot.getByRole('searchbox'), { key: 'Escape' });
+  await waitFor(() => expect(slot.queryByRole('dialog')).toBeNull());
+  expect(document.activeElement).toBe(page.querySelector('button'));
+  page.remove();
 });

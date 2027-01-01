@@ -47,3 +47,11 @@ test.for(entries.filter(entry => entry.id.startsWith('plugin:') || entry.plugin)
     expect(command).toHaveProperty('defaultShortcut', defaultShortcut ? { ...modifiers, ...defaultShortcut } : null);
   },
 );
+
+test('the guide button asks BB for the thread header, not the thread menus', async () => {
+  // This plugin's pinned harness drops `placement`. Git Glance pins one that keeps it.
+  const harness = createRequire(resolve(import.meta.dirname, '../git-glance/app.tsx')).resolve('@get-bb/plugin-sdk/testing/app');
+  const { loadPluginApp }: typeof import('@get-bb/plugin-sdk/testing/app') = await import(harness);
+  const app = await loadPluginApp(() => import('./app.tsx'));
+  expect(app.threadActions).toEqual([expect.objectContaining({ id: 'guide', placement: 'header' })]);
+});
