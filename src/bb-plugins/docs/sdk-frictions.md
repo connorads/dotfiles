@@ -1053,6 +1053,17 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 
 ## Open: app and provider bugs
 
+### ACP forms drop every question when one multi-select has over four options
+
+- Found: 2027-01-01, built-in `provider-acp`, BB 0.51.0
+- Wanted: a question card for every valid ACP form, including multi-select questions with five or more options.
+- Gap: `USER_QUESTION_MAX_OPTIONS` is 4. `shownField` turns a longer single-select into a text box but returns `null` for a longer multi-select, so `provider-acp` rejects the whole form with `bb cannot show the field "q4"`. Antigravity then prints the questions as text and ends the turn. The limit is the same in 0.52.0 and on `main` at `75b5448624`. The built-in `ask-user-question` plugin has the same limit.
+- Workaround: [global BB instructions](../../../.bb/AGENTS.md) tell agents to give each question at most four options.
+- Ask: raise `USER_QUESTION_MAX_OPTIONS`, as `get-bb/bb#3264` did for questions per card, and keep the valid questions when one field cannot be shown.
+- Status: open
+- Category: provider
+- Evidence: @thread:thr_aywm4rcpdg, @thread:thr_zpj3rh2qks, `packages/provider-bridge-acp/src/elicitation.ts`
+
 ### ACP providers cannot fork at a checkpoint or edit past messages
 
 - Found: 2026-12-29, composer-keys / provider-acp, BB 0.52.0, agy 1.5.30
