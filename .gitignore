@@ -232,6 +232,11 @@
 !/src/agent-guard/**
 /src/agent-guard/node_modules/
 
+!/src/bb-liveness/
+!/src/bb-liveness/**
+/src/bb-liveness/__pycache__/
+/src/bb-liveness/.pytest_cache/
+
 # bb-plugins: BB plugin pnpm workspace, one dir per plugin
 !/src/bb-plugins/
 !/src/bb-plugins/**

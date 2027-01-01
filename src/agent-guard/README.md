@@ -36,6 +36,7 @@ It is erasable TypeScript with only `node:` built-ins, so the same files run in 
 | `github_merge`, `github_protection` (`bb pull-request merge`, `bb plugin rpc [call] bb--github-pr-status merge`, raw HTTP writes to `/api/v1/plugins/bb--github-pr-status/rpc/merge`, REST paths through `gh api` or a raw HTTP client unless a plain GET; GraphQL merge, auto-merge, enqueue, branch-protection and ruleset mutations; `gh alias set`/`import` that could hide `merge` or `api`, or that expands to only `pr` or `stack`) | deny | none |
 | `exposure` (`gh repo edit`, `cloudflared tunnel --url`) | ask, tier 3 | none |
 | `prefer_pnpm` | deny | `NPM_OK=1` |
+| `bb_workflow_file` (`bb workflows validate`/`run --file` outside the workspace, such as `$BB_THREAD_STORAGE` or `/tmp`) | deny | `BB_WORKFLOW_FILE_OK=1` |
 | `supply_chain_bypass` | ask, tier 3 | none |
 | `email_egress` (Claude, Codex, Grok) | deny | `EMAIL_OK=1` on shell calls only |
 | `self_attribution` (Claude/Anthropic `Co-Authored-By` in commits, `Generated with Claude` / `Claude Code` footers in `gh pr`/`issue` writes) | deny | none |

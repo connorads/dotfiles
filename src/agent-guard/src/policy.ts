@@ -23,6 +23,7 @@ import { homedir } from "node:os";
 
 import { checkCommitAttribution, checkGhAttribution } from "./attribution.ts";
 import { checkAws } from "./aws.ts";
+import { checkBbWorkflowFile } from "./bb-workflow.ts";
 import { checkCua } from "./cua.ts";
 import { checkDestructive, checkWorktreeWipe, gitSubcommand, isCommit } from "./destructive.ts";
 import { accountEmails, checkEmailEgress, inputText, mayHoldAddress } from "./email-egress.ts";
@@ -67,6 +68,7 @@ export type PolicyName =
   | "github_protection"
   | "github_pr_draft"
   | "prefer_pnpm"
+  | "bb_workflow_file"
   | "supply_chain_bypass"
   | "email_egress"
   | "exposure"
@@ -237,6 +239,7 @@ function* unitDecisions(unit: Unit, ctx: Context, priorText: readonly string[]):
   yield checkWhatsapp(argv);
   yield checkCua(argv, env);
   yield checkPreferPnpm(argv, env);
+  yield checkBbWorkflowFile(argv, env, ctx.secrets.cwd);
   yield checkSupplyChain(argv, segment.words);
 }
 
