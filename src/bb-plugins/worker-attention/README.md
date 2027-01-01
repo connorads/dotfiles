@@ -1,10 +1,25 @@
 # Worker Attention
 
-Choose separate in-app notification and sound policies in **Worker Attention** settings.
-Select a notification to open its thread. Use the close button or press Escape inside the notification to dismiss it.
-Notifications stay for 6.5 seconds and wait while hovered or focused.
-Questions, approvals and errors queue behind urgent notices. A label such as **1 more** shows how many are waiting.
-Notices are transient. The Workflow Timers capsule, when installed, keeps pending approvals visible.
+Worker Attention alerts you to approvals, questions, other requests and failures.
+BB handles visible thread completions.
+
+| Event | In-app label | Sound cue |
+| --- | --- | --- |
+| Native, connector, Executor or Codex approval | Approval needed | Permission |
+| Question, Pi prompt or Executor form | Input requested | Question |
+| Secret or unknown request | Action needed | Request |
+| Thread failure | Thread failed | Error |
+| Hidden worker completion | Worker finished | SubagentDone |
+
+Select a notice to open its thread. Close it with the dismiss button or press Escape inside it.
+Notices last 6.5 seconds and stay open while hovered or focused.
+A count shows how many urgent notices are waiting.
+Worker Attention checks pending requests on thread changes and reconnection.
+It removes answered or interrupted requests from the screen and queue.
+
+## Settings
+
+Choose separate policies for in-app notifications and sounds.
 
 | Policy | Delivery |
 | --- | --- |
@@ -13,45 +28,31 @@ Notices are transient. The Workflow Timers capsule, when installed, keeps pendin
 | Blurred | Hidden or unfocused |
 | Off | Disable this channel |
 
-In-app notifications default to **Always**. Sounds default to **Blurred**.
-A focused window skips notices for its open thread.
-Enable **Show worker completion notices** to include individual worker completions.
-BB's own notifications and hidden-worker escalation operate independently, even with both policies set to **Off**.
+In-app notifications default to **Always**. A focused window skips notices for its open thread.
+Enable **Show worker completion notices** to include hidden worker completions.
 
-Windows sharing a browser origin use Web Locks to play each cue once.
+Sounds default to **Blurred**. Click or press a key first to enable browser audio.
+Completion bursts share one sound. Requests and errors take priority.
+Windows sharing a browser origin use Web Locks to play each request once.
 With **Blurred**, a focused BB window silences the other windows.
 Browsers without Web Locks apply the sound policy per window.
 
+## Hidden workflow workers
+
+[BB skips automatic notifications for hidden workers](../docs/sdk-frictions.md#workflow-worker-approvals-reach-nobody).
+Every pending request on a hidden workflow worker with a lifecycle owner triggers two independent alerts.
+Both run even with notices and sounds set to **Off**.
+
 ```mermaid
 flowchart LR
-  Events[BB thread events] --> Cue[Semantic cue]
-  Cue --> Visual[Visual policy]
-  Cue --> Audio[Audio policy]
-  Events --> Escalation[Hidden worker escalation]
+  Request[Pending request] --> Push[Push linking to worker]
+  Request --> Owner[Message to owner thread]
+  Push --> Check[Check delivery channels]
 ```
 
-| Event | Cue |
-| --- | --- |
-| Thread finishes | Done |
-| Child or worker finishes | SubagentDone |
-| Question or Pi prompt | Question |
-| Approval request | Permission |
-| Thread fails | Error |
-
-Sounds use short synthesised tones. Click or press a key in the window first to enable browser audio.
-Completion bursts share one sound. Questions, permissions and errors take priority.
-Unavailable audio leaves visual delivery active.
-
-## Hidden worker escalation
-
-BB spawns workflow workers as hidden threads with a lifecycle owner and no parent. Their approval prompts reach nobody: push notifications skip hidden threads, the child-needs-attention notice needs a parent, and the run keeps showing "running". See [Workflow worker approvals reach nobody](../docs/sdk-frictions.md#workflow-worker-approvals-reach-nobody).
-
-On `interaction.pending`, the plugin handles approvals and `provider-pi/extension-ui` prompts on hidden threads with `originPluginId` set to `workflows` and a lifecycle owner.
-
-1. It sends a push notification with the worker name and command or prompt title. The notification links to the worker thread.
-2. It sends the same details to the owner thread so the coordinating agent can direct you to the prompt.
-
-It never approves or denies anything. Visible threads receive no extra push or owner message.
+The plugin logs a warning if no channel receives the push or a browser or desktop broadcast has no mobile subscriptions.
+A broadcast does not confirm that anyone saw it. Check registered devices with `bb push-notifications status`.
+Worker Attention never answers a request.
 
 ## Develop
 
@@ -61,5 +62,5 @@ pnpm typecheck
 pnpm build
 ```
 
-[Attention rules](src/attention.ts) select cues, route by focus and schedule tones.
-[Escalation rules](src/decide.ts) identify hidden workers that need an owner message and push.
+Keep [request classification](src/request-kind.ts) identical to [Workflow Timers](../workflow-timers/request-kind.ts).
+BB bundles each plugin's server from its own directory.

@@ -1,15 +1,13 @@
 import './app.css';
-import { definePluginApp, useBbContext, useBbNavigate, useRealtime, useSettings } from '@get-bb/plugin-sdk/app';
-import { channel, notice, policy, route, schedule, type Notice } from './src/attention.ts';
+import { definePluginApp, useBbContext, useBbNavigate, useRealtime, useSdk, useSettings } from '@get-bb/plugin-sdk/app';
+import { channel, notice, policy, route, schedule, soundLock, type Notice } from './src/attention.ts';
 import { mountNotices } from './src/notices.ts';
 
 const focused = () => document.visibilityState === 'visible' && document.hasFocus();
 const focusLock = 'worker-attention:focused';
 
-function mountAlerts() {
-  const notices = mountNotices();
-  const controller = new AbortController();
-  const { signal } = controller;
+function mountAlerts(signal: AbortSignal) {
+  const notices = mountNotices(signal);
   let audio: AudioContext | undefined;
   let busyUntil = 0;
   let releaseFocus: (() => void) | undefined;
@@ -57,7 +55,7 @@ function mountAlerts() {
   async function sound(item: Notice, blurredOnly: boolean) {
     if (audio?.state !== 'running') return;
     if (!navigator.locks) return play(item);
-    const key = 'worker-attention:' + item.cue + ':' + item.threadId;
+    const key = soundLock(item);
     await navigator.locks.request(key, { ifAvailable: true }, async lock => {
       if (!lock || signal.aborted) return;
       if (blurredOnly && (await navigator.locks.query()).held?.some(entry => entry.name === focusLock)) return;
@@ -79,7 +77,6 @@ function mountAlerts() {
     show: notices.show,
     sound,
     dispose() {
-      controller.abort();
       releaseFocus?.();
       notices.dispose();
       void audio?.close().catch(() => {});
@@ -92,6 +89,7 @@ function Receiver() {
   const { values } = useSettings();
   const { threadId } = useBbContext();
   const navigate = useBbNavigate();
+  const sdk = useSdk();
   useRealtime(channel, payload => {
     const message = notice.safeParse(payload);
     if (!message.success || !alerts) return;
@@ -101,7 +99,7 @@ function Receiver() {
       workerCompletions: values?.workerCompletions === true,
       audio,
     }, focused(), message.data, threadId);
-    if (delivery.visual) alerts.show({ ...message.data, open: () => navigate.toThread(message.data.threadId) });
+    if (delivery.visual) alerts.show({ ...message.data, open: () => navigate.toThread(message.data.threadId) }, sdk);
     if (delivery.audio) void alerts.sound(message.data, audio === 'Blurred').catch(() => {});
   });
   return null;
@@ -110,9 +108,13 @@ function Receiver() {
 export default definePluginApp(app => {
   app.contentScripts.register({
     id: 'alerts',
-    mount() {
-      alerts = mountAlerts();
-      return () => { alerts?.dispose(); alerts = undefined; };
+    mount({ signal }) {
+      const instance = mountAlerts(signal);
+      alerts = instance;
+      return () => {
+        if (alerts === instance) alerts = undefined;
+        instance.dispose();
+      };
     },
   });
   app.slots.experimental_appOverlay({ id: 'receiver', component: Receiver });

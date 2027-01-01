@@ -1,31 +1,40 @@
 import { z } from 'zod';
 import type { WorkerThread } from './decide.ts';
+import type { RequestCategory } from './request-kind.ts';
 
 export const policies = ['Always', 'Focused', 'Blurred', 'Off'] as const;
 export const policy = z.enum(policies);
 type Policy = z.infer<typeof policy>;
 export const channel = 'worker-cue';
-export const notice = z.object({
-  cue: z.enum(['Done', 'SubagentDone', 'Question', 'Permission', 'Error']),
+const details = {
   threadId: z.string().min(1),
   title: z.string().max(120),
-});
+};
+export const notice = z.discriminatedUnion('cue', [
+  z.object({ ...details, cue: z.enum(['SubagentDone', 'Error']) }),
+  z.object({ ...details, cue: z.enum(['Question', 'Permission', 'Request']), interactionId: z.string().min(1) }),
+]);
 export type Notice = z.infer<typeof notice>;
 export type Cue = Notice['cue'];
 
+export function soundLock(item: Notice) {
+  return 'worker-attention:' + item.cue + ':' + item.threadId
+    + ('interactionId' in item ? ':' + item.interactionId : '');
+}
+
 type Event =
-  | { kind: 'idle'; thread: { parentThreadId: string | null; lifecycleOwnerThreadId: string | null } }
+  | { kind: 'idle'; thread: { visibility: string; parentThreadId: string | null; lifecycleOwnerThreadId: string | null } }
   | { kind: 'failed' }
-  | { kind: 'pending'; payload: string };
+  | { kind: 'pending'; category: RequestCategory };
 
 export function cueFor(event: Event): Cue | null {
   switch (event.kind) {
     case 'idle':
-      return event.thread.parentThreadId || event.thread.lifecycleOwnerThreadId ? 'SubagentDone' : 'Done';
+      return event.thread.visibility === 'hidden' && (event.thread.parentThreadId || event.thread.lifecycleOwnerThreadId)
+        ? 'SubagentDone' : null;
     case 'failed': return 'Error';
     case 'pending':
-      if (event.payload === 'approval') return 'Permission';
-      return ['user_question', 'request_answer', 'provider-pi/extension-ui'].includes(event.payload) ? 'Question' : null;
+      return ({ approval: 'Permission', question: 'Question', request: 'Request' } as const)[event.category];
   }
 }
 
@@ -45,7 +54,7 @@ export function route(
 }
 
 const patterns = {
-  Done: [540, 810],
+  Request: [540, 810],
   SubagentDone: [650],
   Question: [480, 720, 960],
   Permission: [840, 840],
@@ -54,8 +63,7 @@ const patterns = {
 
 // AudioContext time in seconds. Coalesce completions and give prompts priority.
 export function schedule(cue: Cue, now: number, busyUntil: number) {
-  const completion = cue === 'Done' || cue === 'SubagentDone';
-  if (completion && now < busyUntil) return [];
+  if (cue === 'SubagentDone' && now < busyUntil) return [];
   const first = Math.max(now, busyUntil);
   if (first - now > 0.6) return [];
   return patterns[cue].map((hz, index) => {

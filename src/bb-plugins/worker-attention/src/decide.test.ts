@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { decide, summarise, type PendingInteraction, type WorkerThread } from './decide.ts';
+import { decide, type PendingInteraction, type WorkerThread } from './decide.ts';
 
 const worker: WorkerThread = {
   id: 'thr_worker',
@@ -56,22 +56,31 @@ test('ignores workers with no owner to tell', () => {
   assert.equal(decide({ ...worker, lifecycleOwnerThreadId: null }, archive), null);
 });
 
-test('ignores other interaction kinds', () => {
-  assert.equal(decide(worker, { id: 'int_2', payload: { kind: 'request_answer' } }), null);
+test('escalates every pending request with an accurate action and summary', () => {
+  const request = (pluginId: string, rendererId: string, data: unknown, title: string) => ({
+    origin: { kind: 'plugin', pluginId, rendererId }, payload: { kind: 'plugin', data, title },
+  });
+  const base = { connectionId: 'demo', connectionName: 'Demo', appId: 'notes', appName: 'Notes', tool: 'read' };
+  for (const [interaction, need, summary] of [
+    [{ payload: { kind: 'user_question', questions: [{ prompt: 'Which branch?' }] } }, 'input', 'Which branch?'],
+    [request('provider-codex', 'async-question', { questions: [{ title: 'Choose a name' }] }, 'Choose a name'), 'input', 'Choose a name'],
+    [request('executor', 'executor-approval', { ...base, kind: 'input', fields: [], message: 'Select notes' }, 'Select notes'), 'input', 'Select notes'],
+    [request('executor', 'executor-approval', { ...base, kind: 'approval', arguments: {} }, 'Allow Notes / read?'), 'approval', 'read'],
+    [request('claude-connectors', 'connector-approval', { profile: 'demo', connector: 'Tasks', tool: 'list', arguments: {} }, 'Allow Tasks / list?'), 'approval', 'list'],
+    [request('secrets', 'secret-request', {}, 'Add secrets'), 'action', 'secret'],
+    [request('other', 'custom', { kind: 'approval' }, 'Review details'), 'action', 'Review details'],
+  ] as const) {
+    const alert = decide(worker, { ...interaction, id: 'int_test' });
+    assert.ok(alert);
+    assert.equal(alert.pushTitle, 'Workflow worker needs ' + need);
+    assert.ok(alert.pushBody.includes(summary));
+    assert.ok(alert.ownerMessage.includes(summary));
+    assert.ok(alert.ownerMessage.includes(need));
+    assert.equal(alert.ownerMessage.includes('approve or deny'), need === 'approval');
+  }
 });
 
 test('falls back to the title fallback, then the id, for the worker name', () => {
   assert.match(decide({ ...worker, title: null, titleFallback: 'find:rovo' }, archive)!.pushBody, /^find:rovo:/);
   assert.match(decide({ ...worker, title: null }, archive)!.pushBody, /^thr_worker:/);
-});
-
-test('summarises each approval kind in one short line', () => {
-  assert.equal(summarise({ kind: 'file_change' }), 'a file change');
-  assert.equal(summarise({ kind: 'permission_grant', toolName: 'Bash' }), 'permission for Bash');
-  assert.equal(summarise({ kind: 'plan' }), 'a plan');
-  assert.equal(summarise({ kind: 'tool_use', title: 'Edit settings.json' }), 'Edit settings.json');
-  assert.equal(summarise(undefined), 'an action');
-  const long = summarise({ kind: 'command', command: `echo ${'x'.repeat(500)}` });
-  assert.equal(long.length, 200);
-  assert.ok(long.endsWith('…'));
 });

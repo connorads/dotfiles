@@ -13,5 +13,5 @@
 .wa-thread-notice :is(.wa-more, button:last-child) { color: var(--muted-foreground, inherit); }
 .wa-thread-notice .wa-label { font-weight: 530; }
 .wa-thread-notice[data-cue=Error] .wa-label { color: var(--destructive-text); }
-.wa-thread-notice:is([data-cue=Permission], [data-cue=Question]) .wa-label { color: var(--warning-text); }
+.wa-thread-notice:is([data-cue=Permission], [data-cue=Question], [data-cue=Request]) .wa-label { color: var(--warning-text); }
 .wa-thread-notice button:focus-visible { outline: 2px solid var(--ring, Highlight); outline-offset: -2px; }

@@ -6,7 +6,7 @@
   "engines": { "bb": ">=0.46", "bbPluginSdk": ">=0.6.37" },
   "bb": {
     "name": "Worker Attention",
-    "description": "Show thread notices and play sound cues. Alert the origin thread and send a push for hidden workflow approvals and Pi prompts.",
+    "description": "Show thread notices and play sound cues. Alert the origin thread and send a push for pending requests on hidden workflow workers.",
     "branding": { "icon": "BellRing" },
     "server": "./server.ts",
     "app": "./app.ts",
