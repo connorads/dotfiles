@@ -139,6 +139,14 @@ export interface WorkspaceHostInterface {
     target: WorkspaceTarget,
     relPath: string,
   ) => Effect.Effect<string, HostExecFailed>;
+  readonly readOptional: (
+    target: WorkspaceTarget,
+    relPath: string,
+  ) => Effect.Effect<string | null, HostExecFailed>;
+  readonly exists: (
+    target: WorkspaceTarget,
+    relPath: string,
+  ) => Effect.Effect<boolean, HostExecFailed>;
   readonly write: (
     target: WorkspaceTarget,
     relPath: string,

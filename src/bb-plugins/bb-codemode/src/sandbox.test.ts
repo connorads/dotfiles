@@ -14,6 +14,7 @@ const bindings: SandboxHostBindings = {
   llm: unexpected,
   workspace: {
     read: unexpected,
+    exists: unexpected,
     write: unexpected,
     list: unexpected,
     grep: unexpected,
@@ -318,4 +319,76 @@ it('keeps the result and prior values when a snapshot is oversized or superseded
   expect(await run('scratch.value = 3; return 43', { scratch: stale })).toBe(43);
   expect(extras.view('old')?.scratch?.notice).toMatch(/not saved.*changed/i);
   expect(extras.open('last', 'thread', 'warm').values.value).toBe(2);
+});
+
+it('forwards optional read opts and exists across workspace and session handles', async () => {
+  const seen: Array<{ target: string; op: string; path: string; opts?: unknown }> = [];
+  const workspace: SandboxHostBindings['workspace'] = {
+    ...bindings.workspace,
+    async read(path, opts) {
+      seen.push({ target: 'workspace', op: 'read', path, opts });
+      return path === 'missing' ? null : 'ok';
+    },
+    async exists(path) {
+      seen.push({ target: 'workspace', op: 'exists', path });
+      return path !== 'missing';
+    },
+  };
+  const session: SandboxHostBindings['session'] = async () => ({
+    threadId: 'thr_s',
+    worktree: null,
+    send: unexpected,
+    exec: unexpected,
+    async read(path, opts) {
+      seen.push({ target: 'session', op: 'read', path, opts });
+      return path === 'missing' ? null : 'session-ok';
+    },
+    async exists(path) {
+      seen.push({ target: 'session', op: 'exists', path });
+      return path !== 'missing';
+    },
+    write: unexpected,
+    diff: unexpected,
+    close: async () => {},
+  });
+
+  const out = await run(
+    `
+    const s = await session({ label: 'wt' });
+    const result = {
+      wsHit: await workspace.read('a.txt', { optional: true }),
+      wsMiss: await workspace.read('missing', { optional: true }),
+      wsExists: await workspace.exists('a.txt'),
+      wsMissing: await workspace.exists('missing'),
+      sHit: await s.read('b.txt', { optional: true }),
+      sMiss: await s.read('missing', { optional: true }),
+      sExists: await s.exists('b.txt'),
+      sMissing: await s.exists('missing'),
+    };
+    await s.close();
+    return result;
+  `,
+    { bindings: { ...bindings, workspace, session } },
+  );
+
+  expect(out).toEqual({
+    wsHit: 'ok',
+    wsMiss: null,
+    wsExists: true,
+    wsMissing: false,
+    sHit: 'session-ok',
+    sMiss: null,
+    sExists: true,
+    sMissing: false,
+  });
+  expect(seen).toEqual([
+    { target: 'workspace', op: 'read', path: 'a.txt', opts: { optional: true } },
+    { target: 'workspace', op: 'read', path: 'missing', opts: { optional: true } },
+    { target: 'workspace', op: 'exists', path: 'a.txt' },
+    { target: 'workspace', op: 'exists', path: 'missing' },
+    { target: 'session', op: 'read', path: 'b.txt', opts: { optional: true } },
+    { target: 'session', op: 'read', path: 'missing', opts: { optional: true } },
+    { target: 'session', op: 'exists', path: 'b.txt' },
+    { target: 'session', op: 'exists', path: 'missing' },
+  ]);
 });

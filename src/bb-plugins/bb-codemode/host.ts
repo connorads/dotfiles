@@ -4,7 +4,7 @@ import {
   lstat,
   mkdir,
   readdir,
-  readFile,
+  readFile as fsReadFile,
   readlink,
   realpath,
   rename,
@@ -30,6 +30,7 @@ export const DEFAULT_EXEC_TIMEOUT_MS = 60_000;
 export const DEFAULT_MAX_OUTPUT_BYTES = 65_536;
 export const DEFAULT_GREP_LIMIT = 100;
 export const MAX_DIFF_PATCH_BYTES = 256 * 1024;
+export const MAX_READ_FILE_BYTES = 4 * 1024 * 1024;
 export const KILL_ESCALATION_MS = 500;
 
 const DIFF_TIMEOUT_MS = 30_000;
@@ -42,6 +43,10 @@ export type ExecInput = z.infer<typeof hostContract.exec.input>;
 export type ExecOutput = z.infer<typeof hostContract.exec.output>;
 export type GrepInput = z.infer<typeof hostContract.grep.input>;
 export type GrepOutput = z.infer<typeof hostContract.grep.output>;
+export type ReadFileInput = z.infer<typeof hostContract.readFile.input>;
+export type ReadFileOutput = z.infer<typeof hostContract.readFile.output>;
+export type FileExistsInput = z.infer<typeof hostContract.fileExists.input>;
+export type FileExistsOutput = z.infer<typeof hostContract.fileExists.output>;
 export type WriteFileInput = z.infer<typeof hostContract.writeFile.input>;
 export type WriteFileOutput = z.infer<typeof hostContract.writeFile.output>;
 export type DiffInput = z.infer<typeof hostContract.diff.input>;
@@ -964,7 +969,7 @@ async function grepWithNodeFallback(args: {
 
       let raw: Buffer;
       try {
-        raw = await readFile(fullPath);
+        raw = await fsReadFile(fullPath);
       } catch {
         continue;
       }
@@ -1061,6 +1066,106 @@ export async function grep(
     limit,
     signal: options?.signal,
   });
+}
+
+const UTF8_STRICT_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+function isAbsenceErrno(error: unknown): boolean {
+  const code = getErrnoCode(error);
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
+export async function fileExists(
+  input: FileExistsInput,
+  options?: HostCallOptions,
+): Promise<FileExistsOutput> {
+  if (options?.signal?.aborted) {
+    throw createAbortError(options.signal);
+  }
+  const rootReal = await realpath(input.rootPath);
+  const rootInfo = await stat(rootReal);
+  if (!rootInfo.isDirectory()) {
+    throw new Error(`Workspace root is not a directory: ${input.rootPath}`);
+  }
+  const targetPath = await resolveConfinedPath(rootReal, input.path);
+  try {
+    await stat(targetPath);
+    return { exists: true };
+  } catch (error) {
+    if (isAbsenceErrno(error)) {
+      return { exists: false };
+    }
+    throw error;
+  }
+}
+
+export async function readFile(
+  input: ReadFileInput,
+  options?: HostCallOptions,
+): Promise<ReadFileOutput> {
+  if (options?.signal?.aborted) {
+    throw createAbortError(options.signal);
+  }
+  const rootReal = await realpath(input.rootPath);
+  const rootInfo = await stat(rootReal);
+  if (!rootInfo.isDirectory()) {
+    throw new Error(`Workspace root is not a directory: ${input.rootPath}`);
+  }
+  const targetPath = await resolveConfinedPath(rootReal, input.path);
+
+  let info;
+  try {
+    info = await stat(targetPath);
+  } catch (error) {
+    if (isAbsenceErrno(error)) {
+      return { exists: false, content: null };
+    }
+    throw error;
+  }
+
+  if (info.isDirectory()) {
+    throw new Error(`Path is a directory: ${input.path}`);
+  }
+  if (!info.isFile()) {
+    throw new Error(`Path is not a regular file: ${input.path}`);
+  }
+  if (info.size > MAX_READ_FILE_BYTES) {
+    throw new Error(
+      `File '${input.path}' exceeds maximum read size (${info.size} > ${MAX_READ_FILE_BYTES} bytes).`,
+    );
+  }
+
+  let raw: Buffer;
+  try {
+    raw = await fsReadFile(targetPath, { signal: options?.signal });
+  } catch (error) {
+    if (isAbsenceErrno(error)) {
+      return { exists: false, content: null };
+    }
+    throw error;
+  }
+
+  if (raw.byteLength > MAX_READ_FILE_BYTES) {
+    throw new Error(
+      `File '${input.path}' exceeds maximum read size (${raw.byteLength} > ${MAX_READ_FILE_BYTES} bytes).`,
+    );
+  }
+
+  const probeLen = Math.min(raw.byteLength, 8192);
+  for (let i = 0; i < probeLen; i += 1) {
+    if (raw[i] === 0) {
+      throw new Error(`'${input.path}' is not UTF-8 text.`);
+    }
+  }
+
+  let content: string;
+  try {
+    content = UTF8_STRICT_DECODER.decode(raw);
+  } catch {
+    throw new Error(`'${input.path}' is not UTF-8 text.`);
+  }
+
+  return { exists: true, content };
 }
 
 export async function writeFile(input: WriteFileInput): Promise<WriteFileOutput> {
@@ -1502,6 +1607,10 @@ export default experimental_defineHostEntry({
       exec(input, { signal: combineSignals(ctx.signal, ctx.lifecycle.signal) }),
     grep: (input, ctx) =>
       grep(input, { signal: combineSignals(ctx.signal, ctx.lifecycle.signal) }),
+    readFile: (input, ctx) =>
+      readFile(input, { signal: combineSignals(ctx.signal, ctx.lifecycle.signal) }),
+    fileExists: (input, ctx) =>
+      fileExists(input, { signal: combineSignals(ctx.signal, ctx.lifecycle.signal) }),
     writeFile: (input) => writeFile(input),
     diff: (input, ctx) =>
       diff(input, { signal: combineSignals(ctx.signal, ctx.lifecycle.signal) }),

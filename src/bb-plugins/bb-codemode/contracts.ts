@@ -178,6 +178,31 @@ export const hostContract = defineRpcContract({
       truncated: z.boolean(),
     }),
   },
+  readFile: {
+    input: z.object({
+      rootPath: z.string().min(1),
+      path: z.string().min(1),
+    }),
+    output: z.discriminatedUnion('exists', [
+      z.object({
+        exists: z.literal(true),
+        content: z.string(),
+      }),
+      z.object({
+        exists: z.literal(false),
+        content: z.null(),
+      }),
+    ]),
+  },
+  fileExists: {
+    input: z.object({
+      rootPath: z.string().min(1),
+      path: z.string().min(1),
+    }),
+    output: z.object({
+      exists: z.boolean(),
+    }),
+  },
   writeFile: {
     input: z.object({
       rootPath: z.string().min(1),

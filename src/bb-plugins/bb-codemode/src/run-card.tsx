@@ -2,6 +2,7 @@ import { memo, useId, useState, useEffect, type ReactNode } from 'react';
 import { AppDeck, ToolRepair } from '../../executor/deck.tsx';
 import type { AppView, RequestApp } from '../../executor/src/apps.ts';
 import type { Extras, RunView, RunStatus } from '../contracts.ts';
+import { formatRunCallCount, summarizeCallCounts } from './phase-state.ts';
 import '../app.css';
 
 export function formatBytes(bytes: number): string {
@@ -60,7 +61,8 @@ export function RunCard({
   const headingId = useId();
   const bodyId = useId();
   const isRunning = run.status === 'running';
-  const succeededCalls = run.calls.filter((c) => c.status === 'succeeded').length;
+  const counts = summarizeCallCounts(run.calls);
+  const callCountText = formatRunCallCount(counts, isRunning);
   const elapsedMs = (run.finishedAt ?? (isRunning ? now : run.updatedAt)) - run.startedAt;
   return (
     <section className="cm-card" data-status={run.status} aria-label={`Code Mode: ${run.label}`}>
@@ -83,10 +85,17 @@ export function RunCard({
           </span>
           <span className="cm-head-row-meta">
             <span className="cm-head-stats">
-              {run.calls.length > 0 && (
+              {callCountText && (
                 <span>
-                  {isRunning ? `${succeededCalls}/${run.calls.length}` : `${run.calls.length}`}{' '}
-                  {run.calls.length === 1 ? 'call' : 'calls'}
+                  {callCountText}
+                  {counts.failed > 0 && (
+                    <span
+                      className="cm-phase-fail-note"
+                      data-tone={run.status === 'failed' ? 'danger' : 'warning'}
+                    >
+                      {' '}· {counts.failed} failed
+                    </span>
+                  )}
                 </span>
               )}
               <span>{formatElapsed(elapsedMs)}</span>

@@ -275,12 +275,18 @@
   animation: cm-bar-pulse 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
-.cm-seg[data-state='failed'] {
-  background: color-mix(in oklch, var(--cm-failed-bg) 75%, transparent);
+.cm-seg[data-state='active-warn'] {
+  background: color-mix(in oklch, var(--cm-warning-bg) 82%, transparent);
+  animation: cm-bar-pulse 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
+.cm-seg[data-state='partial'],
 .cm-seg[data-state='unknown'] {
   background: color-mix(in oklch, var(--cm-warning-bg) 75%, transparent);
+}
+
+.cm-seg[data-state='failed'] {
+  background: color-mix(in oklch, var(--cm-failed-bg) 75%, transparent);
 }
 
 .cm-seg[data-state='cancelled'] {
@@ -428,6 +434,14 @@
   color: var(--cm-subtle);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+
+.cm-phase-fail-note[data-tone='warning'] {
+  color: var(--cm-warning);
+}
+
+.cm-phase-fail-note[data-tone='danger'] {
+  color: var(--cm-failed);
 }
 
 .cm-call-list {
@@ -765,6 +779,10 @@
   overflow-wrap: anywhere;
 }
 
+.cm-call-error[data-tone='warning'] {
+  color: var(--cm-warning);
+}
+
 /* ----------------------------- status glyphs ------------------------------ */
 
 .cm-glyph {
@@ -815,6 +833,7 @@
 }
 
 .cm-dot[data-state='retrying'] .cm-dot-core,
+.cm-dot[data-state='active-warn'] .cm-dot-core,
 .cm-dot[data-state='interrupted'] .cm-dot-core {
   background: var(--cm-warning);
 }
@@ -828,7 +847,8 @@
   animation: cm-pulse 1.8s cubic-bezier(0.2, 0, 0, 1) infinite;
 }
 
-.cm-dot[data-state='retrying'] .cm-dot-ring {
+.cm-dot[data-state='retrying'] .cm-dot-ring,
+.cm-dot[data-state='active-warn'] .cm-dot-ring {
   background: var(--cm-warning);
 }
 
@@ -1624,7 +1644,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .cm-dot-ring,
-  .cm-seg[data-state='active'] {
+  .cm-seg[data-state='active'],
+  .cm-seg[data-state='active-warn'] {
     animation: none;
   }
 

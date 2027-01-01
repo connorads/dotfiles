@@ -21,6 +21,7 @@ description: Run QuickJS bb_code scripts that compose workspace I/O, MCP/Executo
 | `name` | `string` | Saved script name resolved from `.bb/codemode/<name>.js` or `.bb/workflows/<name>.js`. |
 | `scriptPath` | `string` | Workspace-relative path to a script file. |
 | `label` | `string` | Short title shown on the live run card. |
+| `scratch` | `string` | `warm` or `clear` to expose per-thread in-memory JSON `scratch` (256 KiB, 128 keys, 30 min TTL, saved on normal return). |
 | `args` | `object` | JSON-serialisable parameters exposed as global `args`. |
 | `wait` | `number` | Foreground wait seconds (default 60, max 120) before auto-backgrounding. |
 | `timeoutMs` | `number` | Hard script deadline (1s to 4h) before aborting and cleaning up sessions and worktrees. |
@@ -52,14 +53,15 @@ Model specs accept `provider/model#effort` (for example `codex/gpt-6.3-astra#low
   Returns handle `s` (`s.threadId`, `s.worktree`) with:
   - `await s.send(prompt, { schema?, timeoutMs? })` -> `{ text, value, threadId, provider, model, clampedFull }`
   - `await s.exec(cmd, { cwd?, timeoutMs?, maxOutputBytes? })` -> `{ exitCode, stdout, stderr, timedOut, truncated }`
-  - `await s.read(path)` -> `string` / `await s.write(path, content)` -> `{ bytes }`
+  - `await s.read(path, opts?)` -> `string` (or `string | null` with `{ optional: true }`) / `await s.exists(path)` -> `boolean` / `await s.write(path, content)` -> `{ bytes }`
   - `await s.diff()` -> `{ files: [{ path, status }], patch }` (includes untracked `??` file patches)
   - `await s.close()` (waits for thread archive and worktree deletion; run scope also cleans up on exit)
 - **`llm(opts)`** - Stateless synthesis, extraction, or judging call with **no tools** (tool use fails with `SynthToolUse`).
   Options: `{ prompt, system?, input?, schema?, model?, maxTokens?, timeoutMs?, label? }`. Returns parsed JSON when `schema` is set, otherwise text.
 - **`llm.map(items, fnOrOpts, opts?)`** - Bounded-concurrency map over `items` using `llm()`.
 - **`workspace`** - Direct local workspace operations (all confined to the thread workspace root):
-  - `workspace.read(path)` -> `string`
+  - `workspace.read(path, opts?)` -> `string` (pass `{ optional: true }` to return `null` on missing files without logging a failed call)
+  - `workspace.exists(path)` -> `boolean` (returns `false` on missing files or non-directory parents; still fails on escapes or permission errors)
   - `workspace.write(path, content)` -> `{ bytes }`
   - `workspace.list(query?, limit?)` -> `string[]` (skips `.git`, `node_modules`, and unreadable directories)
   - `workspace.grep(pattern, glob?, limit?)` -> `{ matches: [{ path, line, text }], truncated }`
@@ -81,6 +83,7 @@ Model specs accept `provider/model#effort` (for example `codex/gpt-6.3-astra#low
 - **Declare disjoint `owns` for concurrent writers.** Pass workspace-relative `owns: ['src/auth/**']` on concurrent shared-workspace `agent()` or `session()` writers. `owns` takes a fail-fast pre-launch overlap lock (`OwnershipConflict` before spawn) and injects a cooperative write-scope contract into the worker prompt (and a reminder on `session.send()`). It is not a filesystem sandbox - use `session({ isolation: 'worktree' })` for hard isolation, builds, lockfile edits, or repo-wide tools. Worktrees start from a committed ref, so dirty origin edits are absent.
 - **Expect circuit breakers.** Repeated provider/model rate limits trip the breaker (`BreakerOpen`) so remaining branches can finish cleanly.
 - **Size worker timeouts and scopes sensibly.** The default worker timeout is **60 minutes**. Omit `timeoutMs` (or set a generous budget) for broad research or multi-repo workers instead of hardcoding short caps, and split very wide prompts into narrower parallel tasks or multiple waves.
+- **Use `{ optional: true }` or `exists()` for optional files and checkpoints.** Avoid `try { await workspace.read(p) } catch {}` probes - rejected strict reads log failed calls in the ledger. Use `await workspace.read(p, { optional: true })` (returns `null` when absent) or `await workspace.exists(p)` (and the same on session handles `s.read` / `s.exists`).
 - **Nest when a branch is itself wide.** Workers below `depthLimit` (default **2**, configurable `1-4`, including structured workers) also have `bb_code` and can fan out their own sub-swarms when a single branch spans many files or repos.
 
 ## Canonical recipes

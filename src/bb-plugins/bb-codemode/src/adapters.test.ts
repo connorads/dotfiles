@@ -1114,29 +1114,54 @@ describe('WorkspaceHost adapter', () => {
     }).pipe(Effect.provide(workspaceLayer(host, memoryLedger(), { worktreeReadyTimeout: '20 millis' })));
   });
 
-  it.effect('reads through bb.sdk.files, confines paths and runs host RPCs with hostId', () => {
+  it.effect('confines paths and runs workspace file/exec RPCs with hostId', () => {
     const host = makeRig({ hostRpc: answerHostRpc });
     const target = { hostId: 'host_1', rootPath: '/repo', environmentId: 'env_1' };
     return Effect.gen(function* () {
       const workspace = yield* WorkspaceHost;
       expect(yield* workspace.read(target, 'src/a.ts')).toBe('hello');
-      expect(sdkArgs(host, 'files.read')[0]).toMatchObject({ hostId: 'host_1', rootPath: '/repo', path: '/repo/src/a.ts' });
+      expect(yield* workspace.readOptional(target, 'src/a.ts')).toBe('hello');
+      expect(yield* workspace.readOptional(target, 'missing.txt')).toBeNull();
+      const missingStrict = yield* Effect.flip(workspace.read(target, 'missing.txt'));
+      expect(missingStrict).toMatchObject({ _tag: 'Codemode.HostExecFailed', operation: 'read' });
+      expect(missingStrict.reason).toContain('Path does not exist');
+
+      expect(yield* workspace.exists(target, 'src/a.ts')).toBe(true);
+      expect(yield* workspace.exists(target, 'missing.txt')).toBe(false);
+
       const escape = yield* Effect.flip(workspace.read(target, '../etc/passwd'));
       expect(escape).toMatchObject({ _tag: 'Codemode.HostExecFailed', operation: 'read' });
+      const escapeExists = yield* Effect.flip(workspace.exists(target, '../etc/passwd'));
+      expect(escapeExists).toMatchObject({ _tag: 'Codemode.HostExecFailed', operation: 'exists' });
+      const emptyPath = yield* Effect.flip(workspace.readOptional(target, ''));
+      expect(emptyPath).toMatchObject({ _tag: 'Codemode.HostExecFailed', operation: 'read' });
+
       expect((yield* workspace.exec(target, 'pnpm test', { timeoutMs: 1_000 })).stdout).toBe('ok');
       expect(yield* workspace.write(target, 'a.txt', 'hello')).toEqual({ bytes: 5 });
       expect(yield* workspace.list(target, 'src', 10)).toEqual(['src/a.ts']);
-      expect(host.harness.experimental_hostRpcCalls[0]).toMatchObject({
+
+      expect(hostRpcByMethod(host, 'readFile')).toMatchObject({
+        method: 'readFile',
+        input: { rootPath: '/repo', path: 'src/a.ts' },
+        hostId: 'host_1',
+      });
+      expect(hostRpcByMethod(host, 'fileExists')).toMatchObject({
+        method: 'fileExists',
+        input: { rootPath: '/repo', path: 'src/a.ts' },
+        hostId: 'host_1',
+      });
+      expect(hostRpcByMethod(host, 'exec')).toMatchObject({
         method: 'exec',
         input: { rootPath: '/repo', cmd: 'pnpm test', timeoutMs: 1_000 },
         hostId: 'host_1',
         timeoutMs: 16_000,
       });
-      expect(host.harness.experimental_hostRpcCalls[2]).toMatchObject({
+      expect(hostRpcByMethod(host, 'listFiles')).toMatchObject({
         method: 'listFiles',
         input: { rootPath: '/repo', query: 'src', limit: 10 },
         hostId: 'host_1',
       });
+
       const spilled = yield* workspace.spillToThreadStorage({ originThreadId: 'thr_o', runId: 'run/1', content: '{}' });
       expect(spilled).toBe('/store/thr_o/bb-codemode/run_1.json');
       expect(sdkArgs(host, 'files.write')[0]).toMatchObject({ hostId: 'host_1', path: spilled, createParents: true });
@@ -1171,8 +1196,28 @@ describe('WorkspaceHost adapter', () => {
   });
 });
 
+function hostRpcByMethod(
+  host: FakePluginHost,
+  method: string,
+): ExperimentalFakeHostRpcCall | undefined {
+  return host.harness.experimental_hostRpcCalls.find((c) => c.method === method);
+}
+
+function inputPathOf(input: unknown): string | undefined {
+  if (typeof input === 'object' && input !== null && 'path' in input && typeof input.path === 'string') {
+    return input.path;
+  }
+  return undefined;
+}
+
 function answerHostRpc(call: ExperimentalFakeHostRpcCall): unknown {
   switch (call.method) {
+    case 'readFile':
+      return inputPathOf(call.input) === 'missing.txt'
+        ? { exists: false, content: null }
+        : { exists: true, content: 'hello' };
+    case 'fileExists':
+      return { exists: inputPathOf(call.input) !== 'missing.txt' };
     case 'exec':
       return { exitCode: 0, stdout: 'ok', stderr: '', timedOut: false, truncated: false };
     case 'writeFile':

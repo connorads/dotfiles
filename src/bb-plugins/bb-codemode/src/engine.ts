@@ -390,6 +390,38 @@ function clampExecInt(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, Math.floor(value)));
 }
 
+function parseReadOpts(
+  raw: unknown,
+): Effect.Effect<{ readonly optional: boolean }, ScriptExecutionError> {
+  if (raw === undefined) {
+    return Effect.succeed({ optional: false });
+  }
+  if (!isPlainRecord(raw)) {
+    return Effect.fail(
+      new ScriptExecutionError({
+        reason: 'read() options must be an object such as { optional: true }.',
+      }),
+    );
+  }
+  const unknownKeys = Object.keys(raw).filter((key) => key !== 'optional');
+  if (unknownKeys.length > 0) {
+    return Effect.fail(
+      new ScriptExecutionError({
+        reason: `read() received unknown option(s): ${unknownKeys.join(', ')}. Supported option: optional.`,
+      }),
+    );
+  }
+  const optional = raw['optional'];
+  if (optional !== undefined && typeof optional !== 'boolean') {
+    return Effect.fail(
+      new ScriptExecutionError({
+        reason: 'read() option "optional" must be a boolean.',
+      }),
+    );
+  }
+  return Effect.succeed({ optional: optional === true });
+}
+
 function parseExecOpts(
   execOpts: unknown,
 ):
@@ -1592,6 +1624,7 @@ function runSessionWorkspaceCall<A, E>(
   sh: SessionHandleContext,
   spec: {
     readonly op: string;
+    readonly labelDetail?: string;
     readonly afterSuccess?: Effect.Effect<void>;
     readonly durability: CallDurability;
     readonly payload: unknown;
@@ -1600,14 +1633,19 @@ function runSessionWorkspaceCall<A, E>(
 ): Effect.Effect<A, E | ScriptExecutionError> {
   return Effect.gen(function* () {
     yield* ensureSessionOpen(sh.closedRef, sh.opts.label, spec.op);
-    const label = `${sh.opts.label}:${spec.op}`;
+    const label =
+      spec.labelDetail !== undefined
+        ? `${sh.opts.label}:${spec.op}:${spec.labelDetail}`
+        : `${sh.opts.label}:${spec.op}`;
     const argsHash = hashCallArgs('workspace', label, spec.payload);
+    const inputJson = serializeJournalInput(spec.payload);
     const seq = yield* allocateCallSeq(sh.ctx);
     const call = yield* dispatchCallWithSeq(sh.ctx, seq, {
       kind: 'workspace',
       durability: spec.durability,
       label,
       argsHash,
+      inputJson,
       threadId: sh.threadId,
       worktreeBranch: sh.lease?.branchName ?? null,
     });
@@ -1662,12 +1700,29 @@ function makeSessionHandle(sh: SessionHandleContext): SandboxSessionHandle {
         ),
       );
     },
-    read: (relPath) =>
+    read: (relPath, readOpts) =>
+      sh.runHostPromise(
+        Effect.flatMap(parseReadOpts(readOpts), ({ optional }) =>
+          runSessionWorkspaceCall(
+            sh,
+            {
+              op: 'read',
+              labelDetail: relPath,
+              durability: 'read',
+              payload: optional ? { op: 'read', relPath, optional: true } : { op: 'read', relPath },
+            },
+            optional
+              ? sh.ctx.deps.workspaceHost.readOptional(sh.sessionTarget, relPath)
+              : sh.ctx.deps.workspaceHost.read(sh.sessionTarget, relPath),
+          ),
+        ),
+      ),
+    exists: (relPath) =>
       sh.runHostPromise(
         runSessionWorkspaceCall(
           sh,
-          { op: 'read', durability: 'read', payload: { op: 'read', relPath } },
-          sh.ctx.deps.workspaceHost.read(sh.sessionTarget, relPath),
+          { op: 'exists', labelDetail: relPath, durability: 'read', payload: { op: 'exists', relPath } },
+          sh.ctx.deps.workspaceHost.exists(sh.sessionTarget, relPath),
         ),
       ),
     write: (relPath, content) =>
@@ -1989,32 +2044,38 @@ interface HostCallMeta {
   readonly payload: unknown;
 }
 
+function runHostCall<A, E>(
+  ctx: RunContext,
+  meta: HostCallMeta,
+  effect: Effect.Effect<A, E>,
+): Effect.Effect<A, E> {
+  return Effect.gen(function* () {
+    const argsHash = hashCallArgs(meta.kind, meta.label, meta.payload);
+    const seq = yield* allocateCallSeq(ctx);
+    const inputJson = serializeJournalInput(meta.payload);
+    const call = yield* dispatchCallWithSeq(ctx, seq, {
+      kind: meta.kind,
+      durability: meta.durability,
+      label: meta.label,
+      argsHash,
+      inputJson,
+    });
+    const result = yield* effect.pipe(
+      Effect.tapError((err) => failCallWithError(ctx, call.seq, err)),
+      Effect.onInterrupt(() => interruptCall(ctx, call.seq, meta.durability)),
+    );
+    yield* succeedCall(ctx, call.seq, result, { afterSuccess: meta.afterSuccess });
+    return result;
+  });
+}
+
 function wrapHostCall<A, E>(
   ctx: RunContext,
   runHostPromise: RunHostPromise,
   meta: HostCallMeta,
   effect: Effect.Effect<A, E>,
 ): Promise<A> {
-  return runHostPromise(
-    Effect.gen(function* () {
-      const argsHash = hashCallArgs(meta.kind, meta.label, meta.payload);
-      const seq = yield* allocateCallSeq(ctx);
-      const inputJson = serializeJournalInput(meta.payload);
-      const call = yield* dispatchCallWithSeq(ctx, seq, {
-        kind: meta.kind,
-        durability: meta.durability,
-        label: meta.label,
-        argsHash,
-        inputJson,
-      });
-      const result = yield* effect.pipe(
-        Effect.tapError((err) => failCallWithError(ctx, call.seq, err)),
-        Effect.onInterrupt(() => interruptCall(ctx, call.seq, meta.durability)),
-      );
-      yield* succeedCall(ctx, call.seq, result, { afterSuccess: meta.afterSuccess });
-      return result;
-    }),
-  );
+  return runHostPromise(runHostCall(ctx, meta, effect));
 }
 
 interface ScriptRefInput {
@@ -2064,9 +2125,11 @@ function resolveScriptSource(
       });
     }
     for (const candidate of resolution.candidates) {
-      const attempt = yield* deps.workspaceHost.read(target, candidate).pipe(Effect.result);
-      if (attempt._tag === 'Success') {
-        return { rawCode: attempt.success, resolvedPath: candidate };
+      const content = yield* deps.workspaceHost.readOptional(target, candidate).pipe(
+        Effect.mapError((err) => new ScriptExecutionError({ reason: formatHostError(err).message })),
+      );
+      if (content !== null) {
+        return { rawCode: content, resolvedPath: candidate };
       }
     }
     return yield* new ScriptExecutionError({
@@ -2215,18 +2278,37 @@ function makeSandboxBindings(bindingOpts: SandboxBindingsOptions): SandboxHostBi
     workflow: (ref, subArgs) =>
       runHostPromise(runChildWorkflowEffect(bindingOpts, ref, subArgs)),
     workspace: {
-      read: (relPath) =>
+      read: (relPath, readOpts) =>
+        runHostPromise(
+          Effect.flatMap(parseReadOpts(readOpts), ({ optional }) =>
+            runHostCall(
+              ctx,
+              {
+                kind: 'workspace',
+                durability: 'read',
+                label: `workspace.read:${relPath}`,
+                payload: optional ? { op: 'read', relPath, optional: true } : { op: 'read', relPath },
+              },
+              Effect.flatMap(requireOriginTarget(ctx, 'workspace.read'), (target) =>
+                optional
+                  ? ctx.deps.workspaceHost.readOptional(target, relPath)
+                  : ctx.deps.workspaceHost.read(target, relPath),
+              ),
+            ),
+          ),
+        ),
+      exists: (relPath) =>
         wrapHostCall(
           ctx,
           runHostPromise,
           {
             kind: 'workspace',
             durability: 'read',
-            label: `workspace.read:${relPath}`,
-            payload: { op: 'read', relPath },
+            label: `workspace.exists:${relPath}`,
+            payload: { op: 'exists', relPath },
           },
-          Effect.flatMap(requireOriginTarget(ctx, 'workspace.read'), (target) =>
-            ctx.deps.workspaceHost.read(target, relPath),
+          Effect.flatMap(requireOriginTarget(ctx, 'workspace.exists'), (target) =>
+            ctx.deps.workspaceHost.exists(target, relPath),
           ),
         ),
       write: (relPath, content) =>

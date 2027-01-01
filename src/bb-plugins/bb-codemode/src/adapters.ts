@@ -951,22 +951,49 @@ export const makeWorkspaceHostLayer = (
         new HostExecFailed({ operation, reason: errorText(cause) });
 
       const confined = (operation: string, target: WorkspaceTarget, relPath: string) => {
+        if (relPath.length === 0) {
+          return Effect.fail(new HostExecFailed({ operation, reason: 'Path must not be empty.' }));
+        }
         const absolute = resolveWithinRoot(target.rootPath, relPath);
         return absolute === null
           ? Effect.fail(new HostExecFailed({ operation, reason: `Path '${relPath}' escapes the workspace root.` }))
           : Effect.succeed(absolute);
       };
 
-      const read: WorkspaceHostInterface['read'] = Effect.fn('WorkspaceHost.read')(function* (target, relPath) {
-        const path = yield* confined('read', target, relPath);
-        const file = yield* Effect.tryPromise({
-          try: (signal) => bb.sdk.files.read({ hostId: target.hostId, rootPath: target.rootPath, path, signal }),
-          catch: hostFailed('read'),
+      const readFromHost = (target: WorkspaceTarget, relPath: string) =>
+        Effect.gen(function* () {
+          yield* confined('read', target, relPath);
+          return yield* Effect.tryPromise({
+            try: (signal) =>
+              hostClient().call('readFile', { rootPath: target.rootPath, path: relPath }, { hostId: target.hostId, signal }),
+            catch: hostFailed('read'),
+          });
         });
-        if (file.contentEncoding !== 'utf8') {
-          return yield* Effect.fail(new HostExecFailed({ operation: 'read', reason: `'${relPath}' is not UTF-8 text.` }));
+
+      const read: WorkspaceHostInterface['read'] = Effect.fn('WorkspaceHost.read')(function* (target, relPath) {
+        const file = yield* readFromHost(target, relPath);
+        if (!file.exists) {
+          return yield* Effect.fail(new HostExecFailed({ operation: 'read', reason: `Path does not exist: ${relPath}` }));
         }
         return file.content;
+      });
+
+      const readOptional: WorkspaceHostInterface['readOptional'] = Effect.fn('WorkspaceHost.readOptional')(function* (
+        target,
+        relPath,
+      ) {
+        const file = yield* readFromHost(target, relPath);
+        return file.exists ? file.content : null;
+      });
+
+      const exists: WorkspaceHostInterface['exists'] = Effect.fn('WorkspaceHost.exists')(function* (target, relPath) {
+        yield* confined('exists', target, relPath);
+        const result = yield* Effect.tryPromise({
+          try: (signal) =>
+            hostClient().call('fileExists', { rootPath: target.rootPath, path: relPath }, { hostId: target.hostId, signal }),
+          catch: hostFailed('exists'),
+        });
+        return result.exists;
       });
 
       const list: WorkspaceHostInterface['list'] = Effect.fn('WorkspaceHost.list')(function* (target, query, limit) {
@@ -1143,7 +1170,7 @@ export const makeWorkspaceHostLayer = (
         return path;
       });
 
-      return WorkspaceHost.of({ read, write, list, grep, exec, diff, acquireWorktree, spillToThreadStorage });
+      return WorkspaceHost.of({ read, readOptional, exists, write, list, grep, exec, diff, acquireWorktree, spillToThreadStorage });
     }),
   );
 

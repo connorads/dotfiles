@@ -619,6 +619,17 @@ const workspaceHostTestLayer = Layer.effectContext(
           }
           return content;
         }),
+      readOptional: (target, relPath) =>
+        Effect.gen(function* () {
+          yield* Ref.update(readCallsRef, (list) => [...list, { target, relPath }]);
+          const files = yield* Ref.get(filesRef);
+          return files.get(fileKey(target.rootPath, relPath)) ?? null;
+        }),
+      exists: (target, relPath) =>
+        Effect.gen(function* () {
+          const files = yield* Ref.get(filesRef);
+          return files.has(fileKey(target.rootPath, relPath));
+        }),
       write: (target, relPath, content) =>
         Effect.gen(function* () {
           yield* Ref.update(writeCallsRef, (list) => [...list, { target, relPath, content }]);
@@ -3305,3 +3316,94 @@ it.effect('repairs MCP options before the QuickJS bridge extracts typed fields',
     expect(describe).toMatchObject({value: {paths: ['tools.tasks.list']}});
   }).pipe(Effect.provide(makeTestEnv({ extras })));
 });
+
+it.effect('supports optional workspace/session reads and exists without logging failures on absence', () =>
+  Effect.gen(function* () {
+    const { engine, ledger } = yield* probe;
+    const run = yield* engine.startRun({
+      originThreadId: 'thr_opt',
+      depth: 0,
+      code: `
+        const hit = await workspace.read('README.md', { optional: true });
+        const miss = await workspace.read('missing.json', { optional: true });
+        const hasReadme = await workspace.exists('README.md');
+        const hasMissing = await workspace.exists('missing.json');
+        const s = await session({ isolation: 'worktree', label: 'wt' });
+        await s.write('note.txt', 'in-wt');
+        const sHit = await s.read('note.txt', { optional: true });
+        const sMiss = await s.read('absent.txt', { optional: true });
+        const sHas = await s.exists('note.txt');
+        const sAbsent = await s.exists('absent.txt');
+        await s.close();
+        return { hit, miss, hasReadme, hasMissing, sHit, sMiss, sHas, sAbsent };
+      `,
+    });
+
+    expect(run.mode).toBe('inline');
+    if (run.mode !== 'inline') return;
+    expect(run.value).toEqual({
+      hit: '# Origin Readme\nHello world',
+      miss: null,
+      hasReadme: true,
+      hasMissing: false,
+      sHit: 'in-wt',
+      sMiss: null,
+      sHas: true,
+      sAbsent: false,
+    });
+
+    const view = yield* ledger.getRun(run.runId);
+    expect(view?.calls.every((c) => c.status === 'succeeded')).toBe(true);
+    const journal = yield* ledger.listJournalEntries(run.runId);
+    expect(journal.find((e) => e.label === 'workspace.read:missing.json')).toMatchObject({
+      status: 'succeeded',
+      resultJson: 'null',
+    });
+    expect(journal.find((e) => e.label === 'workspace.exists:missing.json')).toMatchObject({
+      status: 'succeeded',
+      resultJson: 'false',
+    });
+    expect(journal.find((e) => e.label === 'wt:read:absent.txt')).toMatchObject({
+      status: 'succeeded',
+      resultJson: 'null',
+      inputJson: JSON.stringify({ op: 'read', relPath: 'absent.txt', optional: true }),
+    });
+    expect(journal.find((e) => e.label === 'wt:exists:absent.txt')).toMatchObject({
+      status: 'succeeded',
+      resultJson: 'false',
+      inputJson: JSON.stringify({ op: 'exists', relPath: 'absent.txt' }),
+    });
+  }).pipe(Effect.provide(makeTestEnv())),
+);
+
+it.effect('rejects unknown or invalid read() options loudly instead of silently falling back to strict read', () =>
+  Effect.gen(function* () {
+    const { engine } = yield* probe;
+    const unknownKey = yield* Effect.flip(
+      engine.startRun({
+        originThreadId: 'thr_bad_opt',
+        depth: 0,
+        code: `return await workspace.read('missing.json', { allowMissing: true });`,
+      }),
+    );
+    expect(unknownKey.reason).toContain('unknown option');
+
+    const nonObject = yield* Effect.flip(
+      engine.startRun({
+        originThreadId: 'thr_bad_opt',
+        depth: 0,
+        code: `return await workspace.read('missing.json', true);`,
+      }),
+    );
+    expect(nonObject.reason).toContain('options must be an object');
+
+    const nonBoolean = yield* Effect.flip(
+      engine.startRun({
+        originThreadId: 'thr_bad_opt',
+        depth: 0,
+        code: `return await workspace.read('missing.json', { optional: 'yes' });`,
+      }),
+    );
+    expect(nonBoolean.reason).toContain('"optional" must be a boolean');
+  }).pipe(Effect.provide(makeTestEnv())),
+);

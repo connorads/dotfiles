@@ -38,7 +38,8 @@ export interface SandboxSessionHandle {
   readonly worktree: SandboxWorktreeInfo | null;
   readonly send: (prompt: string, opts?: Record<string, unknown>) => Promise<unknown>;
   readonly exec: (cmd: string, opts?: Record<string, unknown>) => Promise<unknown>;
-  readonly read: (path: string) => Promise<string>;
+  readonly read: (path: string, opts?: unknown) => Promise<string | null>;
+  readonly exists: (path: string) => Promise<boolean>;
   readonly write: (path: string, content: string) => Promise<{ readonly bytes: number }>;
   readonly diff: () => Promise<{
     readonly files: ReadonlyArray<{ readonly path: string; readonly status: string }>;
@@ -53,7 +54,8 @@ export interface SandboxHostBindings {
   readonly llm: (...args: ReadonlyArray<unknown>) => Promise<unknown>;
   readonly workflow?: (ref: unknown, subArgs?: unknown) => Promise<unknown>;
   readonly workspace: {
-    readonly read: (path: string) => Promise<string>;
+    readonly read: (path: string, opts?: unknown) => Promise<string | null>;
+    readonly exists: (path: string) => Promise<boolean>;
     readonly write: (path: string, content: string) => Promise<{ readonly bytes: number }>;
     readonly list: (query?: string, limit?: number) => Promise<ReadonlyArray<string>>;
     readonly grep: (
@@ -735,10 +737,17 @@ export async function runSandbox(options: RunSandboxOptions): Promise<JsonValue>
 
     const readFn = makeAsyncHostFn('read', async (...callArgs) => {
       const relPath = coerceText(callArgs[0]);
-      return sessionHandle.read(relPath);
+      return sessionHandle.read(relPath, callArgs.length > 1 ? callArgs[1] : undefined);
     });
     vm.setProp(obj, 'read', readFn);
     readFn.dispose();
+
+    const existsFn = makeAsyncHostFn('exists', async (...callArgs) => {
+      const relPath = coerceText(callArgs[0]);
+      return sessionHandle.exists(relPath);
+    });
+    vm.setProp(obj, 'exists', existsFn);
+    existsFn.dispose();
 
     const writeFn = makeAsyncHostFn('write', async (...callArgs) => {
       const relPath = coerceText(callArgs[0]);
@@ -835,9 +844,20 @@ export async function runSandbox(options: RunSandboxOptions): Promise<JsonValue>
 
     // Inject workspace namespace
     const workspaceObj = vm.newObject();
-    const wsRead = makeAsyncHostFn('read', (path) => bindings.workspace.read(coerceText(path)));
+    const wsRead = makeAsyncHostFn('read', (...callArgs) =>
+      bindings.workspace.read(
+        coerceText(callArgs[0]),
+        callArgs.length > 1 ? callArgs[1] : undefined,
+      ),
+    );
     vm.setProp(workspaceObj, 'read', wsRead);
     wsRead.dispose();
+
+    const wsExists = makeAsyncHostFn('exists', (path) =>
+      bindings.workspace.exists(coerceText(path)),
+    );
+    vm.setProp(workspaceObj, 'exists', wsExists);
+    wsExists.dispose();
 
     const wsWrite = makeAsyncHostFn('write', (path, content) =>
       bindings.workspace.write(coerceText(path), coerceText(content)),

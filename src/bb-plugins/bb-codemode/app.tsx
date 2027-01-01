@@ -1,4 +1,12 @@
 import type { AppRequest } from '../executor/src/apps.ts';
+import {
+  groupCallsByPhase,
+  progressSegmentsFor,
+  shouldAutoExpandPhase,
+  summarizeCallCounts,
+  type PhaseGroup,
+  type PhaseState,
+} from './src/phase-state.ts';
 import { RunCard, formatBytes, formatElapsed, statusDisplayLabel } from './src/run-card.tsx';
 import { AppPanel } from '../executor/deck.tsx';
 import { ApprovalClock } from '../executor/approval-clock.tsx';
@@ -43,7 +51,6 @@ const RUN_CHANGED_CHANNEL = 'bb-codemode-changed';
 const RUN_DIRECTIVE = 'bb-codemode-run';
 const RUN_TAB_ID = 'codemode-run';
 const RUN_ID_PATTERN = /^[A-Za-z0-9_-]{3,128}$/;
-const MAX_PROGRESS_SEGMENTS = 16;
 const MAX_DISPLAYED_LOG_LINES = 200;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -162,118 +169,6 @@ function kindLabel(kind: CallKind): string {
     case 'mcp':
       return 'MCP';
   }
-}
-
-/* ----------------------------- phase grouping ----------------------------- */
-
-type PhaseState = 'done' | 'active' | 'failed' | 'unknown' | 'cancelled' | 'upcoming';
-
-interface PhaseGroup {
-  readonly key: string;
-  readonly title: string | null;
-  readonly calls: ReadonlyArray<CallView>;
-  readonly state: PhaseState;
-  readonly succeededCount: number;
-}
-
-function phaseStateFor(
-  calls: ReadonlyArray<CallView>,
-  isActivePhase: boolean,
-  runStatus: RunStatus,
-): PhaseState {
-  const runSettled = runStatus !== 'running';
-  if (calls.some(c => c.status === 'failed')) return 'failed';
-  if (calls.some(c => c.status === 'unknown')) return 'unknown';
-  if (!runSettled && (calls.some(c => c.status === 'running' || c.status === 'retrying') || isActivePhase)) {
-    return 'active';
-  }
-  if (calls.some(c => c.status === 'cancelled')) return 'cancelled';
-  if (calls.length > 0 && calls.every(c => c.status === 'succeeded')) return 'done';
-  if (runSettled) {
-    if (runStatus === 'succeeded') return calls.length === 0 ? 'done' : 'cancelled';
-    if (runStatus === 'failed') return 'failed';
-    if (runStatus === 'stopped' || runStatus === 'interrupted') return 'cancelled';
-  }
-  return 'upcoming';
-}
-
-function groupCallsByPhase(run: RunView): ReadonlyArray<PhaseGroup> {
-  const sorted = [...run.calls].sort((a, b) => a.seq - b.seq);
-  const order: Array<string | null> = [];
-  const buckets = new Map<string | null, CallView[]>();
-
-  for (const call of sorted) {
-    const key = call.phase && call.phase.trim().length > 0 ? call.phase.trim() : null;
-    let list = buckets.get(key);
-    if (!list) {
-      list = [];
-      buckets.set(key, list);
-      order.push(key);
-    }
-    list.push(call);
-  }
-
-  if (run.phase && run.phase.trim().length > 0 && !buckets.has(run.phase.trim())) {
-    const activeName = run.phase.trim();
-    buckets.set(activeName, []);
-    order.push(activeName);
-  }
-
-  const hasNamedPhase = order.some(key => key !== null);
-  return order.map((key, idx) => {
-    const calls = buckets.get(key) ?? [];
-    const succeededCount = calls.filter(c => c.status === 'succeeded').length;
-    const isActivePhase = key !== null && run.phase?.trim() === key;
-    return {
-      key: key ?? `__unphased_${idx}`,
-      title: key ?? (hasNamedPhase ? 'Other' : null),
-      calls,
-      state: phaseStateFor(calls, isActivePhase, run.status),
-      succeededCount,
-    };
-  });
-}
-
-function callToSegmentState(status: CallStatus, runSettled: boolean): PhaseState {
-  if (status === 'failed') return 'failed';
-  if (status === 'unknown') return 'unknown';
-  if (status === 'cancelled') return 'cancelled';
-  if (status === 'succeeded') return 'done';
-  return runSettled ? 'cancelled' : 'active';
-}
-
-function progressSegmentsFor(
-  run: RunView,
-  groups: ReadonlyArray<PhaseGroup>,
-): ReadonlyArray<{ key: string; state: PhaseState }> {
-  const runSettled = run.status !== 'running';
-  if (groups.length > 1 || (groups.length === 1 && groups[0]!.title !== null)) {
-    return groups.map(group => ({ key: group.key, state: group.state }));
-  }
-  const calls = groups[0]?.calls ?? [];
-  if (calls.length === 0) {
-    const state: PhaseState =
-      run.status === 'failed'
-        ? 'failed'
-        : run.status === 'running'
-          ? 'active'
-          : run.status === 'succeeded'
-            ? 'done'
-            : 'cancelled';
-    return [{ key: 'run', state }];
-  }
-  if (calls.length <= MAX_PROGRESS_SEGMENTS) {
-    return calls.map(call => ({ key: call.id, state: callToSegmentState(call.status, runSettled) }));
-  }
-  // Bucket large unphased call lists evenly so late calls are never dropped.
-  const segments: Array<{ key: string; state: PhaseState }> = [];
-  for (let i = 0; i < MAX_PROGRESS_SEGMENTS; i += 1) {
-    const start = Math.floor((i * calls.length) / MAX_PROGRESS_SEGMENTS);
-    const end = Math.floor(((i + 1) * calls.length) / MAX_PROGRESS_SEGMENTS);
-    const slice = calls.slice(start, Math.max(start + 1, end));
-    segments.push({ key: `bucket_${i}`, state: phaseStateFor(slice, false, run.status) });
-  }
-  return segments;
 }
 
 /* ---------------------------------- hooks --------------------------------- */
@@ -664,7 +559,7 @@ interface ProviderRecord {
 
 type DotState = RunStatus | CallStatus;
 
-function StatusGlyph({ state }: { state: DotState }) {
+function StatusGlyph({ state, nonFatalFailure = false }: { state: DotState; nonFatalFailure?: boolean }) {
   const pulsing = state === 'running' || state === 'retrying';
   const ref = usePhaseLock(pulsing);
 
@@ -676,6 +571,13 @@ function StatusGlyph({ state }: { state: DotState }) {
     );
   }
   if (state === 'failed') {
+    if (nonFatalFailure) {
+      return (
+        <span className="cm-glyph" data-state="warning" aria-hidden="true">
+          <Icon name="AlertTriangle" />
+        </span>
+      );
+    }
     return (
       <span className="cm-glyph" data-state="failed" aria-hidden="true">
         <Icon name="X" />
@@ -705,7 +607,7 @@ function StatusGlyph({ state }: { state: DotState }) {
 }
 
 function PhaseGlyph({ state }: { state: PhaseState }) {
-  const pulsing = state === 'active';
+  const pulsing = state === 'active' || state === 'active-warn';
   const ref = usePhaseLock(pulsing);
   if (state === 'done') {
     return (
@@ -721,7 +623,7 @@ function PhaseGlyph({ state }: { state: PhaseState }) {
       </span>
     );
   }
-  if (state === 'unknown') {
+  if (state === 'partial' || state === 'unknown') {
     return (
       <span className="cm-glyph" data-state="warning" aria-hidden="true">
         <Icon name="AlertTriangle" />
@@ -735,9 +637,9 @@ function PhaseGlyph({ state }: { state: PhaseState }) {
       </span>
     );
   }
-  if (state === 'active') {
+  if (state === 'active' || state === 'active-warn') {
     return (
-      <span ref={ref} className="cm-dot" data-state="running" aria-hidden="true">
+      <span ref={ref} className="cm-dot" data-state={state === 'active-warn' ? 'active-warn' : 'running'} aria-hidden="true">
         <span className="cm-dot-ring" />
         <span className="cm-dot-core" />
       </span>
@@ -758,7 +660,7 @@ function SegmentedProgressBar({
   compact?: boolean;
 }) {
   const activeKey = segments
-    .filter(s => s.state === 'active')
+    .filter(s => s.state === 'active' || s.state === 'active-warn')
     .map(s => s.key)
     .join(',');
   const ref = usePhaseLock(activeKey.length > 0, activeKey);
@@ -1077,6 +979,18 @@ function CallDetailDrawer({
     );
   }
   if (!entry) {
+    if (call.error) {
+      return (
+        <DetailSnippet
+          title="Error"
+          text={call.error}
+          copyKey={`err:${call.id}`}
+          tone="danger"
+          copyState={copyState}
+          onCopy={onCopy}
+        />
+      );
+    }
     return <p className="cm-detail-note">No recorded details for this call.</p>;
   }
 
@@ -1128,10 +1042,20 @@ function CallDetailDrawer({
           onCopy={onCopy}
         />
       )}
-      {outputText === null && (call.status === 'running' || call.status === 'retrying') && (
+      {call.error && (
+        <DetailSnippet
+          title="Error"
+          text={call.error}
+          copyKey={`err:${call.id}`}
+          tone="danger"
+          copyState={copyState}
+          onCopy={onCopy}
+        />
+      )}
+      {outputText === null && !call.error && (call.status === 'running' || call.status === 'retrying') && (
         <p className="cm-detail-note">Waiting for output…</p>
       )}
-      {inputText === null && outputText === null && (
+      {inputText === null && outputText === null && !call.error && (
         <p className="cm-detail-note">No recorded input or output for this call.</p>
       )}
     </>
@@ -1143,6 +1067,7 @@ function CallRow({
   now,
   runSettled,
   runEndFallback,
+  nonFatalFailure,
   providerRecord,
   onOpenThread,
   inspector,
@@ -1151,6 +1076,7 @@ function CallRow({
   now: number;
   runSettled: boolean;
   runEndFallback: number;
+  nonFatalFailure: boolean;
   providerRecord: ProviderRecord | null;
   onOpenThread: (threadId: string) => void;
   inspector: CallInspectorContext;
@@ -1173,7 +1099,7 @@ function CallRow({
 
   const mainContent = (
     <>
-      <StatusGlyph state={call.status} />
+      <StatusGlyph state={call.status} nonFatalFailure={nonFatalFailure} />
       <span className="cm-kind-wrap" title={kindLabel(call.kind)} aria-hidden="true">
         <Icon name={kindIconName(call.kind)} fallback="Code2" className="cm-kind-icon" />
       </span>
@@ -1227,7 +1153,11 @@ function CallRow({
         </button>
       )}
       <CallRuntimeMeta call={call} providerRecord={providerRecord} />
-      {call.error && <p className="cm-call-error">{call.error}</p>}
+      {call.error && (
+        <p className="cm-call-error" data-tone={nonFatalFailure ? 'warning' : 'danger'}>
+          {call.error}
+        </p>
+      )}
       {detailOpen && (
         <div id={detailId} className="cm-call-detail">
           <CallDetailDrawer call={call} inspector={inspector} />
@@ -1260,10 +1190,12 @@ function PhaseSection({
   const bodyId = useId();
 
   useEffect(() => {
-    if (group.state === 'active' || group.state === 'failed' || group.state === 'unknown') {
+    if (shouldAutoExpandPhase(group.state)) {
       setOpen(true);
     }
   }, [group.state]);
+
+  const nonFatalFailure = !group.isFailingPhase;
 
   if (group.title === null) {
     return (
@@ -1275,6 +1207,7 @@ function PhaseSection({
             now={now}
             runSettled={runSettled}
             runEndFallback={runEndFallback}
+            nonFatalFailure={nonFatalFailure}
             providerRecord={call.providerId ? (providerMap.get(call.providerId) ?? null) : null}
             onOpenThread={onOpenThread}
             inspector={inspector}
@@ -1303,13 +1236,21 @@ function PhaseSection({
         className="cm-phase-toggle"
         aria-expanded={open}
         aria-controls={bodyId}
-        aria-label={`Phase ${group.title}, ${group.state}, ${group.succeededCount} of ${group.calls.length} succeeded`}
+        aria-label={`Phase ${group.title}, ${group.state}, ${group.counts.succeeded} of ${group.counts.total} succeeded${group.counts.failed > 0 ? `, ${group.counts.failed} failed` : ''}`}
         onClick={() => setOpen(v => !v)}
       >
         <PhaseGlyph state={group.state} />
         <span className="cm-phase-title">{group.title}</span>
         <span className="cm-phase-count">
-          {group.succeededCount}/{group.calls.length}
+          {group.counts.succeeded}/{group.counts.total}
+          {group.counts.failed > 0 && (
+            <span
+              className="cm-phase-fail-note"
+              data-tone={group.isFailingPhase ? 'danger' : 'warning'}
+            >
+              {' '}· {group.counts.failed} failed
+            </span>
+          )}
         </span>
         <Icon
           name="ChevronDown"
@@ -1333,6 +1274,7 @@ function PhaseSection({
                 now={now}
                 runSettled={runSettled}
                 runEndFallback={runEndFallback}
+                nonFatalFailure={nonFatalFailure}
                 providerRecord={call.providerId ? (providerMap.get(call.providerId) ?? null) : null}
                 onOpenThread={onOpenThread}
                 inspector={inspector}
@@ -1782,7 +1724,7 @@ function ActiveRunBannerRow({
   const bodyId = useId();
   const groups = useMemo(() => groupCallsByPhase(run), [run]);
   const segments = useMemo(() => progressSegmentsFor(run, groups), [run, groups]);
-  const succeededCalls = run.calls.filter(c => c.status === 'succeeded').length;
+  const counts = useMemo(() => summarizeCallCounts(run.calls), [run.calls]);
   const elapsedMs = now - run.startedAt;
 
   return (
@@ -1800,7 +1742,16 @@ function ActiveRunBannerRow({
             {run.label}
           </span>
           <span className="cm-banner-stats">
-            {run.calls.length > 0 && <span>{succeededCalls}/{run.calls.length}</span>}
+            {counts.total > 0 && (
+              <span>
+                {counts.succeeded}/{counts.total}
+                {counts.failed > 0 && (
+                  <span className="cm-phase-fail-note" data-tone="warning">
+                    {' '}· {counts.failed} failed
+                  </span>
+                )}
+              </span>
+            )}
             <span>{formatElapsed(elapsedMs)}</span>
           </span>
           <SegmentedProgressBar segments={segments} compact />
@@ -2055,7 +2006,7 @@ function LoadedRunDetailPanel({ runId }: { runId: string }) {
   }
 
   const elapsedMs = (run.finishedAt ?? (isRunning ? now : run.updatedAt)) - run.startedAt;
-  const succeededCalls = run.calls.filter(c => c.status === 'succeeded').length;
+  const counts = summarizeCallCounts(run.calls);
   const bannerError = run.error ?? (isRunning ? stopError : null);
   const visibleStopNotice = isRunning && stopNotice?.runId === run.id ? stopNotice.message : null;
   const hasResult = Boolean(run.resultJson || run.spilledPath);
@@ -2075,7 +2026,16 @@ function LoadedRunDetailPanel({ runId }: { runId: string }) {
           </div>
           <div className="cm-panel-sub">
             <span>
-              {run.calls.length > 0 ? `${succeededCalls}/${run.calls.length} calls · ` : ''}
+              {counts.total > 0 ? `${counts.succeeded}/${counts.total} calls` : ''}
+              {counts.failed > 0 && (
+                <span
+                  className="cm-phase-fail-note"
+                  data-tone={run.status === 'failed' ? 'danger' : 'warning'}
+                >
+                  {' '}· {counts.failed} failed
+                </span>
+              )}
+              {counts.total > 0 ? ' · ' : ''}
               {formatElapsed(elapsedMs)} {isRunning ? 'elapsed' : 'total'}
             </span>
             <span className="cm-panel-id" title={run.id}>
@@ -2153,7 +2113,8 @@ function LoadedRunDetailPanel({ runId }: { runId: string }) {
           <dl className="cm-dl">
             <dt>Calls</dt>
             <dd>
-              {succeededCalls} of {run.calls.length}
+              {counts.succeeded} of {counts.total}
+              {counts.failed > 0 ? ` (${counts.failed} failed)` : ''}
             </dd>
             <dt>Started</dt>
             <dd>{formatTimestamp(run.startedAt)}</dd>

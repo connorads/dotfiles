@@ -28,6 +28,7 @@ import hostEntry, {
   exec,
   grep,
   MAX_DIFF_PATCH_BYTES,
+  MAX_READ_FILE_BYTES,
   resolveConfinedPath,
 } from '../host.ts';
 
@@ -729,6 +730,113 @@ describe('host entry and handlers', () => {
         ).rejects.toThrow(/escapes/i);
       } finally {
         await chmod(join(rootDir, 'locked'), 0o755);
+      }
+    });
+  });
+
+  describe('readFile and fileExists', () => {
+    it('reads UTF-8 files, reports routine absence without throwing, and rejects invalid targets', async () => {
+      await mkdir(join(rootDir, 'sub'), { recursive: true });
+      await fsWriteFile(join(rootDir, 'sub/hello.txt'), 'hello world\n', 'utf8');
+      await fsWriteFile(join(rootDir, 'sub/empty.txt'), '', 'utf8');
+      await fsWriteFile(join(rootDir, 'sub/binary.bin'), Buffer.from([0x61, 0x00, 0x62]));
+      await fsWriteFile(join(rootDir, 'sub/bad-utf8.txt'), Buffer.from([0xff, 0xfe]));
+      await symlink(join(rootDir, 'sub/hello.txt'), join(rootDir, 'sub/link.txt'));
+      await symlink(join(rootDir, 'sub/missing-target.txt'), join(rootDir, 'sub/dangling-inside.txt'));
+
+      expect(await harness.experimental_call('readFile', { rootPath: rootDir, path: 'sub/hello.txt' })).toEqual({
+        exists: true,
+        content: 'hello world\n',
+      });
+      expect(await harness.experimental_call('readFile', { rootPath: rootDir, path: 'sub/empty.txt' })).toEqual({
+        exists: true,
+        content: '',
+      });
+      expect(await harness.experimental_call('readFile', { rootPath: rootDir, path: 'sub/link.txt' })).toEqual({
+        exists: true,
+        content: 'hello world\n',
+      });
+      expect(await harness.experimental_call('readFile', { rootPath: rootDir, path: 'sub/nope.txt' })).toEqual({
+        exists: false,
+        content: null,
+      });
+      expect(
+        await harness.experimental_call('readFile', { rootPath: rootDir, path: 'sub/hello.txt/child' }),
+      ).toEqual({
+        exists: false,
+        content: null,
+      });
+      expect(
+        await harness.experimental_call('readFile', { rootPath: rootDir, path: 'sub/dangling-inside.txt' }),
+      ).toEqual({
+        exists: false,
+        content: null,
+      });
+
+      await expect(
+        harness.experimental_call('readFile', { rootPath: rootDir, path: 'sub' }),
+      ).rejects.toThrow(/directory/i);
+      await expect(
+        harness.experimental_call('readFile', { rootPath: rootDir, path: 'sub/binary.bin' }),
+      ).rejects.toThrow(/not UTF-8 text/i);
+      await expect(
+        harness.experimental_call('readFile', { rootPath: rootDir, path: 'sub/bad-utf8.txt' }),
+      ).rejects.toThrow(/not UTF-8 text/i);
+
+      await fsWriteFile(join(rootDir, 'sub/huge.txt'), Buffer.alloc(MAX_READ_FILE_BYTES + 1, 0x61));
+      await expect(
+        harness.experimental_call('readFile', { rootPath: rootDir, path: 'sub/huge.txt' }),
+      ).rejects.toThrow(/maximum read size/i);
+
+      expect(await harness.experimental_call('fileExists', { rootPath: rootDir, path: 'sub/hello.txt' })).toEqual({
+        exists: true,
+      });
+      expect(await harness.experimental_call('fileExists', { rootPath: rootDir, path: 'sub' })).toEqual({
+        exists: true,
+      });
+      expect(await harness.experimental_call('fileExists', { rootPath: rootDir, path: 'sub/nope.txt' })).toEqual({
+        exists: false,
+      });
+      expect(
+        await harness.experimental_call('fileExists', { rootPath: rootDir, path: 'sub/hello.txt/child' }),
+      ).toEqual({
+        exists: false,
+      });
+      expect(
+        await harness.experimental_call('fileExists', { rootPath: rootDir, path: 'sub/dangling-inside.txt' }),
+      ).toEqual({
+        exists: false,
+      });
+    });
+
+    it('rejects path escapes, escaping dangling symlinks, and permission errors on readFile and fileExists', async () => {
+      const outsideDir = await mkdtemp(join(tmpdir(), 'bb-codemode-outside-'));
+      await fsWriteFile(join(outsideDir, 'secret.txt'), 'secret', 'utf8');
+      await symlink(join(outsideDir, 'secret.txt'), join(rootDir, 'escape-live.txt'));
+      await symlink(join(outsideDir, 'missing.txt'), join(rootDir, 'escape-dangling.txt'));
+      await mkdir(join(rootDir, 'locked'), { recursive: true });
+      await fsWriteFile(join(rootDir, 'locked/file.txt'), 'hi', 'utf8');
+      await chmod(join(rootDir, 'locked'), 0o000);
+
+      try {
+        for (const badPath of ['../outside', 'escape-live.txt', 'escape-dangling.txt']) {
+          await expect(
+            harness.experimental_call('readFile', { rootPath: rootDir, path: badPath }),
+          ).rejects.toThrow(/escapes/i);
+          await expect(
+            harness.experimental_call('fileExists', { rootPath: rootDir, path: badPath }),
+          ).rejects.toThrow(/escapes/i);
+        }
+
+        await expect(
+          harness.experimental_call('readFile', { rootPath: rootDir, path: 'locked/file.txt' }),
+        ).rejects.toThrow(/EACCES|permission/i);
+        await expect(
+          harness.experimental_call('fileExists', { rootPath: rootDir, path: 'locked/file.txt' }),
+        ).rejects.toThrow(/EACCES|permission/i);
+      } finally {
+        await chmod(join(rootDir, 'locked'), 0o755);
+        await rm(outsideDir, { recursive: true, force: true });
       }
     });
   });
