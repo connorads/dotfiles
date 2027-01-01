@@ -136,10 +136,9 @@ is the checker-agnostic alternative; `rustedpy/result` last shipped 0.17.0 in Ju
 2024 - do not pick it. The default under a basedpyright gate stays the hand-rolled
 `Ok | Err` union in `errors.md`.
 
-## Watch (as of 2026-09)
+## Python 3.15 additions (verified 2027-01-01)
 
-Python 3.15 is scheduled for 2026-10-01, rc2 2026-09-01 (PEP 790). Four items touch this
-skill; all four PEPs are Final, and the behaviour below is 3.15.0rc1:
+Python 3.15 shipped on 2026-10-09 (3.15.2+ available via `uv`). Four Final PEPs touch this skill:
 
 - **PEP 810 `lazy import`** - module level only: `lazy import json` and `lazy from json
   import dumps` run at module scope, while the same statement in a function, a class body or
@@ -154,5 +153,5 @@ skill; all four PEPs are Final, and the behaviour below is 3.15.0rc1:
   environment, `PYTHONUTF8=0` restores locale encoding, and an explicit `encoding=` on every
   `open()` stays right while the code must also run on 3.14 or below.
 
-Also on rc1: a `frozendict` builtin (PEP 814), a `sentinel` builtin class (PEP 661),
-unpacking in comprehensions (PEP 798). Re-verify this section at release.
+Also shipped in 3.15: `frozendict` builtin (PEP 814), `sentinel` builtin class (PEP 661),
+and unpacking in comprehensions (PEP 798).
