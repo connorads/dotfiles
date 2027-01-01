@@ -1,0 +1,1 @@
+Where the harness sandboxes its shell, run it and start the decision page outside the sandbox: the roll is one GET to https://impeccable.style/api/roll and deals no worlds without the network, and the page binds a port. No substitute, no skip:

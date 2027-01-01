@@ -3,10 +3,10 @@
   "skills": {
     "impeccable": {
       "source": "pbakaus/impeccable",
-      "ref": "skill-v4.8.2",
+      "ref": "skill-v4.13.22",
       "sourceType": "github",
       "skillPath": ".agents/skills/impeccable/SKILL.md",
-      "computedHash": "c364c0bf2c990d83ed37c33d5ffa9f124fecc4ec92472c278b846c253168b3e8"
+      "computedHash": "d62a3e1c2444b2a21e23bb47384fe38b615616cecafe6026aea2fb78f0b8ed1a"
     }
   }
 }

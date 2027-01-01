@@ -30,6 +30,14 @@
     window.__IMPECCABLE_LIVE_INIT__ = false; // reset so the real load can init
     return;
   }
+  // The user just exited this helper's session: a reload in the next minute,
+  // before the agent removes the script tag (a carbonize edit reloads the
+  // page), must not bring Live back.
+  const EXITED_KEY = 'impeccable-live-exited';
+  try {
+    const [t, at] = (sessionStorage.getItem(EXITED_KEY) || '').split(' ');
+    if (t === TOKEN && Date.now() - Number(at) < 60_000) return;
+  } catch { /* storage blocked */ }
 
   //
   // Design tokens
@@ -103,7 +111,7 @@
   ]);
 
   // Command vocabulary (values + labels + icons) comes from the canonical source,
-  // skill/scripts/live/vocabulary.mjs, which live-server.mjs serializes into
+  // crates/live/src/vocabulary.rs, which the engine's live server serializes into
   // window.__IMPECCABLE_VOCAB__ when it serves /live.js (same injection path as
   // the token/port above, so it is always present here). The icons stack above
   // each chip label and recolor to C.brand when selected (strokes use
@@ -116,13 +124,12 @@
   });
 
   // The Live chrome inventory (which surfaces exist, and the element ids each
-  // one owns) comes from the canonical source, skill/scripts/live/ui-surfaces.mjs,
-  // which the /live.js assembler serializes into these globals alongside the
-  // token/port/vocabulary. This file is served raw and injected as a classic
-  // script, so it cannot import that module; the private impeccable-site repo
-  // imports it directly to check its Live UI lab holds a snapshot for every
-  // surface, which only works while the list has exactly one definition.
-  // Add a surface in ui-surfaces.mjs, not here.
+  // one owns) comes from the canonical source, SURFACES in
+  // crates/live/src/vocabulary.rs, which the /live.js assembler
+  // (crates/live/src/browser_assets.rs) serializes into these globals alongside
+  // the token/port/vocabulary. This file is served raw and injected as a classic
+  // script, so it cannot import that list, which must keep exactly one
+  // definition. Add a surface in vocabulary.rs, not here.
   const LIVE_CHROME_MOUNT_CONTRACT = Array.isArray(window.__IMPECCABLE_LIVE_MOUNT_CONTRACT__)
     ? window.__IMPECCABLE_LIVE_MOUNT_CONTRACT__
     : ['root', 'transport', 'state', 'actions'];
@@ -153,9 +160,9 @@
   // behind checkpoint), and without this the bar jumps backward mid-generation.
   // Unranked phases always pass so we never block a phase we do not model.
   //
-  // Every `agent_phase` name here is emitted by recordAgentPhase() in
-  // live-server.mjs and listed in AGENT_PHASES in live/vocabulary.mjs, which the
-  // event validator enforces. This file is served raw and injected as an IIFE,
+  // Every `agent_phase` name here is recorded by record_agent_phase() in
+  // crates/live/src/server_state.rs and listed in AGENT_PHASES in
+  // crates/live/src/vocabulary.rs, which the event validator enforces. This file is served raw and injected as an IIFE,
   // so it cannot import that list; adding a phase means adding it in both.
   // `queued`, `generating`, `variants_progress`, and `variants_ready` are set
   // locally by this file and never arrive over the wire.
@@ -212,7 +219,7 @@
   // Survives cleanupAcceptedSession on purpose: the id of an accept whose
   // POST was acknowledged (intent durable, epoch fenced) but whose actual
   // source promotion hasn't reported back yet. Accept is optimistic, so the
-  // teardown nulls pendingAcceptedSession long before live-accept.mjs runs;
+  // teardown nulls pendingAcceptedSession long before `impeccable live-accept` runs;
   // this marker is what lets the SSE 'error' branch still recognize a late
   // accept failure and say the variant was not saved (issue #384). Released
   // when the real accept result arrives or a new session starts.
@@ -1728,7 +1735,7 @@
     return btn;
   }
 
-  // Insert mode helpers (mirrors skill/scripts/live/insert-ui.mjs)
+  // Insert mode helpers (the engine's insert checks are in crates/live/src/event_validation.rs)
 
   function detectInsertAxisFromStyle(style) {
     const display = style?.display || 'block';
@@ -2710,7 +2717,7 @@
       return el('div', { display: 'none' });
     }
     const row = el('div', {
-      display: 'flex', alignItems: 'center', gap: '6px',
+      display: 'flex', alignItems: 'center', gap: touchPrimary() ? '2px' : '6px',
       padding: '1px 2px',
     });
 
@@ -2825,6 +2832,7 @@
       cursor: 'pointer', transition: 'filter 0.12s ease, transform 0.1s ease',
       whiteSpace: 'nowrap',
     });
+    touchTarget(accept);
     accept.textContent = '\u2713 Accept';
     accept.addEventListener('mouseenter', () => accept.style.filter = 'brightness(1.08)');
     accept.addEventListener('mouseleave', () => accept.style.filter = 'none');
@@ -2845,6 +2853,7 @@
       fontFamily: FONT, fontSize: '11px', color: BP.textDim,
       cursor: 'pointer', transition: 'color 0.12s ease, border-color 0.12s ease',
     });
+    touchTarget(discard);
     discard.textContent = '\u2715';
     discard.title = 'Discard all variants';
     discard.addEventListener('mouseenter', () => { discard.style.color = BP.text; discard.style.borderColor = BP.text; });
@@ -2945,6 +2954,12 @@
     return container;
   }
 
+  /** A finger needs 44px; a mouse keeps the compact bar. */
+  function touchTarget(b) {
+    if (touchPrimary()) Object.assign(b.style, { minWidth: '44px', minHeight: '44px' });
+    return b;
+  }
+
   function navBtn(text) {
     const b = el('button', {
       width: '26px', height: '26px', borderRadius: '5px',
@@ -2957,7 +2972,7 @@
     b.textContent = text;
     b.addEventListener('mouseenter', () => { b.style.borderColor = BP.text; });
     b.addEventListener('mouseleave', () => { b.style.borderColor = BP.hairline; });
-    return b;
+    return touchTarget(b);
   }
 
   function actionLabel() {
@@ -4397,6 +4412,11 @@
       );
       if (!res.ok) {
         const errBody = await res.json().catch(() => ({}));
+        // A refusal the server words for the person (no chat session) shows as is.
+        if (errBody.error === 'manual_edit_apply_unavailable' && errBody.message) {
+          showToast(errBody.message, 8000);
+          return;
+        }
         throw new Error(errBody.error || ('HTTP ' + res.status));
       }
       const result = await res.json();
@@ -5304,7 +5324,7 @@
   }
 
   function isFrameworkComponentPreviewMode(mode) {
-    return mode === 'svelte-component';
+    return mode === 'svelte-component' || mode === 'vue-component';
   }
 
   function parseOriginalMarkupElement(originalMarkup) {
@@ -5718,6 +5738,27 @@
   }
 
   function buildSveltePropValuesFromLiveElement(liveEl, manifest) {
+    if (manifest?.previewMode === 'vue-component') {
+      const instance = liveEl?.__vueParentComponent;
+      if (!instance) throw new Error('Vue preview could not find the selected component instance.');
+      const values = {};
+      for (const entry of manifest.propContract || []) {
+        const name = entry.expr;
+        const own = (object) => object && Object.prototype.hasOwnProperty.call(object, name);
+        const value = own(instance.setupState) ? instance.setupState[name]
+          : own(instance.data) ? instance.data[name]
+          : own(instance.props) ? instance.props[name] : instance.ctx?.[name];
+        if (value !== null && typeof value === 'object' &&
+            (entry.kind === 'vue-handler' || entry.kind === 'vue-callable-mixed')) {
+          throw new Error('Complex Vue event bindings require the ordinary preview.');
+        }
+        if (typeof value === 'function' && entry.kind === 'vue-callable-mixed') {
+          throw new Error('Vue preview cannot snapshot a function used for both rendering and events.');
+        }
+        values[entry.prop] = typeof value === 'function' && entry.kind === 'vue-handler' ? () => {} : value;
+      }
+      return values;
+    }
     const contract = manifest?.propContract || [];
     const values = {};
     if (!liveEl || contract.length === 0) return values;
@@ -5904,6 +5945,12 @@
   async function mountSvelteComponentVariant(variantNum) {
     if (!svelteComponentSession || !variantNum) return false;
     const { manifest, mountTargetEl, sessionId } = svelteComponentSession;
+    // A manifest replay replaces the mounted root, including Tune's inline
+    // properties. Keep edits only when remounting the same variant; switching
+    // variants still starts from that variant's defaults.
+    const retainedParams = svelteComponentSession.mountedVariant === variantNum
+      ? { ...paramsCurrentValues }
+      : (svelteComponentSession.mountedVariant === 0 ? keptParamValuesForVisibleVariant() : null);
     // Resolved before the first await so the failure report can name the module
     // the browser could not reach, whichever step threw.
     const extension = manifest.componentExtension || 'svelte';
@@ -5936,6 +5983,7 @@
         target: mountTargetEl,
         props: { ...svelteComponentSession.propValues },
         intro: false,
+        appContext: svelteComponentSession.vueAppContext,
       });
       svelteComponentSession.mountedVariant = variantNum;
       svelteComponentSession.runtime = runtime;
@@ -5948,6 +5996,7 @@
         }
         svelteComponentSession.swapAnchor = null;
         selectedElement = nextAnchor;
+        if (retainedParams) applySavedParamValues(nextAnchor, parseVariantParams(nextAnchor), retainedParams);
       } else {
         requestAnimationFrame(() => {
           if (svelteComponentSession?.sessionId !== sessionId) return;
@@ -5958,6 +6007,7 @@
           }
           svelteComponentSession.swapAnchor = null;
           selectedElement = settledAnchor;
+          if (retainedParams) applySavedParamValues(settledAnchor, parseVariantParams(settledAnchor), retainedParams);
         });
       }
       // Render truth, not publish truth: this is the only point in the whole
@@ -6127,6 +6177,9 @@
         return;
       }
 
+      const insertMode = isSvelteInsertManifest(manifest);
+      const detachedOriginal = insertMode ? null : liveEl;
+      const propValues = buildSveltePropValuesFromLiveElement(detachedOriginal, manifest);
       const wrapper = document.createElement('div');
       wrapper.dataset.impeccableVariants = sessionId;
       wrapper.dataset.impeccableVariantCount = String(manifest.count || expectedVariants || 1);
@@ -6138,8 +6191,6 @@
       mountTarget.style.display = 'contents';
       wrapper.appendChild(mountTarget);
 
-      const insertMode = isSvelteInsertManifest(manifest);
-      const detachedOriginal = insertMode ? null : liveEl;
       if (insertMode) {
         removeInsertPlaceholderDom();
         if (manifest.position === 'before') liveEl.parentElement.insertBefore(wrapper, liveEl);
@@ -6155,10 +6206,11 @@
         wrapperEl: wrapper,
         mountTargetEl: mountTarget,
         detachedOriginal,
+        vueAppContext: manifest.previewMode === 'vue-component' ? detachedOriginal?.__vueParentComponent?.appContext : null,
         mountedInstance: null,
         mountedVariant: 0,
         runtime: null,
-        propValues: buildSveltePropValuesFromLiveElement(detachedOriginal, manifest),
+        propValues,
         paramsByVariant,
       };
       if (pendingSvelteComponentRetryObserver) {
@@ -6237,7 +6289,7 @@
   // carry that answer back, so the journal, `live-status`, and `live-resume`
   // can tell "the user is comparing variants" from "nothing ever rendered".
 
-  // Mirror of the caps in live/event-validation.mjs. Trimming here keeps a
+  // Mirror of the caps in crates/live/src/event_validation.rs. Trimming here keeps a
   // stack-trace-sized error from being rejected outright and lost.
   const MOUNT_URL_MAX = 2000;
   const MOUNT_ERROR_MAX = 1000;
@@ -6462,7 +6514,7 @@
     removeVariantStateStylesheet();
     clearMountErrorCard();
     clearSession();
-    clearHandled();
+    clearHandled(sessionId);
     resetSessionFileMeta();
     currentSessionId = null;
     parameterGenerationState = 'idle';
@@ -7513,8 +7565,25 @@
   let liveBarHiddenByHelper = false;
 
   function applyLiveBarPreference(hidden) {
+    const wasHidden = liveBarHiddenByHelper;
     liveBarHiddenByHelper = hidden === true;
     setLiveBarHidden(liveBarHiddenByHelper);
+    // A hidden bar has no Pick or Insert control, so a choice remembered
+    // from a visible session stops capturing the page's clicks until the
+    // bar is back. The stored prefs stay as they are.
+    if (liveBarHiddenByHelper && !wasHidden && state === 'PICKING') {
+      clearInsertPicking();
+      hideHighlight();
+      setLiveState('IDLE');
+      syncPageInteractionCursor();
+    } else if (!liveBarHiddenByHelper && wasHidden) {
+      enterPickingIfArmed();
+      syncPageInteractionCursor();
+    }
+  }
+
+  function enterPickingIfArmed() {
+    if (state === 'IDLE' && (pickActive || insertActive) && !liveBarHiddenByHelper) setLiveState('PICKING');
   }
 
   // A plain live session must never notice this code: hiding remembers the
@@ -7819,13 +7888,21 @@
           hasProjectContext = !!msg.hasProjectContext;
           // The generate lane runs without PRODUCT.md by design and never
           // sends the user to init, so its quiet chrome skips this notice.
-          if (!hasProjectContext && !liveBarHiddenByHelper) showToast(`No PRODUCT.md found. Variants will be brand-agnostic. Run ${IMPECCABLE_COMMAND} init to generate one.`, 7000);
+          // A first session gets the first move instead: what to click
+          // matters more than a missing file, and it shows once.
+          if (liveFirstRun && !liveBarHiddenByHelper) {
+            liveFirstRun = false;
+            if (!insertActive) pickActive = true;
+            saveInteractionPrefs();
+            updateGlobalBarState();
+            showToast('Click anything on the page to restyle it.', 8000);
+          } else if (!hasProjectContext && !liveBarHiddenByHelper && takeContextNotice()) showToast(`No PRODUCT.md yet, so variants follow this page's own styles. ${IMPECCABLE_COMMAND} init can add one later if you like.`, 7000);
           console.log('[impeccable] Live mode connected.');
           syncAgentPollingUi(!!msg.agentPolling);
           startAgentStatusPoll();
           restoreFromActiveSessions(msg.activeSessions, 'sse_connected');
           recoverMissedGenerationCompletion(msg.activeSessions);
-          if (state === 'IDLE' && (pickActive || insertActive)) setLiveState('PICKING');
+          enterPickingIfArmed();
           syncPageInteractionCursor();
           syncPageChatFocus('sse-connected');
           break;
@@ -8022,7 +8099,7 @@
   function handleServerLost() {
     const recoveryState = currentSessionId ? state : 'IDLE';
     if (state === 'GENERATING' || state === 'CYCLING' || state === 'SAVING') {
-      showToast('Live server connection lost. Your session is saved; reopen this page or restart live-poll.mjs to continue.', 6000);
+      showToast('Live server connection lost. Your session is saved; reopen this page or ask your agent to resume live mode.', 6000);
     }
     hideBar();
     hideHighlight();
@@ -10001,6 +10078,7 @@ void main() {
       pageUrl: location.pathname,
       paramValues: { ...paramsCurrentValues },
       parameterState: parameterGenerationState,
+      generationPhase,
       origin: sessionOrigin || undefined,
       insertPlaceholder: insertPlaceholderSnapshot || undefined,
       pickedAnchor: pickedAnchorSnapshot || undefined,
@@ -10543,7 +10621,25 @@ void main() {
         return { pickActive: !!prefs.pickActive, insertActive: false };
       }
     } catch { /* ignore */ }
-    return { pickActive: false, insertActive: false };
+    // Nothing stored: this browser's first Live session here. Pick turns on
+    // when the helper connects with the bar visible (see `connected`), so the
+    // first click on the page already does something; the generate lane hides
+    // the bar, and a Pick nobody can see or turn off would eat app clicks.
+    return { pickActive: false, insertActive: false, firstRun: true };
+  }
+
+  // The missing-PRODUCT.md notice shows once per browser: a reconnect, a
+  // reload or the variants arriving would otherwise bring it back each time.
+  const CONTEXT_NOTICE_KEY = 'impeccable-live-context-notice';
+  let contextNoticeShown = false;
+  function takeContextNotice() {
+    if (contextNoticeShown) return false;
+    contextNoticeShown = true;
+    try {
+      if (localStorage.getItem(CONTEXT_NOTICE_KEY)) return false;
+      localStorage.setItem(CONTEXT_NOTICE_KEY, '1');
+    } catch { /* ignore */ }
+    return true;
   }
 
   function saveInteractionPrefs() {
@@ -10561,6 +10657,7 @@ void main() {
   }
 
   let pickActive = loadInteractionPrefs().pickActive;
+  let liveFirstRun = loadInteractionPrefs().firstRun === true;
   let insertActive = loadInteractionPrefs().insertActive;
   let configureKind = 'replace';
   let insertLineEl = null;
@@ -10598,6 +10695,7 @@ void main() {
   let steerLocked = false;
   let steerRequestId = null;
   let steerPendingMessage = '';
+  const steerTimedOutIds = new Set();
   let steerInputWasFocused = false;
   let pageChatDotsEl = null;
   let steerAwaitTimer = null;
@@ -10614,7 +10712,7 @@ void main() {
   const STEER_AWAIT_TIMEOUT_MS = 120000;
   const AGENT_STATUS_POLL_MS = 5000;
   const AGENT_DISCONNECTED_MARK = 'oklch(62% 0 0 / 0.78)';
-  const AGENT_DISCONNECTED_TIP = 'Agent disconnected - run live-poll.mjs to connect';
+  const AGENT_DISCONNECTED_TIP = 'Agent disconnected - ask your agent to resume live mode';
   // The indicator tracks whether a poll is parked, which is what decides if
   // steering can reach the agent right now. That goes quiet two ways, and they
   // need different copy: nobody is polling at all, or the agent took the work
@@ -10726,13 +10824,11 @@ void main() {
     });
   }
 
-  function syncGlobalBarExpandedLabels(expanded = globalBarEl?.matches(':hover')) {
-    const expandInactive = !!(expanded && !pageChatExpanded);
-    applyGlobalBarLabelState(expandInactive, pageChatExpanded);
-
-    if (expandInactive && globalBarEl && globalBarEl.scrollWidth > window.innerWidth - 16) {
-      applyGlobalBarLabelState(false);
-    }
+  // Only active modes show their label. Hover never widens the bar: it sits
+  // centred, so growing labels slid the icons out from under the pointer and a
+  // click meant for Pick landed on Insert. The title tooltip names the rest.
+  function syncGlobalBarExpandedLabels() {
+    applyGlobalBarLabelState(false, pageChatExpanded);
   }
 
   function pageChatCollapsedWidthPx() {
@@ -10789,16 +10885,15 @@ void main() {
   }
 
   /**
-   * Send is visible once the pill is open for typing and enabled once there is
-   * something to send. It disappears entirely while a steer is in flight, the
-   * same way the mic does: a second submit during the lock has nowhere to go.
+   * Send is visible once the pill expands (or has text) so the collapsed 104px
+   * pill keeps room for the full "Steer…" placeholder while auto-focused. It
+   * disappears while a steer is in flight, the same way the mic does.
    */
   function syncPageChatSendButton() {
     if (!pageChatSendBtn) return;
     const P = pageChatPalette();
     const hasText = !!pageChatInput?.value.trim();
-    const focused = pageChatInput && activeElementDeep() === pageChatInput;
-    const visible = !steerLocked && (pageChatExpanded || hasText || focused);
+    const visible = !steerLocked && (pageChatExpanded || hasText);
     pageChatSendBtn.style.display = visible ? 'inline-flex' : 'none';
     pageChatSendBtn.disabled = !visible || !hasText;
     pageChatSendBtn.style.background = P.accent;
@@ -11138,7 +11233,7 @@ void main() {
     if (!pageChatEl || !pageChatInput) return false;
     pageChatExpanded = true;
     pageChatEl.dataset.expanded = 'true';
-    syncGlobalBarExpandedLabels(false);
+    syncGlobalBarExpandedLabels();
     pageChatEl.style.width = pageChatExpandedWidth();
     pageChatEl.style.cursor = steerLocked ? 'default' : 'text';
     pageChatInput.placeholder = PAGE_CHAT_PLACEHOLDER_EXPANDED;
@@ -11187,10 +11282,9 @@ void main() {
     clearSteerAwaitTimer();
     steerAwaitTimer = setTimeout(() => {
       if (!steerLocked || steerRequestId !== id) return;
-      unlockSteerChat({
-        error: steerTimeoutMessage(),
-        restoreMessage: steerPendingMessage,
-      });
+      // The steer stays queued on the server until the agent replies, so refilling the input would invite a duplicate.
+      steerTimedOutIds.add(id);
+      settleSteer(id, 'timed_out', { message: steerTimeoutMessage() });
     }, STEER_AWAIT_TIMEOUT_MS);
   }
 
@@ -11202,10 +11296,10 @@ void main() {
   function steerTimeoutMessage() {
     const head = 'Steer timed out after 2 minutes. ';
     if (steerQueuedBehindGeneration()) {
-      return head + 'The agent is still busy with the current generation - your message was not lost, but it never got picked up. Send it again once the variants land.';
+      return head + 'The agent is still busy with the current generation. Your message is queued and the agent picks it up once the variants land.';
     }
     if (!agentPollingConnected) {
-      return head + 'No agent is polling right now. Run live-poll.mjs, then send it again.';
+      return head + 'No agent is polling right now. Your message is queued: ask your agent to resume live mode and it picks it up.';
     }
     return head + 'The agent picked it up but never replied with steer_done. Check the agent session for a stalled or failed steer.';
   }
@@ -11241,9 +11335,8 @@ void main() {
   function unlockSteerChat(opts) {
     clearSteerAwaitTimer();
     const restoreMessage = typeof opts?.restoreMessage === 'string' ? opts.restoreMessage : '';
-    const keepExpanded = Boolean(opts?.error && restoreMessage);
+    const keepExpanded = Boolean(restoreMessage);
     steerLocked = false;
-    const completedId = steerRequestId;
     steerRequestId = null;
     if (!pageChatEl) return;
     pageChatEl.dataset.processing = 'false';
@@ -11281,16 +11374,9 @@ void main() {
     }
     steerPendingMessage = keepExpanded ? restoreMessage : '';
     steerInputWasFocused = false;
+    syncGlobalBarExpandedLabels();
     syncPageChatChrome();
     syncPageChatFocusRing();
-    if (opts?.error) showToast(String(opts.error), 5000);
-    else if (opts?.message) showToast(String(opts.message), 4000);
-    if (completedId) {
-      sendSteerCheckpoint(completedId, opts?.error ? 'steer_error' : 'steer_done', {
-        message: opts?.message || opts?.error || '',
-        file: opts?.file || '',
-      });
-    }
     if (keepExpanded && touchPrimary()) preparePageChatInputForTyping();
     else if (keepExpanded) focusPageChatInput('steer-error-restore');
     else syncPageChatFocus('steer-unlock');
@@ -11303,14 +11389,14 @@ void main() {
   function isEmbeddedPreviewBrowser() {
     const ua = navigator.userAgent || '';
     if (/Electron/i.test(ua)) return true;
-    if (/Cursor/i.test(ua)) return true;
+    if (/Cursor|Grok\s*Build/i.test(ua)) return true;
     try {
       return !!(window.cursor || window.__CURSOR__ || window.__GLASS_BROWSER__);
     } catch { return false; }
   }
 
   function steerVoiceUnavailableMessage() {
-    return 'Voice input works in Chrome or Safari. Cursor\'s preview browser cannot reach speech services.';
+    return 'Voice input works in Chrome or Safari. Grok Build\'s preview browser cannot reach speech services.';
   }
 
   function steerVoiceErrorMessage(code) {
@@ -11530,7 +11616,7 @@ void main() {
       pageUrl: location.href,
     }).then((res) => {
       if (!res) {
-        unlockSteerChat({ error: 'Could not reach live server', restoreMessage: text });
+        settleSteer(id, 'error', { message: 'Could not reach live server', restoreMessage: text });
         return;
       }
       if (steerInputWasFocused) sendSteerCheckpoint(id, 'steer_input_focused', { focused: true });
@@ -11538,22 +11624,35 @@ void main() {
     });
   }
 
+  /**
+   * Ends one steer by id. outcome is 'done', 'error', or 'timed_out' (the bar
+   * stopped waiting; the steer stays queued and its real outcome follows).
+   * Only the steer that still holds the bar releases it, so a late reply never
+   * disturbs a newer steer.
+   */
+  function settleSteer(id, outcome, { message = '', file = '', toast = message, restoreMessage = '' } = {}) {
+    sendSteerCheckpoint(id, 'steer_' + outcome, { message, file });
+    if (steerRequestId === id) unlockSteerChat({ restoreMessage });
+    if (toast) showToast(toast, outcome === 'done' ? 4000 : 5000);
+  }
+
   function maybeCompleteSteer(msg) {
+    if (msg.type !== 'steer_done' && msg.type !== 'error') return false;
+    const outcome = msg.type === 'steer_done' ? 'done' : 'error';
+    const message = msg.message || (outcome === 'error' ? 'Steer failed' : '');
+    if (steerTimedOutIds.delete(msg.id)) {
+      const toast = outcome === 'done' ? message || 'Queued steer applied' : 'Queued steer failed' + (msg.message ? ': ' + msg.message : '');
+      settleSteer(msg.id, outcome, { message, file: msg.file, toast });
+      return true;
+    }
     if (!steerRequestId || msg.id !== steerRequestId) return false;
-    if (msg.type === 'steer_done') {
-      unlockSteerChat({ message: msg.message, file: msg.file });
-      if (msg.file && /\.svelte(?:$|\?)/.test(String(msg.file))) {
-        setTimeout(() => {
-          if (!steerLocked) showToast('Steer applied. Reload if the page has not refreshed yet.', 5000);
-        }, 4500);
-      }
-      return true;
+    settleSteer(msg.id, outcome, { message, file: msg.file, restoreMessage: outcome === 'error' ? steerPendingMessage : '' });
+    if (outcome === 'done' && msg.file && /\.svelte(?:$|\?)/.test(String(msg.file))) {
+      setTimeout(() => {
+        if (!steerLocked) showToast('Steer applied. Reload if the page has not refreshed yet.', 5000);
+      }, 4500);
     }
-    if (msg.type === 'error') {
-      unlockSteerChat({ error: msg.message || 'Steer failed', restoreMessage: steerPendingMessage });
-      return true;
-    }
-    return false;
+    return true;
   }
 
   function expandPageChat(opts) {
@@ -11573,7 +11672,7 @@ void main() {
     pageChatEl.dataset.expanded = 'false';
     pageChatEl.style.width = PAGE_CHAT_COLLAPSED_W;
     pageChatEl.style.cursor = 'pointer';
-    syncGlobalBarExpandedLabels(globalBarEl?.matches(':hover'));
+    syncGlobalBarExpandedLabels();
     if (blur) {
       pageChatInput.blur();
       pageChatInput.style.pointerEvents = 'none';
@@ -11780,8 +11879,8 @@ void main() {
   // Impeccable mark - same paths as site/components/Header.astro + favicon.svg.
   function brandMarkSvg(color = C.brand, size = 18) {
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${color}" aria-hidden="true">
-      <path d="M5 2.5 L13.5 2.5 L5.5 21.5 L5 21.5 Q2.5 21.5 2.5 19 L2.5 5 Q2.5 2.5 5 2.5 Z"/>
-      <path d="M16.5 2.5 L19 2.5 Q21.5 2.5 21.5 5 L21.5 19 Q21.5 21.5 19 21.5 L8.5 21.5 Z"/>
+      <path d="M5.621 2.5H13.357L6.164 21.5H5.621Q2.5 21.5 2.5 18.379V5.621Q2.5 2.5 5.621 2.5Z"/>
+      <path d="M16.343 2.5H18.379Q21.5 2.5 21.5 5.621V18.379Q21.5 21.5 18.379 21.5H9.15Z"/>
     </svg>`;
   }
 
@@ -12019,7 +12118,7 @@ void main() {
     inner.id = PREFIX + '-global-bar-inner';
     globalBarEl.appendChild(inner);
 
-    // Button factory: icon-only at rest, label slides in on hover/active.
+    // Button factory: icon-only at rest, label slides in while active.
     function makeIconBtn({ id, svg, label, ariaLabel, labelFont, onClick }) {
       const b = el('button', {
         position: 'relative',
@@ -12049,10 +12148,8 @@ void main() {
         if (!labelEl || (!force && b.dataset.active === 'true')) return;
         labelEl.style.maxWidth = '0'; labelEl.style.opacity = '0'; labelEl.style.marginLeft = '0'; labelEl.style.transform = 'translateX(-4px)';
       };
-      // Per-button hover only changes color (no layout). The label expand/
-      // collapse is driven by the bar-level mouseenter/mouseleave so moving
-      // the mouse between adjacent buttons doesn't trigger per-button width
-      // thrashing - the whole bar grows once and shrinks once.
+      // Hover only changes color, never layout: the label shows while the
+      // mode is active (see syncGlobalBarExpandedLabels).
       b.addEventListener('mouseenter', () => { if (b.dataset.active !== 'true') b.style.color = P.text; });
       b.addEventListener('mouseleave', () => { if (b.dataset.active !== 'true') b.style.color = P.textDim; });
       b.addEventListener('click', onClick);
@@ -12319,27 +12416,20 @@ void main() {
       color: P.textDim, fontFamily: FONT, fontSize: '0', lineHeight: '0',
       cursor: 'pointer', transition: 'color 0.12s ease, background 0.12s ease',
     });
+    touchTarget(exitBtn);
     exitBtn.id = PREFIX + '-exit';
     exitBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="3" y1="3" x2="11" y2="11"/><line x1="11" y1="3" x2="3" y2="11"/></svg>';
     exitBtn.title = 'Exit live mode';
     exitBtn.addEventListener('mouseenter', () => { exitBtn.style.color = 'oklch(58% 0.15 35)'; exitBtn.style.background = P.exitHover; });
     exitBtn.addEventListener('mouseleave', () => { exitBtn.style.color = P.textDim; exitBtn.style.background = 'transparent'; });
-    exitBtn.addEventListener('click', () => { sendEvent({ type: 'exit' }); teardown(); });
+    // source: 'user' keeps a reconnect (the reload a carbonize edit triggers) from cancelling it.
+    exitBtn.addEventListener('click', () => {
+      try { sessionStorage.setItem(EXITED_KEY, TOKEN + ' ' + Date.now()); } catch { /* storage blocked */ }
+      sendEvent({ type: 'exit', source: 'user' });
+      teardown();
+    });
     inner.appendChild(exitBtn);
 
-    // Bar-level hover: expand mode labels unless Steer is using the space.
-    // Buttons with dataset.active="true" ignore collapse (their label stays).
-    globalBarEl.addEventListener('mouseenter', () => {
-      syncGlobalBarExpandedLabels(true);
-      syncPageChatExpandedWidth();
-      schedulePendingDockPosition();
-      setTimeout(schedulePendingDockPosition, 260);
-    });
-    globalBarEl.addEventListener('mouseleave', () => {
-      syncGlobalBarExpandedLabels(false);
-      schedulePendingDockPosition();
-      setTimeout(schedulePendingDockPosition, 260);
-    });
     globalBarEl.addEventListener('pointerdown', () => {
       try { window.focus(); } catch { /* in-app preview may block */ }
     }, true);
@@ -12404,7 +12494,7 @@ void main() {
     // If the bar is currently under the cursor, keep all labels expanded -
     // otherwise clicking a toggle that deactivates (e.g. closing DESIGN.md)
     // would collapse its label while the user's mouse is still on the bar.
-    syncGlobalBarExpandedLabels(globalBarEl && globalBarEl.matches(':hover'));
+    syncGlobalBarExpandedLabels();
 
     if (detectBadge) {
       detectBadge.style.display = (detectActive && detectCount > 0) ? 'inline' : 'none';
@@ -12652,7 +12742,7 @@ void main() {
     hasSidecar: false,
     present: null,          // true/false once fetch resolves
     raw: null,              // raw DESIGN.md for the raw tab
-    mdNewerThanJson: false, // stale-hint flag
+    mdNewerThanJson: false, // compatibility stale-hint flag
     loading: false,
     error: null,
     collapsed: {            // narrative-section accordion state
@@ -13148,7 +13238,7 @@ void main() {
     box.className = 'stale';
     box.innerHTML = `
       <span class="stale-dot"></span>
-      <span class="stale-text"><strong>DESIGN.md is newer than .impeccable/design.json.</strong> Run <code>${IMPECCABLE_COMMAND} document</code> to refresh the sidecar.</span>
+      <span class="stale-text"><strong>The design sidecar may be out of date with DESIGN.md.</strong> Run <code>${IMPECCABLE_COMMAND} document</code> to refresh the sidecar.</span>
     `;
     return box;
   }
@@ -13859,7 +13949,7 @@ void main() {
       scout.observe(document.body, { childList: true, subtree: true });
     }
 
-    if (state === 'IDLE' && (pickActive || insertActive)) setLiveState('PICKING');
+    enterPickingIfArmed();
     syncPageInteractionCursor();
     syncPageChatFocus('init-complete');
   }

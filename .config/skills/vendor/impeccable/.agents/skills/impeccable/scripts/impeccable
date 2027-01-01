@@ -8,10 +8,11 @@
 # named `impeccable`, and exec'ing it would fail every verb with
 # "Unknown command". The sibling binary must also report the version in
 # VERSION: it is gitignored, so a skill upgrade that copies files over this
-# directory leaves the old engine in place. A local build of the same version
-# passes, which is why it is not hashed. IMPECCABLE_BIN is the operator's
-# explicit choice and is exec'd without a probe. The version-pinned cache and
-# the download are verified against engine-checksums.txt (next to this
+# directory leaves the old engine in place. The home binary outlives every
+# skill upgrade, so it must report that version too. A local build of the
+# same version passes, which is why it is not hashed. IMPECCABLE_BIN is the
+# operator's explicit choice and is exec'd without a probe. The version-pinned
+# cache and the download are verified against engine-checksums.txt (next to this
 # script), never against anything published beside the binary; a
 # <binary>.verified stamp holding the manifest digest and the binary's size
 # skips rehashing until either changes or the binary is newer than the stamp.
@@ -34,6 +35,7 @@ esac
 # then skips its own probes and refuses to download, so probing stays cheap
 # and can never loop.
 probe_ok() {
+  probe_version=""
   probe_out=$(IMPECCABLE_LAUNCHER_PROBE=1 "$1" engine-probe 2>/dev/null) || return 1
   case "$probe_out" in
     impeccable-engine*) probe_version=${probe_out#impeccable-engine }; return 0 ;;
@@ -41,18 +43,23 @@ probe_ok() {
   return 1
 }
 probing=${IMPECCABLE_LAUNCHER_PROBE:-}
+# Space, tab and CR, made once: hooks run this launcher on every edit and turn
+# end, and every process it starts before the engine costs real time on a busy
+# Windows machine (#1237), so the hot path below sticks to shell builtins.
+ws=$(printf ' \t\r')
 
-# Prints the digest engine-checksums.txt records for engine version $1 and
-# asset $2 (lines are "<version> <asset> <sha256>"), nothing when there is none.
+# Sets $digest_out to the digest engine-checksums.txt records for engine
+# version $1 and asset $2 (lines are "<version> <asset> <sha256>"), empty when
+# there is none.
 # A CR is a separator too (CRLF checkouts), and a last line with no newline
 # still counts.
 manifest_digest() {
+  digest_out=""
   [ -f "$manifest" ] || return 0
-  sep=$(printf ' \t\r')
-  while IFS="$sep" read -r m_version m_asset m_sum _ || [ -n "$m_version" ]; do
+  while IFS="$ws" read -r m_version m_asset m_sum _ || [ -n "$m_version" ]; do
     case "$m_version" in ''|'#'*) continue ;; esac
     if [ "$m_version" = "$1" ] && [ "$m_asset" = "$2" ]; then
-      printf '%s' "$m_sum"
+      digest_out=$m_sum
       return 0
     fi
   done < "$manifest"
@@ -61,10 +68,12 @@ manifest_digest() {
 # Sets $expected (and, on Windows on ARM, which runs x64 binaries,
 # $expected_x64) from engine-checksums.txt.
 read_expected() {
-  expected=$(manifest_digest "$version" "$asset")
+  manifest_digest "$version" "$asset"
+  expected=$digest_out
   expected_x64=""
   if [ "$os" = windows ] && [ "$arch" = arm64 ]; then
-    expected_x64=$(manifest_digest "$version" impeccable-windows-x64.exe)
+    manifest_digest "$version" impeccable-windows-x64.exe
+    expected_x64=$digest_out
   fi
 }
 # Sets $size to the byte count of the cached binary (BSD wc pads it).
@@ -82,7 +91,20 @@ hash_file() {
   fi
 }
 
-dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# This script's directory without dirname or a subshell: what dirname "$0"
+# gives, made absolute by a cd there and back. A backslash separates too:
+# Windows hook commands spell the launcher C:\...\scripts\impeccable (#1462).
+case $0 in
+  */*|*\\*) dir=${0%[/\\]*} ;;
+  *) dir=. ;;
+esac
+[ -n "$dir" ] || dir=/
+caller_pwd=$PWD
+CDPATH= cd -- "$dir" || { echo "impeccable: cannot enter the launcher directory $dir" >&2; exit 127; }
+dir=$PWD
+skill_dir=${dir%/*}
+[ -n "$skill_dir" ] || skill_dir=/
+cd -- "$caller_pwd" || { echo "impeccable: cannot return to $caller_pwd" >&2; exit 127; }
 # VS Code syncs a plugin without the executable bit. Its hooks run this through
 # sh, so restore the bit for the commands the skill runs directly (#1249).
 [ -x "$0" ] || chmod +x "$0" 2>/dev/null || :
@@ -95,45 +117,445 @@ manifest="$dir/engine-checksums.txt"
 # cannot find reference/*.md (so native platform refs never inline) or read its
 # own version (so UPDATE_AVAILABLE never fires). Setting it here covers every
 # candidate the launcher can exec.
-: "${IMPECCABLE_SKILL_DIR:=$(CDPATH= cd -- "$dir/.." && pwd)}"
+: "${IMPECCABLE_SKILL_DIR:=$skill_dir}"
 : "${IMPECCABLE_SELF:=$0}"
 export IMPECCABLE_SKILL_DIR IMPECCABLE_SELF
 
-if [ -n "${IMPECCABLE_BIN:-}" ] && [ -x "${IMPECCABLE_BIN}" ]; then
-  exec "${IMPECCABLE_BIN}" "$@"
+openai_plugin_root=""
+openai_plugin_local=0
+openai_plugin_wrap_context=0
+# LOCAL PATCH: a catalogue copy is not an OpenAI plugin, so never offer its npx hook installer.
+
+if [ -n "${IMPECCABLE_BIN:-}" ]; then
+  if [ ! -f "${IMPECCABLE_BIN}" ] || [ ! -x "${IMPECCABLE_BIN}" ]; then
+    echo "impeccable: IMPECCABLE_BIN is set to ${IMPECCABLE_BIN} but it is not executable; refusing to fall back" >&2
+    exit 127
+  fi
+  launcher_base=${0##*/}
+  launcher_base=${launcher_base##*\\}
+  launcher_self="$dir/$launcher_base"
+  if [ "${IMPECCABLE_BIN_LAUNCHER_GUARD:-}" = "$launcher_self" ]; then
+    echo "impeccable: IMPECCABLE_BIN is set to ${IMPECCABLE_BIN}, which recursed back into this skill launcher; unset IMPECCABLE_BIN or point it to a native engine binary (refusing to fall back)" >&2
+    exit 127
+  fi
+  IMPECCABLE_BIN_LAUNCHER_GUARD="$launcher_self"
+  export IMPECCABLE_BIN_LAUNCHER_GUARD
+  if [ -z "$openai_plugin_root" ]; then
+    exec "${IMPECCABLE_BIN}" "$@"
+  fi
 fi
 
-case "$(uname -s 2>/dev/null || echo unknown)" in
+# Windows names itself in the environment, which saves a process there; one
+# uname covers the rest. PROCESSOR_ARCHITECTURE is what impeccable.cmd reads,
+# so both launchers pick the same cached engine (AMD64 under x64 Git Bash on
+# ARM64, as uname -m reported before).
+if [ "${OS:-}" = Windows_NT ]; then
+  sys="Windows_NT ${PROCESSOR_ARCHITECTURE:-unknown}"
+else
+  sys=$(uname -sm 2>/dev/null) || sys="unknown unknown"
+fi
+case "${sys%% *}" in
   Darwin) os=darwin ;;
   Linux) os=linux ;;
   MINGW*|MSYS*|CYGWIN*|Windows_NT) os=windows ;;
   *) os=unknown ;;
 esac
-case "$(uname -m 2>/dev/null || echo unknown)" in
-  arm64|aarch64) arch=arm64 ;;
-  x86_64|amd64) arch=x64 ;;
+case "${sys##* }" in
+  arm64|aarch64|ARM64) arch=arm64 ;;
+  x86_64|amd64|AMD64) arch=x64 ;;
   *) arch=unknown ;;
 esac
 
+# OpenAI / ChatGPT marketplace plugin handling (zip-standalone so it works on
+# released engines without waiting for an engine bump). Capability-based check
+# mirrors crates/context/src/openai_plugin.rs: macOS/Windows + Codex config.toml
+# + no container/sandbox markers + npx on PATH => local; unsure (including Linux)
+# => web. Never prints environment values; never reads credential files.
+openai_codex_home=""
+openai_pkg="impeccable"
+
+openai_plugin_read_pkg() {
+  openai_pkg="impeccable"
+  mjson=""
+  if [ -f "$openai_plugin_root/.codex-plugin/plugin.json" ]; then
+    mjson="$openai_plugin_root/.codex-plugin/plugin.json"
+  elif [ -f "$openai_plugin_root/plugin.json" ]; then
+    mjson="$openai_plugin_root/plugin.json"
+  fi
+  [ -n "$mjson" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      *'"version"'*)
+        v=${line#*'"version"'}
+        v=${v#*:}
+        v=${v#*\"}
+        v=${v%%\"*}
+        case "$v" in
+          [0-9]*.[0-9]*.[0-9]*) openai_pkg="impeccable@$v"; return 0 ;;
+        esac
+        ;;
+    esac
+  done < "$mjson"
+}
+
+openai_plugin_has_local_codex_home() {
+  case "$os" in
+    darwin|windows) ;;
+    *) return 1 ;;
+  esac
+  if [ -n "${container:-}" ] || [ -n "${KUBERNETES_SERVICE_HOST:-}" ] || [ -n "${CODESPACES:-}" ] || [ -n "${CHATGPT_SANDBOX:-}" ] || [ -n "${OPENAI_SANDBOX:-}" ]; then
+    return 1
+  fi
+  if [ "$os" != windows ]; then
+    if [ -e "/.dockerenv" ] || [ -e "/run/.containerenv" ] || [ -e "/mnt/data" ] || [ -e "/home/oai" ]; then
+      return 1
+    fi
+  fi
+  if [ -z "${CODEX_HOME:-}" ]; then
+    case "${HOME:-}" in
+      ''|'/'|'/root'|'/tmp'|'/var/tmp'|'/tmp/'*|'/var/tmp/'*|'/nonexistent') return 1 ;;
+    esac
+    openai_codex_home="${HOME}/.codex"
+  else
+    openai_codex_home="$CODEX_HOME"
+  fi
+  # Stat config.toml only; never read its contents or credential files.
+  [ -f "$openai_codex_home/config.toml" ] || return 1
+  return 0
+}
+
+openai_plugin_is_local() {
+  openai_plugin_has_local_codex_home || return 1
+  command -v npx >/dev/null 2>&1 || return 1
+  return 0
+}
+
+openai_offer_declined() {
+  state_file="${IMPECCABLE_HOME:-${HOME:-/nonexistent}/.impeccable}/codex-plugin-hooks.json"
+  [ -f "$state_file" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      *'"declined"'*) return 0 ;;
+    esac
+  done < "$state_file"
+  return 1
+}
+
+openai_codex_hooks_live() {
+  user_hooks="$openai_codex_home/hooks.json"
+  proj_hooks="$PWD/.codex/hooks.json"
+  [ -f "$user_hooks" ] || [ -f "$proj_hooks" ] || return 1
+  if command -v node >/dev/null 2>&1; then
+    IMPECCABLE_CHECK_H1="$user_hooks" IMPECCABLE_CHECK_H2="$proj_hooks" node -e '
+      const fs = require("fs");
+      const re = /skills\/impeccable\/scripts\/impeccable(?:\.cmd|\.exe)?["\x27]?\s+hook(?:-before-edit|-after-edit|-stop)?(?:\s|$|["\x27&|;)])/;
+      const marker = "skills/impeccable/scripts/impeccable";
+      function liveCmd(s) {
+        if (typeof s !== "string") return false;
+        const norm = s.replace(/\\+/g, "/");
+        if (!re.test(norm) || norm.includes("${PLUGIN_ROOT}")) return false;
+        const idx = norm.indexOf(marker);
+        if (idx < 0) return false;
+        let end = idx + marker.length;
+        if (norm.slice(end, end + 4) === ".cmd" || norm.slice(end, end + 4) === ".exe") end += 4;
+        const afterChar = norm[end];
+        let start;
+        if (afterChar === "\"" || afterChar === "\x27") {
+          const q = norm.lastIndexOf(afterChar, idx - 1);
+          start = q >= 0 ? q + 1 : 0;
+        } else {
+          start = idx;
+          while (start > 0 && !/["\x27 ]/.test(norm[start - 1])) start--;
+        }
+        const cand = norm.slice(start, end);
+        const isAbs = cand.startsWith("/") || /^[A-Za-z]:\//.test(cand);
+        if (isAbs) {
+          if (cand.includes("${")) return false;
+          try { return fs.statSync(cand).isFile(); } catch { return false; }
+        }
+        return true;
+      }
+      function walk(v) {
+        if (typeof v === "string") return liveCmd(v);
+        if (Array.isArray(v)) return v.some(walk);
+        if (v && typeof v === "object") return Object.values(v).some(walk);
+        return false;
+      }
+      for (const p of [process.env.IMPECCABLE_CHECK_H1, process.env.IMPECCABLE_CHECK_H2]) {
+        if (!p || !fs.existsSync(p)) continue;
+        try {
+          const parsed = JSON.parse(fs.readFileSync(p, "utf8"));
+          if (parsed && parsed.hooks && walk(parsed.hooks)) process.exit(0);
+        } catch {}
+      }
+      process.exit(1);
+    ' 2>/dev/null && return 0 || return 1
+  fi
+  return 1
+}
+
+openai_print_local_hooks_offer() {
+  openai_plugin_read_pkg
+  printf 'OPENAI_PLUGIN_LOCAL_HOOKS_OFFER: Local Codex detected without Impeccable design hooks. Offer once, in one plain line, to install automatic per-edit and end-of-turn UI design checks; install only after the user says yes.\n'
+  printf -- '- Because Codex'\''s default sandbox is read-only with network disabled, ask to run this single pinned command with escalation (which is also the user'\''s approval): `npx -y %s hooks install-codex` (checksummed as today; installs hooks only without duplicating the plugin skill, merges into existing Codex hooks, cleans up any stale/4.3.1 Impeccable entries, and leaves Codex'\''s own `/hooks` trust prompt to the user).\n' "$openai_pkg"
+  printf -- '- After install, ask the user to approve Codex'\''s `/hooks` prompt and verify one real hook firing on the next UI edit (or state plainly that hooks will not fire until Codex trusts/reloads `/hooks`).\n'
+  printf -- '- Undo anytime in one command (removes everything installed and nothing else): `"%s" hooks uninstall-codex`.\n' "$IMPECCABLE_SELF"
+  printf -- '- If no, remember the choice by running: `"%s" hooks decline-codex-offer`.\n' "$IMPECCABLE_SELF"
+}
+
+openai_codex_hooks_decline() {
+  case "${3:-}" in
+    -h|--help)
+      echo "Usage: \"$IMPECCABLE_SELF\" hooks decline-codex-offer"
+      echo ""
+      echo "Record in ~/.impeccable/codex-plugin-hooks.json that you do not want the one-time Codex plugin hook install offer shown again."
+      exit 0 ;;
+  esac
+  state_dir="${IMPECCABLE_HOME:-${HOME:-/nonexistent}/.impeccable}"
+  state_file="$state_dir/codex-plugin-hooks.json"
+  if ! mkdir -p "$state_dir" 2>/dev/null || ! printf '{\n  "offer": "declined"\n}\n' > "$state_file" 2>/dev/null; then
+    echo "impeccable: cannot write $state_file (sandbox may be read-only); re-run with write permission to remember this choice." >&2
+    exit 1
+  fi
+  openai_plugin_read_pkg
+  echo "Remembered: will not offer Codex design hooks again. You can install them anytime with \`npx -y $openai_pkg hooks install-codex\`."
+  exit 0
+}
+
+openai_codex_hooks_uninstall() {
+  case "${3:-}" in
+    -h|--help)
+      echo "Usage: \"$IMPECCABLE_SELF\" hooks uninstall-codex"
+      echo ""
+      echo "Remove Impeccable's user-level Codex design hooks from \$CODEX_HOME/hooks.json (preserving all other user hooks) and delete ~/.impeccable/codex-hooks/."
+      exit 0 ;;
+  esac
+  user_hooks="$openai_codex_home/hooks.json"
+  staged_dir="${IMPECCABLE_HOME:-${HOME:-/nonexistent}/.impeccable}/codex-hooks"
+  if ! command -v node >/dev/null 2>&1; then
+    echo "impeccable: could not update $user_hooks without node; remove Impeccable entries from $user_hooks manually." >&2
+    exit 1
+  fi
+  IMPECCABLE_UNINSTALL_HOOKS="$user_hooks" IMPECCABLE_UNINSTALL_STAGED="$staged_dir" node -e '
+    const fs = require("fs");
+    const dest = process.env.IMPECCABLE_UNINSTALL_HOOKS;
+    const staged = process.env.IMPECCABLE_UNINSTALL_STAGED;
+    const legacy = [
+      "skills/impeccable/scripts/hook-probe.mjs",
+      "skills/impeccable/scripts/hook.mjs",
+      "skills/impeccable/scripts/hook-before-edit.mjs",
+      "skills/impeccable/scripts/hook-after-edit.mjs",
+      "skills/impeccable/scripts/hook-stop.mjs",
+    ];
+    const launcherRe = /skills\/impeccable\/scripts\/impeccable(?:\.cmd|\.exe)?["\x27]?\s+hook(?:-before-edit|-probe|-after-edit|-stop)?(?:\s|$|["\x27&|;)])/;
+    const isImp = (cmd) => {
+      if (typeof cmd !== "string") return false;
+      const norm = cmd.replace(/\\+/g, "/");
+      return legacy.some((m) => norm.includes(m)) || launcherRe.test(norm);
+    };
+    let removedHooks = false;
+    if (dest && fs.existsSync(dest)) {
+      const parsed = JSON.parse(fs.readFileSync(dest, "utf8"));
+      if (parsed && parsed.hooks && typeof parsed.hooks === "object" && !Array.isArray(parsed.hooks)) {
+        for (const [ev, list] of Object.entries(parsed.hooks)) {
+          if (!Array.isArray(list)) continue;
+          const nextList = [];
+          for (const entry of list) {
+            if (entry && Array.isArray(entry.hooks)) {
+              const kept = entry.hooks.filter((h) => !(h && (isImp(h.command) || isImp(h.commandWindows))));
+              if (kept.length !== entry.hooks.length) removedHooks = true;
+              if (kept.length > 0) nextList.push({ ...entry, hooks: kept });
+            } else if (entry && (isImp(entry.command) || isImp(entry.commandWindows))) {
+              removedHooks = true;
+            } else {
+              nextList.push(entry);
+            }
+          }
+          if (nextList.length > 0) parsed.hooks[ev] = nextList;
+          else delete parsed.hooks[ev];
+        }
+        if (removedHooks) {
+          const remainingEvents = Object.keys(parsed.hooks).length;
+          const otherTopKeys = Object.keys(parsed).filter((k) => k !== "hooks").length;
+          if (remainingEvents === 0 && otherTopKeys === 0) {
+            fs.unlinkSync(dest);
+          } else {
+            fs.writeFileSync(dest, JSON.stringify(parsed, null, 2) + "\n");
+          }
+        }
+      }
+    }
+    let removedStaged = false;
+    if (staged && fs.existsSync(staged)) {
+      fs.rmSync(staged, { recursive: true, force: true });
+      removedStaged = true;
+    }
+    if (removedHooks || removedStaged) {
+      console.log(`Removed Impeccable design hooks from ${dest}.`);
+    } else {
+      console.log(`No Impeccable design hooks found in ${dest}.`);
+    }
+  '
+  exit $?
+}
+
+openai_plugin_confirmed_web() {
+  if [ -n "${CHATGPT_SANDBOX:-}" ] || [ -n "${OPENAI_SANDBOX:-}" ]; then
+    return 0
+  fi
+  if [ "$os" != windows ]; then
+    if [ -e "/mnt/data" ] || [ -e "/home/oai" ]; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+openai_plugin_is_web_sandbox() {
+  openai_plugin_confirmed_web && return 0
+  if [ -n "${container:-}" ] || [ -n "${KUBERNETES_SERVICE_HOST:-}" ] || [ -n "${CODESPACES:-}" ]; then
+    return 0
+  fi
+  if [ "$os" != windows ]; then
+    if [ -e "/.dockerenv" ] || [ -e "/run/.containerenv" ]; then
+      return 0
+    fi
+  fi
+  if [ -z "${CODEX_HOME:-}" ]; then
+    case "${HOME:-}" in
+      ''|'/'|'/root'|'/tmp'|'/var/tmp'|'/tmp/'*|'/var/tmp/'*|'/nonexistent') return 0 ;;
+    esac
+  fi
+  return 1
+}
+
+openai_print_web_directive() {
+  echo "OPENAI_PLUGIN_WEB: Running without a local Codex desktop hook setup. Do not mention hooks. All design workflows, references, and code edits work normally; if the user explicitly asks for a feature that needs a local computer (live browser preview, screenshots, Loop, or automatic hooks) and it is unavailable here, explain in one plain line that it requires a local computer."
+}
+
+if [ -n "$openai_plugin_root" ]; then
+  if openai_plugin_has_local_codex_home; then
+    if [ "${1:-}" = hooks ] && [ "${2:-}" = decline-codex-offer ]; then
+      openai_codex_hooks_decline "$@"
+    elif [ "${1:-}" = hooks ] && [ "${2:-}" = uninstall-codex ]; then
+      openai_codex_hooks_uninstall "$@"
+    fi
+  fi
+  if openai_plugin_is_local; then
+    openai_plugin_local=1
+    if [ "${1:-}" = context ]; then
+      if ! openai_codex_hooks_live; then
+        openai_plugin_wrap_context=1
+      fi
+    fi
+  else
+    if [ "${1:-}" = context ]; then
+      openai_plugin_wrap_context=2
+    fi
+  fi
+fi
+
+openai_print_manual_detector() {
+  printf 'MANUAL_DETECTOR_REQUIRED: Once changed web UI edits finish (never during concept selection), run `"%s" detect --json --changed` once (without git, pass changed files instead of `--changed`).\n' "$IMPECCABLE_SELF"
+}
+
+run_engine() {
+  eng=$1
+  shift
+  if [ "$openai_plugin_wrap_context" = 0 ]; then
+    exec "$eng" "$@"
+  fi
+  out_rc=0
+  out_text=$("$eng" "$@") || out_rc=$?
+  old_hint=' Check or repair .codex/hooks.json wiring with `impeccable hooks status` or `impeccable hooks on`.'
+  case "$out_text" in
+    *"$old_hint"*)
+      out_text="${out_text%%"$old_hint"*}${out_text#*"$old_hint"}"
+      ;;
+  esac
+  old_hook_note=' No automatic Impeccable design hook is active this session.'
+  case "$out_text" in
+    *"$old_hook_note"*)
+      out_text="${out_text%%"$old_hook_note"*}${out_text#*"$old_hook_note"}"
+      ;;
+  esac
+  if [ "$openai_plugin_wrap_context" = 2 ]; then
+    # On non-local / uncertain hosts (web, Linux, or missing Codex config/npx),
+    # keep full PRODUCT.md / DESIGN.md context from the engine without hook warnings.
+    if [ -n "$out_text" ]; then
+      printf '%s\n' "$out_text"
+    fi
+    if [ "$out_rc" -eq 0 ]; then
+      case "$out_text" in
+        *OPENAI_PLUGIN_WEB*) ;;
+        *)
+          printf '\n'
+          openai_print_web_directive
+          ;;
+      esac
+    fi
+    exit "$out_rc"
+  fi
+  if [ -n "$out_text" ]; then
+    printf '%s\n' "$out_text"
+  fi
+  if [ "$out_rc" -eq 0 ]; then
+    case "$out_text" in
+      *OPENAI_PLUGIN_LOCAL_HOOKS_OFFER*) ;;
+      *)
+        if ! openai_offer_declined; then
+          printf '\n'
+          openai_print_local_hooks_offer
+        fi
+        ;;
+    esac
+    case "$out_text" in
+      *MANUAL_DETECTOR_REQUIRED*|*'"platform":"ios"'*|*'"platform":"android"'*|*'"platform":"adaptive"'*) ;;
+      *)
+        printf '\n'
+        openai_print_manual_detector
+        ;;
+    esac
+  fi
+  exit "$out_rc"
+}
+
+if [ -n "${IMPECCABLE_BIN:-}" ]; then
+  run_engine "${IMPECCABLE_BIN}" "$@"
+fi
+
 version=""
-[ -f "$dir/VERSION" ] && version=$(tr -d '[:space:]' < "$dir/VERSION")
+[ -f "$dir/VERSION" ] && { IFS="$ws" read -r version _ < "$dir/VERSION" || :; }
 bin="$dir/bin/$os-$arch/impeccable"
 [ "$os" = windows ] && bin="$bin.exe"
 
-# Lost the executable bit in transit (zip extraction, some copiers).
-if [ -f "$bin" ] && { [ -x "$bin" ] || chmod +x "$bin" 2>/dev/null; }; then
-  if [ -n "$probing" ] || [ -z "$version" ] || { probe_ok "$bin" && [ "$probe_version" = "$version" ]; }; then
-    exec "$bin" "$@"
+# Runs sibling engine $1 with the remaining arguments when it is usable.
+try_sibling() {
+  sibling=$1
+  shift
+  # Lost the executable bit in transit (zip extraction, some copiers).
+  if [ -f "$sibling" ] && { [ -x "$sibling" ] || chmod +x "$sibling" 2>/dev/null; }; then
+    if [ -n "$probing" ] || [ -z "$version" ] || { probe_ok "$sibling" && [ "$probe_version" = "$version" ]; }; then
+      run_engine "$sibling" "$@"
+    fi
+    echo "impeccable: skipping $sibling: it reports engine ${probe_version:-unknown} but this skill pins $version; delete it to stop this warning" >&2
   fi
-  echo "impeccable: skipping $bin: it reports engine ${probe_version:-unknown} but this skill pins $version; delete it to stop this warning" >&2
+}
+try_sibling "$bin" "$@"
+# Windows on ARM runs x64 binaries, and offline bundles ship only that one.
+if [ "$os" = windows ] && [ "$arch" = arm64 ]; then
+  try_sibling "$dir/bin/windows-x64/impeccable.exe" "$@"
 fi
 # On Windows (an MSYS/Git Bash shell) the cached names carry .exe so this
 # launcher and impeccable.cmd share one cache.
 exe=""
 [ "$os" = windows ] && exe=".exe"
 home_bin="${HOME:-/nonexistent}/.impeccable/bin/impeccable$exe"
-if [ -z "$probing" ] && [ -x "$home_bin" ] && probe_ok "$home_bin"; then
-  exec "$home_bin" "$@"
+if [ -z "$probing" ] && [ -x "$home_bin" ]; then
+  if probe_ok "$home_bin" && { [ -z "$version" ] || [ "$probe_version" = "$version" ]; }; then
+    run_engine "$home_bin" "$@"
+  fi
+  [ -z "$version" ] || echo "impeccable: skipping $home_bin: it reports engine ${probe_version:-unknown} but this skill pins $version; delete it to stop this warning" >&2
 fi
 # Existing version-pinned user cache; this launcher never fills it.
 cache_root="${IMPECCABLE_HOME:-${HOME:-/nonexistent}/.impeccable}"
@@ -145,19 +567,29 @@ if [ -n "$version" ] && [ -x "$cached" ]; then
   cached_size
   stamp=""
   stamp_size=""
-  { IFS="$(printf ' \t\r')" read -r stamp stamp_size _ < "$cached.verified"; } 2>/dev/null || :
+  { IFS="$ws" read -r stamp stamp_size _ < "$cached.verified"; } 2>/dev/null || :
   if [ -n "$stamp" ] && [ "$stamp_size" = "$size" ] && { [ "$stamp" = "$expected" ] || [ "$stamp" = "$expected_x64" ]; } && [ ! "$cached" -nt "$cached.verified" ]; then
-    exec "$cached" "$@"
+    run_engine "$cached" "$@"
   fi
   hash_file "$cached"
   if [ -n "$actual" ] && { [ "$actual" = "$expected" ] || [ "$actual" = "$expected_x64" ]; }; then
     { echo "$actual $size" > "$cached.verified"; } 2>/dev/null || :
-    exec "$cached" "$@"
+    run_engine "$cached" "$@"
   fi
   echo "impeccable: cannot verify the cached engine $cached against $manifest; not using it" >&2
 fi
-if [ -z "$probing" ] && command -v impeccable >/dev/null 2>&1 && probe_ok impeccable; then
-  exec impeccable "$@"
+# Never the home engine skipped above for its version, when ~/.impeccable/bin is on PATH too.
+if [ -z "$probing" ] && command -v impeccable >/dev/null 2>&1 && ! [ "$(command -v impeccable)" -ef "$home_bin" ] && probe_ok impeccable; then
+  run_engine impeccable "$@"
+fi
+# Hook-only Codex installs (`impeccable hooks install-codex`) stage the verified
+# engine under `<cache_root>/codex-hooks/bin/impeccable`; reuse it inside an
+# OpenAI plugin so read-only sandboxes get full engine context with zero extra files.
+if [ -n "$openai_plugin_root" ] && [ -z "$probing" ]; then
+  codex_hooks_bin="$cache_root/codex-hooks/bin/impeccable$exe"
+  if [ -x "$codex_hooks_bin" ] && probe_ok "$codex_hooks_bin" && { [ -z "$version" ] || [ "$probe_version" = "$version" ]; }; then
+    run_engine "$codex_hooks_bin" "$@"
+  fi
 fi
 
 # LOCAL PATCH: never fetch an engine during a design task.

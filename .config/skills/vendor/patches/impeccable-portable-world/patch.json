@@ -1,0 +1,6 @@
+{
+  "reason": "Use runtime-supported permissions, and choose directions in chat when no engine is provisioned",
+  "files": [
+    "impeccable/.agents/skills/impeccable/reference/new-work-world.md"
+  ]
+}

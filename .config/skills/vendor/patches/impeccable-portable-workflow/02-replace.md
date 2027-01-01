@@ -1,1 +1,1 @@
-Start the page through the active runtime's permitted execution path. Escalate only for an observed failure when that runtime permits approval.
+This catalogue folder does not register custom agents, so include the matching bundled role instructions with the input packet when spawning an ordinary agent; wait with one long timeout
