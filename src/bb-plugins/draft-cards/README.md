@@ -67,6 +67,8 @@ Looping in @alex with the updated backoff table.
 
 `server.ts` contributes one short instruction through `bb.agents.contributeInstructions()`. BB applies it when a session starts, so agents can still miss it in long threads. **Copy for Slack** covers those cases.
 
+The instruction defers to a plugin's own draft tool for the same destination. For example, agents use `whatsapp_draft_write` when a thread has it, and a `draft.whatsapp` fence otherwise.
+
 ## Development
 
 ```zsh

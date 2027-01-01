@@ -25,11 +25,17 @@ describe('DRAFT_CARDS_INSTRUCTION', () => {
     expect(DRAFT_CARDS_INSTRUCTION).toContain('key: value headers go above ---');
   });
 
+  it("defers to a plugin's own draft tool for the same destination", () => {
+    expect(DRAFT_CARDS_INSTRUCTION).toContain(
+      'If a plugin has a draft tool for the destination, use it instead of a fence.',
+    );
+  });
+
   it('stays short', () => {
     const words = DRAFT_CARDS_INSTRUCTION.trim().split(/\s+/);
     const lexicalUnits = DRAFT_CARDS_INSTRUCTION.match(/[A-Za-z0-9]+|[^\sA-Za-z0-9]/g) ?? [];
 
-    expect(words.length).toBeLessThanOrEqual(40);
-    expect(lexicalUnits.length).toBeLessThanOrEqual(65);
+    expect(words.length).toBeLessThanOrEqual(55);
+    expect(lexicalUnits.length).toBeLessThanOrEqual(85);
   });
 });
