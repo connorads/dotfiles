@@ -42,8 +42,11 @@ forward from each change point along the three channels effects travel -
 return values a caller reads, mutation of passed-in objects, and writes to
 static/global state - and find the pinch point (Feathers): the narrowest
 method or two that all those effects funnel through. Write one covering test
-there; it pins the whole cluster while you refactor beneath it. Narrow to
-per-class tests once the area is safe, then delete the covering test.
+there; it pins the whole cluster while you refactor beneath it. Keep the
+pinch-point test if it sits on a stable public contract; delete it only when
+it pinned a temporary internal seam (confirming surviving public-boundary tests
+guard every rule, per `testing` → Deleting Tests), and add focused behavioural
+tests at each new module's public boundary.
 Language firewalls bound the search - private fields, immutability, and
 value semantics are effects you need not trace past - but package/protected
 scope, references aliased and held after construction, and language escape
@@ -72,11 +75,12 @@ those unprotected edits provably safe, not merely careful:
   overloading satisfy silently - deleting a method that also exists on a
   base class raises no error and hides real callers - so this finds
   structural uses, not polymorphic ones.
-- Reordering statements and splitting expressions are functional changes,
-  not refactors: no tool verifies them, and a green characterisation test
-  can still hide a broken extraction - narrowing a type (double→int)
-  truncates silently unless an input forces the conversion to bite. Choose
-  inputs that exercise each conversion on the moved path.
+- Manual statement reordering and expression splitting without tool verification
+  can silently change evaluation order or narrow types (double→int truncates
+  silently unless an input forces the conversion to bite), and a green
+  characterisation test can still hide the regression. Prefer IDE/LSP
+  refactorings (Slide Statements, Extract Variable) and choose inputs that
+  exercise each conversion on the moved path.
 
 ## Requalify behaviour - modernising is not feature parity
 
@@ -99,10 +103,11 @@ Order chosen for risk reduction per unit of retrofit effort on a legacy app:
 
 1. Reproducible build plus a smoke-test promotion gate: boots, serves, core
    happy path. Cheapest signal, stops broken artefacts cold.
-2. Application-level feature flags. They separate deploy from release and give
-   an instant kill switch with no redeploy - and need no infrastructure
-   retrofit, which is why they precede canary. Flags are debt too: each needs
-   an owner and a retirement condition, like any scaffolding.
+2. Runtime-evaluated application feature flags. They separate deploy from
+   release and give a fast kill switch with no redeploy (within SDK polling or
+   cache bounds; static build flags still need redeploy) - and need no
+   infrastructure retrofit, which is why they precede canary. Flags are debt
+   too: each needs an owner and a retirement condition, like any scaffolding.
 3. Progressive exposure using those flags: team → internal → beta → small
    percentage → everyone.
 4. A small watched-metric set against baseline: request error rate, p99
@@ -110,10 +115,10 @@ Order chosen for risk reduction per unit of retrofit effort on a legacy app:
 5. Only then: blue-green/canary infrastructure and automated rollback
    analysis.
 
-Roll-back beats roll-forward while trust is low: flag-off is instant and
-reversible; schema changes are not - which is exactly why schema work stays
-expand/contract (see migration-patterns.md) so the risky app-level change is
-the flag-guarded, reversible one.
+Roll-back beats roll-forward while trust is low: toggling a runtime flag off is
+fast and reversible; schema changes are not - which is exactly why schema work
+stays expand/contract (see migration-patterns.md) so the risky app-level change
+is the flag-guarded, reversible one.
 
 ## The AI-generated codebase: what's actually different
 
@@ -136,9 +141,10 @@ the rescue and matters *more*, not less. The recurring deltas:
   not just HEAD; rotate everything found rather than moving it; kill
   client-bundle exposure via framework public prefixes (`NEXT_PUBLIC_`,
   `VITE_`); add cloud-spend alerts as a leak backstop.
-- **Repeated fix-prompting compounds defects.** When an AI-authored unit is
-  wrong, prefer pinning behaviour and cleanly rewriting the small unit under
-  the net over iterating patches on top of it.
+- **Know when to stop patching an AI-authored unit.** Execution feedback helps
+  local fixes, but repeated blind patch rounds on a tangled unit often compound
+  complexity; once two repair rounds stall, pin behaviour and rewrite the small
+  unit cleanly under the net.
 
 ## Using agents on the rescue
 

@@ -38,10 +38,11 @@ Before restructuring anything, both halves of the safety net must exist:
   does, warts included. Never fix a bug while pinning: a corrected snapshot
   poisons the net. If the wart matters, record it and fix it as its own change
   afterwards, under the net.
-- **Deployment confidence** - reproducible build, a smoke-test gate, and an
-  instant rollback path. On a legacy app, application-level feature flags come
-  before canary infrastructure: no traffic-routing retrofit, and a kill switch
-  that needs no redeploy.
+- **Deployment confidence** - reproducible build, a smoke-test gate, and a
+  fast rollback path. On a legacy app, runtime-evaluated application feature
+  flags come before canary infrastructure: no traffic-routing retrofit, and a
+  kill switch that needs no redeploy (accounting for SDK polling/cache bounds;
+  static build-time flags still require redeploy).
 
 Teams reliably build the first half and skip the second; tests without cheap
 rollback still make every refactor scary to ship. Treat the pair as one
@@ -85,6 +86,7 @@ act on:
   churn × complexity at function scope - Tornhill's *X-Ray*: map each
   revision's hunks to functions, rank by change count × length - and act on
   the one churning method, not the file.
+
 - **The pain is a hidden dependency.** Files that keep changing in the same
   commits are coupled in time even when no dependency shows in the code; that
   invisibility is the point, so mine it rather than reason from source:
@@ -161,7 +163,8 @@ started - two sources of truth, permanently.
 | Taking over an inherited, untested, or AI/vibe-coded codebase: characterisation and seams, test placement via pinch points, safe pre-net edits, deployment-confidence bootstrap, AI-specific pathologies and agent guardrails | [references/legacy-rescue.md](references/legacy-rescue.md) |
 
 Boundaries: `architecture` defines the destination and its module boundaries;
-`testing` owns test design in depth; `mechanical-enforcement` owns the exact
+`testing` owns test design in depth; `verification` owns shadow-read and
+differential comparison harnesses; `mechanical-enforcement` owns the exact
 lint/architecture rules; this skill owns sequencing the journey.
 
 `evals/evals.json` holds this skill's regression probes, judge checklist, and

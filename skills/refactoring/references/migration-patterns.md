@@ -62,14 +62,35 @@ For swapping something many call sites depend on (ORM, payment provider,
 home-grown queue) while releasing continuously:
 
 1. Insert an abstraction capturing how clients use the current supplier.
-2. Move all clients onto the abstraction - mechanical, low-risk PRs.
+2. Move all clients onto the abstraction - mechanical, low-risk PRs. When dozens
+   of call sites follow the same shape, script a codemod (`ast-grep`, `jscodeshift`,
+   or an LSP batch edit), verify it on a small sample first, and commit scripted
+   moves separately from hand edits.
 3. Build the new supplier behind the same abstraction.
-4. Switch clients or traffic over incrementally (a flag helps verify).
+4. Compare old and new on real traffic or replayed workloads before switching
+   (shadow reads, mismatch logging, data reconciliation - see below), then shift
+   clients incrementally behind a runtime flag.
 5. Delete the old supplier; keep or collapse the abstraction on merit.
 
 The build stays green and trunk stays releasable at every step - that is the
 test of whether you are doing it right. It is an in-codebase seam, not a VCS
 branch. Poor fit when all clients genuinely must switch atomically.
+
+## Compare before cutover (shadow runs and reconciliation)
+
+Before shifting live traffic or reads onto a replacement subsystem, prove parity
+on real inputs rather than trusting synthetic fixtures alone:
+
+- **Shadow reads / dark launch.** Run the new path alongside the old path on
+  sampled live requests with external side effects suppressed, log structured
+  mismatches (keys, counts, error classes - never raw secrets), and drive
+  unexpected diffs to zero before cutting over.
+- **Data reconciliation.** For schema or store migrations, run a repeatable
+  reconciliation query comparing old and new records across batches after
+  backfill, and gate cutover on zero unresolved discrepancies.
+- **Differential harnesses.** For complex replay or lockstep verification
+  oracles, hand off to the `verification` skill
+  (`references/agent-scale-oracles.md`).
 
 ## Splinter a congested hotspot
 
