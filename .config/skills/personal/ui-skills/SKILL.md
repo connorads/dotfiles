@@ -35,9 +35,9 @@ small set instead of whichever names happen to come to mind.
 | Build or redesign an app screen, dashboard, settings, tool UI | `ui-design` → `ui-design-playbook` → `interface-taste` → `accessibility` | `shadcn` if `components.json` exists; `modern-web-guidance` for native dialogs, popovers, forms, anchor positioning |
 | Build or redesign a public page: landing, marketing, portfolio, product page | `ui-design-playbook` → `no-ai-design-slop` → `accessibility` | `brand-positioning` + `voice` first when copy is open; check the KB `notes/design-specimens.md` (read saved `.webp` stills) and `taste/` canvases alongside `inspo` when references or direction are open |
 | Conceptual or animated diagrams | `diagram-design` | `explainer-motion` or `canvas-film` when animated |
-| Add or fix motion | `animate` → `animation-performance` | `choreograph` for several elements moving together; `gestures` for drag, swipe or sheets; `apple-design` for momentum and spring physics |
-| Review a screen or page that exists | `better-interface` (it loads its `better-*` owners) | `break-ui` for worst-case data; `review-animations` for motion; `audit-ai-design-slop` when it looks generic or AI-made |
-| Review a diff or pull request with UI changes | `interface-review` | `review-animations` when the diff changes motion |
+| Add or fix motion | `emil-design-eng` → `improve-animations` (`performance`) | `choreograph` for several elements moving together; `gestures` for drag, swipe or sheets; `apple-design` for momentum and spring physics |
+| Review a screen or page that exists | `better-interface` (it loads its `better-*` owners) | `break-ui` for worst-case data; `improve-animations` (`review`) for motion; `audit-ai-design-slop` when it looks generic or AI-made |
+| Review a diff or pull request with UI changes | `interface-review` | `improve-animations` (`review`) when the diff changes motion |
 | Polish over many unattended rounds | `ui-hill-climb` | Each round still uses the build or review rows above |
 | Explore alternatives for one component | `variant` | - |
 | Interface copy: labels, errors, empty states | `better-writing` | - |
@@ -61,7 +61,7 @@ small set instead of whichever names happen to come to mind.
 | extract-piece | `~/.config/skills/personal/extract-piece/SKILL.md` |
 | shadcn | `~/.config/skills/vendor/.agents/skills/shadcn/SKILL.md` |
 | modern-web-guidance | `~/.config/skills/vendor/.agents/skills/modern-web-guidance/SKILL.md` |
-| animate, animation-performance, choreograph, gestures, review-animations, break-ui, apple-design | `~/.config/skills/vendor/emilkowalski/.agents/skills/<name>/SKILL.md` |
+| emil-design-eng, improve-animations, choreograph, gestures, break-ui, apple-design | `~/.config/skills/vendor/emilkowalski/.agents/skills/<name>/SKILL.md` |
 | better-interface, interface-review, variant, better-writing | `~/.config/skills/vendor/jakubkrehel/.agents/skills/<name>/SKILL.md` |
 | audit-ai-design-slop, no-ai-design-slop | `~/.config/skills/vendor/mengto/.agents/skills/<name>/SKILL.md` |
 
@@ -73,7 +73,7 @@ fails, tell the user the skill is unavailable and continue with the rest.
 - **Text density:** Keep screens sparse. Cut filler prose, eyebrow kickers,
   decorative `01/02` numbering, card subtitles and prose that repeats what a
   visual already shows.
-- **Motion values:** Emil Kowalski's skills (`animate` and its siblings) are
+- **Motion values:** Emil Kowalski's skills (`emil-design-eng` and its siblings) are
   the default. Use `better-motion` values only inside a `better-interface`
   review, where that suite owns motion.
 - **Project rules win:** an existing design system, `DESIGN.md` or brand guide
