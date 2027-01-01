@@ -250,6 +250,17 @@ Globally autoloaded vendored skills are symlinks into the vendor tree. Updating
 that one copy updates their content; do not create another global installation.
 Verify the existing symlink targets and leave the global CLI lock untouched.
 
+After the last bucket is committed, delete the source checkouts. They hold most
+of the disk space, and `revs.json` still records each revision:
+
+```bash
+python3 ~/.config/skills/personal/update-vendored-skills/scripts/refresh.py \
+  finish "$audit_dir" ~/.config/skills/vendor
+```
+
+It deletes nothing and names the entries while any update is held. Report the
+kept directory with the held items.
+
 Report committed buckets and commit ids, unchanged skills, and deferred items
 with exact blocking conditions. Distinguish static review, executed checks and
 untested behaviour. Do not promise that mutable upstream downloads will reproduce

@@ -470,6 +470,50 @@ def test_snapshot_copies_only_listed_paths_relative_to_cwd(tmp_path, monkeypatch
     ]
 
 
+# finish
+
+
+def prepared_work(tmp_path, remote, skills_bin):
+    vendor, work = fetched_work(
+        tmp_path, remote, {"alpha": lock_entry("acme/skills", "skills/alpha/SKILL.md")}
+    )
+    assert rf.main(["prepare", str(work), "--skills-bin", str(skills_bin)]) == 0
+    return vendor, work
+
+
+def test_finish_keeps_every_checkout_while_an_update_is_held(tmp_path, remote, skills_bin, capsys):
+    vendor, work = prepared_work(tmp_path, remote, skills_bin)
+    capsys.readouterr()
+    assert rf.main(["finish", str(work), str(vendor)]) == 1
+    assert "_root/alpha" in capsys.readouterr().err
+    assert (work / "src").is_dir()
+
+
+def test_finish_removes_only_checkouts_once_every_update_is_installed(tmp_path, remote, skills_bin):
+    vendor, work = prepared_work(tmp_path, remote, skills_bin)
+    shutil.copy(work / "prep/_root/skills-lock.json", vendor / "skills-lock.json")
+    assert rf.main(["finish", str(work), str(vendor)]) == 0
+    assert not (work / "src").exists()
+    assert (work / "plan.json").is_file()
+    assert (work / "revs.json").is_file()
+    assert (work / "prep").is_dir()
+    assert rf.main(["finish", str(work), str(vendor)]) == 0
+
+
+def test_finish_refuses_an_unprepared_or_symlinked_checkout_dir(tmp_path, remote, skills_bin):
+    vendor, work = fetched_work(
+        tmp_path, remote, {"alpha": lock_entry("acme/skills", "skills/alpha/SKILL.md")}
+    )
+    assert rf.main(["finish", str(work), str(vendor)]) == 1
+    assert (work / "src").is_dir()
+    assert rf.main(["prepare", str(work), "--skills-bin", str(skills_bin)]) == 0
+    shutil.copy(work / "prep/_root/skills-lock.json", vendor / "skills-lock.json")
+    (work / "src").rename(tmp_path / "elsewhere")
+    (work / "src").symlink_to(tmp_path / "elsewhere")
+    assert rf.main(["finish", str(work), str(vendor)]) == 1
+    assert any((tmp_path / "elsewhere").iterdir())
+
+
 def test_main_reports_errors_as_exit_codes(tmp_path, capsys):
     assert rf.main(["fetch", str(tmp_path / "nowhere")]) == 1
     assert "plan.json" in capsys.readouterr().err

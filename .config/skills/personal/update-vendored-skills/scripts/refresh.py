@@ -47,6 +47,11 @@ arguments name the side read from first and the side written second.
       Copy WORK_DIR/add/<bucket>/.agents/skills/NAME (prepared by `skills
       add` in WORK_DIR/add/<bucket>) and insert a github lock entry with
       its computedHash. Refuses an existing NAME.
+
+  finish WORK_DIR VENDOR_ROOT
+      Delete the checkouts in WORK_DIR/src once every prepared entry is
+      installed. Lists held entries and exits 1, deleting nothing, while any
+      remain. The plan, revisions and prepared copies stay.
 """
 
 from __future__ import annotations
@@ -416,8 +421,9 @@ def prepare(work: Path, skills_bin: str) -> int:
 # changed
 
 
-def changed(work: Path, vendor_root: Path) -> int:
+def pending(work: Path, vendor_root: Path) -> list[tuple[str, str]]:
     plan_data = load_plan(work)
+    found = []
     for bucket in plan_data["buckets"]:
         installed = load_json(bucket_dir(vendor_root, bucket) / LOCK)["skills"]
         prepared = load_json(work / "prep" / bucket / LOCK)["skills"]
@@ -428,7 +434,13 @@ def changed(work: Path, vendor_root: Path) -> int:
             old = installed.get(name, {})
             new_hash = prepared[name].get("computedHash") != old.get("computedHash")
             if new_hash or entry["ref"] != old.get("ref"):
-                print(f"{bucket}\t{name}")
+                found.append((bucket, name))
+    return found
+
+
+def changed(work: Path, vendor_root: Path) -> int:
+    for bucket, name in pending(work, vendor_root):
+        print(f"{bucket}\t{name}")
     return 0
 
 
@@ -542,6 +554,23 @@ def add(work: Path, vendor_root: Path, bucket: str, source: str, skill_path: str
 # CLI
 
 
+# finish
+
+
+def finish(work: Path, vendor_root: Path) -> int:
+    held = pending(work, vendor_root)
+    if held:
+        names = " ".join(f"{bucket}/{name}" for bucket, name in held)
+        raise RefreshError(f"kept {work / 'src'}; not installed: {names}")
+    src = work / "src"
+    if src.is_symlink():
+        raise RefreshError(f"{src}: refusing to follow a symlink")
+    if src.exists():
+        shutil.rmtree(src)
+        print(f"removed {src}")
+    return 0
+
+
 def parse_ref(value: str) -> tuple[str, str]:
     source, sep, tag = value.partition("=")
     if not sep or not source or not tag:
@@ -588,6 +617,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--source", required=True)
     p.add_argument("--skill-path", required=True)
     p.add_argument("name")
+    p = sub.add_parser("finish")
+    p.add_argument("work", type=Path)
+    p.add_argument("vendor_root", type=Path)
     args = parser.parse_args(argv)
 
     try:
@@ -604,6 +636,8 @@ def main(argv: list[str] | None = None) -> int:
             return prepare(args.work, args.skills_bin)
         if args.cmd == "changed":
             return changed(args.work, args.vendor_root)
+        if args.cmd == "finish":
+            return finish(args.work, args.vendor_root)
         if args.cmd == "install":
             base = args.base or args.work / "base"
             return install(
