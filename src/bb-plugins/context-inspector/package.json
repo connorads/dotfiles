@@ -11,7 +11,7 @@
     "name": "Context Inspector [Experimental]",
     "description": "Inspect recorded context and preview a future owner edit.",
     "branding": {
-      "icon": "Search"
+      "icon": "Layers"
     },
     "skills": [],
     "app": "./app.tsx",

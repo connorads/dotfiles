@@ -102,7 +102,7 @@ test('registers a thread-only popup and plus menu without an extra composer butt
   expect(registration?.experimental_popups?.map(popup => popup.id)).toEqual(['context']);
   expect(registration?.actions?.map(action => action.id)).toEqual(['native-context-anchor']);
   expect(registration?.plusMenu?.map(item => item.label)).toEqual(['Inspect context']);
-  expect(app.navPanels.map(panel => panel.id)).toEqual(['fixtures']);
+  expect(app.navPanels).toEqual([]);
   expect(app.threadHeaderActions.map(action => action.id)).toEqual(['trace-recording']);
 });
 

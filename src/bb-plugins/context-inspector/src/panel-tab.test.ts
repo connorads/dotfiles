@@ -5,7 +5,7 @@ it('registers a flush thread tab, and nothing on a BB without tabs', () => {
   const experimental_tab = vi.fn();
   const component = () => null;
   expect(registerContextTab({ slots: { experimental_tab } }, component)).toBe(true);
-  expect(experimental_tab).toHaveBeenCalledWith({ id: 'context', context: { kind: 'thread' }, availability: 'action', title: 'Context', icon: 'Gauge', layout: 'flush', component });
+  expect(experimental_tab).toHaveBeenCalledWith({ id: 'context', context: { kind: 'thread' }, availability: 'action', title: 'Context', icon: 'Layers', layout: 'flush', component });
   expect(registerContextTab({ slots: {} }, component)).toBe(false);
 });
 it('opens the same tab each time and passes on a refusal', () => {

@@ -151,11 +151,8 @@ Tests cover patch application to temporary files, malformed owner refusal,
 conflicting snapshots, unavailable reads, stale targets and SDK registration.
 They also cover classification, the map layout, history, private files and the panel.
 
-The **Context inspector fixtures** navigation panel uses labelled synthetic
-observations. Its plain React view needs no BB hooks, provider or credentials.
-It demonstrates rendering and previews, not native Claude or Codex attachment.
 `ContextInspectorPreview` in [src/preview.tsx](src/preview.tsx) mounts the real side
-panel on any React page. Load [src/preview-theme.css](src/preview-theme.css) outside BB.
+panel on any React page over labelled synthetic observations. Load [src/preview-theme.css](src/preview-theme.css) outside BB.
 
 ## Limits
 

@@ -6,7 +6,6 @@ import { rpcContract, type OwnerResult } from './contracts';
 import { mountNativeContextDetails } from './native-popup';
 import { registerThreadHeaderChip } from '../chip/header.ts';
 import { ConnectedContextPanel } from './src/connected-panel';
-import { FixturePage } from './src/fixture-page';
 import { NativePanel, useNativeReport } from './src/native-panel';
 import { readObservation, useThreadChanges } from './src/observe';
 import { contextTabOpener, openPanels, registerContextTab } from './src/panel-tab';
@@ -187,5 +186,4 @@ export default definePluginApp(app => {
       if (matches.length === 1) matches[0].open();
     },
   }) });
-  app.slots.navPanel({ id: 'fixtures', title: 'Context inspector fixtures', icon: 'Search', path: 'fixtures', component: FixturePage });
 });

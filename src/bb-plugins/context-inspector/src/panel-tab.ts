@@ -14,7 +14,7 @@ const method = (owner: object, name: string): Method | null => {
 /** False on a BB without thread tabs. */
 export function registerContextTab(app: { slots: object }, component: ComponentType<{ threadId: string }>): boolean {
   const register = method(app.slots, 'experimental_tab');
-  register?.({ ...contextTab, title: 'Context', icon: 'Gauge', layout: 'flush', component });
+  register?.({ ...contextTab, title: 'Context', icon: 'Layers', layout: 'flush', component });
   return register !== null;
 }
 /** Opens or re-selects the Context tab, and returns false when BB declines. Null on a BB that cannot open tabs. */

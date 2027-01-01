@@ -28,7 +28,7 @@ export function nativeServices(bb: BbPluginApi) {
   const preference = (threadId: string) => bb.storage.kv.get<boolean>(recordingKey(threadId));
   const enabled = async (threadId: string) => await preference(threadId) === true;
   bb.providers.experimental_contributeEnv('codex', async input => {
-    if (!await enabled(input.threadId)) return [];
+    if (!input.threadId || !await enabled(input.threadId)) return [];
     const root = await host.call('traceRoot', { threadId: input.threadId }, { hostId: input.hostId, timeoutMs: 3500 });
     return [{ name: 'CODEX_ROLLOUT_TRACE_ROOT', value: root.path, reason: 'Opt-in native context diagnostics for this thread.' }];
   });
