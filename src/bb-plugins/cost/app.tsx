@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { definePluginApp, experimental_Icon as Icon, useBbNavigate, useRealtime, useRpc } from '@get-bb/plugin-sdk/app';
 import { Chip, ChipPopover, ChipValue } from '@bb-plugins/chip';
-import type { PluginThreadHeaderActionProps } from '@get-bb/plugin-sdk';
+import { registerThreadHeaderChip, type ThreadHeaderChipProps } from '@bb-plugins/chip/header';
 import type { rpcContract, ThreadView } from './contracts.ts';
 import { describeThread, threadSpend, ThreadCostSummary } from './thread-summary.tsx';
 import { PeriodSwitch, UsagePage } from './page.tsx';
@@ -10,7 +10,7 @@ import { ago } from './src/format.ts';
 import './app.css';
 export { describeThread };
 
-function CostChip({ threadId, isCompactViewport }: PluginThreadHeaderActionProps) {
+function CostChip({ threadId, isCompactViewport }: ThreadHeaderChipProps) {
   const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
   // The estimate on screen and when it loaded.
@@ -52,6 +52,6 @@ function CostChip({ threadId, isCompactViewport }: PluginThreadHeaderActionProps
 }
 
 export default definePluginApp(app => {
-  app.slots.experimental_threadHeaderAction({ id: 'cost', title: 'Thread cost', component: CostChip });
+  registerThreadHeaderChip(app, { id: 'cost', title: 'Thread cost', component: CostChip });
   app.slots.navPanel({ id: 'usage', title: 'Usage', icon: 'cost/coins', path: 'usage', component: UsagePage, headerContent: PeriodSwitch });
 });

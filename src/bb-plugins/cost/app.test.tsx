@@ -2,7 +2,8 @@
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import { act, fireEvent, waitFor, within } from '@testing-library/react';
 import { loadPluginApp, renderSlot, type PluginRpcTestHandlers } from '@get-bb/plugin-sdk/testing/app';
-import type { PluginNavPanelProps, PluginThreadHeaderActionProps } from '@get-bb/plugin-sdk';
+import type { PluginNavPanelProps } from '@get-bb/plugin-sdk';
+import type { ThreadHeaderChipProps } from '@bb-plugins/chip/header';
 import type { Progress, rpcContract, SummaryView, ThreadView } from './contracts.ts';
 import { clampTooltip, showXAxisLabel, xAxisStep } from './chart.tsx';
 import { nearestScatterPoint } from './insights-view.tsx';
@@ -193,7 +194,7 @@ test('the daily chart is one tab stop, and arrow keys move between days', async 
 test('the chip reads "no price" for a thread whose models have no list price', async () => {
   const app = await loadPluginApp(() => import('./app.tsx'));
   const view: ThreadView = { ...emptyCost(), unpricedTokens: 5000, requests: 4, models: [], pricesAt: null, title: null };
-  const slot = renderSlot<PluginThreadHeaderActionProps, typeof rpcContract>(app.threadHeaderActions[0]!,
+  const slot = renderSlot<ThreadHeaderChipProps, typeof rpcContract>(app.threadHeaderActions[0]!,
     { threadId: 'thread-test', projectId: 'project-test', isCompactViewport: false }, { rpc: { thread: () => view, summary: unused, insights: unused, series: unused, progress: unused } });
   try {
     const chip = await slot.findByRole('button');
@@ -319,7 +320,7 @@ test('the chip keeps its estimate when a refresh fails, and an older reply never
   const app = await loadPluginApp(() => import('./app.tsx'));
   const view = (usd: number): ThreadView => ({ ...emptyCost(), usd, requests: 4, models: [], pricesAt: null, title: null });
   const replies: ReturnType<typeof deferred<ThreadView>>[] = [];
-  const slot = renderSlot<PluginThreadHeaderActionProps, typeof rpcContract>(app.threadHeaderActions[0]!,
+  const slot = renderSlot<ThreadHeaderChipProps, typeof rpcContract>(app.threadHeaderActions[0]!,
     { threadId: 'thread-test', projectId: 'project-test', isCompactViewport: false },
     { rpc: { thread: () => { const reply = deferred<ThreadView>(); replies.push(reply); return reply.promise; }, summary: unused, insights: unused, series: unused, progress: unused } });
   try {
@@ -455,7 +456,7 @@ test('the thread header chip stays on cost when the Usage page switches to token
     tokens: { input: 1000, cacheRead: 900_000, cacheWrite: 0, output: 5000 },
     models: [], pricesAt: null, title: null,
   };
-  const slot = renderSlot<PluginThreadHeaderActionProps, typeof rpcContract>(app.threadHeaderActions[0]!,
+  const slot = renderSlot<ThreadHeaderChipProps, typeof rpcContract>(app.threadHeaderActions[0]!,
     { threadId: 'thread-test', projectId: 'project-test', isCompactViewport: false },
     { rpc: { thread: () => view, summary: unused, insights: unused, series: unused, progress: unused } });
   try {
@@ -1005,7 +1006,7 @@ async function costChip(read: Handlers['thread']) {
   const app = await loadPluginApp(() => import('./app.tsx'));
   const action = app.threadHeaderActions[0];
   if (!action) throw new Error('Missing cost action');
-  return renderSlot<PluginThreadHeaderActionProps, typeof rpcContract>(action,
+  return renderSlot<ThreadHeaderChipProps, typeof rpcContract>(action,
     { threadId: 'thread-sample', projectId: 'project-sample', isCompactViewport: false },
     { rpc: { thread: read, summary: unused, insights: unused, series: unused, progress: unused } });
 }
