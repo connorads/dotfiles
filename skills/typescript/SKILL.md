@@ -21,6 +21,7 @@ config - see routing.
 | tsconfig flags, lint rules, boundaries, purity bans, test and publish gates | `mechanical-enforcement` (`references/typescript.md`) | names the idiom, points there for config |
 | Inside an Effect program: `Effect.gen`, services, layers, `Schema`, `Schedule`, `Stream` | vendored `effect` skill (`skl effect`) | the adopt/decline boundary and the seam only |
 | An Effect program calling a third-party or cloud API (Stripe, AWS, GitHub, ...) | `distilled` (Effect-native `@distilled.cloud/*` SDKs) | - |
+| SQL schemas, migrations, queries and TS ORM/driver layers on Postgres, MySQL or SQLite | vendored `database-deslop` skill (`skl database-deslop`) | Result-aware transaction closure only (`references/resources.md`) |
 | Test strategy, layers, fakes-not-mocks, property tests | `testing` | TS specifics only (fast-check, no `vi.mock`) |
 | Coverage, mutation, CI/hook enforcement | `test-coverage` | - |
 
