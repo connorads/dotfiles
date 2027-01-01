@@ -44,6 +44,19 @@ test('snapshots hold still between changes', () => {
   expect(store.get('t1')).toBe(store.get('t1'));
 });
 
+test('the whole index is a new value after each change, and holds still between them', () => {
+  const store = createMediaStore();
+  const before = store.all();
+  expect(store.all()).toBe(before);
+  store.publish('t1', { status: 'ready', turns: [turn], history: 'complete' });
+  const after = store.all();
+  expect(before.size).toBe(0);
+  expect(after.get('t1')?.turns).toEqual([turn]);
+  store.forget('t1');
+  expect(store.all().size).toBe(0);
+  expect(after.size).toBe(1);
+});
+
 test('forgets a thread whose reader has gone', () => {
   const store = createMediaStore();
   store.publish('t1', { status: 'ready', turns: [turn], history: 'complete' });

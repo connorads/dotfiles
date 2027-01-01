@@ -61,13 +61,67 @@ test('a thread left behind takes its media with it', async () => {
   }
 });
 
-test('the command and the header chip lead to the same tab', async () => {
+test('the command, the header button and the panel entry are registered once', async () => {
   const app = await loadPluginApp(() => import('./app.tsx'));
   expect(app.commands.map(command => command.id)).toEqual(['toggle-media']);
   expect(app.commands[0]?.defaultShortcut).toBeUndefined();
   expect(app.tabs[0]).toMatchObject({ id: 'media', availability: 'action' });
-  expect(app.threadHeaderActions.map(action => action.id)).toEqual(['media']);
+  expect(app.threadActions.map(({ id, placement }) => ({ id, placement }))).toEqual([{ id: 'media', placement: 'header' }]);
+  expect(app.threadHeaderActions).toEqual([]);
   expect(app.messageMetadata[0]?.placement).toBe('above');
+});
+
+type ThreadAction = Awaited<ReturnType<typeof loadPluginApp>>['threadActions'][number];
+
+/** Evaluates a header action for one thread the way BB does: one hook for the app, then a pure item. */
+function renderHeaderAction(action: ThreadAction, threadId: string) {
+  const toggleTab = vi.fn(() => true);
+  const shown: { current: ReturnType<ThreadAction['item']> } = { current: null };
+  const Host = () => {
+    const data = action.useData?.({ threadIds: [threadId], experimental_threads: [] });
+    // SAFETY: the action reads only these three fields of its input.
+    shown.current = action.item({ thread: { id: threadId }, data, panel: { toggleTab } } as unknown as Parameters<ThreadAction['item']>[0]);
+    return null;
+  };
+  slots.push(renderSlot({ component: Host }, {}, { sdk }));
+  return { shown, toggleTab };
+}
+
+test('the header button counts a thread\'s media and toggles the panel', async () => {
+  const app = await loadPluginApp(() => import('./app.tsx'));
+  const action = app.threadActions[0];
+  if (!action) throw new Error('No header action');
+  const { shown, toggleTab } = renderHeaderAction(action, 'thr_demo');
+  expect(shown.current).toBeNull();
+  slots.push(renderSlot(app.appOverlays[0], {}, { sdk }));
+  await waitFor(() => expect(shown.current).toMatchObject({ label: 'Media 1', detail: 'Media by turn, 1 item', icon: 'Image' }));
+  await shown.current?.run({ requestRename: () => {} });
+  expect(toggleTab).toHaveBeenCalledWith({ tab: expect.objectContaining({ id: 'media' }), title: 'Media' });
+});
+
+test('a thread that stays unreadable says so, and Try again reads it', async () => {
+  vi.useFakeTimers();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    let isOffline = true;
+    const flaky: PluginSdkTestFakes = { threads: { ...sdk.threads, timeline: async () => { if (isOffline) throw new Error('offline'); return page; } } };
+    const app = await loadPluginApp(() => import('./app.tsx'));
+    slots.push(renderSlot(app.appOverlays[0], {}, { sdk: flaky }));
+    slots.push(renderSlot({ component: MediaTab }, { threadId: 'thr_demo' }, { sdk: flaky }));
+    const body = within(document.body);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(body.queryByRole('alert')).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(body.getByRole('alert').textContent).toContain('could not be read');
+    isOffline = false;
+    fireEvent.click(body.getByRole('button', { name: 'Try again' }));
+    expect(body.getByRole('status').textContent).toContain('Reading this thread');
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(body.getByRole('button', { name: /^Open shot\.png/ })).toBeTruthy();
+  } finally {
+    warn.mockRestore();
+    vi.useRealTimers();
+  }
 });
 
 test('the page script mounts and leaves cleanly', async () => {

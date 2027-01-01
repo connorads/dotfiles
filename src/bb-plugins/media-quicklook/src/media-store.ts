@@ -12,7 +12,7 @@ const unknown: ThreadMedia = { status: 'loading', turns: [], history: 'partial' 
 export const threadOf = (rowId: string) => rowId.split(':', 1)[0] ?? rowId;
 
 export function createMediaStore() {
-  const media = new Map<string, ThreadMedia>();
+  let media: ReadonlyMap<string, ThreadMedia> = new Map();
   const watchers = new Map<string, Set<{ reach: Reach }>>();
   const missed = new Map<string, Set<string>>();
   const listeners = new Set<() => void>();
@@ -28,18 +28,22 @@ export function createMediaStore() {
   };
   return {
     get: (threadId: string): ThreadMedia => media.get(threadId) ?? unknown,
+    /** Every thread read so far, as a new map after each change. */
+    all: () => media,
     wants: () => wants,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
     publish(threadId: string, value: ThreadMedia) {
-      media.set(threadId, value);
+      media = new Map(media).set(threadId, value);
       notify();
     },
     /** Its reader has gone, so what it read can go too. Inline pages and images make it large. */
     forget(threadId: string) {
-      if (media.delete(threadId)) notify();
+      if (!media.has(threadId)) return;
+      media = new Map([...media].filter(([id]) => id !== threadId));
+      notify();
     },
     watch(threadId: string, reach: Reach) {
       const set = watchers.get(threadId) ?? new Set();

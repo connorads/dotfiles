@@ -1,16 +1,13 @@
 /** Connects BB's SDK to the views: reads threads into the store, and shows the lightbox over the app. */
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { experimental_useAppPanel, experimental_useThread, Markdown, useBbNavigate, useRealtimeConnectionState, useSdk } from '@get-bb/plugin-sdk/app';
-import { Chip, ChipValue } from '@bb-plugins/chip';
-import type { ThreadHeaderChipProps } from '@bb-plugins/chip/header';
-import { MediaIcon } from './icons.tsx';
+import { experimental_useThread, Markdown, useBbNavigate, useRealtimeConnectionState, useSdk } from '@get-bb/plugin-sdk/app';
 import { createLightboxStore } from './lightbox-store.ts';
 import { Lightbox } from './lightbox.tsx';
 import { MediaBento } from './media-bento.tsx';
 import { countKinds } from './media-filter.ts';
 import { quietMedia, type MediaTurn } from './media-index.ts';
 import { MediaPanel, turnLabel } from './media-panel.tsx';
-import { createMediaStore, type Reach, type Want } from './media-store.ts';
+import { createMediaStore, type Reach, type ThreadMedia, type Want } from './media-store.ts';
 import { createThreadLoader } from './thread-loader.ts';
 
 export const mediaStore = createMediaStore();
@@ -30,7 +27,7 @@ function useThreadMedia(threadId: string, reach: Reach) {
   return useSyncExternalStore(listener => mediaStore.subscribe(listener), () => mediaStore.get(threadId));
 }
 
-const refreshers = new Map<string, () => void>();
+const loaders = new Map<string, ReturnType<typeof createThreadLoader>>();
 
 function ThreadReader({ want }: { want: Want }) {
   const { threadId, reach } = want;
@@ -53,11 +50,11 @@ function ThreadReader({ want }: { want: Want }) {
     },
   }), [sdk, threadId]);
   useEffect(() => {
-    refreshers.set(threadId, loader.refresh);
+    loaders.set(threadId, loader);
     return () => {
       loader.dispose();
       mediaStore.forget(threadId);
-      if (refreshers.get(threadId) === loader.refresh) refreshers.delete(threadId);
+      if (loaders.get(threadId) === loader) loaders.delete(threadId);
     };
   }, [loader, threadId]);
   useEffect(() => loader.need(want), [loader, want]);
@@ -119,20 +116,26 @@ function SettledBento({ turn, threadId, isLast }: { turn: MediaTurn; threadId: s
 export function MediaTab({ threadId }: { threadId: string }) {
   const media = useThreadMedia(threadId, 'whole');
   const navigate = useBbNavigate();
-  return <MediaPanel media={media} renderDiagram={renderDiagram} onOpen={lightboxStore.open} onRetry={() => refreshers.get(threadId)?.()}
+  return <MediaPanel media={media} renderDiagram={renderDiagram} onOpen={lightboxStore.open} onRetry={() => loaders.get(threadId)?.retry()}
     onJump={({ messageSeq }) => { if (messageSeq !== null) navigate.toThread(threadId, { messageSeq }); }} />;
 }
 
-export function MediaChip({ threadId, isCompactViewport }: ThreadHeaderChipProps) {
-  const { turns, history } = useThreadMedia(threadId, 'recent');
-  const panel = experimental_useAppPanel();
-  const count = countKinds(turns).all;
+/** The media of the threads whose headers are on screen. BB runs this once for the whole app. */
+export function useHeaderMedia({ threadIds }: { readonly threadIds: readonly string[] }): ReadonlyMap<string, ThreadMedia> {
+  const key = threadIds.join('\n');
+  useEffect(() => {
+    const leave = threadIds.map(threadId => mediaStore.watch(threadId, 'recent'));
+    return () => leave.forEach(stop => stop());
+    // `key` stands for the threads.
+  }, [key]);
+  return useSyncExternalStore(listener => mediaStore.subscribe(listener), () => mediaStore.all());
+}
+
+/** The words on a thread's header button, or null for a thread without media. */
+export function headerLabel(media: ThreadMedia | undefined): { label: string; detail: string } | null {
+  const count = media ? countKinds(media.turns).all : 0;
   if (count === 0) return null;
   // Older media may not be loaded, so a count would be too low.
-  const known = history === 'complete' ? count : null;
-  const label = known === null ? 'Media by turn' : `Media by turn, ${known} ${known === 1 ? 'item' : 'items'}`;
-  return <Chip icon={<MediaIcon />} aria-label={label} title={label} onClick={() => { panel.toggleTab({ tab: mediaTab, title: 'Media' }); }}>
-    {!isCompactViewport && <ChipValue>Media</ChipValue>}
-    {known !== null && <span aria-hidden="true">{known}</span>}
-  </Chip>;
+  if (media?.history !== 'complete') return { label: 'Media', detail: 'Media by turn' };
+  return { label: `Media ${count}`, detail: `Media by turn, ${count} ${count === 1 ? 'item' : 'items'}` };
 }

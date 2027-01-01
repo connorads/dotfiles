@@ -1,4 +1,7 @@
-/** Keeps one thread's media current: one read at a time, and changes in a burst share a read. */
+/**
+ * Keeps one thread's media current: one read at a time, and changes in a burst share a read.
+ * A failed read is tried again on its own a few times before the thread shows as failed.
+ */
 import { emptyHistory, refreshHistory, type FetchPage, type LoadedRows } from './loader.ts';
 import { indexTurns } from './media-index.ts';
 import type { ThreadPlace } from './media-sources.ts';
@@ -12,6 +15,8 @@ export interface ThreadLoaderPorts {
 }
 
 const burstMs = 750;
+/** Waits before each automatic try of a failed read. Any change reads sooner, and uses up a try. */
+const retryMs = [1_000, 3_000, 9_000] as const;
 
 export function createThreadLoader({ fetchPage, readPlace, publish }: ThreadLoaderPorts) {
   const lifetime = new AbortController();
@@ -23,31 +28,48 @@ export function createThreadLoader({ fetchPage, readPlace, publish }: ThreadLoad
   let place: ThreadPlace | null = null;
   let isReading = false;
   let isDirty = false;
+  /** A first read shows its pages as they come. */
+  let hasRead = false;
+  let failures = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let dueAt = Infinity;
   let status: ThreadMedia['status'] = 'loading';
 
-  const show = () => { if (place) publish({ status, turns: indexTurns(loaded.rows, place, loaded.history), history: loaded.history }); };
+  const show = () => publish({ status, turns: place ? indexTurns(loaded.rows, place, loaded.history) : [], history: loaded.history });
 
   async function read() {
-    timer = undefined;
     if (isReading) { isDirty = true; return; }
     isReading = true;
+    const whole = want?.reach === 'whole';
+    const rows = new Set(want?.rows.filter(id => !looked.has(id)));
+    rows.forEach(id => looked.add(id));
     try {
       place ??= await readPlace(signal);
-      const whole = want?.reach === 'whole';
-      const rows = new Set(want?.rows.filter(id => !looked.has(id)));
-      rows.forEach(id => looked.add(id));
+      signal.throwIfAborted();
       loaded = await refreshHistory(fetchPage, loaded, { rows, whole }, { signal, onPage: page => {
-        // A long first read fills the panel page by page.
-        if (whole && status === 'loading') { loaded = page; show(); }
+        // A try after a broken read starts from the newest page again, and must not show less than before.
+        if (whole && !hasRead && page.rows.length > loaded.rows.length) { loaded = page; show(); }
       } });
+      // Showing a page can dispose the loader, and nothing it read may outlive that.
+      signal.throwIfAborted();
+      hasRead = true;
+      failures = 0;
       status = 'ready';
       show();
     } catch (error) {
       if (signal.aborted) return;
       console.warn('[media-quicklook] Could not read the thread', error);
-      status = 'failed';
-      publish({ status, turns: place ? indexTurns(loaded.rows, place, loaded.history) : [], history: loaded.history });
+      rows.forEach(id => looked.delete(id));
+      const wait = retryMs[failures];
+      if (wait === undefined) {
+        // The next change starts a new round.
+        failures = 0;
+        status = 'failed';
+        show();
+      } else {
+        failures += 1;
+        schedule(wait);
+      }
     } finally {
       isReading = false;
       if (isDirty && !signal.aborted) {
@@ -56,7 +78,14 @@ export function createThreadLoader({ fetchPage, readPlace, publish }: ThreadLoad
       }
     }
   }
-  const schedule = (delay: number) => { if (!signal.aborted) timer ??= setTimeout(() => { void read(); }, delay); };
+  /** The earliest read asked for wins. */
+  function schedule(delay: number) {
+    const at = Date.now() + delay;
+    if (signal.aborted || at >= dueAt) return;
+    clearTimeout(timer);
+    dueAt = at;
+    timer = setTimeout(() => { dueAt = Infinity; void read(); }, delay);
+  }
 
   return {
     need(next: Want) {
@@ -68,6 +97,14 @@ export function createThreadLoader({ fetchPage, readPlace, publish }: ThreadLoad
       else if (next.rows.some(id => !looked.has(id) && !known.has(id))) schedule(burstMs);
     },
     refresh: () => schedule(burstMs),
+    /** The user asks for a failed thread again, so it reads at once and shows that it does. */
+    retry() {
+      if (signal.aborted) return;
+      failures = 0;
+      status = 'loading';
+      show();
+      schedule(0);
+    },
     dispose() {
       lifetime.abort();
       clearTimeout(timer);

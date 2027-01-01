@@ -23,7 +23,10 @@ flowchart LR
 
 ## Media panel
 
-Open it from the **Media** chip in the thread header, or with the `Toggle media by turn` command.
+Open it from the **Media** button in the thread header, or with the `Toggle media by turn` command.
+The button shows once the thread has media. In a narrow pane BB moves it into the thread menu.
+It is one of BB's own thread actions, because only those can move into that menu.
+That makes it an exception to the shared header chip in [ADR 0002](../docs/adr/0002-shared-header-chip-package.md).
 The command has no default shortcut. Set one in BB's shortcut settings.
 
 - Filter by images, video, diagrams or HTML.
@@ -32,6 +35,7 @@ The command has no default shortcut. Set one in BB's shortcut settings.
 - A page on another site shows an icon, so nothing loads from there until you open it.
 - Click a turn's heading to scroll the chat to that prompt.
 - Turns show a time instead of a number until the start of the thread is loaded.
+- A thread that cannot be read is tried again three times over about 13 seconds. After that the panel says so and offers **Try again**.
 
 ## Lightbox
 
