@@ -34,7 +34,7 @@ the policy by orders of magnitude.
 | npm (`.npmrc`) | `min-release-age` | days | `4` |
 | pnpm (`pnpm-workspace.yaml` / global `config.yaml`) | `minimumReleaseAge` | minutes | `5760` |
 | bun (`bunfig.toml`) | `minimumReleaseAge` | seconds | `345600` |
-| Yarn 4.10+ (`.yarnrc.yml`) | `npmMinimalAgeGate` | duration string or bare minutes | `4d` (= `5760`) |
+| Yarn 4.10+ (`.yarnrc.yml`) | `npmMinimalAgeGate` | bare minutes (4.10) or duration string (4.11+) | `5760` (`4d` on 4.11+) |
 | aube (`config.toml`) | `minimumReleaseAge` | minutes | `5760` |
 | uv (`uv.toml` / `pyproject.toml`) | `exclude-newer` | duration string or timestamp | `"4 days"` |
 | pip (`pip.conf`) | `uploaded-prior-to` | ISO-8601 duration or datetime | `P4D` |
@@ -90,11 +90,14 @@ ignoreScripts: true
 blockExoticSubdeps: true         # v11 default; explicit keeps the posture auditable
 ```
 
-- **Strictness is conditional**: pnpm 11 ships a built-in 1440-minute gate
-  that is deliberately *non-strict* (falls back to an older satisfying
-  version). Explicitly configuring `minimumReleaseAge` flips
-  `minimumReleaseAgeStrict` to default `true`. Pin strict explicitly so the
-  posture doesn't depend on remembering that rule.
+- **Strictness is conditional**: pnpm 11+ ships a built-in 1440-minute gate
+  that is deliberately *non-strict*. Under `minimumReleaseAgeStrict: false`,
+  when no mature version satisfies a range, pnpm 12 installs the immature
+  version and appends it to `minimumReleaseAgeExclude` in
+  `pnpm-workspace.yaml` (silently persisting an exemption). Explicitly
+  configuring `minimumReleaseAge` flips `minimumReleaseAgeStrict` to default
+  `true`; pin strict explicitly so the posture doesn't depend on remembering
+  that rule.
 - `trustPolicy: no-downgrade` (default `off`) fails the install when a
   package's trust evidence weakens vs earlier versions - the signature of a
   publisher takeover. Its main false-positive class is aged backports
@@ -113,11 +116,13 @@ blockExoticSubdeps: true         # v11 default; explicit keeps the posture audit
   is no gate to fail - the scripts were never attempted), and pnpm's own
   reporting is computed under the same setting, so `pnpm ignored-builds` and
   `node_modules/.modules.yaml`'s `ignoredBuilds`/`pendingBuilds` report the
-  mask rather than the decision. Verified on pnpm 11.20.0: `.modules.yaml`
-  carries no merged `allowBuilds` view at all. So the first machine without
+  mask rather than the decision. Reading `pnpm-workspace.yaml` directly keeps
+  the static check independent of the machine's mask across pnpm 11 and 12
+  (pnpm 12.29 writes `allowBuilds` into `.modules.yaml`, whereas 11.20 did
+  not). So the first machine without
   the mask - CI, a platform build, a teammate - is where it fails.
-  `pnpm install --ignore-scripts=false` does reproduce it locally, but it
-  reproduces by *running the scripts*, so it is a de-protection, not a check.
+  `pnpm install --ignore-scripts=false` (or `--no-ignore-scripts` on pnpm 12)
+  removes the local mask rather than checking statically.
   Assert the decisions statically instead: a pre-commit checker that reads
   installed manifests against `allowBuilds` (the hk skill ships
   `assets/pnpm-build-scripts-check.mjs`). Its limit: the installed tree is
@@ -125,11 +130,12 @@ blockExoticSubdeps: true         # v11 default; explicit keeps the posture audit
   target platform.
 - **pnpm pins and verifies itself, and two settings throw that away.** With
   `devEngines.packageManager` in `package.json` (or the legacy
-  `packageManager` field and `pmOnFail` other than `ignore`), pnpm 11+
+  `packageManager` field and `pmOnFail` other than `ignore`), pnpm 11
   records the resolved manager in `pnpm-lock.yaml` under
   `packageManagerDependencies` with an `@pnpm/exe@<version>` entry and its
-  sha512, and refuses to run a build whose bytes do not match
-  (`ERR_PNPM_PNPM_ENGINE_IDENTITY_MISMATCH`). The default `pmOnFail:
+  sha512 (pnpm 11.27+ omits `@pnpm/exe` when targeting pnpm 12+, where pnpm
+  supplies its own native executable), and refuses to run a build whose bytes
+  do not match (`ERR_PNPM_PNPM_ENGINE_IDENTITY_MISMATCH`). The default `pmOnFail:
   download` is the path that fetches that checksummed build. `onFail:
   "error"` makes pnpm refuse instead of download, so the pinned build is
   never the one anyone gets, and `corepack prepare pnpm@<v>` in CI fetches
@@ -147,8 +153,10 @@ blockExoticSubdeps: true         # v11 default; explicit keeps the posture audit
   (`ERR_PNPM_INVALID_MINIMUM_RELEASE_AGE_EXCLUDE ... Use exact versions
   only`). Prefer the exact form: it stops matching the moment the dependency
   bumps, so the hole closes by itself. Verified 2026-09-21 on pnpm 11.3.0.
-- macOS gotcha: the global config lives at `~/Library/Preferences/pnpm/config.yaml`,
-  not `~/.config/pnpm/` - verify which file the tool actually reads.
+- macOS gotcha: pnpm resolves global config in order `PNPM_CONFIG_HOME`,
+  `$XDG_CONFIG_HOME/pnpm/config.yaml` (when `XDG_CONFIG_HOME` is set), and
+  finally `~/Library/Preferences/pnpm/config.yaml` - verify which file the
+  tool actually reads.
 
 ## bun
 
@@ -183,11 +191,12 @@ where a project is stuck on Yarn 1.
 
 ```yaml
 # .yarnrc.yml
-npmMinimalAgeGate: 4d   # duration string; a bare number means minutes
+npmMinimalAgeGate: 5760   # minutes (works on 4.10+; `4d` duration syntax requires 4.11+)
+enableScripts: false      # explicit; defaults shifted across 4.12 vs 4.19
 ```
 
-- The value is a duration setting with base unit minutes: `5760` and `4d`
-  are equivalent. Current Yarn ships a built-in `1d` default.
+- Base unit is minutes: `5760` works across 4.10+, and `4d` works on 4.11+.
+  Yarn 4.19+ defaults to `1d` with scripts disabled.
 - `npmPreapprovedPackages` (array of descriptors or name globs) is the
   scoped exception vehicle - it exempts matches from all package gates.
 
@@ -247,15 +256,17 @@ exclude-newer = "4 days"
 ## Python: pip
 
 ```ini
-# pip.conf
-[install]
+# pip.conf (loaded from global/site path or explicitly via PIP_CONFIG_FILE)
+[global]
 uploaded-prior-to = P4D
 ```
 
-Applies to `pip install`, `pip download`, and `pip wheel` - but only against
-indexes that expose upload-time metadata. Private mirrors and proxies that
-strip it leave the gate silently inert. Prefer uv where possible; its
-lockfile makes the resolution auditable.
+Using `[global]` applies to `pip install`, `pip download`, and `pip wheel`
+(`[install]` scopes only to `pip install`, and pip has no automatic per-repo
+config lookup - point `PIP_CONFIG_FILE` at a tracked file explicitly). Only
+enforces against indexes that expose upload-time metadata; private mirrors
+and proxies that strip it leave the gate silently inert. Prefer uv where
+possible; its lockfile makes the resolution auditable.
 
 ## Rust / Cargo
 
@@ -295,9 +306,10 @@ updates:
       default-days: 7              # arbitre / zizmor dependabot-cooldown wants >= 7
 ```
 
-- **Unit is days**; keys are `cooldown.default-days` plus optional
-  `semver-major-days` / `semver-minor-days` / `semver-patch-days` and
-  `include` / `exclude` globs (≤ 150 each).
+- **Unit is days**; for `github-actions`, Dependabot reads
+  `cooldown.default-days` only (SemVer-specific `semver-*-days` keys are
+  unsupported for `github-actions`), alongside optional `include` / `exclude`
+  globs (≤ 150 each).
 - **Enforcement point is the update PR, not the running workflow, and only
   version updates** - Dependabot *security* updates open immediately, so a
   patched CVE is never delayed by the cooldown.
@@ -350,10 +362,11 @@ better, because it's reviewable and revertible:
 | Yarn | - | `npmPreapprovedPackages` |
 | aube | - | `minimumReleaseAgeExclude`, `trustPolicyExclude`, `allowBuilds` |
 | uv | `UV_MALWARE_CHECK=0`, `--exclude-newer` override | `[tool.uv]` per-project |
-| pip | CLI flag override | project `pip.conf` |
+| pip | CLI flag override | `pip.conf` loaded via `PIP_CONFIG_FILE` |
 | Deno | `--minimum-dependency-age=0` | `deno.json` |
 
-**Enforcement point differs.** Resolution-time gates (uv, npm/pnpm ranges)
-don't protect frozen/lockfile installs; install-time checks (malware check,
-attestations) do. When auditing a setup, ask of each control: does it fire on
-the path CI actually takes?
+**Enforcement point differs.** Resolution-time gates (uv, npm ranges) don't
+protect frozen/lockfile installs, whereas pnpm 11.1.3+ revalidates age and
+trust on frozen installs and install-time checks (malware check,
+attestations) run on install. When auditing a setup, ask of each control:
+does it fire on the path CI actually takes?
