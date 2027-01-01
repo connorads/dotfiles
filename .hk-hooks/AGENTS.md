@@ -94,6 +94,9 @@ honours `<!-- allow-policy-prose -->` for deliberate opt-outs),
 `adr-unique-number` (`~/.hk-hooks/adr-unique-number.sh`: a staged ADR fails
 when its dir already holds another record with the same `NNNN-` prefix; links
 cite the number, so a repeat makes the citation ambiguous),
+`bb-frictions-schema` (`src/bb-plugins/scripts/check-frictions.mjs`: enforces the 10-field
+schema, enum values, section placement, unique headings, and relative links in
+`src/bb-plugins/docs/sdk-frictions.md`),
 `no-gitlinks` (`~/.hk-hooks/no-gitlinks.sh`: globless, fails when the index
 holds a mode-160000 gitlink; `$HOME` contains other git checkouts, and an add
 that reaches one records a content-free pointer),

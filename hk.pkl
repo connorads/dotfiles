@@ -93,7 +93,8 @@ local fast_steps = new Mapping<String, Step> {
             ".hk-hooks/codex-config-guard.sh",
             ".hk-hooks/private-terms.py",
             ".hk-hooks/bb-plugins-scope.sh",
-            ".hk-hooks/ts-tests.sh"
+            ".hk-hooks/ts-tests.sh",
+            "src/bb-plugins/scripts/check-frictions.mjs"
         )
         check = new CommandSpec {
             command = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE hk test --quiet"
@@ -1176,6 +1177,70 @@ local fast_steps = new Mapping<String, Step> {
                 before = "mkdir -p .hk-hooks && cp {{root}}/.hk-hooks/adr-unique-number.sh .hk-hooks/"
                 files = List("{{tmp}}/docs/adr/0002-second.md")
                 expect { code = 0 }
+            }
+        }
+    }
+
+    // Validate BB SDK friction log schema, enums, section rules, and relative links.
+    ["bb-frictions-schema"] {
+        glob = List("src/bb-plugins/docs/sdk-frictions.md", "src/bb-plugins/scripts/check-frictions.mjs")
+        check = "node src/bb-plugins/scripts/check-frictions.mjs src/bb-plugins/docs/sdk-frictions.md"
+
+        tests {
+            ["valid friction log passes"] {
+                tmpdir = true
+                run = "check"
+                write {
+                    ["src/bb-plugins/docs/sdk-frictions.md"] = """
+                        # BB SDK frictions
+
+                        ## Open: SDK gaps
+
+                        ### Sample gap
+
+                        - Found: 2027-01-01, sample, BB 0.52.1, SDK 0.6.343
+                        - Verified: 2027-01-01, BB 0.52.1, SDK 0.6.343 (code-read)
+                        - Status: open
+                        - Category: sdk-gap
+                        - Upstream: none
+                        - Wanted: sample outcome
+                        - Gap: sample gap
+                        - Workaround: none
+                        - Ask: sample ask
+                        - Evidence: sample source
+
+                        ## Unconfirmed signals
+
+                        - One-line lead. (2027-01-01)
+
+                        """
+                }
+                before = "mkdir -p src/bb-plugins/scripts && cp {{root}}/src/bb-plugins/scripts/check-frictions.mjs src/bb-plugins/scripts/"
+                files = List("src/bb-plugins/docs/sdk-frictions.md")
+                expect { code = 0 }
+            }
+
+            ["H3 inside Unconfirmed signals fails"] {
+                tmpdir = true
+                run = "check"
+                write {
+                    ["src/bb-plugins/docs/sdk-frictions.md"] = """
+                        # BB SDK frictions
+
+                        ## Unconfirmed signals
+
+                        ### Misfiled entry
+
+                        - Found: 2027-01-01
+
+                        """
+                }
+                before = "mkdir -p src/bb-plugins/scripts && cp {{root}}/src/bb-plugins/scripts/check-frictions.mjs src/bb-plugins/scripts/"
+                files = List("src/bb-plugins/docs/sdk-frictions.md")
+                expect {
+                    code = 1
+                    stderr = "not allowed inside \"Unconfirmed signals\""
+                }
             }
         }
     }

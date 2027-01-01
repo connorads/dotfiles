@@ -187,19 +187,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: add `composer.experimental_setPreview(draft | null)`.
 - Evidence: [composer-keys](../composer-keys/app.tsx)
 
-### Attachments are removed by path alone, so two files with one path clash
-
-- Found: 2027-01-01, composer-keys, SDK 0.6.37
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: open
-- Category: sdk-gap
-- Upstream: none
-- Wanted: preserve and selectively remove composer attachments when merging edited prompts across hosts or projects.
-- Gap: attachment removal keys only by file path, so two attachments sharing one path collide.
-- Workaround: [composer-keys](../composer-keys/rewind.ts) refuses the merge and asks the user to remove one attachment.
-- Ask: identify attachments by path plus `hostId` or `sourceProjectId`.
-- Evidence: [rewind.ts](../composer-keys/rewind.ts)
-
 ### No slot for extra keys in the mobile terminal row
 
 - Found: 2027-01-01, terminal-tweaks, SDK 0.6.37
@@ -1216,19 +1203,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: `bb plugin uninstall --purge`, and a storage migration on rename.
 - Evidence: @thread:thr_x523wkg7m3
 
-### Mobile compact start screen leaves a top gap
-
-- Found: 2026-10-15, mobile-home-spacing, BB 0.46.0
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: partial
-- Category: app-bug
-- Upstream: none
-- Wanted: on mobile, recent threads fill the start screen below the toolbar.
-- Gap: BB 0.52.1 and main let the list scroll up through the gap. At rest, BB still reserves at least one 60 px row above Recent, and more on tall screens. Issue #3769, closed as completed, describes that resting space as intended. The relevant source file is `RootComposeHome.tsx`.
-- Workaround: a content script adds 3 CSS rules keyed on `root-compose-compact-*`: [mobile-home-spacing/README.md](../mobile-home-spacing/README.md).
-- Ask: fix the compact layout upstream.
-- Evidence: @thread:thr_yyuas7zkky, commit `a99bce6f`
-
 ### Embedded browser has one shared profile
 
 - Found: 2026-10-15, research only, SDK 0.6.37
@@ -1400,19 +1374,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: Deduplicate instruction sources by canonical path and owning host before assembly. Preserve distinct workspace files.
 - Evidence: Installed `readDataDirAgentInstructions` and `thread-runtime-config.ts` assembly in `server/dist/start-server.js`. Running the extracted assembly block with synthetic identical inputs produces two copies. Filesystem identity confirms the path collision.
 
-### Global instruction loading has no XDG configuration path
-
-- Found: 2026-10-21, agent configuration
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: open
-- Category: other
-- Upstream: none
-- Wanted: Keep global BB instructions in the XDG configuration directory, separate from runtime data.
-- Gap: The installed loader reads `<dataDir>/AGENTS.md` and workspace `.bb/AGENTS.md`. It does not check `$XDG_CONFIG_HOME/bb/AGENTS.md` or its default `~/.config/bb/AGENTS.md`.
-- Workaround: Track the native `.bb/AGENTS.md` directly in dotfiles. Keep maintenance procedures in [the BB guide](../../../docs/bb.md).
-- Ask: Support an XDG global instruction path with documented precedence when the data-directory file also exists.
-- Evidence: Installed core `readDataDirAgentInstructions` and `DATA_DIR_AGENT_INSTRUCTIONS_RELATIVE_PATH`; `bb guide agent-configuration`.
-
 ### SDK types lag the runtime
 
 - Found: 2026-10-10, handsfree, tmux spikes, SDK 0.6.15 to 0.6.39
@@ -1521,6 +1482,4 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 
 <!-- One-line unconfirmed leads only. Never append ### entries here; place structured entries in the matching section above. -->
 
-- An archived thread was still listed. Unverified. (2026-10-12 Claude transcript)
 - Builtin plugins ship source maps without sources. (2026-10-02 Claude transcript)
-- Inline visualisations look plain next to T3 Code. (2026-10-12 Codex session)
