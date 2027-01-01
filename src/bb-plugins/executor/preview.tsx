@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AppPanel } from '../bb-codemode/src/embedded/deck.tsx';
+import { AppPanel } from './deck.tsx';
 import { ApprovalCard } from './approval-card.tsx';
 import { RunCard } from '../bb-codemode/src/run-card.tsx';
 import type { RunView } from '../bb-codemode/contracts.ts';

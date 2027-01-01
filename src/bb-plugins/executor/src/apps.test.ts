@@ -52,9 +52,9 @@ test('stringified inputs do not bypass the disclosure redaction', async () => {
   assert.doesNotMatch(JSON.stringify(view), /example/);
 });
 
-test('the standalone Code Mode bundle embeds the same frame checks and repair rules', async () => {
+test('the Code Mode server copies match the frame checks and repair rules', async () => {
   const { readFile } = await import('node:fs/promises');
-  for (const name of ['src/repair.ts', 'src/apps.ts', 'deck.tsx', 'deck.css', 'approval-clock.tsx']) {
+  for (const name of ['src/repair.ts', 'src/apps.ts']) {
     assert.equal(
       await readFile(new URL('../' + name, import.meta.url), 'utf8'),
       await readFile(new URL('../../bb-codemode/src/embedded/' + name, import.meta.url), 'utf8'),

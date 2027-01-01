@@ -211,6 +211,7 @@ pnpm build
 
 Mount the named `CodeModePreview` export from [preview.tsx](preview.tsx) without props.
 It uses the production run card and approval controls with synthetic data.
-The standalone Code Mode bundle embeds the shared UI and input checks under `src/embedded`.
-The Executor tests check that both copies match.
+Code Mode imports the deck and approval clock from this directory.
+BB's server bundler rejects imports from another plugin, so Code Mode keeps copies of `src/apps.ts` and `src/repair.ts` under `src/embedded`.
+Tests in both plugins check that the copies match.
 The preview gives the popped-out app its own column on wide screens and stacks it on narrow ones.
