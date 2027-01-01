@@ -269,12 +269,6 @@ the compact toolbar and fills the space above the pinned composer.
 
 [Claude Experiments](claude-experiments/README.md) stays hidden on normal threads and shows a quiet header chip (`exp <hash>`) whenever a Claude Code session logs a non-empty Anthropic `atis-latch` experiment token. Clicking the chip opens the full hash, turn counts, matched `experimentKey` from `.claude.json` and a copyable `xhigh` effort-number probe.
 
-## Bots
-
-[Bots](bots/README.md) runs persistent, scheduled AI watchers backed by dedicated
-BB threads, unified cron and deadline wakeups, inline `::bot-draft` cards and
-policy-gated mobile alerts.
-
 ## Code Mode
 
 [Code Mode](bb-codemode/README.md) runs QuickJS orchestration scripts inside BB
