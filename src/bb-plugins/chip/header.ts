@@ -1,5 +1,7 @@
 import type { ComponentType } from 'react';
 
+export { computeHeaderShedding, fullHeader, shedCount, type HeaderFit, type HeaderMeasure } from './header-fit.ts';
+
 // BB 0.48 retired `experimental_threadHeaderAction` from the SDK types but still renders it, and its
 // replacement, a header thread action, draws only a text button. Chips stay on the retired slot until a
 // header action can draw a toned badge (get-bb/bb#7217) or BB removes the slot.

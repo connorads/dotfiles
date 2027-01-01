@@ -1,0 +1,21 @@
+/* Elevation scale. `--bbp-elevation-*` is a whole box-shadow for a surface without a border: a top catchlight, a
+   half-pixel rim and two soft shadows. Light surfaces have no catchlight.
+   Colours come from BB's tokens, so custom palettes reach them. `:where` adds no specificity. */
+:where(:root) {
+  --bbp-rim: color-mix(in oklab, var(--foreground) 14%, transparent);
+  --bbp-catchlight: 0 0 0 0 transparent;
+  --bbp-shadow-overlay: 0 8px 20px -8px var(--shadow-color), 0 24px 64px -12px var(--shadow-color);
+}
+:where(.dark) {
+  --bbp-rim: color-mix(in oklab, var(--foreground) 20%, transparent);
+  --bbp-catchlight: 0 -.5px 0 0 color-mix(in oklab, var(--foreground) 8%, transparent);
+  --bbp-shadow-overlay: 0 8px 16px 0 var(--shadow-color), 0 16px 32px 0 var(--shadow-color);
+}
+/* Declared on both, so a dark subtree of a light page uses its own shadow colour and parts. */
+:where(:root, .dark) {
+  --bbp-shadow-raised: 0 1px 2px 0 var(--shadow-color), 0 2px 4px 0 var(--shadow-color);
+  --bbp-shadow-floating: 0 4px 8px 0 var(--shadow-color), 0 8px 16px 0 var(--shadow-color);
+  --bbp-elevation-raised: var(--bbp-catchlight), 0 0 0 .5px var(--bbp-rim), var(--bbp-shadow-raised);
+  --bbp-elevation-floating: var(--bbp-catchlight), 0 0 0 .5px var(--bbp-rim), var(--bbp-shadow-floating);
+  --bbp-elevation-overlay: var(--bbp-catchlight), 0 0 0 .5px var(--bbp-rim), var(--bbp-shadow-overlay);
+}

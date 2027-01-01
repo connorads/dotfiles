@@ -7,6 +7,11 @@
   font: 500 var(--text-xs, 12px)/1 var(--font-sans); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;
   transition: background-color .15s, color .15s, border-color .15s, transform .16s cubic-bezier(.23, 1, .32, 1);
 }
+/* The chip's rim is its border, not a shadow: tones, dashed states and plugin overrides all set the border. */
+:where(.dark) .bbp-chip { box-shadow: var(--bbp-catchlight), var(--bbp-shadow-raised); }
+@media (min-resolution: 1.5dppx) {
+  :where(.dark) .bbp-chip { border-width: .5px; }
+}
 .bbp-chip:active { transform: scale(.96); }
 .bbp-chip:hover, .bbp-chip[aria-expanded="true"] { background: var(--state-hover); color: var(--foreground); }
 .bbp-chip[aria-expanded="true"] { border-color: var(--border-hairline); }

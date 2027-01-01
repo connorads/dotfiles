@@ -1,4 +1,5 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type DialogHTMLAttributes, type ReactNode, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type DialogHTMLAttributes, type ReactNode, type Ref } from 'react';
+import './elevation.css';
 import './popover.css';
 
 /**
@@ -11,17 +12,58 @@ type PopoverPlacement = { top: number; left: number; width: number; origin: stri
 
 const margin = 12;
 const gap = 8;
+/** The height a popover needs below its chip to stay there, whatever the room above. */
+const minRoom = 280;
+/** The least height worth pinning beside a chip. With less, the panel leaves the chip and takes the visible window. */
+const minPinned = 160;
 
-/** Right edge on the chip's right edge, 8 px below it, or above it when there is more room above. Kept on screen. */
-function placeUnder(anchor: ChipAnchor, width: number): PopoverPlacement {
+type Span = { top: number; bottom: number };
+
+/** The part of the window that shows, in the window's own coordinates: an on-screen keyboard covers the rest. */
+function visibleSpan(): Span {
+  const viewport = window.visualViewport;
+  // A pinch zoom shrinks the visual viewport too, but covers nothing.
+  if (!viewport || viewport.scale !== 1) return { top: 0, bottom: window.innerHeight };
+  return { top: viewport.offsetTop, bottom: viewport.offsetTop + viewport.height };
+}
+
+/** Where a popover without a usable chip starts: a tenth of the way down what shows. */
+function freeTop(visible: Span) {
+  return Math.max(visible.top + margin, Math.round(visible.top + (visible.bottom - visible.top) * 0.1));
+}
+
+/**
+ * Right edge on the chip's right edge, 8 px below it. Opens above only when less than `minRoom` is left below and
+ * there is more above. Only the chip's place decides the side, so content that grows never moves the popover across.
+ */
+function placeUnder(anchor: ChipAnchor, width: number, visible: Span): PopoverPlacement {
   const w = Math.min(width, window.innerWidth - margin * 2);
-  if (!anchor) return { width: w, top: Math.round(window.innerHeight * 0.1), left: (window.innerWidth - w) / 2, origin: 'top center' };
+  if (!anchor) return { width: w, top: freeTop(visible), left: (window.innerWidth - w) / 2, origin: 'top center' };
   const left = Math.min(Math.max(margin, anchor.right - w), window.innerWidth - w - margin);
   const top = anchor.bottom + gap;
-  if (anchor.top !== undefined && anchor.top - gap > window.innerHeight - top) {
+  const below = visible.bottom - top - margin;
+  if (anchor.top !== undefined && below < minRoom && anchor.top - gap - visible.top - margin > below) {
     return { width: w, top, bottom: window.innerHeight - anchor.top + gap, left, origin: `${anchor.right - left}px 100%` };
   }
   return { width: w, top, left, origin: `${anchor.right - left}px 0` };
+}
+
+/**
+ * The dialog's style for a placement, with the pinned edge and the height kept inside what shows. This holds for
+ * `place` too, which may know nothing of keyboards.
+ */
+function fitToView({ top, bottom, left, width, origin }: PopoverPlacement, visible: Span) {
+  const first = visible.top + margin;
+  const last = visible.bottom - margin;
+  if (bottom === undefined) {
+    const start = Math.max(top, first);
+    if (last - start >= minPinned) return { left, width, top: start, maxHeight: last - start, transformOrigin: origin };
+  } else {
+    const end = Math.min(window.innerHeight - bottom, last);
+    if (end - first >= minPinned) return { left, width, bottom: window.innerHeight - end, maxHeight: end - first, transformOrigin: origin };
+  }
+  const start = freeTop(visible);
+  return { left, width, top: start, maxHeight: Math.max(0, last - start), transformOrigin: 'top center' };
 }
 
 /** A pointer event on the dialog itself, outside its box: the ::backdrop. */
@@ -89,17 +131,24 @@ export function ChipPopover({ ref, trigger, anchor, width, instant, place, panel
   const [, relayout] = useState(0);
   useEffect(() => {
     const resize = () => relayout(count => count + 1);
+    // The on-screen keyboard resizes or pans the visual viewport only; the window stays as it was.
+    const viewport = window.visualViewport;
     window.addEventListener('resize', resize);
-    return () => window.removeEventListener('resize', resize);
+    viewport?.addEventListener('resize', resize);
+    viewport?.addEventListener('scroll', resize);
+    return () => {
+      window.removeEventListener('resize', resize);
+      viewport?.removeEventListener('resize', resize);
+      viewport?.removeEventListener('scroll', resize);
+    };
   }, []);
-  const position = place?.() ?? placeUnder(trigger()?.getBoundingClientRect() ?? anchor, width);
+  const visible = visibleSpan();
+  const style = fitToView(place?.() ?? placeUnder(trigger()?.getBoundingClientRect() ?? anchor, width, visible), visible);
 
   return <dialog tabIndex={-1} {...dialog} ref={element} className={className ? `bbp-popover ${className}` : 'bbp-popover'} aria-modal="true"
     data-instant={instant || undefined}
-    style={{ left: position.left, width: position.width, transformOrigin: position.origin,
-      ...position.bottom === undefined
-        ? { top: position.top, '--bbp-popover-top': `${position.top}px` }
-        : { bottom: position.bottom, '--bbp-popover-bottom': `${position.bottom}px` } } as CSSProperties}
+    // Plugins size their own lists from the panel's top.
+    style={{ ...style, ...style.top !== undefined && { '--bbp-popover-top': `${style.top}px` } }}
     onKeyDown={event => {
       if (event.key !== 'Escape') event.stopPropagation();
       onKeyDown?.(event);

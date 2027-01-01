@@ -1,4 +1,5 @@
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from 'react';
+import './elevation.css';
 import './chip.css';
 
 /** Status hue for a chip's border and text. Healthy chips pass none. */

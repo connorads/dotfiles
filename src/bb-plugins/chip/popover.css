@@ -5,6 +5,9 @@
   color: var(--popover-foreground); overflow: visible;
   animation: bbp-popover-in .16s cubic-bezier(.23, 1, .32, 1);
 }
+/* The dialog's inline max-height is the room on screen. The panel shrinks into it, so a plugin's own height or
+   max-height on the panel is a preference that never reaches past the window or under a keyboard. */
+.bbp-popover[open] { display: flex; flex-direction: column; }
 .bbp-popover::backdrop { background: color-mix(in oklch, var(--background) 22%, transparent); animation: bbp-popover-fade .16s ease-out; }
 .bbp-popover:focus { outline: none; }
 .bbp-popover[data-instant], .bbp-popover[data-instant]::backdrop { animation: none; }
@@ -12,12 +15,17 @@
 @keyframes bbp-popover-fade { from { opacity: 0; } }
 
 .bbp-popover-panel {
-  display: flex; flex-direction: column; max-height: min(720px, calc(100dvh - 80px),
-    calc(100dvh - var(--bbp-popover-top, 0px) - var(--bbp-popover-bottom, 0px) - 12px)); overflow: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; min-height: 0; max-height: min(720px, calc(100dvh - 80px)); overflow: auto; overscroll-behavior: contain;
   border: 1px solid var(--border); border-radius: 14px; background: var(--popover); color: var(--popover-foreground);
   box-shadow: 0 24px 64px -12px var(--shadow-color), 0 8px 20px -8px var(--shadow-color);
-  font: var(--text-sm, 13px)/1.4 var(--font-sans);
+  font: var(--text-sm, 13px)/1.4 var(--font-sans); font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
+}
+/* `:where` keeps the specificity of the rule above, so a plugin's override still wins. The rim is the border at half
+   a pixel. Below 1.5x that would smear or round away, so the border stays a full pixel. */
+:where(.dark) .bbp-popover-panel { box-shadow: var(--bbp-catchlight), var(--bbp-shadow-overlay); }
+@media (min-resolution: 1.5dppx) {
+  :where(.dark) .bbp-popover-panel { border-width: .5px; }
 }
 
 /* Shared parts. Each works inside ChipPopover and in a plugin's own dialog. */
@@ -27,7 +35,7 @@
 }
 .bbp-title {
   flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--foreground); font: 600 var(--text-base, 15px)/1.3 var(--font-sans);
+  color: var(--foreground); font: 600 var(--text-base, 15px)/1.3 var(--font-sans); font-variant-numeric: tabular-nums;
 }
 .bbp-icon-button {
   display: inline-grid; flex: none; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px;

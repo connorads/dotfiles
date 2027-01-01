@@ -30,7 +30,8 @@ test('sits 8 px under the chip with its right edge on the chip', () => {
   expect(dialog.style.top).toBe('48px');
   expect(dialog.style.left).toBe('180px');
   expect(dialog.style.width).toBe('320px');
-  // The panel's height cap starts from here, so a lower chip cannot push the panel's end off screen.
+  // The height cap starts from here, so a lower chip cannot push the panel's end off screen.
+  expect(dialog.style.maxHeight).toBe(`${768 - 48 - 12}px`);
   expect(dialog.style.getPropertyValue('--bbp-popover-top')).toBe('48px');
 });
 
@@ -41,7 +42,6 @@ describe('a chip with a known top', () => {
     expect(dialog.style.top).toBe('308px');
     expect(dialog.style.bottom).toBe('');
     expect(dialog.style.getPropertyValue('--bbp-popover-top')).toBe('308px');
-    expect(dialog.style.getPropertyValue('--bbp-popover-bottom')).toBe('');
   });
 
   test('opens above when the chip sits near the bottom of the window', () => {
@@ -49,8 +49,8 @@ describe('a chip with a known top', () => {
     expect(dialog.style.top).toBe('');
     expect(dialog.style.bottom).toBe(`${768 - 716 + 8}px`);
     expect(dialog.style.left).toBe('180px');
-    // The panel's height cap then counts from the bottom edge, so the panel ends 12 px under the window top.
-    expect(dialog.style.getPropertyValue('--bbp-popover-bottom')).toBe('60px');
+    // The height cap then counts from the bottom edge, so the panel ends 12 px under the window top.
+    expect(dialog.style.maxHeight).toBe(`${768 - 60 - 12}px`);
     expect(dialog.style.getPropertyValue('--bbp-popover-top')).toBe('');
   });
 
@@ -63,6 +63,116 @@ describe('a chip with a known top', () => {
     expect(dialog.style.top).toBe('752px');
     expect(dialog.style.bottom).toBe('');
     window.innerHeight = height;
+  });
+});
+
+describe('the side a popover opens on', () => {
+  // jsdom's window is 1024x768 and has no visualViewport.
+  const view = (height: number, offsetTop = 0, scale = 1) => {
+    const viewport = Object.assign(new EventTarget(), { height, offsetTop, scale });
+    Object.defineProperty(window, 'visualViewport', { value: viewport, configurable: true });
+    return viewport;
+  };
+  afterEach(() => { Reflect.deleteProperty(window, 'visualViewport'); });
+  /** The tallest the panel can be, from its first to its last pixel in the window. */
+  const span = ({ style }: HTMLElement) => {
+    const height = parseFloat(style.maxHeight);
+    const top = style.bottom ? window.innerHeight - parseFloat(style.bottom) - height : parseFloat(style.top);
+    return [top, top + height];
+  };
+
+  test('stays below while 280 px is left there, even with more room above', () => {
+    // 768 - 468 (top) - 12 (margin) = 288 px below, 412 px above.
+    const { dialog } = popover({ anchor: { right: 500, bottom: 460, top: 432 } });
+    expect(dialog.style.top).toBe('468px');
+    expect(dialog.style.bottom).toBe('');
+  });
+
+  test('goes above once less than 280 px is left below', () => {
+    expect(popover({ anchor: { right: 500, bottom: 468, top: 440 } }).dialog.style.top).toBe('476px');
+    cleanup();
+    expect(popover({ anchor: { right: 500, bottom: 469, top: 441 } }).dialog.style.bottom).toBe(`${768 - 441 + 8}px`);
+  });
+
+  test('stays below when both sides are short and below has more', () => {
+    view(300);
+    const { dialog } = popover({ anchor: { right: 500, bottom: 100, top: 72 } });
+    expect(dialog.style.top).toBe('108px');
+  });
+
+  test('an on-screen keyboard moves a low chip\'s popover above, and back when it closes', () => {
+    const viewport = view(768);
+    const { dialog } = popover({ anchor: { right: 500, bottom: 400, top: 372 } });
+    expect(dialog.style.top).toBe('408px');
+    expect(span(dialog)).toEqual([408, 756]);
+    viewport.height = 450;
+    act(() => { viewport.dispatchEvent(new Event('resize')); });
+    expect(dialog.style.bottom).toBe(`${768 - 372 + 8}px`);
+    // Above the chip the keyboard takes nothing away.
+    expect(span(dialog)).toEqual([12, 364]);
+    viewport.height = 768;
+    act(() => { viewport.dispatchEvent(new Event('resize')); });
+    expect(dialog.style.top).toBe('408px');
+  });
+
+  test('a popover below the chip ends above the keyboard', () => {
+    view(450);
+    const { dialog } = popover({ anchor: { right: 500, bottom: 40, top: 12 } });
+    expect(span(dialog)).toEqual([48, 438]);
+  });
+
+  test('a panned view takes its hidden top off the room above', () => {
+    const viewport = view(450);
+    const { dialog } = popover({ anchor: { right: 500, bottom: 440, top: 412 } });
+    viewport.offsetTop = 60;
+    act(() => { viewport.dispatchEvent(new Event('scroll')); });
+    expect(dialog.style.bottom).toBe(`${768 - 412 + 8}px`);
+    expect(span(dialog)).toEqual([72, 404]);
+  });
+
+  test('a chip behind the keyboard opens its popover just above the keyboard', () => {
+    view(450);
+    const { dialog } = popover({ anchor: { right: 500, bottom: 744, top: 716 } });
+    expect(dialog.style.bottom).toBe(`${768 - 438}px`);
+    expect(span(dialog)).toEqual([12, 438]);
+  });
+
+  test('a chip panned off the top opens its popover at the top of what shows', () => {
+    view(450, 318);
+    const { dialog } = popover({ anchor: { right: 500, bottom: 40, top: 12 } });
+    expect(span(dialog)).toEqual([330, 756]);
+  });
+
+  test('a chip of unknown top behind the keyboard leaves the popover in the part that shows', () => {
+    view(450);
+    const { dialog } = popover({ anchor: { right: 500, bottom: 744 } });
+    expect(span(dialog)).toEqual([45, 438]);
+    expect(dialog.style.left).toBe('180px');
+  });
+
+  test('a plugin placement stays in the part that shows', () => {
+    const place = (edge: { top: number; bottom?: number }) => () => ({ ...edge, left: 20, width: 300, origin: 'top center' });
+    view(450, 200);
+    expect(span(popover({ place: place({ top: 90 }) }).dialog)).toEqual([212, 638]);
+    cleanup();
+    expect(span(popover({ place: place({ top: 0, bottom: 20 }) }).dialog)).toEqual([212, 638]);
+    cleanup();
+    // Pinned to an edge that is all but hidden, either way up.
+    expect(span(popover({ place: place({ top: 700 }) }).dialog)).toEqual([245, 638]);
+    cleanup();
+    expect(span(popover({ place: place({ top: 0, bottom: 600 }) }).dialog)).toEqual([245, 638]);
+  });
+
+  test('a pinch zoom does not move the popover', () => {
+    view(200, 100, 3);
+    const { dialog } = popover({ anchor: { right: 500, bottom: 300, top: 272 } });
+    expect(span(dialog)).toEqual([308, 756]);
+  });
+
+  test('without a chip it centres in the part of the window that shows', () => {
+    view(400, 50);
+    const { dialog } = popover({ anchor: null });
+    expect(span(dialog)).toEqual([90, 438]);
   });
 });
 
