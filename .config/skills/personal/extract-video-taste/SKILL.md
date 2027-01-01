@@ -44,7 +44,7 @@ Check binaries before running: `command -v ffmpeg ffprobe python3` (plus `yt-dlp
 
 ## 1. Probe and inspect the real footage first
 
-Download public streams into a temporary directory outside Git (`/tmp/video-taste-<slug>`) without bypassing logins, paywalls, or anti-bot gates, then run `scripts/probe_video.py` (EXECUTE):
+Download streams into a temporary directory outside Git (`/tmp/video-taste-<slug>`), then run `scripts/probe_video.py` (EXECUTE):
 
 ```sh
 python3 scripts/probe_video.py probe <video-path> --out /tmp/video-taste-<slug>

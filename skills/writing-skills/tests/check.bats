@@ -614,3 +614,73 @@ EOF
 	[ "$status" -eq 0 ]
 	[[ "$output" == *"0 error(s), 0 warning(s)"* ]]
 }
+
+@test "unasked policy and ToS fluff in prose warns" {
+	local skill="$BATS_TEST_TMPDIR/policy-fluff"
+	make_skill "$skill" "policy-fluff"
+	cat >>"$skill/SKILL.md" <<'EOF'
+
+Quote fair-use analytical excerpts only; never archive full in-copyright books.
+Download streams without bypassing logins, paywalls, or anti-bot gates.
+EOF
+
+	run "$SCRIPT" "$skill"
+
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"warning: possible unasked policy/ToS fluff: SKILL.md:"*"fair-use"* ]]
+	[[ "$output" == *"warning: possible unasked policy/ToS fluff: SKILL.md:"*"without bypassing"* ]]
+}
+
+@test "policy fluff phrasing inside code spans or fences does not warn" {
+	local skill="$BATS_TEST_TMPDIR/policy-quoted"
+	make_skill "$skill" "policy-quoted"
+	cat >>"$skill/SKILL.md" <<'EOF'
+
+Reject boilerplate like `not legal advice` or `don't evade access controls`.
+
+```text
+Provider terms prohibit caching; polite pacing only.
+```
+EOF
+
+	run "$SCRIPT" "$skill"
+
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"0 error(s), 0 warning(s)"* ]]
+}
+
+@test "--strict-policy turns policy fluff into an error" {
+	local skill="$BATS_TEST_TMPDIR/policy-strict"
+	make_skill "$skill" "policy-strict"
+	cat >>"$skill/SKILL.md" <<'EOF'
+
+Quote fair-use analytical excerpts only; never archive full in-copyright books.
+EOF
+
+	run "$SCRIPT" --strict-policy "$skill"
+
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"ERROR:   unasked policy/ToS fluff: SKILL.md:"*"fair-use"* ]]
+	[[ "$output" == *"1 error(s), 0 warning(s)"* ]]
+}
+
+@test "allow-policy-prose opts out a line or whole file under --strict-policy" {
+	local skill="$BATS_TEST_TMPDIR/policy-optout"
+	make_skill "$skill" "policy-optout"
+	cat >>"$skill/SKILL.md" <<'EOF'
+
+This line intentionally mentions polite pacing. <!-- allow-policy-prose -->
+EOF
+	mkdir -p "$skill/references"
+	cat >"$skill/references/notes.md" <<'EOF'
+<!-- allow-policy-prose -->
+
+This reference discusses terms of service prohibit clauses directly.
+EOF
+	printf '\nSee `references/notes.md`.\n' >>"$skill/SKILL.md"
+
+	run "$SCRIPT" --strict-policy "$skill"
+
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"0 error(s), 0 warning(s)"* ]]
+}

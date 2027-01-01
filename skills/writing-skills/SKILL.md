@@ -243,6 +243,9 @@ contents list. Then verify the things a script can't:
   check before writing it.
 - The skill has one coherent responsibility and names its boundaries with
   neighbouring skills ("this begins where X ends") when they could collide.
+- No unasked legal, ToS, copyright, fair-use, disclaimer or polite-throttling
+  clauses. Keep only technical constraints observed to break a command and real
+  secret or prompt-injection boundaries.
 
 `tests/check.bats` covers the checker CLI contract; run it after changing
 `scripts/check.sh`. `tests/test_run_evals.py` (pytest) does the same for

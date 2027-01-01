@@ -1,11 +1,27 @@
 #!/usr/bin/env bash
 # check.sh: pre-ship checks for an agent skill directory.
-# Usage: scripts/check.sh <skill-dir>
+# Usage: scripts/check.sh [--strict-policy] <skill-dir>
 # Spec violations are errors (exit 1); hygiene findings are warnings (exit 0).
+# With --strict-policy, unasked policy/ToS fluff in Markdown is an error (exit 1).
 set -euo pipefail
 
+strict_policy=0
+while [[ $# -gt 0 ]]; do
+	case $1 in
+	--strict-policy)
+		strict_policy=1
+		shift
+		;;
+	--*)
+		echo "usage: check.sh [--strict-policy] <skill-dir>" >&2
+		exit 2
+		;;
+	*) break ;;
+	esac
+done
+
 if [[ $# -ne 1 || ! -d ${1:-} ]]; then
-	echo "usage: check.sh <skill-dir>" >&2
+	echo "usage: check.sh [--strict-policy] <skill-dir>" >&2
 	exit 2
 fi
 dir=$(cd "$1" && pwd -P)
@@ -192,6 +208,9 @@ banner_re='\b(current as of|as of|last verified|verified against)\b'
 year_re='(19|20)[0-9]{2}'
 version_re='(as of|verified against)[^;]{0,40}[0-9]+\.[0-9]+(\.[0-9x]+)?'
 pointer_re='verified against[[:space:]]*`'
+# Unasked LLM policy fluff that leaks into authored skills. Runs on
+# code-stripped Markdown so quoted teaching examples never self-trip.
+policy_re='\b(not (formal )?legal advice|for (educational|informational) purposes only|fair[- ]use (analytical )?excerpts?|in-copyright books|terms (of (service|use) )?prohibit|no endorsement implied|not affiliated with|(don'\''t|do not|never) (evade|bypass) (access controls|anti-bot|bot checks|paywalls|eulas?)|without bypassing (logins|paywalls|anti-bot)|do not write puzzle solvers|polite (pacing|serial fetching)|the delay is the courtesy|never hammer an endpoint|look like abuse)\b'
 # The sed strips inline-code spans; its single-quoted backticks are literal.
 # shellcheck disable=SC2016
 for rel in ${files[@]+"${files[@]}"}; do
@@ -204,6 +223,16 @@ for rel in ${files[@]+"${files[@]}"}; do
 	while IFS= read -r hit; do
 		warn "possible doc-rot phrasing: $rel:$hit"
 	done < <(grep -nEi "$history_re" <<<"$stripped" || true)
+	if ! grep -qE '^[[:space:]]*<!--[[:space:]]*allow-policy-prose[[:space:]]*-->[[:space:]]*$' "$dir/$rel"; then
+		policy_stripped=$(awk '/<!--[[:space:]]*allow-policy-prose[[:space:]]*-->/ { print ""; next } { print }' <<<"$stripped")
+		while IFS= read -r hit; do
+			if ((strict_policy)); then
+				err "unasked policy/ToS fluff: $rel:$hit (remove or opt out with <!-- allow-policy-prose -->)"
+			else
+				warn "possible unasked policy/ToS fluff: $rel:$hit"
+			fi
+		done < <(grep -nEi "$policy_re" <<<"$policy_stripped" || true)
+	fi
 	# The anchor test runs on content only (never grep -n's line-number prefix,
 	# which could itself look like a year), on the unstripped line so a code
 	# span can serve as the pointer, and includes the following line, since an

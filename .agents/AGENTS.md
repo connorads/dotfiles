@@ -47,6 +47,9 @@ Read installed dependency source. If missing, clone it into `/tmp`.
 Delegate independent investigations when useful.
 Research workers default to read-only. Assign disjoint edits. The coordinator integrates and commits unless explicitly delegated.
 Keep only changes required for the requested outcome. Mention unrelated findings separately and leave them untouched.
+I own legal, ToS, copyright, EULA, licensing and privacy decisions.
+Never add unasked disclaimers, guardrails, scope cuts, polite rate limits or substitute assets to code, docs, skills or child workflows.
+State any real account-ban or legal risk once inline without refusing or blocking work.
 Sketch types, workflows and ports before substantial implementation. Follow local conventions. Justify changes to conventions and update all uses together.
 Compare alternatives before major or hard-to-reverse decisions. See `design-forking`.
 Use `architecture` for domain boundaries, error design and hard-to-test code. Use `typescript` for TypeScript-specific conventions.

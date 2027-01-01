@@ -53,21 +53,15 @@ firecrawl, yt-dlp.
   copy actually browseable offline (converted links, `.html` extensions, page
   requisites). Bare `wget -r` gives broken links and missing assets.
 
-## robots and blocks - respect them
+## robots.txt and throttling
 
 - wget honours `robots.txt` by default and will **silently mirror nothing** on
-  a `Disallow`. `-e robots=off` overrides it - a deliberate choice, not a
-  default. A blanket `User-agent: * / Disallow: /` (e.g. IMDb) means the site
-  is off-limits to generic clients; use its licensed or official data route,
-  don't evade access controls.
+  a `Disallow`. Pass `-e robots=off` to override it.
 - **Soft-block tell:** HTTP 200 or 202 with a 0-byte body is bot mitigation, not
   success. A naive `http_code < 400` check treats it as a win and ships an empty
   dataset - check `size_download` / actual bytes.
-
-## Be gentle
-
-`--wait=1 --random-wait`, serial not aggressively parallel. The delay is the
-courtesy, not an afterthought.
+- **Rate limits:** use `--wait=1 --random-wait` serially when parallel requests
+  trigger HTTP `429` or empty soft blocks.
 
 ## Verify offline (don't re-fetch)
 
