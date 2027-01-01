@@ -3,7 +3,7 @@
 When explaining relationships, comparing options, or exploring changing inputs, use a visual when it improves understanding.
 Use Mermaid for static relationships.
 For interactive explanations, calculators, simulations and UI previews in BB, read and use the inline-vis skill.
-Emit its BB message directive. Save generated visuals in BB_THREAD_STORAGE.
+Emit its BB message directive. Save generated visuals and scratch worth resuming in BB_THREAD_STORAGE.
 Verify calculations and primary interactions before showing them. Keep simple answers as text.
 
 For long reports, audits, investigations or multi-phase plans (~250+ words), keep the unfolded view scannable on one screen (~15-20 lines):
@@ -32,7 +32,7 @@ Switch to `bb_code` (via the `bb-codemode` skill) for stateless `llm()` fan-outs
 Keep runs expected to exceed an hour or needing per-call replay on BB workflows.
 BB workflow workers are separate threads that can use plugin tools and appear in the run card.
 Omit model selection in BB workflow `agent()` calls by default so workers inherit this thread's model; only override with a clear reason, using inline string literals verified from `bb provider models`.
-Pass scripts stored outside the origin workspace (such as `$BB_THREAD_STORAGE` or `/tmp`) inline via `--script` or `script`, never `--file` or `scriptPath`.
+Pass scripts stored outside the origin workspace inline via `--script` or `script`, never `--file` or `scriptPath`.
 
 When spawning subthreads with `bb thread spawn`, omit `--permission-mode` by default so BB inherits `auto` for Codex and Claude Code and automatically adapts `auto` to `full` for ACP providers (such as `acp-antigravity`). Never pass `--permission-mode accept-edits` to an ACP provider (including for read-only reviews), because ACP providers lack a BB-managed sandboxed auto mode and `accept-edits` stalls on manual approvals.
 

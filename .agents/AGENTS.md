@@ -37,7 +37,7 @@ Keep personal profiles and wrappers out of repository scripts and docs.
 Never read or write paths on the `denyRead` list in `~/.config/srt/base.json`. Respect this and the Bash guard in every mode. Never bypass them. Ask me to run blocked secret-path commands.
 Cloudflare has no default login. Use `cf-as list`, then `cf-as <profile> <command>`. Prefer `*-read` for inspection.
 Never combine recursive and force flags on `rm` or use another permanent deletion command. Use `trash` outside temporary directories.
-In `/tmp`, `/private/tmp`, `/var/tmp` and `$TMPDIR`, use `mktemp -d` and leave scratch data for system cleanup. Prefer the project's native clean command for generated output.
+In `/tmp`, `/private/tmp`, `/var/tmp` and `$TMPDIR`, use `mktemp -d`. Delete your own folders over 500 MB once their results are saved. Prefer the project's native clean command for generated output.
 
 ## Evidence and scope
 
