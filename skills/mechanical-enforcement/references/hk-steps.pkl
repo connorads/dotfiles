@@ -1,25 +1,21 @@
-// Worked example: hk.pkl step graph for a TypeScript project on TypeScript 7. Copy
-// into a project's hk.pkl and trim for stacks that don't apply. The `hk` skill owns
-// the wiring and mandates hk >= 1.51.0 with `-q` on the pre-commit wrapper, which
-// quiets a passing step and keeps a failing one's output, so steps here run plain
-// commands. references/typescript.md, Picks owns which tool has which job.
+// Worked example: hk.pkl step graph (hk v2 schema) for a TypeScript project on
+// TypeScript 7. Copy into a project's hk.pkl and trim for stacks that don't
+// apply. The `hk` skill owns the wiring and uses hk v2 for new setups (v2 embeds
+// its Pkl evaluator and auto-stages fixes only on pre-commit; `-q` on the
+// wrapper quiets passing steps and keeps failing output). references/typescript.md,
+// Picks owns which tool has which job.
 //
-// THE FIX-MODE RULE, verified 2026-09-03 against hk 1.56.1. This hook sets
-// `fix = true`, so a step declaring both keys has its `fix` command run, in one
-// repo in place of `check` entirely: a probe step whose `check` exits 1 and whose
-// `fix` exits 0 passed the hook. A severity flag left off `fix` is therefore
-// decorative at commit time, however red a check-only run looks. Every gate below
-// carries its flag on both commands or declares `check` alone.
+// THE FIX-MODE RULE: this hook sets `fix = true`, so a step declaring both keys
+// runs its `fix` command in place of `check`. A severity flag left off `fix` is
+// therefore decorative at commit time, however red a check-only run looks. Every
+// gate below carries its flag on both commands or declares `check` alone.
 //
-// Commands verified 2026-09-03 on a TypeScript 7.0.2 / node 24.19.0 fixture with
-// oxlint 1.80.0, oxlint-tsgolint 7.0.2001, oxfmt 0.65.0, knip 6.33.0,
-// @ast-grep/cli 0.45.2, vitest 4.1.11, eslint 10.9.1 and pnpm 11.20.0. The 4-day
-// release-age quarantine holds oxlint 1.81.0, oxfmt 0.66.0 and knip 6.34.0 back.
-// The `amends`/`import` pin below must match the `hk` binary active in the repo;
-// when bumping it, also bump `hk` in `mise.toml` and refresh `mise.lock` (a stale
-// lockfile silently keeps the old `hk` binary shadowing the bumped pkl URL).
-amends "package://github.com/jdx/hk/releases/download/v1.56.1/hk@1.56.1#/Config.pkl"
-import "package://github.com/jdx/hk/releases/download/v1.56.1/hk@1.56.1#/Builtins.pkl"
+// Schema verified 2027-01-02 against hk 2.16.0. The `amends`/`import` pin below
+// must match the `hk` binary active in the repo; when bumping it, also bump `hk`
+// in `mise.toml` and refresh `mise.lock` (a stale lockfile silently keeps the
+// old `hk` binary shadowing the bumped pkl URL).
+amends "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Builtins.pkl"
 exclude = List("node_modules", "dist", ".next", ".open-next", "storybook-static")
 display_skip_reasons = List()
 terminal_progress = false
@@ -143,8 +139,8 @@ hooks {
             }
             // Scan staged additions rather than git history (`detect` reads log only
             // and misses newly staged secrets). Keep history scans as a separate CI job.
-            ["gitleaks"] {
-                check = "gitleaks git --staged --no-banner --redact --log-level=error"
+            ["gitleaks"] = (Builtins.gitleaks) {
+                scan = "staged"
             }
             // Detective supply-chain layer: scan lockfiles against the OSV DB (CVEs +
             // MAL-* malware advisories), catching what the release-age quarantine
