@@ -1053,6 +1053,17 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 
 ## Open: app and provider bugs
 
+### Unmatched ACP `bb-bridge` calls leak onto later generic tools like `ask_question`
+
+- Found: 2027-01-01, built-in `provider-acp`, BB 0.51.0
+- Wanted: accurate tool-card labels when an ACP agent calls injected `bb-bridge` MCP tools and later invokes a generic native tool such as `ask_question` in the same turn.
+- Gap: Antigravity emits MCP calls (for example `MCP Tool claude_connectors_call`) with `kind: "execute"`. In `provider-acp/dist/host.js`, `isInjectedToolCandidate` rejects any call whose `kind` is not `undefined` or `"other"`, so the real MCP call is rendered as `commandExecution` and never claims the `bb-bridge` call recorded by `noteInjectedToolCall`. Each unmatched call stays queued per thread until a later generic ACP tool call in the same turn (such as `ask_question`) passes `isInjectedToolCandidate`, at which point `bindAnnouncedCall` pops the stale injected tool onto it and renders `server: "bb"` with the wrong tool name and presentation (e.g. `claude_connectors_call`, "Called a Claude connector") around the `ask_question` payload.
+- Workaround: none - display bug only; the underlying `ask_question` prompt still runs normally.
+- Ask: let `isInjectedToolCandidate` and `noteInjectedToolCall` bind `kind: "execute"` MCP calls whose title names an injected tool (such as `MCP Tool <name>`), and avoid blindly shifting queued `bb-bridge` entries onto unrelated generic tool calls whose title or arguments do not match.
+- Status: open
+- Category: provider
+- Evidence: BB 0.51.0 `provider-acp/dist/host.js` (`isInjectedToolCandidate`, `noteInjectedToolCall`, `bindAnnouncedCall`, `classifyAcpToolCall2`), @thread:thr_ua7irnedsk, @thread:thr_2mpfstw5hz
+
 ### ACP forms drop every question when one multi-select has over four options
 
 - Found: 2027-01-01, built-in `provider-acp`, BB 0.51.0
