@@ -1,8 +1,24 @@
 # Run in Terminal
 
-Paste shell commands from a chat message into the thread's terminal. Nothing
-runs until you press Enter, so you can edit a command or stop before a
-destructive one.
+Paste commands from chat into the thread's terminal, or quote terminal output in a chat draft.
+
+## Terminal to chat
+
+Select terminal text, then choose a format in the top-right corner.
+The shortcuts apply only while the terminal has focus and text is selected.
+
+| Format | Button | Shortcut |
+| --- | --- | --- |
+| Fenced code block | Quote | Ctrl+Shift+Y |
+| Plain text | Plain text or Alt-click Quote | Ctrl+Alt+Shift+Y |
+
+Both actions append to the draft without submitting it.
+The plugin uses only the source thread's mounted composer. If unavailable, it copies the quote and shows a notice.
+
+Quoting needs BB's stock xterm renderer and its React terminal ref.
+BB's own selection actions and copy-on-select preference still work.
+
+## Chat to terminal
 
 - **Code fence button.** Every `bash`, `sh`, `zsh`, `shell`, `console`, or
   `fish` code block in an assistant reply gets a terminal icon beside Wrap and
@@ -12,18 +28,32 @@ destructive one.
 - **Message action bar.** The terminal icon pastes every shell fence in the
   message, in order.
 
-```text
-code fence, selection, or shell fences → strip `$ ` prompts → "Commands" terminal (thread checkout) → bracketed paste → side panel
+```mermaid
+flowchart LR
+  Chat[Chat commands] --> Clean[Remove prompts and trailing breaks]
+  Clean -->|Simple line| Terminal[Commands terminal]
+  Clean -->|Multiple lines, tabs or controls| Review[Preview]
+  Review -->|Paste text| Terminal
 ```
+
+Tabs stay intact after approval. They can trigger shell completion.
+Other control characters, including bracketed paste terminators, become visible text in the preview.
+Cancel discards the paste. The plugin sends no final Enter.
+Shells without bracketed paste support may run multiple lines immediately.
 
 The plugin reuses one running terminal titled `Commands` per thread, so `cd`
 and exported variables carry over between pastes. A new terminal gets the text
-after its shell draws the first prompt. The paste is bracketed, so the shell
-shows multi-line text as one editable buffer instead of running each line.
+after its first output or a five-second timeout. Shells with bracketed paste
+support show multiple lines in one editable buffer.
 
 A notice in the bottom-right corner reads "Pasting into the Commands terminal…"
 while a slow paste is in flight. Further clicks in that thread are ignored until
 it finishes, so the buffer never holds the same commands twice. A failed paste
 shows an error there instead; it closes with its close button or after 6 s.
+
+## Development
+
+The build bundles terminal discovery and paste review from [Terminal Tweaks](../terminal-tweaks/).
+The two plugins can run independently. Rebuild both after editing the shared source.
 
 Run `pnpm test`, `pnpm typecheck`, and `pnpm build` from this directory.

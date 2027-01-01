@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
+import { rpcContract } from './contracts.ts';
+import { commandsFrom } from './commands.ts';
 import { makePaste } from './paste.ts';
 
 type Terminals = BbPluginApi['sdk']['terminals'];
@@ -25,7 +27,13 @@ test('pastes into the running Commands terminal as a bracketed paste with no Ent
     output: async () => output(1),
   });
   assert.equal(await paste('thread', 'ls\npwd'), 'cmds');
-  assert.deepEqual(sent, ['cmds:\x1b[200~ls\npwd\x1b[201~']);
+  const text = commandsFrom(undefined, '```bash\ncat <<-EOF\n\tline\n\tEOF\n```');
+  const request = rpcContract.paste.input.parse({ threadId: 'thread', text, confirmed: true });
+  await paste(request.threadId, request.text);
+  assert.deepEqual(sent, [
+    'cmds:\x1b[200~ls\npwd\x1b[201~',
+    'cmds:\x1b[200~cat <<-EOF\n\tline\n\tEOF\x1b[201~',
+  ]);
 });
 
 test('starts a shell in the thread and waits for its prompt before pasting', async () => {
@@ -44,4 +52,30 @@ test('starts a shell in the thread and waits for its prompt before pasting', asy
   }, { pollMs: 1 });
   assert.equal(await paste('thread', 'ls'), 'new');
   assert.deepEqual(events, ['create', 'poll', 'poll', 'poll', 'input']);
+});
+
+test('the transport never sends a nested paste terminator or trailing newline', async () => {
+  const sent: string[] = [];
+  const paste = makePaste({
+    list: async () => ({ sessions: [session('cmds')] }),
+    create: async () => assert.fail(),
+    input: async ({ dataBase64 }) => { sent.push(decode(dataBase64)); return session('cmds'); },
+    output: async () => output(1),
+  });
+  await paste('thread', 'pwd\r\n');
+  await paste('thread', 'echo \x1b[201~\n');
+  assert.deepEqual(sent, ['\x1b[200~pwd\x1b[201~', '\x1b[200~echo ␛[201~\x1b[201~']);
+});
+
+test('RPC rejects unreviewed tabs, multiline input and unneutralised controls before opening a shell', () => {
+  const input = rpcContract.paste.input;
+  const threadId = 'thread';
+  for (const text of ['ls\npwd', 'ls\tmore']) {
+    assert.equal(input.safeParse({ threadId, text }).success, false);
+    assert.equal(input.safeParse({ threadId, text, confirmed: true }).success, true);
+  }
+  for (const text of ['ls\x1b[201~', 'ls\x9b201~', 'ls\x08', 'ls\x0b']) {
+    assert.equal(input.safeParse({ threadId, text, confirmed: true }).success, false);
+  }
+  assert.equal(input.safeParse({ threadId, text: 'ls\n' }).success, true);
 });

@@ -1,12 +1,17 @@
+.run-in-terminal-notices {
+  position: fixed; right: 16px; bottom: 16px; z-index: 50;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  max-width: min(360px, calc(100vw - 32px)); pointer-events: none;
+}
 .run-in-terminal-notice {
-  position: fixed; right: 16px; bottom: 16px; z-index: 50; box-sizing: border-box; max-width: min(360px, calc(100vw - 32px));
+  box-sizing: border-box; max-width: 100%;
   display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 12px;
   border: 1px solid var(--border); border-radius: 8px;
-  background: var(--popover); color: var(--muted-foreground); font: var(--text-xs, 12px)/1.4 var(--font-sans);
+  background: var(--popover); color: var(--muted-foreground); font: var(--text-xs, 12px)/1.4 var(--font-sans, system-ui);
   overflow-wrap: anywhere; box-shadow: 0 8px 20px -8px rgb(0 0 0 / .3);
 }
 .run-in-terminal-notice:has(.run-in-terminal-error) {
-  padding-right: 6px; border-color: color-mix(in oklch, var(--destructive) 45%, var(--border));
+  pointer-events: auto; padding-right: 6px; border-color: color-mix(in oklch, var(--destructive) 45%, var(--border));
 }
 /* Fast pastes finish before this shows, so a successful paste does not flash a notice. */
 .run-in-terminal-pending { animation: run-in-terminal-show 0s linear .4s both; }
@@ -63,4 +68,30 @@
 .run-in-terminal-fence-icon {
   width: 12px;
   height: 12px;
+}
+
+.run-in-terminal-quote {
+  position: absolute;
+  z-index: 12;
+  right: 16px;
+  top: 6px;
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--popover);
+  color: var(--foreground);
+  font: 500 13px/18px var(--font-sans, system-ui);
+  box-shadow: 0 2px 6px rgb(0 0 0 / .14), 0 6px 20px rgb(0 0 0 / .1);
+  overflow: hidden;
+}
+.run-in-terminal-quote button {
+  display: inline-flex; align-items: center; gap: 5px; padding: 5px 11px;
+  font: inherit; color: inherit; background: transparent; border: 0; cursor: pointer;
+}
+.run-in-terminal-quote button + button { border-left: 1px solid var(--border); }
+.run-in-terminal-quote button:hover { background: var(--muted); }
+.run-in-terminal-quote button:focus-visible { outline: 2px solid var(--ring); outline-offset: -3px; }
+@media (pointer: coarse) {
+  .run-in-terminal-notices { bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
+  .run-in-terminal-quote button { min-height: 44px; padding-inline: 16px; }
 }

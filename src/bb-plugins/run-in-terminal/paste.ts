@@ -1,3 +1,4 @@
+import { classifyPaste } from './guard.ts';
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
 
 type Terminals = Pick<BbPluginApi['sdk']['terminals'], 'list' | 'create' | 'input' | 'output'>;
@@ -26,8 +27,10 @@ export function makePaste(terminals: Terminals, { promptTimeoutMs = 5000, pollMs
     return session.id;
   }
   return async function paste(threadId: string, text: string): Promise<string> {
+    const body = classifyPaste(text).text;
+    if (!body) throw new Error('Nothing to paste.');
     const terminalId = await terminalFor(threadId);
-    await terminals.input({ terminalId, dataBase64: Buffer.from(bracket(text)).toString('base64') });
+    await terminals.input({ terminalId, dataBase64: Buffer.from(bracket(body)).toString('base64') });
     return terminalId;
   };
 }

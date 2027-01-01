@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   definePluginApp,
@@ -10,6 +10,9 @@ import {
 } from '@get-bb/plugin-sdk/app';
 import { cleanCommands, commandsFrom, SHELL_LANGUAGES } from './commands.ts';
 import type { rpcContract } from './contracts.ts';
+import { reviewedPaste } from './guard.ts';
+import { reviewPaste } from './review.ts';
+import { QuoteOverlay } from './QuoteOverlay.tsx';
 import './app.css';
 
 type Notice = { kind: 'pending' } | { kind: 'error'; message: string };
@@ -22,44 +25,51 @@ interface Runner {
 
 export default definePluginApp(app => {
   const openers = new Map<string, Set<OpenTerminal>>();
+  const busyThreads = new Set<string>();
   let runner: Runner | null = null;
 
   function NoticeOverlay() {
     const rpc = useRpc<typeof rpcContract>();
     const [notice, setNotice] = useState<Notice | null>(null);
-    const busyThreads = useRef(new Set<string>());
 
-    const report = useCallback((message: string) => setNotice({ kind: 'error', message }), []);
-
-    const paste = useCallback(async (threadId: string, text: string, openTerminal: OpenTerminal): Promise<boolean> => {
-      // A second paste while one is in flight lands the same commands twice in the terminal buffer.
-      if (busyThreads.current.has(threadId)) return false;
-      if (!text) {
-        report('Select commands, or use a message with a shell fence.');
-        return false;
-      }
-      busyThreads.current.add(threadId);
-      setNotice({ kind: 'pending' });
-      try {
-        const { terminalId } = await rpc.call('paste', { threadId, text });
-        if (!await openTerminal({ terminalId })) {
-          throw new Error('BB could not show the Commands terminal.');
+    useLayoutEffect(() => {
+      const controller = new AbortController();
+      const report = (message: string) => setNotice({ kind: 'error', message });
+      const paste: Runner['paste'] = async (threadId, raw, openTerminal) => {
+        if (busyThreads.has(threadId)) return false;
+        if (!raw) {
+          report('Select commands, or use a message with a shell fence.');
+          return false;
         }
-        setNotice(null);
-        return true;
-      } catch (cause) {
-        report(cause instanceof Error ? cause.message : String(cause));
-        return false;
-      } finally {
-        busyThreads.current.delete(threadId);
-      }
-    }, [rpc, report]);
-
-    useEffect(() => {
-      const current = { paste, report };
-      runner = current;
-      return () => { if (runner === current) runner = null; };
-    }, [paste, report]);
+        busyThreads.add(threadId);
+        try {
+          let confirmed: true | undefined;
+          const text = await reviewedPaste(raw, async (preview, signal) => {
+            const accepted = await reviewPaste(preview, signal);
+            if (accepted) confirmed = true;
+            return accepted;
+          }, controller.signal);
+          if (!text || controller.signal.aborted) return false;
+          setNotice({ kind: 'pending' });
+          const { terminalId } = await rpc.call('paste', { threadId, text, confirmed });
+          if (!await openTerminal({ terminalId })) {
+            throw new Error('BB could not show the Commands terminal.');
+          }
+          setNotice(null);
+          return true;
+        } catch (cause) {
+          report(cause instanceof Error ? cause.message : String(cause));
+          return false;
+        } finally {
+          busyThreads.delete(threadId);
+        }
+      };
+      runner = { paste, report };
+      return () => {
+        controller.abort();
+        if (runner?.paste === paste) runner = null;
+      };
+    }, [rpc]);
 
     useEffect(() => {
       if (notice?.kind !== 'error') return;
@@ -67,18 +77,22 @@ export default definePluginApp(app => {
       return () => clearTimeout(timer);
     }, [notice]);
 
-    if (!notice) return null;
-    if (notice.kind === 'pending') {
-      return <p role="status" className="run-in-terminal-notice run-in-terminal-pending">Pasting into the Commands terminal…</p>;
-    }
     return (
-      <div className="run-in-terminal-notice">
-        <p role="alert" className="run-in-terminal-error">{notice.message}</p>
-        <button type="button" className="run-in-terminal-dismiss" aria-label="Dismiss" title="Dismiss" onClick={() => setNotice(null)}>
-          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-            <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-          </svg>
-        </button>
+      <div className="run-in-terminal-notices">
+        <QuoteOverlay />
+        {notice?.kind === 'pending' && (
+          <p role="status" className="run-in-terminal-notice run-in-terminal-pending">Pasting into the Commands terminal…</p>
+        )}
+        {notice?.kind === 'error' && (
+          <div className="run-in-terminal-notice">
+            <p role="alert" className="run-in-terminal-error">{notice.message}</p>
+            <button type="button" className="run-in-terminal-dismiss" aria-label="Dismiss" title="Dismiss" onClick={() => setNotice(null)}>
+              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+                <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              </svg>
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -107,21 +121,16 @@ export default definePluginApp(app => {
   }
 
   function ShellCodeFence({ code, status, message, Original }: ExperimentalCodeFenceRendererProps) {
-    const rpc = useRpc<typeof rpcContract>();
     const navigate = useBbNavigate();
     const rootRef = useRef<HTMLDivElement | null>(null);
     const [slot, setSlot] = useState<HTMLElement | null>(null);
     const [state, setState] = useState<'idle' | 'pasting' | 'pasted'>('idle');
-    const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     useLayoutEffect(() => {
       const root = rootRef.current;
       if (!root) return;
       const actionsBar = root.querySelector<HTMLElement>('[data-clipboard-ignore] > div');
-      if (!actionsBar) {
-        setSlot(null);
-        return;
-      }
+      if (!actionsBar) return;
       const host = document.createElement('span');
       host.className = 'run-in-terminal-fence-slot';
       actionsBar.prepend(host);
@@ -132,36 +141,21 @@ export default definePluginApp(app => {
       };
     }, []);
 
-    useEffect(() => () => {
-      if (resetTimer.current !== null) clearTimeout(resetTimer.current);
-    }, []);
+    useEffect(() => {
+      if (state !== 'pasted') return;
+      const timer = setTimeout(() => setState('idle'), 1500);
+      return () => clearTimeout(timer);
+    }, [state]);
 
     const cleaned = cleanCommands(code);
     const disabled = status === 'streaming' || !cleaned || state === 'pasting';
 
-    const handleClick = useCallback(async () => {
-      if (disabled) return;
+    async function handleClick() {
+      if (disabled || !runner) return;
       setState('pasting');
-      const openTerminal: OpenTerminal = options => navigate.experimental_openTerminal(options);
-      let ok = false;
-      if (runner) {
-        ok = await runner.paste(message.threadId, cleaned, openTerminal);
-      } else {
-        try {
-          const { terminalId } = await rpc.call('paste', { threadId: message.threadId, text: cleaned });
-          ok = await openTerminal({ terminalId });
-        } catch {
-          ok = false;
-        }
-      }
-      if (ok) {
-        setState('pasted');
-        if (resetTimer.current !== null) clearTimeout(resetTimer.current);
-        resetTimer.current = setTimeout(() => setState('idle'), 1500);
-      } else {
-        setState('idle');
-      }
-    }, [disabled, message.threadId, cleaned, rpc, navigate]);
+      const ok = await runner.paste(message.threadId, cleaned, options => navigate.experimental_openTerminal(options));
+      setState(ok ? 'pasted' : 'idle');
+    }
 
     const label = status === 'streaming'
       ? 'Waiting for code block to finish'
