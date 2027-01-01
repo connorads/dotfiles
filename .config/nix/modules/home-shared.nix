@@ -62,6 +62,8 @@
       hook.identity-guard.event = "pre-commit";
       hook.base-conflict-guard.command = "${config.xdg.configHome}/git/hooks/base-conflict-guard";
       hook.base-conflict-guard.event = "pre-push";
+      hook.protected-main-guard.command = "${config.xdg.configHome}/git/hooks/protected-main-guard";
+      hook.protected-main-guard.event = "pre-push";
       filter.claude-settings.clean = "claude-settings-clean";
       filter.claude-settings.smudge = "cat";
       filter.claude-settings.required = true;
@@ -248,6 +250,144 @@
         } >&2
       fi
       exit "$blocked"
+    '';
+  };
+
+  xdg.configFile."git/hooks/protected-main-guard" = {
+    executable = true;
+    text = ''
+            #!/bin/sh
+            if [ "$MAIN_PUSH_OK" = "1" ]; then
+              exit 0
+            fi
+
+            remote=$1
+            url=$2
+            if [ -z "$url" ] && [ -n "$remote" ]; then
+              url=$(git config --get "remote.$remote.url" 2>/dev/null)
+            fi
+
+            block_explicit=0
+            if [ "$(git config --bool guard.blockDirectMainPush 2>/dev/null)" = "true" ]; then
+              block_explicit=1
+            fi
+
+            allow_direct=0
+            if [ "$(git config --bool guard.allowDirectMainPush 2>/dev/null)" = "true" ]; then
+              allow_direct=1
+            fi
+
+            is_local_remote() {
+              case "$1" in
+                /*|./*|../*|file://*) return 0 ;;
+              esac
+              return 1
+            }
+
+            extract_owner() {
+              u=$1
+              case "$u" in
+                *://*)
+                  rest=''${u#*://}
+                  case "$rest" in
+                    */*) path=''${rest#*/} ;;
+                    *) return 1 ;;
+                  esac
+                  ;;
+                *:*)
+                  path=''${u#*:}
+                  ;;
+                *)
+                  return 1
+                  ;;
+              esac
+              path=''${path#/}
+              case "$path" in
+                */*) owner=''${path%%/*} ;;
+                *) return 1 ;;
+              esac
+              [ -n "$owner" ] || return 1
+              printf '%s\n' "$owner" | tr '[:upper:]' '[:lower:]'
+            }
+
+            block_reason=""
+            if [ "$block_explicit" -eq 1 ]; then
+              block_reason="guard.blockDirectMainPush is enabled in this repository"
+            elif [ "$allow_direct" -eq 1 ]; then
+              exit 0
+            elif [ -z "$url" ] || is_local_remote "$url"; then
+              exit 0
+            else
+              owner=$(extract_owner "$url" || true)
+              if [ "$owner" = "connorads" ]; then
+                exit 0
+              fi
+              if [ -n "$owner" ]; then
+                block_reason="remote owner \"$owner\" is not connorads ($url)"
+              else
+                block_reason="remote \"$url\" is not a personal connorads remote"
+              fi
+            fi
+
+            resolve_default_branch() {
+              head_ref=$(git symbolic-ref --quiet "refs/remotes/$remote/HEAD" 2>/dev/null)
+              case "$head_ref" in
+                "refs/remotes/$remote/"*)
+                  printf '%s\n' "''${head_ref#"refs/remotes/$remote/"}"
+                  return 0
+                  ;;
+              esac
+              wt_default=$(git config --get worktrunk.default-branch 2>/dev/null)
+              wt_default=''${wt_default#refs/heads/}
+              if [ -n "$wt_default" ]; then
+                printf '%s\n' "$wt_default"
+                return 0
+              fi
+              return 1
+            }
+
+            default_branch=$(resolve_default_branch || true)
+
+            is_protected_ref() {
+              case "$1" in
+                refs/heads/main|refs/heads/master) return 0 ;;
+              esac
+              if [ -n "$default_branch" ] && [ "$1" = "refs/heads/$default_branch" ]; then
+                return 0
+              fi
+              return 1
+            }
+
+            blocked=0
+            while IFS= read -r line; do
+              [ -n "$line" ] || continue
+              line=''${line% *}
+              remote_ref=''${line##* }
+              is_protected_ref "$remote_ref" || continue
+
+              blocked=1
+              branch=''${remote_ref#refs/heads/}
+              printf 'push blocked: direct push to "%s" refused (%s).\n' "$branch" "$block_reason" >&2
+            done
+
+            if [ "$blocked" -eq 1 ]; then
+              if [ "$block_explicit" -eq 1 ]; then
+                cat >&2 <<MSG
+
+      Push a feature branch instead, or override intentionally:
+        - one-off push:  MAIN_PUSH_OK=1 git push ...
+        - remove repo lock: git config --local --unset guard.blockDirectMainPush
+      MSG
+              else
+                cat >&2 <<MSG
+
+      Push a feature branch and open a draft PR instead, or override intentionally:
+        - one-off push:  MAIN_PUSH_OK=1 git push ...
+        - per-repo opt-in (untracked in .git/config): git config --local guard.allowDirectMainPush true
+      MSG
+              fi
+            fi
+            exit "$blocked"
     '';
   };
 

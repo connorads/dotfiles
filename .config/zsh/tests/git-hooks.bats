@@ -284,6 +284,7 @@ write_hook() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"guard: identity-guard NOT firing"* ]]
   [[ "$output" == *"guard: base-conflict-guard NOT firing"* ]]
+  [[ "$output" == *"guard: protected-main-guard NOT firing"* ]]
 
   local guard="$BATS_TEST_TMPDIR/identity-guard"
   write_hook "$guard" 'exit 0'
@@ -295,6 +296,7 @@ write_hook() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"guard: identity-guard fires (hook.identity-guard.command)"* ]]
   [[ "$output" == *"guard: base-conflict-guard NOT firing"* ]]
+  [[ "$output" == *"guard: protected-main-guard NOT firing"* ]]
 }
 
 @test "git-hooks reports base-conflict-guard in text and --json without unknown-manager noise" {
@@ -333,6 +335,18 @@ write_hook() {
   [ "$(printf '%s' "$output" | jq -r '.guard.armed')" = "true" ]
   [ "$(printf '%s' "$output" | jq -r '.guards["identity-guard"].armed')" = "true" ]
   [ "$(printf '%s' "$output" | jq -r '.guards["base-conflict-guard"].armed')" = "true" ]
+  [ "$(printf '%s' "$output" | jq -r '.guards["protected-main-guard"].armed')" = "false" ]
+
+  local pm_guard="$BATS_TEST_TMPDIR/protected-main-guard"
+  write_hook "$pm_guard" 'exit 0'
+  git -C "$repo" config hook.protected-main-guard.command "$pm_guard"
+  git -C "$repo" config hook.protected-main-guard.event pre-push
+
+  run_hooks "$repo" status --json
+
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s' "$output" | jq -r '.guards["protected-main-guard"].armed')" = "true" ]
+  [ "$(printf '%s' "$output" | jq -r '.guards["protected-main-guard"].via[0]')" = "hook.protected-main-guard.command" ]
 }
 
 @test "git-hooks counts a guard only when git runs that exact hook on its own event" {
