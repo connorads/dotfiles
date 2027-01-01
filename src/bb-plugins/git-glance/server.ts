@@ -4,6 +4,7 @@ import { isAbsolute, relative } from 'node:path';
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
 import { hostContract, hostSignals, rpcContract, subjectProject, worktreeTag, type FetchHealth, type HostRepo, type OpMessage, type Snapshot, type SnapshotMessage } from './contracts.ts';
 import { checkoutKey, createLeases, type Checkout } from './src/leases.ts';
+import { createArchiveGuard } from './src/archive-guard.ts';
 import { createWorktrees } from './src/worktrees.ts';
 import { finish, progress, start, type OpState } from './src/ops.ts';
 import { addPick, parsePicks, type Pick } from './src/recent-picks.ts';
@@ -18,6 +19,7 @@ export default function plugin(bb: BbPluginApi) {
   const settings = bb.settings.define({
     messageModel: { type: 'string', label: 'Commit message model', default: 'gpt-6-luna', experimental_schema: z.string().trim().min(1).max(200) },
     codexExecutable: { type: 'string', label: 'Codex executable', default: 'codex', experimental_schema: z.string().trim().min(1).max(4096) },
+    archiveDirtyAlert: { type: 'boolean', label: 'Alert when archiving with uncommitted edits', default: true },
   });
   const drafts = new Map<string, { requestId: string; abort: AbortController }>();
   bb.onDispose(() => { for (const draft of drafts.values()) draft.abort.abort(); });
@@ -32,9 +34,37 @@ export default function plugin(bb: BbPluginApi) {
     },
     changed: id => bb.rpc.experimental_invalidate([worktreeTag(id)]),
   });
+  const archiveGuard = createArchiveGuard({
+    enabled: async () => (await settings.get()).archiveDirtyAlert,
+    resolveEnvironment: async environmentId => {
+      const env = await bb.sdk.environments.get({ environmentId }).catch(() => null);
+      if (!env || env.status !== 'ready' || !env.path) return null;
+      return {
+        hostId: env.hostId,
+        path: env.path,
+        exclusiveWorktree: env.environmentProviderId === 'git-worktree' && env.managed,
+      };
+    },
+    probe: env => host.call('workingState', { root: env.path }, { hostId: env.hostId, timeoutMs: 10_000 }),
+    notify: async alert => {
+      await bb.sdk.plugins.callRpc({
+        pluginId: 'push-notifications',
+        method: 'notifications.send',
+        input: { title: alert.title, body: alert.body, threadId: alert.threadId },
+        outputSchema: z.object({ ok: z.literal(true), channels: z.array(z.string()) }),
+      });
+    },
+    warn: (message, cause) => warn(message, cause),
+  });
+  bb.events.on('thread.active', ({ thread }) => { void archiveGuard.onActive(thread); });
   for (const event of ['thread.idle', 'thread.failed'] as const) {
-    bb.events.on(event, ({ thread }) => { if (thread.environmentId) worktrees.refresh(thread.environmentId); });
+    bb.events.on(event, ({ thread }) => {
+      if (thread.environmentId) worktrees.refresh(thread.environmentId);
+      void archiveGuard.onTurnEnd(thread);
+    });
   }
+  bb.events.on('thread.archived', ({ thread }) => { void archiveGuard.onArchived(thread); });
+  bb.events.on('thread.deleted', ({ thread }) => { archiveGuard.onDeleted(thread); });
   const fetches = new Map<string, FetchHealth>();
   const fetchHealth = (target: Checkout): FetchHealth => fetches.get(checkoutKey(target)) ?? { lastSucceededAt: null, failure: null };
   const selecting = new Set<string>();

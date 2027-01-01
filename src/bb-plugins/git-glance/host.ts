@@ -4,7 +4,7 @@ import { browseFolders, findRepositories, resolveCheckout, selectFolder } from '
 import { createMonitor, type Monitor } from './src/monitor.ts';
 import { commitDetail, diff, resolveRepo, type Repo } from './src/repo.ts';
 import { listBranches, switchBranch } from './src/branches.ts';
-import { probeDirt, tally } from './src/dirt.ts';
+import { probeDirt, probeWorkingState, tally } from './src/dirt.ts';
 import { discard } from './src/discard.ts';
 import { review, editIndex, createCommit } from './src/index-edit.ts';
 import { generateMessage } from './src/message-draft.ts';
@@ -82,6 +82,8 @@ export default experimental_defineHostEntry({
       }
       return probeDirt(root, AbortSignal.any([context.signal, context.lifecycle.signal]));
     },
+    workingState: ({ root }, context) =>
+      probeWorkingState(root, AbortSignal.any([context.signal, context.lifecycle.signal])),
     unwatch: async ({ root }) => {
       const monitor = monitors.get(root);
       monitors.delete(root);

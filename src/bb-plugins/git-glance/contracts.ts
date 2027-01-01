@@ -152,6 +152,15 @@ const dirtSchema = z.object({
   operation: operationSchema.nullable(),
 });
 export type Dirt = z.infer<typeof dirtSchema>;
+const workingFileSchema = z.object({ path: z.string(), signature: z.string() });
+const workingStateSchema = z.object({
+  kind: z.enum(['repo', 'dotfiles']),
+  name: z.string(),
+  root,
+  files: z.array(workingFileSchema),
+}).nullable();
+export type WorkingFile = z.infer<typeof workingFileSchema>;
+export type WorkingState = NonNullable<z.infer<typeof workingStateSchema>>;
 const worktreeSchema = z.discriminatedUnion('state', [
   z.object({ state: z.literal('unknown') }),
   z.object({ state: z.literal('clean') }),
@@ -163,6 +172,7 @@ export const worktreeTag = (environmentId: string) => `worktree:${environmentId}
 
 export const hostContract = defineRpcContract({
   dirt: { input: z.object({ root }), output: dirtSchema, experimental_retryable: true },
+  workingState: { input: z.object({ root }), output: workingStateSchema, experimental_retryable: true },
   checkout: { input: z.object({ root }), output: z.object({ root }) },
   generateMessage: { input: z.object({ root, ...draftInput, model: z.string().min(1).max(200), executable: z.string().min(1).max(4096) }), output: draftOutput },
   folders: { input: z.object({ root, path: z.string() }), output: folderList },

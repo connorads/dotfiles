@@ -115,6 +115,13 @@ A failed check keeps the last dirty warning. A blank row can mean clean or unkno
 
 The badge does not block archiving. Removing a worktree also deletes ignored files, which the badge excludes.
 
+## Dirty-archive alerts
+
+Git Glance tracks files dirtied during each top-level visible thread's turns (in both regular repositories and the bare dotfiles checkout at `~`).
+When you archive a thread while files it dirtied remain uncommitted, Git Glance sends a BB push notification naming the repository and up to three stranded paths, linking back to the archived thread.
+Pre-existing dirt from sibling threads in a shared checkout is ignored. On exclusive BB-managed worktrees, remaining dirty files alert even if the plugin reloaded mid-session.
+Toggle this behaviour in plugin settings with `archiveDirtyAlert` (on by default).
+
 Rows with an active GitHub pull request also show the repository name from the PR URL immediately before BB's PR number badge, using BB's cached `bb--github-pr-status` data with no extra network calls.
 
 ## Live updates
