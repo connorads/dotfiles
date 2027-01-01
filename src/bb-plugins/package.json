@@ -2,7 +2,7 @@
   "name": "bb-plugins",
   "private": true,
   "scripts": {
-    "build:chip": "pnpm -r --filter \"...^@bb-plugins/chip\" build"
+    "build:chip": "pnpm -r --filter \"...^@bb-plugins/chip\" typecheck && pnpm -r --workspace-concurrency=2 --filter \"...^@bb-plugins/chip\" test && pnpm -r --filter \"...^@bb-plugins/chip\" build"
   },
   "packageManager": "pnpm@12.9.0"
 }

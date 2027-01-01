@@ -78,14 +78,15 @@ when you find it. Each entry is a candidate BB feature request.
 ## Checks
 
 - `pnpm -r test` and `pnpm -r typecheck` run every plugin.
-- The `ts-tests-scoped` and `ts-typecheck-bb-plugins` hooks gate commits.
+- The `ts-tests-scoped` and `ts-typecheck-bb-plugins` hooks check only the plugins
+  with staged files. [AGENTS.md](AGENTS.md) says what to run after a shared change.
 - Each `tsconfig.json` must also pass the global `tsc` 7 that the hook runs.
 
 ## Header chips
 
 Every thread-header action uses the shared [chip](chip/README.md) package. After a
-change to `chip/`, run `pnpm build:chip` to rebuild each plugin that depends on
-it, then reload them.
+change to `chip/`, run `pnpm build:chip` to check and rebuild each plugin that
+depends on it, then reload them.
 [ADR 0002](docs/adr/0002-shared-header-chip-package.md) records why. A chip's
 pop-up uses the package's `ChipPopover`;
 [ADR 0003](docs/adr/0003-shared-chip-popover.md) records why.
