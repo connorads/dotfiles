@@ -1,9 +1,10 @@
+// BB's server bundler rejects imports outside the plugin directory, so this copies
+// classifyPaste from ../terminal-tweaks/guard.ts. guard.test.ts fails if they differ.
+
 interface Paste {
   kind: 'safe' | 'tabs' | 'multiline' | 'controls' | 'breakout';
   text: string;
 }
-
-export type Review = (paste: Paste, signal: AbortSignal) => Promise<boolean>;
 
 function visibleControl(char: string): string {
   const code = char.charCodeAt(0);
@@ -20,7 +21,7 @@ function isControlChar(code: number): boolean {
     || (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
 }
 
-/** The preview and the terminal receive identical text, even after confirmation. */
+/** Classifies a paste and replaces its control characters with visible text. */
 export function classifyPaste(raw: string): Paste {
   const lines = raw.replace(/\r\n?|[\u2028\u2029]/g, '\n');
   let end = lines.length;
@@ -37,11 +38,4 @@ export function classifyPaste(raw: string): Paste {
   }
   if (text.includes('\n')) return { kind: 'multiline', text };
   return { kind: text.includes('\t') ? 'tabs' : 'safe', text };
-}
-
-export async function reviewedPaste(raw: string, review: Review, signal = new AbortController().signal) {
-  const paste = classifyPaste(raw);
-  if (!paste.text || signal.aborted) return null;
-  if (paste.kind !== 'safe' && !await review(paste, signal)) return null;
-  return signal.aborted ? null : paste.text;
 }

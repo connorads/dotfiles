@@ -53,7 +53,12 @@ shows an error there instead; it closes with its close button or after 6 s.
 
 ## Development
 
-The build bundles terminal discovery and paste review from [Terminal Tweaks](../terminal-tweaks/).
-The two plugins can run independently. Rebuild both after editing the shared source.
+The app imports terminal discovery (`xterm.ts`), paste checks (`guard.ts`) and the review dialog
+(`review.ts` and `review.css`) directly from [Terminal Tweaks](../terminal-tweaks/).
+The build bundles them, so the two plugins can run independently. Rebuild both after editing those files.
+
+BB's server bundler rejects imports from outside the plugin directory.
+The server therefore keeps its own `classifyPaste` in [guard.ts](guard.ts).
+[guard.test.ts](guard.test.ts) fails if its results differ from the Terminal Tweaks version.
 
 Run `pnpm test`, `pnpm typecheck`, and `pnpm build` from this directory.

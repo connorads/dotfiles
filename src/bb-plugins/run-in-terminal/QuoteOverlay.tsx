@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useComposers, experimental_copyToClipboard } from '@get-bb/plugin-sdk/app';
-import { watchTerminals, type Disposable } from './xterm-watch.ts';
+import { watchTerminals, type Disposable } from '../terminal-tweaks/xterm.ts';
 import { deliverQuote, quoteText } from './quote.ts';
 import { QuotePill } from './QuotePill.tsx';
 

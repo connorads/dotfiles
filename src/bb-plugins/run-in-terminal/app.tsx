@@ -10,8 +10,8 @@ import {
 } from '@get-bb/plugin-sdk/app';
 import { cleanCommands, commandsFrom, SHELL_LANGUAGES } from './commands.ts';
 import type { rpcContract } from './contracts.ts';
-import { reviewedPaste } from './guard.ts';
-import { reviewPaste } from './review.ts';
+import { reviewedPaste } from '../terminal-tweaks/guard.ts';
+import { reviewPaste } from '../terminal-tweaks/review.ts';
 import { QuoteOverlay } from './QuoteOverlay.tsx';
 import './app.css';
 
