@@ -68,7 +68,6 @@
         dontFixup = true;
       })
     )
-    (pkgs.callPackage ../packages/skyfall.nix { })
     (pkgs.callPackage ../packages/bleed.nix { })
   ];
 
@@ -90,13 +89,11 @@
       "amp-app"
       "blender"
       "comfy"
-      "gimp"
       "obsidian"
       "whatsapp"
       "telegram-desktop"
       "steam"
       "stremio"
-      "utm"
       "retroarch"
       "t3-code@nightly"
       "bb"
@@ -106,7 +103,6 @@
       "native-access"
       "google-chrome"
       "grok-bot"
-      "brave-browser"
       "firefox"
       "tor-browser"
       "ardia"
@@ -227,10 +223,6 @@
         SUEnableAutomaticChecks = false;
         SUAutomaticallyUpdate = false;
         SUSendProfileInfo = false;
-      };
-
-      "io.github.pyckamil.skyfall" = {
-        "skyfall.checksForUpdates" = false;
       };
 
       "anomaly.hex" = {

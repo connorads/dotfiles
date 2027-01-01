@@ -134,17 +134,6 @@
         "asset": "Screendrop.dmg"
       }
     },
-    "skyfall": {
-      "version": "0.4.0",
-      "url": "https://github.com/PycKamil/skyfall/releases/download/v0.4.0/Skyfall-0.4.0.dmg",
-      "hash": "sha256-hscRNR5JUIHQppid834e7VtZ3ik3EHsrcuEfCpOiHcA=",
-      "publishedAt": "2026-12-25T22:18:31Z",
-      "source": {
-        "kind": "github-release",
-        "repo": "PycKamil/skyfall",
-        "asset": "Skyfall-{version}.dmg"
-      }
-    },
     "switchblade": {
       "version": "0.1.8",
       "url": "https://anoma.ly/release/switchblade/files/b070de8638633f6d41e8420314dbc81e049c5582249c54e0edaf9c3938ba8759/Switchblade-0.1.8-macos-arm64.zip",

@@ -49,7 +49,7 @@ Self-updaters follow a two-lane policy matching package ownership in
 [system platforms](./system-platforms.md).
 
 - Nix-pinned GUI apps (`Bleed`, `Switchblade`, `Hex`, `IINA`, `KeyCastr`, `Pi Roam`,
-  `Screendrop`, `Skyfall`) and `mise`-owned CLIs keep self-updaters disabled.
+  `Screendrop`) and `mise`-owned CLIs keep self-updaters disabled.
   Read-only `/nix/store` bundles cannot swap in place, and self-updates bypass
   the 4-day quarantine soak.
 - Homebrew casks keep self-updaters enabled by default so `auto_updates` casks
@@ -310,11 +310,11 @@ cookie consent and model-training controls do not establish desktop reporting
 consent.
 
 Static binary, bundle and upstream inspection found no active telemetry or
-analytics SDKs in the seven Nix-pinned GUI apps (`Switchblade`, `Hex`, `IINA`,
-`KeyCastr`, `Pi Roam`, `Screendrop`, `Skyfall`) or in `OpenCode`, `Rex`,
+analytics SDKs in the six Nix-pinned GUI apps (`Switchblade`, `Hex`, `IINA`,
+`KeyCastr`, `Pi Roam`, `Screendrop`) or in `OpenCode`, `Rex`,
 `Superego`, `kitty`, `Tor Browser`, `Bitwarden`, `Telegram Desktop`,
-`LinearMouse`, `Keka`, `KnockKnock`, `LuLu`, `Cyberduck`, `Blender`, `GIMP`,
-`HandBrake`, `LibreOffice`, `UTM` and `RetroArch`. Static inspection does not
+`LinearMouse`, `Keka`, `KnockKnock`, `LuLu`, `Cyberduck`, `Blender`,
+`HandBrake`, `LibreOffice` and `RetroArch`. Static inspection does not
 establish absence of runtime network traffic.
 
 ## Desktop policy delivery
