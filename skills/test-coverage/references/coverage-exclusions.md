@@ -154,8 +154,8 @@ if (!ref.current) return
 if TYPE_CHECKING:  # pragma: no cover
     from typing import Protocol
 
-# pragma: no cover — defensive branch, enum is exhaustive
-raise AssertionError(f"Unexpected status: {status}")
+# Defensive branch, enum is exhaustive (pragma must sit on the raise line itself)
+raise AssertionError(f"Unexpected status: {status}")  # pragma: no cover
 ```
 
 ### Rust
@@ -184,8 +184,8 @@ Run this audit periodically (quarterly or when coverage config changes).
 ### Step 1: List all exclusions
 
 ```bash
-# Config-level exclusions
-grep -A 1 "exclude" vitest.*.config.* jest.config.* pyproject.toml .coveragerc
+# Config-level exclusions (inspect the full block; covers Vitest/Jest/coverage.py keys)
+grep -n -A 10 -E "exclude|omit|coveragePathIgnorePatterns" vitest.*.config.* jest.*.config.* pyproject.toml .coveragerc 2>/dev/null || true
 
 # Inline ignores
 grep -rn "v8 ignore\|istanbul ignore\|pragma: no cover\|tarpaulin" src/

@@ -4,6 +4,7 @@
 
 ```bash
 # Run tests with coverage profile
+mkdir -p coverage
 go test -coverprofile=coverage/unit.out ./...
 
 # View coverage in terminal
@@ -13,21 +14,27 @@ go tool cover -func=coverage/unit.out
 go tool cover -html=coverage/unit.out -o coverage/unit.html
 
 # Check total coverage
-go tool cover -func=coverage/unit.out | grep total:
+go tool cover -func=coverage/unit.out | grep '^total:'
 ```
 
-## Per-package thresholds
+## Aggregate threshold script
 
 ```bash
 #!/usr/bin/env bash
 # scripts/check-coverage.sh
-THRESHOLD=90
-# Parse the aggregate `total:` line — the per-package `coverage:` lines from
-# `go test` would feed multiple numbers into the comparison below.
-go test -coverprofile=coverage.out ./...
-COVERAGE=$(go tool cover -func=coverage.out | grep total: | awk '{print $3}' | tr -d '%')
-if (( $(echo "$COVERAGE < $THRESHOLD" | bc -l) )); then
-  echo "Coverage $COVERAGE% below threshold $THRESHOLD%"
+set -euo pipefail
+
+THRESHOLD="${1:-90}"
+mkdir -p coverage
+# Parse only the anchored `^total:` line and fail closed if missing or non-numeric.
+go test -coverprofile=coverage/unit.out ./...
+COVERAGE=$(go tool cover -func=coverage/unit.out | awk '/^total:/ {gsub(/%/, "", $3); print $3}')
+if [[ ! "$COVERAGE" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+  echo "Coverage check failed: could not parse total from coverage/unit.out" >&2
+  exit 1
+fi
+if ! awk -v cov="$COVERAGE" -v floor="$THRESHOLD" 'BEGIN { exit !(cov + 0 >= floor + 0) }'; then
+  echo "Coverage ${COVERAGE}% below threshold ${THRESHOLD}%" >&2
   exit 1
 fi
 ```
@@ -39,10 +46,7 @@ fi
 
 package store_test
 
-import (
-    "testing"
-    "database/sql"
-)
+import "testing"
 
 func TestCreateUser(t *testing.T) {
     db := setupTestDB(t)
@@ -53,6 +57,7 @@ func TestCreateUser(t *testing.T) {
 
 ```bash
 # Run only integration tests
+mkdir -p coverage
 go test -tags=integration -coverprofile=coverage/int.out ./...
 
 # Run only unit tests (default, no build tag)

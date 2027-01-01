@@ -146,15 +146,31 @@ jobs:
       - name: E2E tests
         run: pnpm test:e2e
 
-      - name: Upload coverage
+      - name: Upload unit coverage
         if: always()
         uses: codecov/codecov-action@v4
         with:
-          files: >-
-            coverage/unit/lcov.info,
-            coverage/int/lcov.info,
-            coverage/components/lcov.info
-          flags: unit,integration,components
+          files: coverage/unit/lcov.info
+          flags: unit
+          disable_search: true
+          fail_ci_if_error: false
+
+      - name: Upload integration coverage
+        if: always()
+        uses: codecov/codecov-action@v4
+        with:
+          files: coverage/int/lcov.info
+          flags: integration
+          disable_search: true
+          fail_ci_if_error: false
+
+      - name: Upload component coverage
+        if: always()
+        uses: codecov/codecov-action@v4
+        with:
+          files: coverage/components/lcov.info
+          flags: components
+          disable_search: true
           fail_ci_if_error: false
 ```
 
@@ -196,19 +212,35 @@ jobs:
           go-version-file: go.mod
 
       - name: Unit tests
-        run: go test -coverprofile=coverage/unit.out ./...
+        run: |
+          mkdir -p coverage
+          go test -coverprofile=coverage/unit.out ./...
 
       - name: Integration tests
-        run: go test -tags=integration -coverprofile=coverage/int.out ./...
-
-      - name: Check coverage threshold
         run: |
-          TOTAL=$(go tool cover -func=coverage/unit.out | grep total | awk '{print $3}' | tr -d '%')
-          echo "Coverage: ${TOTAL}%"
-          if (( $(echo "$TOTAL < 90" | bc -l) )); then
-            echo "::error::Coverage ${TOTAL}% below 90% threshold"
-            exit 1
-          fi
+          mkdir -p coverage
+          go test -tags=integration -coverprofile=coverage/int.out ./...
+
+      - name: Check coverage thresholds
+        shell: bash
+        run: |
+          set -euo pipefail
+          check_profile() {
+            local profile="$1" floor="$2"
+            local total
+            total=$(go tool cover -func="$profile" | awk '/^total:/ {gsub(/%/, "", $3); print $3}')
+            if [[ ! "$total" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+              echo "::error::Could not parse total coverage from $profile"
+              exit 1
+            fi
+            echo "${profile}: ${total}%"
+            if ! awk -v cov="$total" -v min="$floor" 'BEGIN { exit !(cov + 0 >= min + 0) }'; then
+              echo "::error::${profile} coverage ${total}% below ${floor}% threshold"
+              exit 1
+            fi
+          }
+          check_profile coverage/unit.out 90
+          check_profile coverage/int.out 90
 ```
 
 ### GitHub Actions: Rust

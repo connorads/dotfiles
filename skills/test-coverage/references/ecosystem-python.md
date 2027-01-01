@@ -76,10 +76,9 @@ def make_user():
 ```python
 from hypothesis import given, strategies as st
 
-@given(st.text(min_size=1, max_size=100))
-def test_slugify_never_produces_empty_for_nonempty_input(s):
+@given(st.text(alphabet=st.characters(categories=("L", "N")), min_size=1, max_size=100))
+def test_slugify_produces_nonempty_slug_for_alphanumeric_input(s: str) -> None:
     result = slugify(s)
-    # Slugify should always produce something for non-empty input
-    # (or raise ValueError for truly un-slugifiable content)
     assert isinstance(result, str)
+    assert len(result) > 0
 ```

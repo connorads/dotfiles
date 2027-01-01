@@ -69,7 +69,8 @@ proptest! {
 ## Integration tests (separate binary)
 
 ```rust
-// tests/integration/db_test.rs
+// tests/db_test.rs (Cargo discovers top-level tests/*.rs or tests/<dir>/main.rs,
+// not nested files like tests/integration/db_test.rs without a main.rs declaring them)
 use my_crate::db::Repository;
 
 #[tokio::test]

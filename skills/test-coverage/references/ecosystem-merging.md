@@ -28,12 +28,15 @@ codecov --flags components --file coverage/components/lcov.info
 
 ## Coveralls
 
+`coveralls-lcov` accepts one tracefile (it has no `--merge` flag). Merge with `lcov` first, then upload the merged file:
+
 ```bash
-# Multiple files in one upload
-coveralls-lcov \
-  --merge coverage/unit/lcov.info \
-  --merge coverage/int/lcov.info \
-  coverage/components/lcov.info
+lcov \
+  -a coverage/unit/lcov.info \
+  -a coverage/int/lcov.info \
+  -a coverage/components/lcov.info \
+  -o coverage/merged.info
+coveralls-lcov coverage/merged.info
 ```
 
 ## Go profile merging

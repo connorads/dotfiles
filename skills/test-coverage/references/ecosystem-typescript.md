@@ -56,9 +56,8 @@ export default defineConfig({
   test: {
     include: ['tests/int/**/*.int.spec.ts'],
     setupFiles: ['tests/setup/node.setup.ts'],
-    fileParallelism: false, // databases don't handle concurrent writes
+    fileParallelism: false, // databases don't handle concurrent writes (sets maxWorkers: 1 in Vitest 4+/5)
     pool: 'forks',
-    poolOptions: { forks: { maxWorkers: 1 } },
     testTimeout: 30_000, // DB init can be slow
     coverage: {
       provider: 'v8',
@@ -92,6 +91,7 @@ export default defineConfig({
 
 ```typescript
 // vitest.browser.config.mts
+import { fileURLToPath } from 'node:url'
 import { playwright } from '@vitest/browser-playwright'
 import { defineConfig } from 'vitest/config'
 
@@ -128,35 +128,37 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      // Stub server-side imports in browser context
-      '@payload-config': 'tests/setup/stubs/payload-config.ts',
+      // Stub server-side imports in browser context (Vite requires an absolute path)
+      '@payload-config': fileURLToPath(
+        new URL('./tests/setup/stubs/payload-config.ts', import.meta.url),
+      ),
     },
   },
 })
 ```
 
-## Jest equivalent (multi-project)
+## Jest equivalent (separate configs per tier)
+
+Jest's `projects` schema does not enforce per-project `coverageThreshold` (it warns and exits 0). Use separate config files and invocations for independent tier gates:
 
 ```typescript
-// jest.config.ts
+// jest.unit.config.ts
 export default {
-  projects: [
-    {
-      displayName: 'unit',
-      testMatch: ['<rootDir>/tests/unit/**/*.unit.spec.ts'],
-      coverageDirectory: './coverage/unit',
-      collectCoverageFrom: ['src/utilities/**/*.ts'],
-      coverageThreshold: { global: { lines: 100 } },
-    },
-    {
-      displayName: 'integration',
-      testMatch: ['<rootDir>/tests/int/**/*.int.spec.ts'],
-      coverageDirectory: './coverage/int',
-      collectCoverageFrom: ['src/**/*.ts'],
-      coveragePathIgnorePatterns: ['/components/', '/migrations/'],
-      coverageThreshold: { global: { lines: 100 } },
-    },
-  ],
+  displayName: 'unit',
+  testMatch: ['<rootDir>/tests/unit/**/*.unit.spec.ts'],
+  coverageDirectory: './coverage/unit',
+  collectCoverageFrom: ['src/utilities/**/*.ts'],
+  coverageThreshold: { global: { lines: 100 } },
+}
+
+// jest.int.config.ts
+export default {
+  displayName: 'integration',
+  testMatch: ['<rootDir>/tests/int/**/*.int.spec.ts'],
+  coverageDirectory: './coverage/int',
+  collectCoverageFrom: ['src/**/*.ts'],
+  coveragePathIgnorePatterns: ['/components/', '/migrations/'],
+  coverageThreshold: { global: { lines: 100 } },
 }
 ```
 
@@ -181,19 +183,22 @@ export default {
 
 ```typescript
 // tests/setup/node.setup.ts
+import { existsSync, unlinkSync } from 'node:fs'
 import { beforeAll, afterAll } from 'vitest'
 import type { Payload } from 'payload'
 
 let payload: Payload
 
 beforeAll(async () => {
-  // Remove stale test database
+  // Remove stale test database and point Payload at the isolated SQLite file
   const dbPath = 'test.db'
   if (existsSync(dbPath)) unlinkSync(dbPath)
+  process.env.DATABASE_URI = `file:${dbPath}`
 
   // Initialise Payload with SQLite (fast, isolated, no external deps)
   const { getPayload } = await import('payload')
-  payload = await getPayload({ config: await import('@payload-config') })
+  const { default: config } = await import('@payload-config')
+  payload = await getPayload({ config })
   globalThis.testPayload = payload
 })
 
