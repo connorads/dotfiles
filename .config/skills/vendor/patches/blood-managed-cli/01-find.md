@@ -1,16 +1,16 @@
 ## Install
 
 **Recommended (installer):**
-- **macOS 15+ arm64 / Linux x86-64-v3 (glibc 2.27+):** check [Releases](https://github.com/anomalyco/blood/releases) for a matching latest-release archive, then download, inspect, and run `https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh` (`sh install.sh`). It installs `blood` and its precompiled `std-store` into `~/.blood` (SHA-256 verified, atomic staging). Then run `export PATH="$HOME/.blood/bin:$PATH"` and `blood --version`. Update later with `blood update` (`blood update --check` only checks; manages installs under `~/.blood/toolchains`).
+- **macOS 15+ arm64 / Linux x86-64-v3 (glibc 2.27+):** if [Releases](https://github.com/anomalyco/blood/releases) has your archive, download, inspect, and run `https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh` (`sh install.sh`). Installs `blood` + `std-store` into `~/.blood` (SHA-256, atomic). Run `export PATH="$HOME/.blood/bin:$PATH"` and `blood --version`. Update with `blood update` (`--check`: 0 current/no rollout, 1 available, 2 error; manages `~/.blood/toolchains`); migrate with `blood rewrite --to X.Y.Z` (`blood guide upgrading`).
 - **Linux arm64 (glibc 2.27+):** `install.sh`, `blood update`, and downloads of missing pinned versions use the `linux-arm64` archive when a release has one.
-- **Windows 10/11 x86-64-v3 (experimental in `0.x`):** native builds need Clang 16+, `lld-link`, MSVC C++ Build Tools, Windows SDK. If [Releases](https://github.com/anomalyco/blood/releases) has a Windows ZIP, download, inspect, and run `https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1` in PowerShell 5.1 or 7 (`powershell -File install.ps1` or `pwsh -File install.ps1`); it adds `$env:LOCALAPPDATA\Programs\Blood\bin` to user `PATH`. Open a new terminal and run `blood --version`. Otherwise see `docs/windows-bootstrap.md` in the Blood repo.
+- **Windows 10/11 x86-64-v3 (experimental in `0.x`):** native builds need Clang 16+, `lld-link`, MSVC C++ Build Tools, Windows SDK. If [Releases](https://github.com/anomalyco/blood/releases) has a Windows ZIP, download, inspect, and run `https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1` in PowerShell 5.1 or 7 (`powershell -File install.ps1` or `pwsh -File install.ps1`); it adds `$env:LOCALAPPDATA\Programs\Blood\bin` to user `PATH`. Reopen terminal, run `blood --version`; else see `docs/windows-bootstrap.md`.
 
-**Manual verified archive install (into `~/.local/blood`):** one archive per host plus `SHA256SUMS.txt`; each archive holds `blood` and its precompiled `std-store`, which must stay together in `~/.local/blood`. No GitHub account or `gh` is needed:
+**Manual verified archive install (into `~/.local/blood`):** archive + `SHA256SUMS.txt` (keep `blood` and `std-store` together; no GitHub account/`gh` needed):
 
 ```sh
 (
   set -eu
-  ver=0.0.22
+  ver=0.0.27
   platform=$(uname -sm) || exit 1
   case "$platform" in
     "Darwin arm64") host=macos-arm64 ;;
@@ -44,7 +44,7 @@
     if command -v sha256sum >/dev/null; then sha256sum -c archive.sha256 || exit 1
     else shasum -a 256 -c archive.sha256 || exit 1; fi
   ) || exit 1
-  mkdir "$tmp/install" || exit 1
+  mkdir -m 0755 "$tmp/install" || exit 1
   tar -xzf "$tmp/$archive" -C "$tmp/install" || exit 1
   if [ ! -x "$tmp/install/blood" ] ||
      [ ! -s "$tmp/install/std-store/sysroot.k2" ]; then
@@ -55,5 +55,4 @@
 ); [ $? -eq 0 ] && export PATH="$HOME/.local/blood:$PATH" && "$HOME/.local/blood/blood" --version
 ```
 
-Intel macOS is a cross-compilation target only. `blood guide` prints a
-canonical package, the workflow and the core laws on one screen.
+Intel macOS is cross-compile only.

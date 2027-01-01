@@ -8,9 +8,9 @@ and `diagnostics: Vec<str>` containing sorted compact rendered diagnostic string
 manifest failures) return a host refusal object with `route: "query-v2"`, `ok: false`,
 `error: "workspace_refused"`, and `message` (exit 1, no `diagnostics`). Earlier refusals exit 2
 with smaller shapes: outside a project under default store selection (`--db` absent, `$BLOOD_DB`
-unset or empty, and no existing `.blood/` store), `blood --json check` (and other store-opening
+unset or empty; an existing `.blood/` is ignored), `blood --json check` (and other store-opening
 verbs except `load` and standalone `--profdata` profiles) emits
-`{"ok":false,"error":"no_project","message":"..."}` (no `route`); past that check, `blood --json build`
+`{"ok":false,"error":"no_project","message":"..."}` (no `route`; same shape for `no_store` and workspace-store errors in [traps.md](traps.md)); past that check, `blood --json build`
 without `ENTRY` reads the nearest enclosing `package.blood` first and returns only
 `{"ok":false,"error":"..."}` on failures such as a missing, unreadable, or malformed manifest or
 missing `entry:`. The table follows `compiler/ir/codes.blood` in declaration order.
@@ -46,8 +46,8 @@ The parser can report a specific code such as `unclosed_delimiter` or fall back 
 | `region_escape_assign` | a slice assigned to a name outside its `Arena` block | bind it inside the block |
 | `region_escape_loop_control` | a slice carried out of a loop by `break` or `continue`, or a `break` / `continue` inside a closure or inline closure trying to leave an enclosing loop | carry an owned value, or move the `break` / `continue` out of the closure |
 | `worker_violation` | a thread worker takes or returns something that cannot cross a thread | pass scalars or owned values |
-| `totality_violation` | a function that may not return does | make every path diverge or return |
-| `contract_violation_static` | a trivially broken unsigned `requires` literal/widening bound, a disjoint unsigned `where` range, or a `mut`/`move` use inside a contract clause | fix the law or the call |
+| `totality_violation` | a `requires`, `ensures` or `where` rule calls a function the compiler cannot show always returns | keep the helper pure and bounded: no recursion, closures, failing or mutating calls, or loops other than `for x in xs` and `for i in a..b` |
+| `contract_violation_static` | a trivially broken unsigned `requires` literal/widening bound, a disjoint integer `where` range, or a `mut`/`move` use inside a contract clause | fix the law or the call |
 | `loop_arity_mismatch` | `continue(..)` passes a different number of state values than the loop holds | pass every state value, in order |
 | `loop_break_type_mismatch` | `break` values of different types in one loop | make every `break` one type |
 | `for_break_value_without_else` | a `for` yields a value on `break` but has no `else` | add `else`, or bare `break` |
@@ -82,7 +82,7 @@ The parser can report a specific code such as `unclosed_delimiter` or fall back 
 | `let_else_falls_through` | a `let ... else` block that does not diverge | end it in `fail`, `break` or `continue` |
 | `unbound_name` | a name nothing declares, or a private name outside its home | fix the spelling or the full path |
 | `unclosed_delimiter` | a `(`, `[` or `{` with no partner | close it |
-| `old_syntax` | a form Blood replaced (e.g. an `as` cast) | write the form the message names |
+| `old_syntax` | a form Blood replaced (e.g. an `as` cast) | write the form the message names; for supported legacy forms, see `blood rewrite` and `blood guide upgrading` |
 | `unterminated_string` | a string literal with no closing quote | close it |
 | `duplicate_definition` | one name declared twice in a scope | rename or delete one |
 | `not_built_yet` | a construct that parses but is not implemented | use the shape the message names |
@@ -98,7 +98,7 @@ The parser can report a specific code such as `unclosed_delimiter` or fall back 
 | `moved_read_param` | moving out of a read parameter | write `move` on the parameter, or copy it |
 | `invalid_repr` | a `@repr` the type cannot take | match the shape `@repr` requires |
 | `jump_out_of_defer` | a jump out of a `defer` action, including early return via `Option` or `Result` `?` | let the body fall through |
-| `effect_kind_mismatch` | a `needs` entry that names something that is not a service | name a service or a service bundle (never a layer, value or plain fn) |
+| `effect_kind_mismatch` | a `needs` entry that names something that is not a service | name a service or composite layer (never a concrete layer, value or plain fn) |
 | `loop_move_capture` | a closure in a loop captures a value the loop moves | copy it, or restructure the capture |
 | `block_expand` | a `provide`, `defer` or `scope` block whose expansion was refused | read the inner fault |
 | `missing_runtime` | the program calls into the runtime and the link found none of it | write the definition as a fn, or move it to a .blood file the build loads |
@@ -109,8 +109,9 @@ The parser can report a specific code such as `unclosed_delimiter` or fall back 
 | `orphan_impl` | an `impl` defines neither the trait nor an uncovered local head type in this package | move the `impl` into the trait's or type's package, or wrap the foreign type in a local struct |
 | `overlapping_impl` | two `impl` blocks of the same trait have unifiable `Self` types | remove or narrow one `impl` so their `Self` types are disjoint |
 | `invalid_pattern_guard` | a `match` guard assigns, mutates, moves, defers, fails or calls a function with `needs` | keep the guard pure and read-only; move the effect into the arm body |
-| `test_engine_unavailable` | the selected engine cannot run this test | drop `--engine` to let the runner choose, or use `--engine vm` for tape and fiber tests |
+| `test_engine_unavailable` | the selected engine cannot run this test | drop `--engine` to let the runner choose, or use `--engine vm` (dropping native-only `--release`, `--guard`, `--update`, `--show-output`, `--asan`, `--tsan`, `--ubsan`) for fibers, extra-param tapes, taped `--replay`, `--fuzz` and `--trace` |
 | `blanket_impl` | a blanket `impl<T> Trait for T` (bounded or not) is declared; it would overlap every other impl of the trait | write a helper `fn Trait.helper<T: Bound>(x: T)` or a default trait method; `impl<T> Trait for Vec<T>` keeps a head and is fine |
 | `privacy_violation` | code outside a type's package, namespace or realm constructs, matches or calls a `priv` or `linear` sealed member | use a `pub` constructor or helper in the type's own home namespace |
 | `sealed_field_read` | a private field read without the declaring package's authority or the std/compiler bridge | read it through a `pub` method in the type's namespace |
 | `dbg_in_external` | an external dependency calls `dbg` or `std.dbg` | remove the debug call, or accept `needs { std.Log }` and log through `std.Log` |
+| `undeclared_dep` | a direct reference names a package missing from `deps` (or `test_deps` for tests), or `std` names another package | add `Dep { name: "..." }` to `deps` or `test_deps` in `package.blood` (include `source`/`caps` for external deps; remove any prior `Grant` when promoting a transitive dep) |

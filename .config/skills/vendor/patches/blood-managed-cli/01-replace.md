@@ -7,5 +7,4 @@ Use the mise-installed `blood` command on `PATH`. Do not run `install.sh`,
 `blood toolchain install`. Tool versions belong to `http:blood` in mise, and
 skill refreshes belong to the reviewed vendored-skills workflow.
 
-Intel macOS is a cross-compilation target only. `blood guide` prints a
-canonical package, the workflow and the core laws on one screen.
+Intel macOS is cross-compile only.

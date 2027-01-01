@@ -41,11 +41,11 @@ called on the type's name; a resource opens with `T.open`.
 
 ## Visibility
 
-Write `pub` on items and `pub struct` fields other files use. Under the planned visibility target rule
-(`pub` only), bare top-level items will be package-private, bare struct fields `(pkg, ns)`-private,
-and `@sealed` will mark sealed traits and services. Today the parser still treats bare items as
-public, so do not leave new local helpers bare: write `priv` on new items or fields that should stay
-hidden until bare flips, and keep existing `priv` markers unless you mean to change name lookup.
+Write `pub` on items and `pub struct` fields other files use. Under the planned `pub`-only rule,
+bare top-level items will be package-private, bare struct fields `(pkg, ns)`-private, and `@sealed`
+will mark sealed traits and services. Today bare items still parse as public, so do not leave new
+local helpers bare: write `priv` on hidden items/fields, and keep existing `priv` unless changing
+lookup. A trait's own same-home primary `@deriver` may emit its `priv fn` ops (calls stay sealed).
 
 Each package can declare `p.helper` once, whether the declaration is `priv`, `pub` or bare.
 Changing files or visibility does not make a second declaration legal. Rename one side of a
@@ -105,7 +105,7 @@ Every form in the left column checks on `dev`:
 | `std.sys.IoKind.BrokenPipe`, `kind is .BrokenPipe`, `std.sys.Stdio.write_out_or_broken_pipe` | `IoKind.Other { code: std.os.EPIPE }` | `std.sys.io_of(EPIPE, ...)` maps directly to `IoKind.BrokenPipe` |
 | `e.kind is std.sys.IoKind.WouldBlock` | `IoKind.Other { code } && code == std.os.EAGAIN` | `std.sys.io_of(EAGAIN, ...)` (Winsock `WSAEWOULDBLOCK` too) maps to `IoKind.WouldBlock` |
 | `std.os.target() is .Linux`, `match std.os.target()` | `std.os.target_os() == 0u8` (raw tags) | Typed `std.os.Os` (`.Linux`, `.MacOs`, `.Windows`, `.Wasm`); `linux()`/`macos()`/`windows()` helpers exist (no `wasm()`), and `@target(os: ...)` guards should test `std.os.target()` directly so `prune_target_blocks` folds them |
-| `xs.filter { x => x.ok }`, `A -> B`, `ensures { r => r > 0 }` | `xs.filter(\|x\| x.ok)`, `\|A\| -> B`, `ensures \|r\| r > 0` | Canonical brace closures & arrow types (`v0.0.17`+); `retry() { ... }` / `{ => ... }` for 0-arg, parens in `if`/`while`/`match`/`for` headers; legacy pipes still parse ([Closures](#closures)) |
+| `xs.filter { x => x.ok }`, `A -> B`, `ensures { r => r > 0 }` | `xs.filter(\|x\| x.ok)`, `\|A\| -> B`, `ensures \|r\| r > 0` | Canonical brace closures & arrow types; `retry() { ... }` / `{ => ... }` for 0-arg, parens in `if`/`while`/`match`/`for` headers; legacy pipes still parse ([Closures](#closures)) |
 
 ## Values and ownership (Zero-RC)
 
@@ -137,16 +137,15 @@ bytes inline. Heap storage has one owner; a deep clone makes independent storage
   so expose public constructors and consuming functions for other callers.
 - Copy only when there are two owners; a local's last use moves it for free. Never copy a
   read-only view "just in case".
-- Plain `<T>` on `fn`, `impl`, and `trait` requires `Discard`, rejecting linear arguments
-  (`type_argument`) and redundant bare `T: Discard` (except on `@derive` impls). Write
-  `fn pass<T: ?Discard>(move x: T) -> T { x }` to accept linear values; the body must consume or
-  return each owned `T` (`linear_not_consumed`), and generic `impl` blocks need their own
-  `impl<T: ?Discard>` relaxation. Data headers (`struct`, `enum`, and refined `type` signatures;
-  only `struct` and `enum` take `<T>` in source) carry no implicit `Discard`, so plain `<T>` already
-  allows linear arguments (such as `Option<std.os.Fd>`) and `?Discard` is rejected
-  (`type_argument`); write `<T: Discard>` to opt in, and do not pair `?Discard` with `Discard`,
-  `Clone`, or `Copy`. Failure types (`fails { E }`) must satisfy `Discard` (`invalid_error_type`)
-  because unwinding can drop them.
+- Plain `<T>` on `fn`, `impl`, and `trait` requires `Discard`, rejecting linear args
+  (`type_argument`) and redundant `T: Discard` (except `@derive` impls). Write
+  `fn pass<T: ?Discard>(move x: T) -> T { x }` for linear values (body must consume/return `T`,
+  `linear_not_consumed`); handwritten generic `impl`s need `impl<T: ?Discard>`, while full-arity
+  `@derive` impls and emitted companion `fn`/`impl`s relax target-phantom params unless bounded by
+  `Discard`/`Clone`/`Copy` or a generic/unverified bound. Data headers (`struct`, `enum`, `type`;
+  only `struct`/`enum` take `<T>`) carry no implicit `Discard` (plain `<T>` allows linear args,
+  `?Discard` fails `type_argument`, `<T: Discard>` opts in; never pair `?Discard` with
+  `Discard`/`Clone`/`Copy`). Failure types (`fails { E }`) need `Discard` (`invalid_error_type`).
 - `@interior_mut` (one bare marker on a non-`Copy` struct) is restricted to the `std` and
   compiler realms (`nominal_attrs` in `compiler/resolve/items.blood`); application code uses `std.sync` types
   instead.
@@ -172,10 +171,10 @@ let q: Option<u64> = .Some(42)
 
 A struct cannot contain itself inline (`unsupported_type`). Break the cycle with storage
 such as `Vec` or `Box`; wrapping the field in `Option` alone is not enough.
-`Box<T>` (`std/mem/box.blood`) is one value on the heap, owned by one handle: `Box.new(x)`,
-`.get()` (a copy, `T: std.Clone`), `.view()` (a read where it lies), `.set(x)`, `.take()`.
+`Box<T>` (`std/mem/box.blood`) holds one heap value (`new`/`view`/`into_inner` allow `?Discard`):
+`Box.new(x)`, `.get()` (`Clone`), `.view()`, `.into_inner()`, `.set(x)`, `.take()`.
 `where` refines a type (`type Percent = u64 where self <= 100`) and traps at the
-constructor when broken. Over an unsigned base the checker proves the rule for a literal or a value
+constructor when broken. Over an integer base the checker proves the rule for a literal or a value
 guarded on its path (`if n <= 100 { .. }`); where it cannot, `type_mismatch` names the fix: `Percent(n)`
 traps, `Percent.check(n)` answers an `Option`.
 `requires cond` and `ensures { r => cond }` (legacy `ensures |r| cond` still parses; `ensures {}` is rejected) are runtime entry/exit contracts on free functions
@@ -252,20 +251,20 @@ test "fixed clock starts at zero" {
 }
 ```
 
-Write single-service layers bare (`provide { std.sys.Clock.Fixed }`, `provide { std.sys.Stdio.Null }`; reserve `Service = Layer` for multi-service disambiguation). A multi-name list (`provide { std.os.Libc, std.sys.Clock.Fixed }`) and a bundle (`provide { std.sys.Host }`) both work, and `needs { ... }` accepts service bundles directly, expanding recursively across member services and member layers.
+Write single-service layers bare (`provide { std.sys.Clock.Fixed }`, `provide { std.sys.Stdio.Null }`; reserve `Service = Layer` for multi-service disambiguation). A multi-name list (`provide { std.os.Libc, std.sys.Clock.Fixed }`) and a composite layer (`provide { std.sys.Host }`) both work, and `needs { ... }` accepts composite layers directly, expanding recursively across member services and member layers.
 
 Inside one `provide { ... }`, the compiler topologically sorts distinct-service dependencies in any order and drops stateful layers in reverse construction order. Same-service wrapping layers (`layer S.Wrap: S needs { S }`) chain left-to-right above the non-wrapping base regardless of base position. Middleware stacks such as `provide { S.Live, S.Auth, S.Log }` therefore need no nested `provide` blocks; `S.Log` sits closest to the body.
 
 `provide { std.sys.Host }` charges capabilities lazily per stateless member actually demanded in the body (covering Fs, Clock, Process, Net, Unix, Dns, Poll, Signals, Env, Stdio, Tty, Random and TlsRoots, but not `std.os.Libc` or `std.tasks.*`). Prefer the narrowest `std.sys.*` service a function actually uses.
 
-Name ordinary service implementations `Service.Impl` with the service name first; both parts are `UpperCamelCase`, and wrappers follow the same rule (`S.Wrap`). Generated adapter layers instead take their derive target as owner even when implementing another service (for example, `layer ApiTodos.Http.App` implements `http.App`). `.Live` is the production implementation backed by real resources (e.g. OS/network), `.Memory` is in-memory, and other suffixes name behavior.
+Name ordinary layers `Service.Impl` (both `UpperCamel`; wrappers `S.Wrap`). Packages with one primary service and dedicated backend packages may use flat `Impl` (`blas.Ref`, `blas.cblas.Live`, `http.tls.Live`, `sql.sqlite.Memory`); keep `Service.Impl` when clearer (`lua.Host.Null`). Generated adapters take their derive target as owner, even for another service (e.g. `layer ApiTodos.Http.App` for `http.App`). `.Live` is production (real OS/network resources), `.Memory` is in-memory; other suffixes name behavior.
 
-A service may name its default layer, and a bundle groups layers under one name:
+A service may name its default layer, and a composite `layer` groups layers under one name:
 
 ```blood
 pub service Greeter default Greeter.Plain { fn greet(name: str) -> str; }
 pub layer Greeter.Plain: Greeter { fn greet(name: str) -> str { "hi $name" } }
-pub bundle Quiet = { std.sys.Clock.Fixed, Greeter.Plain }
+pub layer Quiet = { std.sys.Clock.Fixed, Greeter.Plain }
 ```
 
 A `main` that writes `needs { Greeter }` builds `Greeter.Plain` with no `provide`, the way
@@ -305,8 +304,7 @@ Pass a capturing closure straight to a call. Only a function or closure with no 
 `fails` can be stored, as `fn(T) -> R` (call a field: `let run = job.run; run(2)`); wrap a generic one or
 one with `requires`: `{ x => f(x) }`. No literal can name a failure set (a type can only forward `fails E`).
 
-Canonical syntax (`v0.0.17`+) uses brace closures and arrow types; unambiguous legacy pipe literals
-(`|x| ...`), pipe/fat-arrow types (`|T| -> R`, `(T) => R`), and `ensures |r| cond` remain accepted.
+Use brace closures and arrow types (legacy `|x| ...`, `|T| -> R`, and `ensures |r| cond` still parse).
 
 - **Literals and trailing calls:** Pass `{ x => body }` in argument position, or write a final
   closure argument as a same-line trailing closure outside the parentheses, dropping redundant `()`
@@ -388,9 +386,9 @@ remain non-overloadable built-ins, and there is no `as` cast: write `x.to_u64()`
 `if k is .A(v) | .B(v) { v } else { 0 }`. `is` binds tighter than `??`, so write `(a ?? .None) is .Some(_)`. Four
 caveats:
 - `if x is .Some(v) && cond` binds `v` in `cond` and the true branch, so keep `is` on the left of `&&`.
-- Negated `||` patterns that try to bind a payload are rejected.
+- `!(x is .Some(v)) || rhs` binds `v` only in `rhs`.
 - `if mut ... is ...` is unsupported.
-- For `Option<linear T>`, `if expr is .Some(v)` and `while expr is .Some(v)` move fresh temporaries when unmatched variants carry no linear obligation, while `if x is .Some(v)` on a named local borrows unless you write `if move x is .Some(v)`. `let .Some(v) = x else { ... }` consumes an owned local (and fresh temporaries in `v0.0.13`+); nested linear payloads such as `Option<Option<Fd>>` still need `match move x`.
+- For `Option<linear T>`, `if expr is .Some(v)` and `while expr is .Some(v)` move fresh temporaries when unmatched variants carry no linear obligation, while `if x is .Some(v)` on a named local borrows unless you write `if move x is .Some(v)`. `let .Some(v) = x else { ... }` consumes an owned local (and fresh temporaries); nested linear payloads such as `Option<Option<Fd>>` still need `match move x`.
 
 A `match` must cover every case (a wildcard can cover the rest); a `@derive(Eq, Ord)` enum compares tags first.
 
@@ -406,9 +404,11 @@ In a string, `$name` inserts a variable and `${expr}` any expression (its type n
   A `$` before anything else is plain text (`"5$"`, `"$5"`).
 
 `str` is UTF-8 text. Build one in place with `push`, `push_u64`, `push_i64` and format literals
-`"hi $name (${n + 1})"`; raw strings (`r"..."`, `r#"..."#`) are verbatim with no escapes or interpolation, and `"""` block strings require a newline after the opener, strip the closing line's indentation, and still interpolate. There is no `+` on strings and no `$` interpolation in a byte literal
-(`$` is a literal byte). Single-quoted character literals (`'\n'`, `','`, `'"'`, `'0'`, `'\0'`, `'\''`) are ASCII code points typed by their
-slot like any integer (`let c: u8 = ','`, `let w: u32 = 'a'`; values above 127 are rejected); there is no `b'x'`. With no slot
+`"hi $name (${n + 1})"`; raw strings (`r"..."`, `r#"..."#`) are verbatim (no escapes/interpolation); `"""` block strings need a newline after the opener, strip the closing line's indent and the newline before it, and still interpolate. No `+` on strings; no `$` interpolation in byte literals
+(`$` is a literal byte). Single-quoted character literals (`'\n'`, `','`, `'"'`, `'0'`, `'\0'`,
+`'\''`, `'\u{e9}'`) are Unicode scalar values (no surrogates) typed by their integer slot
+(`let c: u8 = ','`, `let w: u32 = '\u{e9}'`). Values must fit the slot, and `u8` (like `i8`)
+rejects values above 127; there is no `b'x'`. With no slot
 (`'a'.to_u64()`, `('?' - ' ').to_u64()`) a literal is `untyped_literal`: bind it first
 (`let gap: u8 = '?' - ' '`).
 
@@ -500,7 +500,7 @@ list which failed with concrete value diffs (e.g. `"one" != "two"`, truncated wh
 
 - **Slices & bytes:** `[T; N]` literals/`const`s, `str`, `Vec<T>`, and `Bytes` auto-borrow to `[T]`/`[u8]`; `mut [T; N]` coerces to `mut [T]`; open/bounded slicing and `[u8]` dot-calls (`std.bytes.*`) work -> `blood guide bytes`.
 - **Resources & files:** `linear` `std.os.{Fd, DirFd}` and `std.ReadMap` (`Fs.{mmap_ro_os, mmap_ro_fd}`, `std.os.mmap_ro`), `BorrowedFd`, `Fs.write_atomic`, symlink-safe `std.os.remove_all` -> `blood show --docs std.sys.Fs std.sys.Fs.write_atomic std.os.remove_all`.
-- **Layout, SIMD, FFI & derives:** `size_of<T>()`, `align_of<T>()`, `@align(N)`, `std.sync.CachePadded<T>`, `@repr(C|transparent|uN|iN)` and `@repr(C, uN|iN)`, `f16`, `std.simd`, WASM32 `--target`, `--emit cdylib`/`--emit staticlib` with `--emit-header` (`blood guide ffi`), and `@derive(Copy, Eq, Ord, Hash, Show, Default, std.SoA, std.Draw, bind.Pack, cli.Command, abi.C, abi.Metal)` (`std.SoA` emits `{T}.SoA` with `priv std.Vec<F>` columns sealed to `T`'s home namespace, `{T}.SoA.View` via `view_of`/`view_of_mut`, `{T}.SoA.Ref` via `get_view`, `{T}.SoA.Iter` via `iter`/`next`, `push(move v)`, `pop() -> Option<T>`, `swap_remove(i) -> T fails { NotFound }`, `set(i, move v) fails { NotFound }`, `new`/`with_capacity`/`len`/`is_empty`/`reserve`/`clear`/`truncate`, and `Default`). Use `abi.C` for C FFI declarations/headers and `abi.Metal` for raw 3D or custom shaders (desktop/iOS UIs use `pkg/ui`).
+- **Layout, SIMD, FFI & derives:** `std.mem.size_of<T>()`, `std.mem.align_of<T>()`, `@align(N)`, `std.sync.CachePadded<T>`, `@repr(C|transparent|uN|iN)` and `@repr(C, uN|iN)`, `f16`, `std.simd`, WASM32 `--target`, `--emit cdylib`/`--emit staticlib` with `--emit-header` (`blood guide ffi`), and `@derive(Copy, Eq, Ord, Hash, Show, Default, std.SoA, std.Draw, bind.Pack, cli.Command, abi.C, abi.Metal)` (`std.SoA` emits `{T}.SoA` with `priv std.Vec<F>` columns sealed to `T`'s home namespace, `{T}.SoA.View` via `view_of`/`view_of_mut`, `{T}.SoA.Ref` via `get_view`, `{T}.SoA.Iter` via `iter`/`next`, `push(move v)`, `pop() -> Option<T>`, `swap_remove(i) -> T fails { NotFound }`, `set(i, move v) fails { NotFound }`, `new`/`with_capacity`/`len`/`is_empty`/`reserve`/`clear`/`truncate`, and `Default`). Use `abi.C` for C FFI declarations/headers and `abi.Metal` for raw 3D or custom shaders (desktop/iOS UIs use `pkg/ui`).
 - **WASM32:** single-threaded (`Tasks.width() == 1`; `PoolTasks` runs inline with no OS threads). `--target wasm32-unknown-unknown` (`wasm32`) is freestanding; `wasm32-wasip1` (`wasm32-wasi`, `wasi`, `wasip1`) supports `std.sys.Stdio` I/O. SIMD128 defaults on (`BLOOD_CPU=-mno-simd128` disables). Linker: `wasm-ld` (`$BLOOD_WASM_LD`); `ld_flags`: `blood guide ffi`.
 - **Native UI:** `pkg/ui/app` (`ui.app.run`, `ui.app.Runner`) for desktop, `ui.App<Msg>` via `ui.ios.Surface<Msg>` / `ui.web.Surface<Msg>` for iOS/Wasm, and shared `pkg/ui` (`ui.Scene.step`, `ui.Window`, `ui.FakeShell`, `ui.kit.*` in `pkg/ui/kit/`); `pkg/tui` over slab-free `pkg/terminal` (`terminal.Screen`, `pkg/ui/tokens`). UI and TUI call sites use scoped builders; manual `open_*`/`begin_*`/`end` calls belong only inside primitive builders -> `blood guide ui`.
 - **Generic derives, concurrency & verification:** generic `Eq`/`Show` derives (`skills/blood/examples/tour.blood`); `scope`/`all`/`race`/`race_ok`/`fork`, `PoolTasks` (threads; inline on `wasm32`) & `Tasks.Deterministic` (`par_map`, `par_for`, `par_for_chunks_mut`, `par_map_dynamic`), linear `Task<T, E>`, `CancelToken`, `std.sync.{Shared, Mutex, WaitFlag}`; `std.Tape` + `@derive(std.Draw)`, `pkg/verify`, typed holes `?N: Type`, `blood test --trace` / `--fuzz`.

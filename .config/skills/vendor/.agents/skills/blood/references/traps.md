@@ -16,8 +16,8 @@ or `fix` fields. Query-engine host refusals (workspace discovery or manifest fai
 selection (`--db` absent and `$BLOOD_DB` unset or empty; an existing `.blood/` is ignored),
 store-opening verbs except `load` and standalone `--profdata` profiles emit
 `{"ok":false,"error":"no_project","message":"..."}`. The same shape reports `no_store` (a
-read-only command such as `--frozen` with no workspace store slot) and workspace-store errors
-`cache_inside_checkout`, `invalid_slot`, `invalid_lock_name`, `unusable_cache`, and `cache_io`.
+read-only command such as `--read-only-store` with no workspace store slot) and workspace-store errors
+`cache_inside_checkout`, `invalid_slot`, `invalid_lock_name`, `not_a_dir`, `unusable_cache`, `cache_io`, and `symlinked_store` (pass the target path with `--db DIR`).
 Past that, `blood --json build` without `ENTRY` reads the nearest `package.blood` and returns
 `{"ok":false,"error":"..."}` if it is missing, unreadable, malformed, or lacks `entry:`;
 `blood --json load` requires a directory. CLI parse errors and
@@ -27,23 +27,22 @@ optional `"verb"` and `"flag"` fields (`error` is a snake_case code such as `mis
 `unknown_command`, `retired_command`, `unknown_flag`, `missing_value`, `missing_operand`,
 `extra_operand`, or `bad_operand`, distinct from the uncoded post-parse `{"ok":false,"error":"..."}`
 usage-refusal shape above; `"flag"` appears on `unknown_flag` and `missing_value`). For lint findings,
-`blood --json lint` emits its own JSON schema with structured `findings` and `diagnostics`
-(`ws.Diagnostic`) objects.
+`blood --json lint` emits `schema_version: 1`, `count`, `errors`, `warnings`, `advice`, and `findings`.
 
 Common diagnostics and CLI refusals:
 
 | Code | Blood says | Fix |
 |---|---|---|
 | `syntax_error` | Blood has no `/*` block comments; write each line as a `//` comment | write `//` lines, or a `///` doc above the definition |
-| `syntax_error` | `` `region` is a keyword; use `r#region` to name it `` | legacy `region` and `recur` remain reserved keywords on `dev` — write `r#region` / `r#recur` for identifiers and field names (declarations, literals, patterns) |
+| `syntax_error` | `` `region` is a keyword; use `r#region` to name it `` | `region`, `recur`, and `test` are reserved keywords; write `r#region`, `r#recur`, or `r#test` for identifiers and field names (declarations, literals, patterns) |
 | `untyped_literal` | a bare literal with no type from its slot, suffix or use | write it (`let x: u64 = 5`, or `5u64`), or make an earlier use state it |
 | `loop_arity_mismatch` | `continue(..)` passes a different number of state values than the loop holds | pass every state variable, in order |
 | `unbound_name`, `dot_call` | `<name> is not bound; did you mean <near>?` | a near name is bound (typo, wrong case, an old name): use it; the hint lists up to three |
 | `dot_call` | `` `.copy()` is retired: write `.clone()` ... `` | strict ownership forbids `.copy()`; use `.clone()`, `.to_owned()` (views), or drop it on `std.Copy` |
-| (a CLI refusal, no code) | ``--frozen needs an accepted head; run `blood check` first`` | the selected store has no accepted snapshot; run `blood check` without `--frozen` first, or verify `--db` / `$BLOOD_DB` |
+| (a CLI refusal, no code) | ``--read-only-store needs an accepted head; run `blood check` first`` | the selected store has no accepted snapshot; run `blood check` without `--read-only-store` first, or verify `--db` / `$BLOOD_DB` |
 | `duplicate_definition` | one name declared twice in a scope | rename or delete one |
 | `second_class_closure` | ``a parameter written `T -> R` can only be called, or passed on to another one ..`` | to store or return it, declare the parameter as `fn(T) -> R`: callers can then pass only functions and closures with no captures, `needs` or `fails` |
-| `unsupported:closure` | ``unsupported closure: a closure or function can be stored or returned only as a `fn(T) -> R` ..`` | write that type if it captures nothing (`let f: fn(u64) -> u64 = { x => x + 1 }`); pass one that captures straight to a call whose parameter is `T -> R` |
+| `unsupported closure` (TTY frame/LSP: `unsupported:closure`) | ``unsupported closure: a closure or function can be stored or returned only as a `fn(T) -> R` ..`` | write that type if it captures nothing (`let f: fn(u64) -> u64 = { x => x + 1 }`); pass one that captures straight to a call whose parameter is `T -> R` |
 | `syntax_error` | ``trailing brace closure cannot be written unparenthesized in a condition`` (or ``in a `for` header``, ``in a `match` header``) | parenthesize the callback or call in `if`, `while`, `for`, and `match` headers: `if f({ x => ... }) { ... }` or `if (f { x => ... }) { ... }`; for a zero-arg trailing brace closure write `retry() { ... }` or `retry { => ... }` so `{ ... }` is not parsed as a struct literal or block |
 | `infinite_loop_without_type` | an `infinite loop without type` refusal | give the `loop` a `break` or a `return` path |
 | `moved_read_param` | `[access] rejected ... at file.blood:<line>:<col>` with a real span | a read parameter cannot be stored, returned, or passed as an owned value: `move` the parameter or copy the value, and see `references/language.md` |
@@ -54,12 +53,12 @@ delimiter reported once at its opener). A checker refusal can still report multi
 source locations and optional fixes. A binding whose
 initializer failed keeps its declared type, and `[lower] unsupported construct: callee_facts` means a callee was refused: fix the root fault first, not its echoes. On `std.sys.Stat`,
 `st.len` is a `u64` struct field (read it without parentheses), unlike `.len()` on `str`, `Vec`,
-`Map`, and slices. Default-layer auto-wiring on `needs { ... }` applies only to a non-private, non-generic, parameterless top-level `main` (or `<ns>.main` with an ASCII-lowercase final namespace segment, never `Type.main` or `@export`/`@c_fn`) in a root package, whether or not the manifest's `entry` names it (without a manifest, the ceiling is all host capabilities except `Unsafe`). It covers only non-zero-op services (excluding zero-op non-foreign services such as `std.mem.Arena`) whose default layer is non-generic, stateless, parameterless, infallible, has no self type or `defer`/`errdefer` cleanups, and stays within the ceiling (never `Unsafe`). `test` blocks (and needs-free local-`ffi` `@export`/`@c_fn` roots) wire host layers directly with `provide { ... }`; non-`main` functions are not capability roots, so as helpers they must declare matching `needs { ... }` alongside any host-layer `provide { ... }`, and to build an executable using non-`extern` host services (such as `std.sys.Fs`), call them from an authorized `main` (unwired binary entries may list only `extern service`s in `needs`).
+`Map`, and slices. Default-layer auto-wiring on `needs { ... }` applies only to a non-private, non-generic, parameterless top-level `main` (or `<ns>.main` with an ASCII-lowercase final namespace segment, never `Type.main` or `@export`/`@c_fn`) in a root package, whether or not the manifest's `entry` names it (without a manifest, the ceiling is all host capabilities except `Unsafe`). It covers only non-zero-op services (excluding zero-op non-foreign services such as `std.mem.Arena`) whose default layer is non-generic, stateless, parameterless, infallible, has no self type or `defer`/`errdefer` cleanups, and stays within the ceiling (never `Unsafe`). `test` blocks (and needs-free local-`ffi` `@export`/`@c_fn` roots) wire host layers directly with `provide { ... }`; non-`main` functions are not capability roots, so as helpers they must declare matching `needs { ... }` alongside any host-layer `provide { ... }`, and call them from an authorized `main` (non-`main`/non-root entries forbid `needs`; root `@export` `--emit dylib` roots allow only non-`@indirect` `extern service`s within `ffi`).
 
 ## Runtime traps
 
-A trap can surface through `blood test` as one failed row (`fail 101 blood trap: bounds_check in
-#<fn hash> (expr N)`) and a native binary exits 101 or 1. Some common codes:
+`blood test` (exit 1) shows a trap as `fail cases=1: blood trap: <code> in <fn> at <file>:<line>`
+(or `(expr N)`; VM: `<code>`; TTY frame: `failed` note). Native binaries exit 101 on traps. Codes:
 
 - `integer_overflow`: integer `+`, `-`, `*` and unary `-` are checked by default in dev and
   release builds. `@overflow(wrap)` wraps these operations and masks shift counts. Signed
@@ -80,24 +79,11 @@ A trap can surface through `blood test` as one failed row (`fail 101 blood trap:
   release, and a view used after a conflicting write or move). The checker rejects an escaping arena allocation before execution
   (`region_escape_return`).
 - `step_budget_exceeded`, `heap_budget_exceeded` and `buffer_copy_budget_exceeded` enforce
-  `max_steps`, `max_heap_allocs` and `max_buffer_copies` during execution. A zero allocation
-  budget is a runtime check: statically heap-clean single-unit leaves whose callees are all clean
-  in the same compilation unit emit no heap-deadline frame and remain eligible for automatic
-  inline hints (automatic inlining is not guaranteed: the emitter also checks weight, coldness,
-  parameter shape, and other budgets such as `max_steps` and `max_buffer_copies`), whereas
-  calling an external/cross-unit helper (outside `heap_clean_bodies`) forces
-  `function_counts_heap_calls` true, emitting a runtime TLS/TLV (`@__blood_heap_deadline`)
-  save/restore frame and suppressing `InlineAttr.Auto`'s size-heuristic
-  `inlinehint`/`alwaysinline` (`function_counts_heap_calls`, `body_charges_no_heap`,
-  `budget_saves_deadline`, and `op_alloc_kind` in `compiler/llvm/llvm_deadlines.blood`,
-  `prepare_function` in `compiler/llvm/body/function.blood`, and `docs/blood-defaults.md` in the Blood
-  compiler repo); mirrored `available_externally` leaves can still receive `InlineAttr.Always` or
-  `InlineAttr.Hint` before that budget check (`emit_unit_leaves` in
-  `compiler/llvm/llvm_unit/batch.blood`), and cross-unit leaf eligibility excludes `max_steps` budgets
-  while allowing heap budgets (`leaf_budget_counts_steps` and `leaf_body_eligible` in
-  `compiler/bir/operands.blood`). Put `@budget(max_heap_allocs: 0)` on a private
-  test wrapper or outer loop rather than on a hot inner-loop leaf (exported or not) that crosses
-  units, copies/swaps an owner, or otherwise may charge the heap counter.
+  `max_steps`, `max_heap_allocs` and `max_buffer_copies` at runtime. Statically heap-clean
+  same-unit leaves emit no heap-deadline frame, while calling an external or cross-unit helper
+  can emit a TLS deadline save/restore frame and suppress automatic inline hints (see
+  `docs/blood-defaults.md`). Put `@budget(max_heap_allocs: 0)` on a private test wrapper or outer
+  loop, not on a hot inner-loop leaf that crosses units or copies/swaps an owner.
 - `@c_fn("sym", signal_safe: true)`: traps in the body or C-ABI entry checks bypass
   `@__blood_trap_*` trap reporting, `longjmp` unwind, and the `--cdylib` firewall, lowering to
   `@llvm.trap()` and `unreachable` (`SIGTRAP`/`SIGILL` on POSIX targets; POSIX native executables
@@ -122,8 +108,7 @@ A trap can surface through `blood test` as one failed row (`fail 101 blood trap:
   in the Blood compiler repo).
 
 A native `main` may declare `fails { .. }`. On the LLVM backend an uncaught failure prints
-`blood failure: ..` and a trace to stderr, then exits 1. Trace entries can include source
-locations or expression IDs.
+`blood failure: <Type>` to stderr and exits 1.
 
 ## Silent-clone defaults & ownership traps
 
@@ -214,7 +199,7 @@ Other ownership and clone traps:
 ## Visibility, sweeps & scanner traps
 
 - **Bare `fn` is public (`unwired_export`):** in binary packages, `blood lint` (and
-  `tools/lint-ratchet.sh` in the Blood compiler repo) flags bare `fn` and `pub fn` helpers reached
+  `blood-dev ci ratchet-diff --ratchet lint` in the Blood compiler repo) flags bare `fn` and `pub fn` helpers reached
   only by tests with `unwired_export`. Mark package-local test-only helpers `priv fn` — sibling
   test files in the same package and namespace call `priv fn` directly by short name.
 - **Private associated methods from sibling files:** `priv fn Type.method(...)` is visible only in
@@ -225,18 +210,30 @@ Other ownership and clone traps:
   blocks out of one giant `test` function into separate `test` functions to keep per-function
   compile, lint, and test work smaller and let tests run concurrently.
 - **`assertless_test` helper naming:** `AssertlessTest` (`assertless_test`) flags a `test` body
-  with no `assert`, `fail`, `?`, or call whose leaf or member name starts with `assert`, `expect`,
-  `check`, or `verify` — and it also follows calls into same-file helpers that directly or
-  transitively perform `assert` or a check call. Prefix cross-file assertion helpers with one of
-  those words to avoid false positives.
-- **`str.clear()` taints `Pure` tests to `HostEffectful`:** `std.text.clear` (`std/text.blood`)
-  calls `std.rt.str_clear` (`str_clear` in `std/rt/str.blood`), which is outside
-  `blood.link.RT_HELPERS` (`compiler/link/rt.blood`) and executes raw runtime/atomic-cell ops marked
-  non-deterministic by `inst_bir_op_nondet` (`compiler/query/stage_inst.blood`), demoting reachable
-  tests to uncacheable `HostEffectful` (`TestTier.cacheable` in `compiler/query/close/test_schema.blood`).
-  In pure code, start a fresh local `let fbuf: str = ""` (`<= 23` bytes stays inline SSO with zero
-  heap allocation; `SSO_MAX_LEN` in `compiler/codegen/layout.blood`) or reuse `std.bytes.Bytes`
-  (`std.bytes.Bytes.clear` in `std/bytes.blood` only sets `b.len = 0`).
+  with no `assert`, `fail`, `?`, or call whose leaf or member name equals `assert`, `expect`,
+  `check`, or `verify` or starts with `assert_`, `expect_`, `check_`, or `verify_` (so
+  `checked_add`, `checksum`, and `expected` do not match). It also follows same-file helpers
+  directly or transitively; use those `_` prefixes on cross-file helpers.
+- **Recursive enum `match move` deep-clones tails:** `match move` on an implicitly recursive enum
+  (such as `enum List { Empty, Node { value: u64, next: List } }`) deep-clones every extracted
+  owning field, making repeated pops `O(N^2)`. Use explicit `Box<T>` (`Box.new` / `.take()`) or a
+  `Vec` index arena when popping or moving large recursive tails.
+- **Generic `.clone()` through `get_view`:** for `T: std.Clone + std.Storable`, cloning a field
+  through a `get_view` borrow (such as `n.on[i].1.clone()` or `p.1.clone()`) can be refused with
+  `view_escapes` / `moved_read_param`, and plain `T` (not `view T`) has no `.to_owned()`. Call `Vec.get_cloned(i)` and
+  destructure the owned value (`.Some((_, v)) => .Some(v)`), or index directly after a bounds check
+  (`nodes[id].on[i].1.clone()`).
+- **Single-file scripts:** `blood run scripts/s.blood -- args` runs in an isolated `std`-only
+  workspace (`std` needs `std-store`, no `pkg/` deps; `check`/`test` are not script mode). Inside a
+  package root without `src:`, `blood check` also loads it, so an un-namespaced `pub fn main()`
+  hits `duplicate_definition`; add a `namespace`, list it in `unloaded`, or give the folder its own
+  `package.blood` (run `blood run pkg.scripts.s.main` if it needs package deps).
+- **`blood pkg info` before `pkg add`:** `pkg info` only inspects packages already in
+  `package.lock` or the workspace (`not found` does not mean absent from Blood). Discover with
+  `blood pkg search <kw>` (offline) and preview with `blood pkg add <name> --dry-run`.
+- **`str.clear()` taints `Pure` tests to `HostEffectful`:** `std.text.clear` calls `std.rt.str_clear`,
+  demoting reachable tests to uncacheable `HostEffectful`. In pure code, start a fresh `let s = ""`
+  (`<= 23` B stays inline SSO) or reuse `std.bytes.Bytes` (`.clear()` only resets `len`).
 - **Prelude sweep shadowing:** when stripping redundant `std.` prefixes, skip namespaces that
   declare local `Vec`, `Box`, `Option`, or `Result` structs or types (they shadow `@prelude`).
 - **Stale cached word in codecs and scanners:** after advancing `at` on a short match, reload the
