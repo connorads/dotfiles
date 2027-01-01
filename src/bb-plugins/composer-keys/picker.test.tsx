@@ -89,6 +89,22 @@ test('Enter edits the selected prompt and Enter again rewinds the thread', async
   await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
 });
 
+test('editing around a mention rewinds with the mention still attached', async () => {
+  const resource = { kind: 'thread', threadId: 'thr_sample', label: 'Sample thread' };
+  const { calls, editor } = await render(async () => [{ seq: 4, type: 'client/turn/requested', data: { initiator: 'user', input: [
+    { type: 'text', text: 'see @sample', mentions: [{ start: 4, end: 11, resource }] },
+  ] } }] as never);
+  await openPicker(editor, 'see @sample');
+  await key(document.body, 'Enter');
+  const box = await waitFor(() => document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')!);
+  expect(document.querySelector('.ck-mentions')?.textContent).toBe('Keeps @Sample thread');
+  fireEvent.change(box, { target: { value: 'first see @sample' } });
+  fireEvent.change(box, { target: { value: 'first see @sample again' } });
+  await key(box, 'Enter');
+  await waitFor(() => expect(calls).toHaveLength(1));
+  expect(calls[0]).toMatchObject({ args: { input: [{ text: 'first see @sample again', mentions: [{ start: 10, end: 17, resource }] }] } });
+});
+
 test('f forks before the selected prompt and opens the fork', async () => {
   const { calls, editor } = await render();
   await openPicker(editor);
