@@ -11,6 +11,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 import {
+  experimental_Icon as Icon,
   experimental_copyToClipboard,
   experimental_useActiveComposer,
   useBbNavigate,
@@ -26,11 +27,20 @@ import type {
   SearchOutput,
   rpcContract,
 } from '../../contracts.ts';
-import { closeOverlay, getOpen, subscribe } from './store.ts';
+import {
+  closeOverlay,
+  getState,
+  subscribe,
+  type OverlayMode,
+  type OverlayState,
+} from './store.ts';
 
 const SEARCH_DEBOUNCE_MS = 80;
 const DEFAULT_LIMIT = 20;
 const COPY_CLOSE_DELAY_MS = 300;
+const SERVER_SNAPSHOT: OverlayState = { open: false, mode: 'browse' };
+
+type SurfaceVariant = 'overlay' | 'page';
 
 const LIFECYCLE_TABS: readonly { readonly value: LifecycleFilter; readonly label: string }[] = [
   { value: 'all', label: 'All' },
@@ -67,8 +77,14 @@ interface StatusPillInfo {
   readonly tone: 'warning' | 'active' | undefined;
 }
 
-function getServerSnapshot(): boolean {
-  return false;
+function getServerSnapshot(): OverlayState {
+  return SERVER_SNAPSHOT;
+}
+
+function isCoarsePointer(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(pointer: coarse)').matches
+    : false;
 }
 
 function formatError(cause: unknown): string {
@@ -287,6 +303,7 @@ interface HitRowProps {
   readonly index: number;
   readonly id: string;
   readonly selected: boolean;
+  readonly mode: OverlayMode;
   readonly nowMs: number;
   readonly onHover: (index: number) => void;
   readonly onOpen: (hit: SearchHit, split: boolean) => void;
@@ -298,6 +315,7 @@ function HitRow({
   index,
   id,
   selected,
+  mode,
   nowMs,
   onHover,
   onOpen,
@@ -305,6 +323,20 @@ function HitRow({
 }: HitRowProps) {
   const title = hit.title.trim().length > 0 ? hit.title : 'Untitled thread';
   const segments = buildSnippetSegments(hit.snippet, hit.highlightRanges);
+  const mentionPrimary = mode === 'mention';
+
+  const handleRowClick = () => {
+    if (mentionPrimary) {
+      onReference(hit);
+    } else {
+      onOpen(hit, false);
+    }
+  };
+
+  const handleOpenClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    onOpen(hit, false);
+  };
 
   const handleSplitClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
@@ -324,14 +356,16 @@ function HitRow({
       className="ts-overlay-row"
       data-selected={selected ? 'true' : undefined}
       onMouseMove={() => onHover(index)}
-      onClick={() => onOpen(hit, false)}
+      onClick={handleRowClick}
     >
       <div className="ts-overlay-row-main">
         <div className="ts-overlay-row-head">
           <span className="ts-overlay-row-title">{title}</span>
-          <span className="ts-overlay-project">{hit.projectName}</span>
-          {hit.archived && <span className="ts-overlay-archived">Archived</span>}
-          <span className="ts-overlay-time">{formatRelativeTime(hit.updatedAt, nowMs)}</span>
+          <div className="ts-overlay-row-meta">
+            <span className="ts-overlay-project">{hit.projectName}</span>
+            {hit.archived && <span className="ts-overlay-archived">Archived</span>}
+            <span className="ts-overlay-time">{formatRelativeTime(hit.updatedAt, nowMs)}</span>
+          </div>
         </div>
         {segments.length > 0 && (
           <p className="ts-overlay-snippet">
@@ -348,24 +382,38 @@ function HitRow({
         )}
       </div>
       <div className="ts-overlay-row-actions">
-        <button
-          type="button"
-          className="ts-overlay-action-btn"
-          title="Open in split (Cmd+Enter)"
-          aria-label={`Open ${title} in split`}
-          onClick={handleSplitClick}
-        >
-          Split
-        </button>
-        <button
-          type="button"
-          className="ts-overlay-action-btn"
-          title="Insert @thread reference (Tab)"
-          aria-label={`Insert reference for ${title}`}
-          onClick={handleRefClick}
-        >
-          @ Ref
-        </button>
+        {mentionPrimary ? (
+          <button
+            type="button"
+            className="ts-overlay-action-btn"
+            title="Open thread"
+            aria-label={`Open ${title}`}
+            onClick={handleOpenClick}
+          >
+            Open
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="ts-overlay-action-btn ts-overlay-action-split"
+              title="Open in split (Cmd+Enter)"
+              aria-label={`Open ${title} in split`}
+              onClick={handleSplitClick}
+            >
+              Split
+            </button>
+            <button
+              type="button"
+              className="ts-overlay-action-btn"
+              title="Insert @thread reference (Tab)"
+              aria-label={`Insert reference for ${title}`}
+              onClick={handleRefClick}
+            >
+              @ Ref
+            </button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -375,17 +423,28 @@ interface OverlayFooterProps {
   readonly statusPill: StatusPillInfo;
   readonly feedback: string | null;
   readonly hasComposer: boolean;
+  readonly variant: SurfaceVariant;
+  readonly mode: OverlayMode;
 }
 
-function OverlayFooter({ statusPill, feedback, hasComposer }: OverlayFooterProps) {
+function OverlayFooter({
+  statusPill,
+  feedback,
+  hasComposer,
+  variant,
+  mode,
+}: OverlayFooterProps) {
+  const mentionPrimary = mode === 'mention';
   return (
     <footer className="ts-overlay-footer">
       <div className="ts-overlay-hints" aria-hidden="true">
         <span><kbd>↑↓</kbd> navigate</span>
-        <span><kbd>↵</kbd> open</span>
-        <span><kbd>⌘↵</kbd> split</span>
-        <span><kbd>Tab</kbd> {hasComposer ? 'insert @ref' : 'copy @ref'}</span>
-        <span><kbd>Esc</kbd> close</span>
+        <span><kbd>↵</kbd> {mentionPrimary ? 'insert @ref' : 'open'}</span>
+        {!mentionPrimary && <span><kbd>⌘↵</kbd> split</span>}
+        {!mentionPrimary && (
+          <span><kbd>Tab</kbd> {hasComposer ? 'insert @ref' : 'copy @ref'}</span>
+        )}
+        {variant === 'overlay' && <span><kbd>Esc</kbd> close</span>}
       </div>
       <div className="ts-overlay-footer-right">
         {feedback !== null && (
@@ -405,7 +464,13 @@ function OverlayFooter({ statusPill, feedback, hasComposer }: OverlayFooterProps
   );
 }
 
-function SearchPalette() {
+interface SearchSurfaceProps {
+  readonly variant: SurfaceVariant;
+  readonly mode: OverlayMode;
+  readonly onClose?: () => void;
+}
+
+function SearchSurface({ variant, mode, onClose }: SearchSurfaceProps) {
   const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
   const activeComposer = experimental_useActiveComposer();
@@ -415,7 +480,7 @@ function SearchPalette() {
   const listboxRef = useRef<HTMLDivElement>(null);
   const requestSeqRef = useRef(0);
   const mountedRef = useRef(true);
-  const closeTimerRef = useRef<number | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
   const keyboardNavRef = useRef(false);
 
   const [queryState, setQueryState] = useState<SearchQueryState>(INITIAL_QUERY_STATE);
@@ -429,6 +494,7 @@ function SearchPalette() {
   const hits = result?.hits ?? [];
   const boundedIndex = hits.length > 0 ? Math.min(activeIndex, hits.length - 1) : -1;
   const activeOptionId = boundedIndex >= 0 ? optionDomId(listboxId, boundedIndex) : undefined;
+  const mentionPrimary = mode === 'mention';
 
   useEffect(() => {
     mountedRef.current = true;
@@ -436,8 +502,8 @@ function SearchPalette() {
     return () => {
       mountedRef.current = false;
       requestSeqRef.current += 1;
-      if (closeTimerRef.current !== null) {
-        window.clearTimeout(closeTimerRef.current);
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
       }
     };
   }, []);
@@ -521,9 +587,9 @@ function SearchPalette() {
           hit.messageSeq !== null ? { messageSeq: hit.messageSeq } : undefined,
         );
       }
-      closeOverlay();
+      onClose?.();
     },
-    [navigate],
+    [navigate, onClose],
   );
 
   const insertOrCopyReference = useCallback(
@@ -532,29 +598,33 @@ function SearchPalette() {
       if (activeComposer !== null) {
         activeComposer.insert(`${mention} `);
         activeComposer.focus();
-        closeOverlay();
+        onClose?.();
         return;
       }
 
       void copyReferenceToClipboard(mention).then(copied => {
         if (!mountedRef.current) return;
         setFeedback(copied ? `Copied ${mention}` : 'Could not copy reference');
-        if (closeTimerRef.current !== null) {
-          window.clearTimeout(closeTimerRef.current);
+        if (feedbackTimerRef.current !== null) {
+          window.clearTimeout(feedbackTimerRef.current);
         }
-        closeTimerRef.current = window.setTimeout(() => {
-          closeOverlay();
-        }, COPY_CLOSE_DELAY_MS);
+        feedbackTimerRef.current = window.setTimeout(() => {
+          if (onClose) {
+            onClose();
+          } else if (mountedRef.current) {
+            setFeedback(null);
+          }
+        }, onClose ? COPY_CLOSE_DELAY_MS : 1800);
       });
     },
-    [activeComposer],
+    [activeComposer, onClose],
   );
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Escape') {
+    if (event.key === 'Escape' && onClose) {
       event.preventDefault();
       event.stopPropagation();
-      closeOverlay();
+      onClose();
       return;
     }
 
@@ -572,25 +642,30 @@ function SearchPalette() {
       return;
     }
 
-    const activeHit = boundedIndex >= 0 ? hits[boundedIndex] : undefined;
-    if (!activeHit) return;
-
     if (event.key === 'Enter' && !(event.target instanceof HTMLSelectElement)) {
       if (event.target instanceof HTMLButtonElement) return;
+      if (isCoarsePointer()) {
+        event.preventDefault();
+        inputRef.current?.blur();
+        return;
+      }
+      const activeHit = boundedIndex >= 0 ? hits[boundedIndex] : undefined;
+      if (!activeHit) return;
       event.preventDefault();
-      openHit(activeHit, event.metaKey || event.ctrlKey);
+      if (mentionPrimary) {
+        insertOrCopyReference(activeHit);
+      } else {
+        openHit(activeHit, event.metaKey || event.ctrlKey);
+      }
       return;
     }
+
+    const activeHit = boundedIndex >= 0 ? hits[boundedIndex] : undefined;
+    if (!activeHit) return;
 
     if (event.key === 'Tab' && !event.shiftKey) {
       event.preventDefault();
       insertOrCopyReference(activeHit);
-    }
-  };
-
-  const handleBackdropMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if (event.target === event.currentTarget) {
-      closeOverlay();
     }
   };
 
@@ -599,105 +674,190 @@ function SearchPalette() {
     setQueryState(prev => ({ ...prev, query: nextQuery, immediate: false }));
   };
 
+  const handleClearQuery = () => {
+    setQueryState(prev => ({ ...prev, query: '', immediate: true }));
+    inputRef.current?.focus();
+  };
+
   const handleLifecycleChange = (nextLifecycle: LifecycleFilter) => {
     setQueryState(prev => ({ ...prev, lifecycle: nextLifecycle, immediate: true }));
-    inputRef.current?.focus();
+    if (!isCoarsePointer()) {
+      inputRef.current?.focus();
+    }
   };
 
   const handleProjectChange = (nextProjectId: string | null) => {
     setQueryState(prev => ({ ...prev, projectId: nextProjectId, immediate: true }));
-    inputRef.current?.focus();
+    if (!isCoarsePointer()) {
+      inputRef.current?.focus();
+    }
   };
 
   const statusPill = formatStatusPill(result?.mode ?? null, result?.status ?? null);
   const nowMs = Date.now();
+  const placeholder = mentionPrimary
+    ? 'Search threads to mention…'
+    : 'Search active and archived threads…';
 
   return (
-    <div className="ts-overlay-backdrop" onMouseDown={handleBackdropMouseDown}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Search threads"
-        className="ts-overlay-dialog"
-        onKeyDown={handleKeyDown}
-      >
-        <div className="ts-overlay-search">
-          <span className="ts-overlay-search-icon" aria-hidden="true">
-            ⌕
-          </span>
-          <input
-            ref={inputRef}
-            type="search"
-            role="combobox"
-            aria-label="Search threads"
-            aria-expanded={true}
-            aria-controls={listboxId}
-            aria-autocomplete="list"
-            aria-activedescendant={activeOptionId}
-            className="ts-overlay-input"
-            placeholder="Search active and archived threads…"
-            value={queryState.query}
-            onChange={handleQueryChange}
-          />
-          {loading && <span className="ts-overlay-spinner" aria-label="Searching" />}
-        </div>
-
-        <FilterBar
-          lifecycle={queryState.lifecycle}
-          projectId={queryState.projectId}
-          projects={projects}
-          onLifecycleChange={handleLifecycleChange}
-          onProjectChange={handleProjectChange}
+    <div
+      className={variant === 'page' ? 'ts-page-inner' : 'ts-overlay-dialog'}
+      role={variant === 'overlay' ? 'dialog' : 'search'}
+      aria-modal={variant === 'overlay' ? 'true' : undefined}
+      aria-label={mentionPrimary ? 'Mention thread' : 'Search threads'}
+      onKeyDown={handleKeyDown}
+    >
+      <div className="ts-overlay-search">
+        <span className="ts-overlay-search-icon" aria-hidden="true">
+          <Icon name="Search" className="ts-overlay-icon-svg" aria-hidden />
+        </span>
+        <input
+          ref={inputRef}
+          type="search"
+          role="combobox"
+          aria-label={mentionPrimary ? 'Mention thread' : 'Search threads'}
+          aria-expanded={true}
+          aria-controls={listboxId}
+          aria-autocomplete="list"
+          aria-activedescendant={activeOptionId}
+          enterKeyHint="search"
+          autoComplete="off"
+          spellCheck={false}
+          className="ts-overlay-input"
+          placeholder={placeholder}
+          value={queryState.query}
+          onChange={handleQueryChange}
         />
-
-        {error !== null && (
-          <div className="ts-overlay-error" role="alert">
-            {error}
-          </div>
+        {loading && <span className="ts-overlay-spinner" aria-label="Searching" />}
+        {queryState.query.length > 0 && (
+          <button
+            type="button"
+            className="ts-overlay-icon-btn"
+            aria-label="Clear search"
+            title="Clear search"
+            onClick={handleClearQuery}
+          >
+            <Icon name="X" className="ts-overlay-icon-svg" aria-hidden />
+          </button>
         )}
-
-        <div
-          ref={listboxRef}
-          id={listboxId}
-          role="listbox"
-          aria-label="Search results"
-          className="ts-overlay-results"
-          aria-busy={loading}
-        >
-          {hits.length === 0 && !loading && error === null && (
-            <p className="ts-overlay-empty">
-              {queryState.query.trim().length > 0
-                ? 'No matching threads found.'
-                : 'No indexed threads match the current filters.'}
-            </p>
-          )}
-          {hits.map((hit, index) => (
-            <HitRow
-              key={hit.threadId}
-              hit={hit}
-              index={index}
-              id={optionDomId(listboxId, index)}
-              selected={index === boundedIndex}
-              nowMs={nowMs}
-              onHover={setActiveIndex}
-              onOpen={openHit}
-              onReference={insertOrCopyReference}
-            />
-          ))}
-        </div>
-
-        <OverlayFooter
-          statusPill={statusPill}
-          feedback={feedback}
-          hasComposer={activeComposer !== null}
-        />
+        {onClose && (
+          <button
+            type="button"
+            className="ts-overlay-close-btn"
+            aria-label="Close search"
+            title="Close (Esc)"
+            onClick={onClose}
+          >
+            Close
+          </button>
+        )}
       </div>
+
+      <FilterBar
+        lifecycle={queryState.lifecycle}
+        projectId={queryState.projectId}
+        projects={projects}
+        onLifecycleChange={handleLifecycleChange}
+        onProjectChange={handleProjectChange}
+      />
+
+      {error !== null && (
+        <div className="ts-overlay-error" role="alert">
+          {error}
+        </div>
+      )}
+
+      <div
+        ref={listboxRef}
+        id={listboxId}
+        role="listbox"
+        aria-label="Search results"
+        className="ts-overlay-results"
+        aria-busy={loading}
+      >
+        {hits.length === 0 && !loading && error === null && (
+          <p className="ts-overlay-empty">
+            {queryState.query.trim().length > 0
+              ? 'No matching threads found.'
+              : 'No indexed threads match the current filters.'}
+          </p>
+        )}
+        {hits.map((hit, index) => (
+          <HitRow
+            key={hit.threadId}
+            hit={hit}
+            index={index}
+            id={optionDomId(listboxId, index)}
+            selected={index === boundedIndex}
+            mode={mode}
+            nowMs={nowMs}
+            onHover={setActiveIndex}
+            onOpen={openHit}
+            onReference={insertOrCopyReference}
+          />
+        ))}
+      </div>
+
+      <OverlayFooter
+        statusPill={statusPill}
+        feedback={feedback}
+        hasComposer={activeComposer !== null}
+        variant={variant}
+        mode={mode}
+      />
+    </div>
+  );
+}
+
+function SearchPalette({ mode }: { readonly mode: OverlayMode }) {
+  const backdropRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const backdrop = backdropRef.current;
+    if (!backdrop) return;
+    const viewport = window.visualViewport;
+
+    const syncViewport = () => {
+      const height = viewport?.height ?? window.innerHeight;
+      const offsetTop = viewport?.offsetTop ?? 0;
+      backdrop.style.setProperty('--ts-viewport-height', `${String(Math.round(height))}px`);
+      backdrop.style.setProperty('--ts-viewport-offset-top', `${String(Math.round(offsetTop))}px`);
+    };
+
+    syncViewport();
+    window.addEventListener('resize', syncViewport);
+    viewport?.addEventListener('resize', syncViewport);
+    viewport?.addEventListener('scroll', syncViewport);
+    return () => {
+      window.removeEventListener('resize', syncViewport);
+      viewport?.removeEventListener('resize', syncViewport);
+      viewport?.removeEventListener('scroll', syncViewport);
+    };
+  }, []);
+
+  const handleBackdropMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget) {
+      closeOverlay();
+    }
+  };
+
+  return (
+    <div ref={backdropRef} className="ts-overlay-backdrop" onMouseDown={handleBackdropMouseDown}>
+      <SearchSurface variant="overlay" mode={mode} onClose={closeOverlay} />
     </div>
   );
 }
 
 export function SearchOverlay() {
-  const open = useSyncExternalStore(subscribe, getOpen, getServerSnapshot);
-  if (!open) return null;
-  return <SearchPalette />;
+  const state = useSyncExternalStore(subscribe, getState, getServerSnapshot);
+  if (!state.open) return null;
+  return <SearchPalette mode={state.mode} />;
+}
+
+export function SearchPage() {
+  return (
+    <div className="ts-page">
+      <SearchSurface variant="page" mode="browse" />
+    </div>
+  );
 }

@@ -4,8 +4,11 @@ Hybrid semantic and BM25 search across active and archived BB threads, exposed a
 
 ## Use
 
-Press `Cmd+Shift+K` (`Ctrl+Shift+K` on Linux and Windows) or run **Search threads (semantic)** from the command palette to open the floating search overlay.
+Open Thread Search from any surface:
 
+- **Desktop shortcut.** Press `Cmd+Shift+K` (`Ctrl+Shift+K` on Linux and Windows) or run **Search threads (semantic)** from the command palette to toggle the floating search overlay.
+- **Left rail.** Select **Semantic search** in the sidebar navigation rail to open the full-screen search page (`/plugins/thread-search/search`), or Cmd-click to open it in a split pane.
+- **Composer `+` menu.** Choose **Mention thread** in any composer `+` menu to search and insert `@thread:<id>` straight into your draft.
 - Filter by lifecycle (**All**, **Active**, or **Archived**) and by project from the top filter bar.
 - Check the footer status pill for index state (`Hybrid · N threads`, `BM25 · indexing X/Y`, or `BM25 only` with a tooltip if the local embedding model is unavailable).
 - Run `bb thread-search "<query>"` (or `bb thread-search --status --json`) from a terminal, or let agents call the `thread_search` tool documented in [skills/thread-search/SKILL.md](skills/thread-search/SKILL.md).

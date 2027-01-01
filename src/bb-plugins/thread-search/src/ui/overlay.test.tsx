@@ -16,8 +16,8 @@ import {
   type SearchInput,
   type SearchOutput,
 } from '../../contracts.ts';
-import { SearchOverlay } from './overlay.tsx';
-import { closeOverlay, openOverlay } from './store.ts';
+import { SearchOverlay, SearchPage } from './overlay.tsx';
+import { closeOverlay, getState, openOverlay } from './store.ts';
 
 const NOW = Date.now();
 
@@ -107,8 +107,9 @@ function makeOutput(overrides: Partial<SearchOutput> = {}): SearchOutput {
 function mountOverlay(
   searchHandler: (input: SearchInput) => SearchOutput | Promise<SearchOutput> = () => makeOutput(),
   projects: readonly ProjectOption[] = PROJECTS,
+  mode: 'browse' | 'mention' = 'browse',
 ) {
-  openOverlay();
+  openOverlay(mode);
   const rpc: PluginRpcTestHandlers<typeof rpcContract> = {
     search: searchHandler,
     projects: () => ({ projects: [...projects] }),
@@ -122,6 +123,27 @@ function mountOverlay(
       rpc,
       experimental_rpcContract: rpcContract,
       context: { threadId: 'thr_current', projectId: 'proj_core' },
+    },
+  );
+}
+
+function mountPage(
+  searchHandler: (input: SearchInput) => SearchOutput | Promise<SearchOutput> = () => makeOutput(),
+  projects: readonly ProjectOption[] = PROJECTS,
+) {
+  const rpc: PluginRpcTestHandlers<typeof rpcContract> = {
+    search: searchHandler,
+    projects: () => ({ projects: [...projects] }),
+    status: () => DEFAULT_STATUS,
+    reindex: () => ({ started: true }),
+  };
+  return renderSlot(
+    { component: SearchPage },
+    {},
+    {
+      rpc,
+      experimental_rpcContract: rpcContract,
+      context: { threadId: null, projectId: null },
     },
   );
 }
@@ -340,12 +362,130 @@ describe('SearchOverlay', () => {
     expect(slot.queryByRole('dialog')).toBeNull();
   });
 
-  it('registers the Cmd+Shift+K command and search-overlay slot in app.tsx', async () => {
+  it('clears the query via the Clear button and closes via the Close button', async () => {
+    const slot = mountOverlay();
+    const input = await slot.findByPlaceholderText('Search active and archived threads…');
+    await slot.findByText('Migrate auth middleware');
+
+    fireEvent.change(input, { target: { value: 'auth' } });
+    const clearButton = slot.getByRole('button', { name: 'Clear search' });
+    fireEvent.click(clearButton);
+
+    await waitFor(() => {
+      expect((input as HTMLInputElement).value).toBe('');
+      const calls = searchInputs(slot.rpcCalls);
+      expect(calls[calls.length - 1]?.query).toBe('');
+    });
+
+    fireEvent.click(slot.getByRole('button', { name: 'Close search' }));
+    expect(slot.queryByRole('dialog')).toBeNull();
+  });
+
+  it('inserts @thread:<id> on row click in mention mode and exposes an Open button', async () => {
+    const slot = mountOverlay(undefined, PROJECTS, 'mention');
+    await slot.findByPlaceholderText('Search threads to mention…');
+    const row = await slot.findByText('Migrate auth middleware');
+
+    fireEvent.click(row);
+
+    expect(slot.composer.text).toBe('@thread:thr_alpha ');
+    expect(slot.composer.focusCount).toBe(1);
+    expect(slot.queryByRole('dialog')).toBeNull();
+    slot.unmount();
+
+    const slot2 = mountOverlay(undefined, PROJECTS, 'mention');
+    await slot2.findByText('Migrate auth middleware');
+    fireEvent.click(slot2.getByRole('button', { name: 'Open Migrate auth middleware' }));
+
+    expect(slot2.navigateCalls).toEqual([
+      {
+        method: 'toThread',
+        threadId: 'thr_alpha',
+        options: { messageSeq: 12 },
+      },
+    ]);
+    expect(slot2.queryByRole('dialog')).toBeNull();
+  });
+
+  it('blurs input on Enter and avoids refocusing on filter tap for coarse pointers', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(pointer: coarse)',
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }));
+
+    const slot = mountOverlay();
+    const input = await slot.findByPlaceholderText('Search active and archived threads…');
+    await slot.findByText('Migrate auth middleware');
+
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(document.activeElement).not.toBe(input);
+    expect(slot.navigateCalls).toEqual([]);
+    expect(slot.queryByRole('dialog')).not.toBeNull();
+
+    const archivedTab = slot.getByRole('tab', { name: 'Archived' });
+    archivedTab.focus();
+    fireEvent.click(archivedTab);
+    expect(document.activeElement).not.toBe(input);
+
+    vi.unstubAllGlobals();
+  });
+
+  it('renders SearchPage as a full-screen search view without dialog chrome', async () => {
+    const slot = mountPage();
+    expect(slot.queryByRole('dialog')).toBeNull();
+    expect(slot.queryByRole('button', { name: 'Close search' })).toBeNull();
+    expect(slot.getByRole('search', { name: 'Search threads' })).toBeTruthy();
+
+    const row = await slot.findByText('Migrate auth middleware');
+    fireEvent.click(row);
+
+    expect(slot.navigateCalls).toEqual([
+      {
+        method: 'toThread',
+        threadId: 'thr_alpha',
+        options: { messageSeq: 12 },
+      },
+    ]);
+  });
+
+  it('registers command, overlay, navPanel, and composer plusMenu in app.tsx', async () => {
     const loaded = await loadPluginApp(() => import('../../app.tsx'));
     expect(loaded.appOverlays.map(slot => slot.id)).toEqual(['search-overlay']);
+
     const command = loaded.commands.find(entry => entry.id === 'open');
     expect(command).toBeDefined();
     expect(command?.title).toBe('Search threads (semantic)');
     expect(command?.defaultShortcut).toMatchObject({ key: 'k', mod: true, shift: true });
+
+    const navPanel = loaded.navPanels.find(entry => entry.id === 'search');
+    expect(navPanel).toMatchObject({
+      id: 'search',
+      title: 'Semantic search',
+      icon: 'Search',
+      path: 'search',
+    });
+
+    expect(loaded.experimentalSidebarFooterItems).toEqual([]);
+
+    const mentionCustomization = loaded.composerCustomizations.find(
+      entry => entry.id === 'mention-thread',
+    );
+    const plusItem = mentionCustomization?.plusMenu?.[0];
+    expect(plusItem).toMatchObject({
+      id: 'mention-thread',
+      label: 'Mention thread',
+      icon: 'Search',
+    });
+
+    closeOverlay();
+    await plusItem?.run({} as never);
+    expect(getState()).toEqual({ open: true, mode: 'mention' });
   });
 });
