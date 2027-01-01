@@ -20,11 +20,11 @@ interface Call { method: string; args: unknown }
 interface Command { id: string; defaultShortcut?: unknown; run(context: unknown): unknown }
 const forkTab = { id: 'fork', context: { kind: 'thread' }, availability: 'action' };
 
-// A BB action context: its experimental_panel reaches the focused thread's side panel.
+// A BB action context: its panel reaches the focused thread's side panel.
 const context = (extra: object = {}) => ({
   threadId: 'src',
   projectId: null,
-  experimental_panel: { openTab: (options: unknown) => { panels.push(options); return panelAccepts; } },
+  panel: { openTab: (options: unknown) => { panels.push(options); return panelAccepts; } },
   ...extra,
 });
 
@@ -71,14 +71,14 @@ const command = (app: CapturedPluginApp, id: string) =>
 
 function threadAction(app: CapturedPluginApp, sdk: ReturnType<typeof fakeSdk>, opened: unknown[] = []) {
   const registration = app.threadActions.find(action => action.id === 'fork')!;
-  const experimental_panel = { openTab: (options: unknown) => { opened.push(options); return true; } };
+  const panel = { openTab: (options: unknown) => { opened.push(options); return true; } };
   return registration.item({
     thread: { id: 'src' } as never,
     data: undefined,
     sdk: sdk as never,
     navigate: {} as never,
-    experimental_panel: experimental_panel as never,
-  })!;
+    panel: panel as never,
+  } as never)!;
 }
 
 async function openMenu(app: CapturedPluginApp) {
@@ -144,8 +144,8 @@ test('the panel launcher forks this thread into a new tab', async () => {
   await act(async () => {
     await panel.run!({
       threadId: 'src',
-      experimental_panel: { openTab: (options: unknown) => { opened.push(options); return true; } } as never,
-    });
+      panel: { openTab: (options: unknown) => { opened.push(options); return true; } } as never,
+    } as never);
   });
   expect(calls.map(call => call.method)).toEqual(['fork']);
   expect(opened).toEqual([{ tab: forkTab, title: '(1) Plan', params: { threadId: 'fork1' } }]);
@@ -221,7 +221,7 @@ test('Fork from here renders only in the message action row, resolves sourceSeqE
   const opened: unknown[] = [];
   const buttonSlot = renderSlot(
     meta,
-    { message: { id: 'msg-target', threadId: 'src', createdAt: 1, turnId: 'turn1', role: 'assistant' } },
+    { message: { id: 'msg-target', threadId: 'src', messageSeq: 42, createdAt: 1, turnId: 'turn1', role: 'assistant' } },
     {
       sdk: sdk as never,
       context: { threadId: 'src', projectId: 'p1' },
@@ -249,7 +249,7 @@ test('Fork from here hides when the thread provider does not support forks', asy
   const meta = app.messageMetadata.find(m => m.id === 'fork-here')!;
   const buttonSlot = renderSlot(
     meta,
-    { message: { id: 'msg1', threadId: 'src', createdAt: 1, turnId: 'turn1', role: 'assistant' } },
+    { message: { id: 'msg1', threadId: 'src', messageSeq: 1, createdAt: 1, turnId: 'turn1', role: 'assistant' } },
     {
       sdk: sdk as never,
       context: { threadId: 'src', projectId: 'p1' },
@@ -271,7 +271,7 @@ test('Fork from here reports an error instead of forking the tip if the message 
   const meta = app.messageMetadata.find(m => m.id === 'fork-here')!;
   const buttonSlot = renderSlot(
     meta,
-    { message: { id: 'missing', threadId: 'src', createdAt: 1, turnId: null, role: 'assistant' } },
+    { message: { id: 'missing', threadId: 'src', messageSeq: 1, createdAt: 1, turnId: null, role: 'assistant' } },
     { sdk: sdk as never, context: { threadId: 'src', projectId: 'p1' } },
   );
   try {

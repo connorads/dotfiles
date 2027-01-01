@@ -73,7 +73,7 @@ export default definePluginApp(app => {
     title: 'Fork: choose where to fork this thread',
     defaultShortcut: { key: 'b', alt: true },
     isAvailable: ({ threadId }) => threadId !== null,
-    run: context => { if (context.threadId) openMenu({ threadId: context.threadId }, panelOpener(context.experimental_panel)); },
+    run: context => { if (context.threadId) openMenu({ threadId: context.threadId }, panelOpener(context.panel)); },
   });
 
   function ForkMessageButton({ message }: ExperimentalMessageMetadataProps) {
@@ -128,7 +128,7 @@ export default definePluginApp(app => {
     component: ForkPanel,
     layout: 'flush',
     run: context =>
-      fork({ sourceThreadId: context.threadId, placement: 'sidebar' }, panelOpener(context.experimental_panel)),
+      fork({ sourceThreadId: context.threadId, placement: 'sidebar' }, panelOpener(context.panel)),
   });
 
   app.slots.experimental_threadAction({
@@ -137,13 +137,13 @@ export default definePluginApp(app => {
     icon: 'Fork',
     group: experimental_THREAD_ACTION_GROUPS.open,
     order: 100,
-    item: ({ thread, sdk, experimental_panel }) => ({
+    item: ({ thread, sdk, panel }) => ({
       label: 'Fork',
       icon: 'Fork',
       choices: { items: CHOICES },
       run: ({ value }) => {
         const plan = planForChoice(thread.id, value);
-        return plan ? forker.run(plan, panelOpener(experimental_panel), sdk) : undefined;
+        return plan ? forker.run(plan, panelOpener(panel), sdk) : undefined;
       },
     }),
   });

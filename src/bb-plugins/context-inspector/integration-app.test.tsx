@@ -31,7 +31,7 @@ function setup(firstContext?: Promise<ReturnType<typeof usage>>, anchored = fals
     },
   });
   return renderSlot({ component: anchored ? () => <div data-promptbox-typeahead-menu="" style={{ position: 'absolute', bottom: 200 }}><InspectorPopup /></div> : InspectorPopup }, {}, {
-    composer: { scope: { kind: 'thread', threadId: 'thread-first' }, text: 'Synthetic draft' },
+    composer: { scope: { kind: 'thread', threadId: 'thread-first', projectId: 'proj-synthetic', environmentId: null }, text: 'Synthetic draft' },
     rpc: { owner: () => ({ kind: 'unavailable', reason: 'Synthetic remote owner unavailable.' }), native: () => ({ providerId: 'codex', tracingEnabled: false, report: { kind: 'unavailable', reason: 'No trace recorded.' } }) },
     sdk: {
       // The popup follows its thread, so it needs a subscription to hold.
@@ -45,7 +45,7 @@ function setup(firstContext?: Promise<ReturnType<typeof usage>>, anchored = fals
 test('late context response from another target never replaces the selected thread', async () => {
   const pending = deferred<ReturnType<typeof usage>>();
   const slot = setup(pending.promise);
-  await slot.setComposerScope({ kind: 'thread', threadId: 'thread-second' });
+  await slot.setComposerScope({ kind: 'thread', threadId: 'thread-second', projectId: 'proj-synthetic', environmentId: null });
   await slot.findByText('thread-second');
   await slot.findByText(/222 \/ 1,000 tokens/);
   await act(async () => { pending.resolve(usage(111)); await pending.promise; });

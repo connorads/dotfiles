@@ -437,7 +437,7 @@ export default function plugin(bb: BbPluginApi) {
     if (!hostId) throw new Error('No connected machine to import on.');
     const config = await settings.get();
     const source = await host.call('locate', { root: config.profileRoot, ref }, { hostId });
-    const environment = (await bb.sdk.environments.list({ hostId, path: source.cwd, status: 'ready' }))
+    const environment = (await bb.sdk.environments.list({ hostId, path: source.cwd, status: 'ready', limit: 200 }))
       .sort((a, b) => Number(b.environmentProviderId === 'project-checkout') - Number(a.environmentProviderId === 'project-checkout'))[0];
     if (!environment) throw new Error(`No ready BB environment at ${source.cwd}. Add the project to BB first.`);
     const thread = await bb.sdk.threads.spawn({ projectId: environment.projectId, providerId: 'claude-code', title: source.title,

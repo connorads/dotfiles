@@ -20,7 +20,7 @@
   },
   "dependencies": { "@bb-plugins/chip": "workspace:*" },
   "devDependencies": {
-    "@get-bb/plugin-sdk": "0.6.132",
+    "@get-bb/plugin-sdk": "catalog:",
     "@testing-library/react": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",

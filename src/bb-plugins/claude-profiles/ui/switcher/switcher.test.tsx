@@ -57,7 +57,7 @@ function render(options: Options = {}) {
   const tiers = [{ id: 'fast', label: 'Fast' }, ...(options.ultrafast ? [{ id: 'ultrafast', label: 'Ultrafast' }] : [])];
   const slot = renderSlot<Record<string, never>, typeof rpcContract>({ component: TestSwitcher }, {}, {
     composer: { text: 'Keep this draft', isRunning: options.running, selection,
-      scope: options.newThread ? { kind: 'new-thread', projectId: null } : { kind: 'thread', threadId: 'thread-test' } },
+      scope: options.newThread ? { kind: 'new-thread', projectId: null } : { kind: 'thread', threadId: 'thread-test', projectId: 'project-test', environmentId } },
     rpc: ({
       'favourites.list': () => saved,
       'favourites.add': input => { saved = [...saved, { ...input, id: 'new', slot: 3 }]; return saved; },

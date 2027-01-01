@@ -150,7 +150,7 @@ test('the rebindable usage command opens the overlay', async () => {
   expect(command.defaultShortcut).toMatchObject({ key: 'a', mod: true, shift: true });
   expect(badge(app).title).toBe('Usage');
   const slot = renderSlot(overview(app), {}, { rpc: { 'usage.inspection': async () => inspect() } });
-  await act(async () => { await command.run({ threadId: null, projectId: null, experimental_panel: {} as PluginCommandContext['experimental_panel'] }); });
+  await act(async () => { await command.run({ threadId: null, projectId: null, panel: {} as PluginCommandContext['panel'] } as PluginCommandContext); });
   expect(await slot.findByRole('dialog', { name: 'Agent usage' })).toBeTruthy();
 });
 

@@ -20,7 +20,7 @@ const profiles = [
 ];
 const newThread = { scope: { kind: 'new-thread' as const, projectId: 'project-test' },
   selection: { providerId: 'claude-code', model: 'opus', reasoningLevel: 'high', environment: { type: 'host' as const, hostId: 'host-test', workspace: { type: 'personal' as const } } } };
-const thread = { scope: { kind: 'thread' as const, threadId: 'thread-test' }, selection: { providerId: 'claude-code', model: 'opus', reasoningLevel: 'high' } };
+const thread = { scope: { kind: 'thread' as const, threadId: 'thread-test', projectId: 'project-test', environmentId: null }, selection: { providerId: 'claude-code', model: 'opus', reasoningLevel: 'high' } };
 type Composer = NonNullable<RenderSlotOptions<typeof rpcContract>['composer']>;
 
 // Renders every composer action and the picker overlay together, as BB shows them.
@@ -96,7 +96,7 @@ test('one switcher command and nine favourite shortcuts replace the old pickers'
 });
 
 test('the switcher does not open in a queued editor', async () => {
-  const { slot } = await render({ scope: { kind: 'queued-message', threadId: 'thread-test', queuedMessageId: 'queue-test' },
+  const { slot } = await render({ scope: { kind: 'queued-message', threadId: 'thread-test', queuedMessageId: 'queue-test', projectId: 'project-test', environmentId: null },
     selection: { providerId: 'claude-code' } });
   fireEvent.click(slot.getByTestId('run-switcher'));
   expect(openedState()).toBeNull();

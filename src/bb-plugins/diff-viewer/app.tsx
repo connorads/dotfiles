@@ -1,12 +1,22 @@
-import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
-import { definePluginApp, useBbNavigate, useRpc } from '@get-bb/plugin-sdk/app';
-import type { PluginThreadPanelProps } from '@get-bb/plugin-sdk';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  definePluginApp,
+  experimental_useAppPanel,
+  useRpc,
+  type ExperimentalThreadActionTabProps,
+} from '@get-bb/plugin-sdk/app';
 import { reviewSchema, type rpcContract } from './contracts.ts';
 import { mountReviewLinks, openInPane, openReviewEvent } from './review-links.ts';
 import { DiffPanelContent, openRequests } from './panel.tsx';
 import './app.css';
 
-function DiffPanel(props: PluginThreadPanelProps) {
+const diffTab = {
+  id: 'diff',
+  context: { kind: 'thread' as const },
+  availability: 'action' as const,
+};
+
+function DiffPanel(props: ExperimentalThreadActionTabProps) {
   const rpc = useRpc<typeof rpcContract>();
   const review = useMemo(() => {
     const parsed = reviewSchema.safeParse(props.params);
@@ -16,13 +26,9 @@ function DiffPanel(props: PluginThreadPanelProps) {
   return <DiffPanelContent key={`${props.threadId}:${JSON.stringify(props.params)}`} threadId={props.threadId} review={review} rpc={rpc} />;
 }
 
-interface ThreadPaneProps { threadId: string }
-/** The pinned SDK types lack this slot. BB 0.51 mounts a row in every thread pane. */
-interface HeaderRowSlot { experimental_threadHeaderRow?(row: { id: string; component: ComponentType<ThreadPaneProps> }): void }
-
-/** Draws nothing until an open fails. It sits in the pane because its navigator then opens that pane's side panel. */
-function ReviewOpener({ threadId }: ThreadPaneProps) {
-  const navigate = useBbNavigate();
+/** Draws nothing until an open fails. It sits in the pane because its panel controller opens that pane's side panel. */
+function ReviewOpener({ threadId }: { threadId: string }) {
+  const panel = experimental_useAppPanel();
   const marker = useRef<HTMLSpanElement>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -30,14 +36,14 @@ function ReviewOpener({ threadId }: ThreadPaneProps) {
       const opened = openInPane(event, {
         threadId,
         isFocused: () => marker.current?.closest('[data-split-pane-id]')?.getAttribute('data-focused') !== 'false',
-        openPanel: ({ target, scope }) => navigate.openThreadPanel({ actionId: 'diff', title: 'Diff viewer', params: { target, scope } }),
-        ask: (panel, opening) => { openRequests.ask(panel, opening); },
+        openPanel: ({ target, scope }) => panel.openTab({ tab: diffTab, title: 'Diff viewer', params: { target, scope } }),
+        ask: (reviewPanel, opening) => { openRequests.ask(reviewPanel, opening); },
       });
       if (opened !== null) setFailed(!opened);
     };
     window.addEventListener(openReviewEvent, open);
     return () => window.removeEventListener(openReviewEvent, open);
-  }, [navigate, threadId]);
+  }, [panel, threadId]);
   return <>
     <span ref={marker} hidden />
     {failed && <div className="dv-open-error" role="alert">
@@ -48,12 +54,11 @@ function ReviewOpener({ threadId }: ThreadPaneProps) {
 
 export default definePluginApp(app => {
   app.contentScripts.register({ id: 'review-links', mount: () => mountReviewLinks(document, detail => { window.dispatchEvent(new CustomEvent(openReviewEvent, { detail })); }) });
-  const slots: typeof app.slots & HeaderRowSlot = app.slots;
-  slots.experimental_threadHeaderRow?.({ id: 'review-opener', component: ReviewOpener });
-  app.slots.threadPanelAction({ id: 'diff', title: 'Diff viewer', icon: 'FileDiff', layout: 'flush', component: DiffPanel });
+  app.slots.experimental_threadHeaderRow({ id: 'review-opener', component: ReviewOpener });
+  app.slots.experimental_tab({ ...diffTab, title: 'Diff viewer', icon: 'FileDiff', layout: 'flush', component: DiffPanel });
   app.commands.register({
     id: 'open', title: 'Open diff viewer', defaultShortcut: { key: 'd', mod: true, shift: true },
     isAvailable: ({ threadId }) => threadId !== null,
-    run: context => { context.openPanel({ actionId: 'diff' }); },
+    run: context => { context.panel.openTab({ tab: diffTab, title: 'Diff viewer' }); },
   });
 });

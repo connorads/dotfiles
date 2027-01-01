@@ -39,7 +39,7 @@ export function createController(composer: PluginComposerApi, sdk: PluginBrowser
   }
   async function daybreak(): Promise<boolean | undefined> {
     if (composer.scope.kind !== 'thread' || composer.selection?.providerId !== 'codex') return undefined;
-    const timeline = await sdk.threads.timeline({ threadId: composer.scope.threadId, segmentLimit: '1', summaryOnly: 'true' });
+    const timeline = await sdk.threads.timeline({ threadId: composer.scope.threadId, segmentLimit: '1', deferContent: 'true' });
     const option = timeline.sessionOptions?.find(option => option.id === 'daybreak');
     return option?.type === 'boolean' ? option.pendingValue ?? option.value : undefined;
   }

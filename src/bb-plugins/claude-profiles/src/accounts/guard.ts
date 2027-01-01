@@ -7,7 +7,7 @@
 export type Guard = { checkedSeq: number; notice: string | null };
 export const initialGuard: Guard = { checkedSeq: 0, notice: null };
 
-type EnvEntry = { name: string; value: string | { masked: true } };
+type EnvEntry = { name: string; value?: string | { masked: true } };
 
 /** Whether the launch received this profile's config directory. */
 export function profileApplied(entries: readonly EnvEntry[], configDir: string) {

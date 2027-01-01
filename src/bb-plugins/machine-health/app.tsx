@@ -1,6 +1,7 @@
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { definePluginApp, useRpc } from '@get-bb/plugin-sdk/app';
-import type { ExperimentalSidebarFooterDisclosureProps, PluginThreadHeaderActionProps } from '@get-bb/plugin-sdk';
+import type { ExperimentalSidebarFooterDisclosureProps } from '@get-bb/plugin-sdk';
+import { registerThreadHeaderChip, type ThreadHeaderChipProps } from '@bb-plugins/chip/header';
 import type { rpcContract } from './contracts.ts';
 import { chipEl, MachineDialog, Rows, type Anchor } from './dialog.tsx';
 import { chip, detailRows, sharedTone, type Chip as ChipView, type LabelMode, type Machine } from './src/present.ts';
@@ -64,7 +65,7 @@ function Pills({ view, withLabel }: { view: ChipView; withLabel: boolean }) {
   </>;
 }
 
-function Chip({ threadId, isCompactViewport }: PluginThreadHeaderActionProps) {
+function Chip({ threadId, isCompactViewport }: ThreadHeaderChipProps) {
   const { value: machine } = usePoll(useThreadPoll(threadId));
   const mode = useLabelMode();
   const isOpen = useSyncExternalStore(subscribe, () => opened?.threadId === threadId);
@@ -114,7 +115,7 @@ function Machines(_props: ExperimentalSidebarFooterDisclosureProps) {
 
 export default definePluginApp(app => {
   app.slots.experimental_appOverlay({ id: 'dialog', component: Overlay });
-  app.slots.experimental_threadHeaderAction({ id: 'chip', title: 'Machine health', component: Chip });
+  registerThreadHeaderChip(app, { id: 'chip', title: 'Machine health', component: Chip });
   app.experimental_sidebarFooter.register({ kind: 'disclosure', id: 'machines', label: 'Machines', icon: 'Laptop', component: Machines });
   app.commands.register({
     id: 'toggle', title: 'Toggle machine health', defaultShortcut: { key: 'h', alt: true },

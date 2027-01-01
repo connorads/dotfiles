@@ -20,7 +20,7 @@ export default function plugin(bb: BbPluginApi) {
   bb.agents.configure(ctx => ({
     tools: [],
     skills: [],
-    instructions: `Current BB host: ${ctx.host.name} (${ctx.host.id}).`,
+    ...(ctx.host ? { instructions: `Current BB host: ${ctx.host.name} (${ctx.host.id}).` } : {}),
   }));
   const resolvingHosts = new Map<string, object>();
   const cleanup = createArchiveCleanupScheduler({

@@ -28,7 +28,7 @@
   },
   "dependencies": {
     "@bb-plugins/chip": "workspace:*",
-    "@get-bb/plugin-sdk": "0.6.132",
+    "@get-bb/plugin-sdk": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
