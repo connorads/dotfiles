@@ -256,11 +256,6 @@ Mac's login-shell Nix setup and mise shims, so per-directory tool versions resol
 [AWS](aws/README.md) picks the Granted profile a thread may use with `⌥W`. BB
 serves that thread temporary credentials, so agents never sign in to AWS.
 
-## Mobile start screen
-
-[Mobile Home Spacing](mobile-home-spacing/README.md) places recent threads below
-the compact toolbar and fills the space above the pinned composer.
-
 ## WhatsApp
 
 [WhatsApp](whatsapp/README.md) grants a thread Touch ID-scoped read or draft access to selected WhatsApp chats through local [wa-gateway](../wa-gateway/README.md). Press `⌥M` to unlock and scope chats; agents see opaque handles only and cannot send messages.
