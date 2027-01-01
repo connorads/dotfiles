@@ -1,5 +1,5 @@
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
-import { z } from 'zod';
+import { activitySource } from './collect';
 import {
   createWorkflowActivityTracker,
   originThreadIdFromEvent,
@@ -7,23 +7,12 @@ import {
 } from './activity-tracker';
 import { ACTIVE_WORKFLOW_THREADS_CHANNEL, rpcContract } from './contracts';
 
-const activeRunsSchema = z.object({
-  runs: z.array(z.unknown()),
-});
-
 const INITIAL_THREAD_SCAN_LIMIT = 40;
 
 export default function plugin(bb: BbPluginApi) {
+  const activity = activitySource(bb.sdk);
   const tracker = createWorkflowActivityTracker({
-    async hasActiveRuns(threadId) {
-      const { runs } = await bb.sdk.plugins.callRpc({
-        pluginId: 'workflows',
-        method: 'workflowActiveRuns',
-        input: { threadId },
-        outputSchema: activeRunsSchema,
-      });
-      return runs.length > 0;
-    },
+    hasActiveRuns: activity.check,
     async listInitialCandidateThreadIds() {
       const [workers, recent] = await Promise.allSettled([
         bb.sdk.threads.list({
@@ -53,6 +42,7 @@ export default function plugin(bb: BbPluginApi) {
   });
 
   bb.rpc.register(rpcContract, {
+    activity: ({ threadId }) => activity.read(threadId),
     activeWorkflowThreads: () => ({ threadIds: tracker.listActiveThreadIds() }),
   });
 
@@ -61,6 +51,10 @@ export default function plugin(bb: BbPluginApi) {
     if (originId) void tracker.checkThread(originId);
   };
 
+  bb.events.on('interaction.pending', () => {
+    activity.invalidate();
+    bb.realtime.publish('activity-changed', {});
+  });
   bb.events.on('thread.created', ({ thread }) => handleThread(thread));
   bb.events.on('thread.active', ({ thread }) => handleThread(thread));
   bb.events.on('thread.idle', ({ thread }) => handleThread(thread));

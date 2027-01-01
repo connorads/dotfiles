@@ -9,7 +9,7 @@
   },
   "bb": {
     "name": "Workflow Timers",
-    "description": "Show live elapsed and quiet time on running workflow agents.",
+    "description": "Track workers, approvals and failures in the activity capsule and orchestration tree. Show live workflow timers.",
     "branding": {
       "icon": "Timer"
     },

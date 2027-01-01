@@ -130,3 +130,26 @@ test('omits rows whose label repeats in the rendered preview', async () => {
   await settle();
   expect(timers()).toEqual([]);
 });
+
+test('inline clocks disarm when the final live row scrolls away', async () => {
+  vi.useFakeTimers();
+  let setVisible: (visible: boolean) => void = () => { throw new Error('Missing observer'); };
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private callback: (entries: { isIntersecting: boolean; target: Element }[]) => void) {}
+    observe(target: Element) {
+      setVisible = visible => this.callback([{ target, isIntersecting: visible }]);
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+  try {
+    document.body.innerHTML = preview(row('Compile'));
+    mount([call('Compile')]);
+    await vi.advanceTimersByTimeAsync(0);
+    const background = vi.getTimerCount();
+    setVisible(true);
+    expect(vi.getTimerCount()).toBe(background + 1);
+    setVisible(false);
+    expect(vi.getTimerCount()).toBe(background);
+  } finally { vi.unstubAllGlobals(); }
+});

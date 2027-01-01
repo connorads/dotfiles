@@ -56,6 +56,23 @@ export function mountWorkflowTimers(doc: Document, now: () => number = Date.now)
   // Keyed by run and label, so a disclosure keeps its open state and focus when BB re-renders the row.
   const decorations = new Map<string, Decoration>();
 
+  const visible = new Set<Element>();
+  let tick: ReturnType<typeof setInterval> | undefined;
+  function armClock() {
+    const needed = !doc.hidden && (intersections ? visible.size > 0 : decorations.size > 0);
+    if (needed && tick === undefined) tick = setInterval(sync, 1000);
+    if (!needed && tick !== undefined) { clearInterval(tick); tick = undefined; }
+  }
+  const intersections = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
+    if (controller.signal.aborted) return;
+    for (const entry of entries) {
+      if (entry.isIntersecting && entry.target.isConnected) visible.add(entry.target);
+      else visible.delete(entry.target);
+    }
+    armClock();
+  });
+  doc.addEventListener('visibilitychange', armClock);
+
   function refresh<T>(map: Map<string, Entry<T>>, key: string, initial: T, load: (s: Source, signal: AbortSignal) => Promise<T>) {
     if (!source) return;
     let entry = map.get(key);
@@ -84,6 +101,8 @@ export function mountWorkflowTimers(doc: Document, now: () => number = Date.now)
   function remove(decoration: Decoration) {
     // Focus inside a vanishing disclosure would fall to the page body; keep it on the agent row.
     if (decoration.details.contains(doc.activeElement) && decoration.row.isConnected) decoration.row.focus();
+    intersections?.unobserve(decoration.live);
+    visible.delete(decoration.live);
     decoration.live.remove();
     decoration.details.remove();
   }
@@ -142,6 +161,7 @@ export function mountWorkflowTimers(doc: Document, now: () => number = Date.now)
           details.append(summary, doc.createElement('p'));
           decoration = { row, live, details };
           decorations.set(id, decoration);
+          intersections?.observe(live);
         }
         const { live, details } = decoration;
         decoration.row = row;
@@ -163,13 +183,13 @@ export function mountWorkflowTimers(doc: Document, now: () => number = Date.now)
     for (const key of runs.keys()) if (!seenRuns.has(key)) runs.delete(key);
     for (const key of activity.keys()) if (!seenThreads.has(key)) activity.delete(key);
     for (const [id, decoration] of decorations) if (!wanted.has(id)) { remove(decoration); decorations.delete(id); }
+    armClock();
   }
 
   const observer = new MutationObserver(sync);
   listeners.add(sync);
   sync();
   observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['title', 'data-timeline-row-id'] });
-  const tick = setInterval(() => { if (doc.visibilityState !== 'hidden') sync(); }, 1000);
   const poll = setInterval(() => {
     if (doc.visibilityState === 'hidden') return;
     for (const key of runs.keys()) {
@@ -183,6 +203,9 @@ export function mountWorkflowTimers(doc: Document, now: () => number = Date.now)
     clearInterval(tick);
     clearInterval(poll);
     observer.disconnect();
+    intersections?.disconnect();
+    doc.removeEventListener('visibilitychange', armClock);
+    visible.clear();
     listeners.delete(sync);
     for (const { live, details } of decorations.values()) { live.remove(); details.remove(); }
     decorations.clear();

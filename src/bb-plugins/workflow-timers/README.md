@@ -1,10 +1,71 @@
 # Workflow Timers
 
-Show how long each running workflow agent has been working, how long since it
-last did anything, and mark origin threads with a running workflow glyph in the
-sidebar on stock BB. The stock inline workflow preview shows durations only for
-finished agents, and stock BB's sidebar activity counter omits plugin-owned
-workflow runs (`get-bb/bb#3321`).
+Track active workflows, workers, pending approvals, questions and failures from the composer.
+The sidebar marks workflow origins and inline timers show worker activity.
+
+## Activity capsule
+
+Open the capsule above a thread or new-thread composer, or run **Open orchestration tree** from the command palette.
+The capsule reserves 34px, or 48px on touch screens. Counts rise immediately and fall after one second while busy or 350ms when idle.
+Approvals and failures update immediately. Narrow panes shed workflow and worker counts first.
+
+The running count excludes quiet and blocked workers.
+The tree counts a worker once per activity state, even when it needs multiple approvals.
+Waiting and failed top-level rows come first. The tree opens on the first branch waiting for a decision.
+Healthy running rows show a green dot and no status text. Orange marks approvals and questions. Quiet workers stay neutral.
+Fold a branch to see buried alerts. The detail pane lists each worker needing attention below the selected row.
+Select **Reveal** to expand the route to that worker. Select **Review approval** or **Answer question** to open its thread.
+On narrow windows the detail pane sits below the list and takes only the height it needs.
+A child composer shows its known parent and previous or next sibling where available.
+
+| Key | Action |
+| --- | --- |
+| Down on the capsule | Open the tree |
+| j / k or Down / Up | Move between rows |
+| Left / Right | Fold or expand, then move to the parent or first child |
+| Tab / Shift+Tab | Move between controls and the failure output |
+| [ / ] | Cycle All, Workflows and Attention backwards or forwards |
+| ! | Toggle Attention, including workers below folded branches |
+| / | Filter by title, kind or status |
+| r | Reveal a worker needing attention below the selected branch |
+| Enter | Open the selected thread when available |
+| f | Fix in thread on a failed row |
+| Escape | Close and return focus |
+
+Select an approval, question, failed, stalled or quiet count to show matching activity, even under folded branches.
+Select the count again to return to All.
+If a refresh removes the selected row, move to a new row before opening a thread or preparing a fix.
+
+**Fix in thread** appends a repair request and quoted failure output to the composer that opened the tree.
+It preserves the existing draft and never submits it.
+When opened from the palette or without the originating composer, it copies the prompt and reports the result.
+Script automations may have no thread to open.
+
+## Coverage
+
+Visible windows refresh every five seconds while the tree is open or work is active.
+When idle with the tree closed, they refresh every 30 seconds. Hidden windows pause.
+Windows share a four-second server snapshot. Pending interactions and changes to active origins trigger refreshes.
+
+```mermaid
+flowchart LR
+  Runs[Workflow views] --> Activity[Activity snapshot]
+  Events[Thread events and interactions] --> Activity
+  Scripts[Automation failures] --> Activity
+  Activity --> Capsule[Composer capsule]
+  Activity --> Tree[Orchestration tree]
+```
+
+- The sidebar tracker starts with up to 40 visible threads and 40 workflow workers. Active views supply individual calls.
+- The snapshot scans all unarchived threads for active children and pending interactions, including hidden workflow and Code Mode workers.
+- Native helpers belong to their parent thread. Workflow calls belong to their run.
+- A thread waiting to start has no running clock. Only threads flagged for interaction trigger a request lookup.
+- Workflow failures include runs seen ending and the selected thread's latest run for one hour. Reloading clears the in-memory history.
+- Enabled automations show their latest failure for up to one hour or until the next run. Matching output supplements the error summary.
+- Live clocks pause offscreen. Status changes settle for 250ms and display for at least 500ms. Approvals, questions and failures bypass the delay.
+
+[ActivityPreview](preview.tsx) renders the same capsule and dialog with synthetic data.
+It starts open. Pass `initialOpen={false}` to start at the composer.
 
 ## Inline worker timers
 

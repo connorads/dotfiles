@@ -5,10 +5,11 @@ import {
   activeWorkflowThreadsSchema,
   type rpcContract,
 } from './contracts';
+import { ActivityHub } from './hub';
 import { setActiveWorkflowThreads } from './sidebar-status';
 import { setSource, workflowViewSchema } from './timers';
 
-// Content scripts cannot call the SDK or plugin RPC, so this null overlay supplies both.
+// Content scripts cannot call the SDK or plugin RPC, so this overlay supplies both.
 export function TimerBridge() {
   const sdk = useSdk();
   const rpc = useRpc<typeof rpcContract>();
@@ -56,5 +57,5 @@ export function TimerBridge() {
     if (parsed.success) setActiveWorkflowThreads(parsed.data.threadIds);
   });
 
-  return null;
+  return <ActivityHub />;
 }
