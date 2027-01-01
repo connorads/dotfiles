@@ -107,10 +107,12 @@ time, releasable throughout. Contract: remove the old form.
 - **The hard part is finishing.** Contract is the scaffolding-removal step;
   the SKILL.md deletion-condition discipline applies verbatim - removal change
   written alongside expand, removal gated on measured old-path usage.
-- For schemas: backfill, then keep old and new consistent during migrate via
-  a sync trigger (database-guaranteed) or app-level dual writes; expose old
-  names as views for unmigrated readers. Transition periods run long -
-  automate every step as versioned, ordered migrations, because staff turn
+- For schemas: install the sync trigger (database-guaranteed) or app-level dual
+  writes for every writer *first*, then backfill without overwriting newer
+  writes, reconcile differences, and verify parity before switching reads;
+  expose old names as views for unmigrated readers. Running backfill before
+  enabling sync drops concurrent writes in the gap. Transition periods run long
+  - automate every step as versioned, ordered migrations, because staff turn
   over before contract.
 
 ## Event interception
