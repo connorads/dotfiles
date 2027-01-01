@@ -61,11 +61,11 @@ test('ps rows keep the whole command', () => {
 
 test('only BB_THREAD_ID survives the environment dump', () => {
   const ids = parseThreadIds([
-    '13698 /x/claude --session-id=abc HOME=/Users/me SERVICE_TOKEN=not-a-real-token BB_THREAD_ID=thr_6d9wg6i4hu BB_PROJECT_ID=prj_1',
+    '13698 /x/claude --session-id=abc HOME=/Users/me SERVICE_TOKEN=not-a-real-token BB_THREAD_ID=thr_demo1 BB_PROJECT_ID=prj_1',
     '200 /bin/zsh HOME=/Users/me',
     '201 /bin/zsh NOT_BB_THREAD_ID=thr_fake',
   ].join('\n'));
-  assert.deepEqual([...ids], [[13698, 'thr_6d9wg6i4hu']]);
+  assert.deepEqual([...ids], [[13698, 'thr_demo1']]);
 });
 
 test('top MEM rows are read after the header', () => {

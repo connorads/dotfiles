@@ -55,14 +55,35 @@ export function identityRefusal(expected: string | null, current: string | null)
   return expected === current ? null : 'The process start time changed. Refresh and try again.';
 }
 
-function serviceName(command: string): string | null {
-  if (/^(?:\S*\/)?(?:zsh|bash|sh)\s+-c\s/.test(command)) return null;
-  if (/ms-playwright|playwright.*(?:webkit|chromium|firefox)|headless_shell/.test(command)) return 'Browser automation';
-  if (/^(?:(?:\S*\/)?node\s+)?(?:\S*\/)?astro(?:\.js)?\s+(?:dev|preview)(?:\s|$)/.test(command)) return 'Astro';
-  if (/(?:^|[\s/])vite(?:[\s/]|$)/.test(command)) return 'Vite';
-  if (/(?:^|[\s/])next(?:[\s/]).*\b(?:dev|start)\b/.test(command)) return 'Next.js';
-  if (/\bhttp\.server\b/.test(command)) return 'Python server';
-  if (/(?:^|[\s/])(?:wrangler|workerd)(?:[\s/]|$)/.test(command)) return 'Worker';
+const nodePrefix = '(?:(?:\\S*\\/)?(?:node|bun)\\s+(?:--\\S+\\s+)*)?';
+const astroCommand = new RegExp(`^${nodePrefix}(?:\\S*\\/)?astro(?:\\.m?js)?\\s+(?:dev|preview)(?:\\s|$)`);
+const viteCommand = new RegExp(`^${nodePrefix}(?:\\S*\\/)?vite(?:\\.m?js)?(?:\\s|$)`);
+const nextCommand = new RegExp(`^${nodePrefix}(?:\\S*\\/)?(?:next(?:\\.m?js)?\\s+(?:dev|start)|next-server)(?:\\s|$)`);
+const pythonServerCommand = /^(?:\S*\/)?python(?:\d+(?:\.\d+)*)?(?:\s+-[A-Za-z]+)*\s+-m\s+http\.server(?:\s|$)/;
+const workerCommand = new RegExp(`^${nodePrefix}(?:\\S*\\/)?(?:wrangler(?:\\.m?js)?|workerd)(?:\\s|$)`);
+
+/** Match only Playwright or headless browser executables, never arguments mentioning ms-playwright. */
+export function isPlaywrightBrowser(command: string): boolean {
+  const appIndex = command.indexOf('.app/Contents/');
+  if (appIndex !== -1) {
+    const prefix = command.slice(0, appIndex + '.app/Contents/'.length);
+    return /(?:^|\/)ms-playwright\//.test(prefix)
+      || (/\/playwright(?:\/|-)/.test(prefix) && /(?:Chromium|Google Chrome for Testing|Playwright|Nightly|WebKit)\.app\/Contents\/$/.test(prefix));
+  }
+  const executable = command.trimStart().split(/\s+/, 1)[0] ?? '';
+  return /(?:^|\/)ms-playwright\//.test(executable)
+    || /(?:^|\/)(?:chrome-)?headless_shell$/.test(executable)
+    || (/(?:^|\/)playwright(?:\/|-)/.test(executable) && /(?:webkit|chromium|chrome|firefox)/i.test(executable));
+}
+
+export function serviceName(command: string): string | null {
+  if (/^(?:\S*\/)?(?:zsh|bash|sh|dash|fish)\s+-c\s/.test(command)) return null;
+  if (isPlaywrightBrowser(command)) return 'Browser automation';
+  if (astroCommand.test(command)) return 'Astro';
+  if (viteCommand.test(command)) return 'Vite';
+  if (nextCommand.test(command)) return 'Next.js';
+  if (pythonServerCommand.test(command)) return 'Python server';
+  if (workerCommand.test(command)) return 'Worker';
   return null;
 }
 

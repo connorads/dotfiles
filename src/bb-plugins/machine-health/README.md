@@ -98,11 +98,11 @@ Unarchiving cancels the pending cleanup. Re-archiving resets the grace window.
 The server checks that the thread remains archived or deleted before calling the host.
 A failed state lookup or unavailable host aborts cleanup safely.
 
-On macOS and Linux, cleanup targets every non-infrastructure process carrying that thread's `BB_THREAD_ID`, including thread-terminal shells and detached daemons rather than only recognised development services.
-It refuses BB infrastructure, provider trees, PID 1, the host worker and processes without readable start times.
+On macOS and Linux, cleanup is fail-closed. It targets only processes carrying that thread's `BB_THREAD_ID` that either run inside a BB host-daemon thread terminal subtree or are detached recognised development services (Vite, Astro, Next.js, Python `http.server`, Wrangler/Workerd, Playwright browsers, plus narrow wrapper parents) or scripts referencing that exact thread's `/.bb/thread-storage/<threadId>` path.
+It refuses desktop `.app` bundles, external terminal emulators and interactive shells, VM or system daemons, BB infrastructure, provider trees, PID 1, the host worker and processes without readable start times.
 Before each SIGTERM, it checks the command, start time, thread attribution and ownership again.
 Parents receive SIGTERM first, with up to three seconds to exit, followed by surviving children.
-Cleanup never escalates to SIGKILL. Results log stopped, still-running and skipped processes.
+Cleanup never escalates to SIGKILL. Results log stopped and still-running commands alongside skipped counts.
 Plugin disposal cancels pending timers. Other platforms skip archive cleanup.
 
 The Services view labels survivors and services from older archived threads with `From archived thread: <title>`.

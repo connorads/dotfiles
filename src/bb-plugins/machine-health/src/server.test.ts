@@ -11,12 +11,12 @@ import { rpcContract } from '../contracts.ts';
 import { developmentServices } from './services.ts';
 import { rawGauge } from './parse.ts';
 
-const threadId = 'thr_6d9wg6i4hu';
+const threadId = 'thr_demo1';
 
 function server(t: TestContext) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let thread = makeThreadResponse({ id: threadId, environmentId: 'env_demo', archivedAt: 123 });
-  let reply = (_method: string): unknown => ({ stopped: [41201], stillRunning: [], skipped: [], error: null });
+  let reply = (_method: string): unknown => ({ stopped: [{ pid: 41201, command: 'node vite' }], stillRunning: [], skipped: [], error: null });
   const called: string[] = [];
   const { bb, harness } = createFakePluginHost({
     pluginId: 'machine-health',

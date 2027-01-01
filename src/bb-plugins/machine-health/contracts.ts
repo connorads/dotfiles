@@ -67,8 +67,9 @@ const service = z.object({
   ageSec: z.number().nullable(), mb: z.number(), evidence: z.string(), processes: appGroup.shape.processes,
   threadId: z.string().optional(), threadStatus: z.enum(['active', 'archived']).nullable(), threadTitle: z.string().nullable().optional(),
 });
-const cleanupResult = z.object({ stopped: z.array(z.number()), stillRunning: z.array(z.number()),
-  skipped: z.array(z.object({ pid: z.number(), reason: z.string() })), error: z.string().nullable() });
+const cleanupProcess = z.object({ pid: z.number(), command: z.string() });
+const cleanupResult = z.object({ stopped: z.array(cleanupProcess), stillRunning: z.array(cleanupProcess),
+  skipped: z.array(z.object({ pid: z.number(), command: z.string(), reason: z.string() })), error: z.string().nullable() });
 export const triageSampleSchema = z.object({ raw: rawGaugeSchema.nullable(), apps: z.array(appGroup), threads: z.array(threadUsage), services: z.array(service), serviceError: z.string().nullable() });
 
 // The pure core owns the types; these fail to compile if a schema drifts from them.

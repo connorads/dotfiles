@@ -48,21 +48,21 @@ test('headless automation appears without a listening port; desktop browsers do 
 
 test('thread attribution uses the root first, then a member, and remains unknown without either', () => {
   const options = { footprints: new Map(), times, directories: new Map(), listeners: new Map() };
-  const ids = new Map([[100, 'thr_6d9wg6i4hu'], [101, 'thr_7f0xh7j5iv']]);
+  const ids = new Map([[100, 'thr_demo1'], [101, 'thr_demo2']]);
   const groups = developmentServices(procs, [], { ...options, threadIds: ids });
-  assert.equal(groups[0]!.threadId, 'thr_6d9wg6i4hu');
+  assert.equal(groups[0]!.threadId, 'thr_demo1');
   assert.equal(groups[0]!.evidence, 'Thread identified by BB_THREAD_ID');
   assert.equal(groups[0]!.threadStatus, null);
   assert.equal(groups[1]!.threadId, undefined);
   ids.delete(100);
-  assert.equal(developmentServices(procs, [], { ...options, threadIds: ids })[0]!.threadId, 'thr_7f0xh7j5iv');
+  assert.equal(developmentServices(procs, [], { ...options, threadIds: ids })[0]!.threadId, 'thr_demo2');
 });
 
 test('thread lookups are unique, fail soft and rank archived services above larger unknown services', async () => {
   const groups = developmentServices(procs, [], { footprints: new Map([[200, 500]]), times, directories: new Map(), listeners: new Map() });
-  const archived = { ...groups.find(g => g.rootPid === 100)!, threadId: 'thr_6d9wg6i4hu' };
-  const active = { ...archived, rootPid: 400, threadId: 'thr_7f0xh7j5iv' };
-  const missing = { ...archived, rootPid: 500, threadId: 'thr_8g1yi8k6jw' };
+  const archived = { ...groups.find(g => g.rootPid === 100)!, threadId: 'thr_demo1' };
+  const active = { ...archived, rootPid: 400, threadId: 'thr_demo2' };
+  const missing = { ...archived, rootPid: 500, threadId: 'thr_demo3' };
   const calls: string[] = [];
   const result = await enrichServiceThreads([groups[0]!, archived, { ...archived, rootPid: 300 }, active, missing], async id => {
     calls.push(id);
@@ -80,10 +80,10 @@ test('thread lookups are unique, fail soft and rank archived services above larg
 
 test('soft deletion counts as archived and a missing title uses the thread ID', async () => {
   const [service] = developmentServices(procs, [], { footprints: new Map(), times, directories: new Map(), listeners: new Map(),
-    threadIds: new Map([[100, 'thr_6d9wg6i4hu']]) });
+    threadIds: new Map([[100, 'thr_demo1']]) });
   const [result] = await enrichServiceThreads([service!], async () => ({ archivedAt: null, deletedAt: 123, title: null }));
   assert.equal(result!.threadStatus, 'archived');
-  assert.equal(serviceThreadEvidence(result!), 'From archived thread: thr_6d9wg6i4hu');
+  assert.equal(serviceThreadEvidence(result!), 'From archived thread: thr_demo1');
 });
 
 test('Astro dev and preview are services, while unrelated commands stay out', () => {
@@ -92,4 +92,29 @@ test('Astro dev and preview are services, while unrelated commands stay out', ()
   const groups = developmentServices(commands.map((command, i) => ({ pid: 600 + i, ppid: 1, command })), [],
     { footprints: new Map(), times, directories: new Map(), listeners: new Map() });
   assert.deepEqual(groups.map(g => [g.rootPid, g.name]), [[600, 'Astro'], [601, 'Astro']]);
+});
+
+test('service matchers anchor executables and ignore path or argument mentions', () => {
+  const commands = [
+    'python /Users/me/git/vite/train.py',
+    'tail -f /tmp/vite/log',
+    'python /Users/me/git/next/eval.py --mode start',
+    'rg http.server src/',
+    'python notes.py --doc http.server',
+    'python /Users/me/git/wrangler/check.py',
+    'rg ms-playwright src/',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome /tmp/ms-playwright/',
+    'python3 -u -m http.server 4188 --bind 127.0.0.1',
+    '/Users/me/Library/Caches/ms-playwright/chromium-1148/chrome-mac/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+    'node --max-old-space-size=4096 /work/node_modules/.bin/next dev',
+    'node /work/node_modules/.bin/wrangler dev',
+  ];
+  const groups = developmentServices(commands.map((command, i) => ({ pid: 700 + i, ppid: 1, command })), [],
+    { footprints: new Map(), times, directories: new Map(), listeners: new Map() });
+  assert.deepEqual(groups.map(g => [g.rootPid, g.name]), [
+    [708, 'Python server'],
+    [709, 'Browser automation'],
+    [710, 'Next.js'],
+    [711, 'Worker'],
+  ]);
 });

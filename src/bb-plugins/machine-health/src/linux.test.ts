@@ -31,8 +31,8 @@ test('parseProcCmdline joins NUL-delimited argv and falls back to bracketed comm
 });
 
 test('parseProcEnvironThreadId extracts only BB_THREAD_ID and drops secrets', () => {
-  const raw = 'HOME=/home/c\0EXAMPLE_SECRET=synthetic-token-value\0BB_THREAD_ID=thr_6d9wg6i4hu\0PATH=/bin\0';
-  assert.equal(parseProcEnvironThreadId(raw), 'thr_6d9wg6i4hu');
+  const raw = 'HOME=/home/c\0EXAMPLE_SECRET=synthetic-token-value\0BB_THREAD_ID=thr_demo1\0PATH=/bin\0';
+  assert.equal(parseProcEnvironThreadId(raw), 'thr_demo1');
   assert.equal(parseProcEnvironThreadId('BB_THREAD_ID=not_a_thread\0HOME=/home/c\0'), null);
   assert.equal(parseProcEnvironThreadId(''), null);
 });
@@ -180,7 +180,7 @@ test('archive cleanup stops attributed Linux processes and respects PID reuse vi
     sleep: async () => {},
   });
   assert.deepEqual(signalled, [300, 301]);
-  assert.deepEqual(result.stopped, [300, 301]);
+  assert.deepEqual(result.stopped, [{ pid: 300, command: 'node vite' }, { pid: 301, command: 'node worker.js' }]);
   assert.deepEqual(result.stillRunning, []);
   assert.equal(result.error, null);
 });
