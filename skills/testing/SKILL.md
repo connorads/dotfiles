@@ -36,7 +36,9 @@ What is the task?
 ## Core Rules
 
 - Prefer TDD for behavioural changes: see the failure, make it pass, then
-  refactor.
+  refactor. Red counts only when the check fails at the target assertion on
+  the broken behaviour or base revision, never on a build, setup, or selector
+  error (for existing patches, see Fixing Bugs).
 - Tests an agent writes for its own change restate the agent's reading of the
   intent, so they share the implementation's mistakes. Judge done-ness against
   an oracle the agent did not write: human-stated cases or a black-box check of
@@ -44,8 +46,13 @@ What is the task?
   change-detector test) fails on every refactor and catches no defect.
 - Test observable behaviour through public APIs, not implementation details.
 - A test earns its place twice: a credible regression fails it, and a refactor
-  that keeps behaviour passes it. Hold existing tests to the same rule (see
-  Deleting Tests).
+  that keeps behaviour passes it. Extend an existing case or table before
+  adding a new suite, and keep a permanent regression test at the narrowest
+  public boundary unless a named type, linter, or retained test at the same
+  boundary already fails when the change is reverted (run it to confirm, and
+  name that check in the hand-off). One-off repro scripts for copy, colour, or
+  spacing stay out of CI. Hold existing tests to the same rule (see Deleting
+  Tests).
 - Treat any deletion or weakening of an existing behavioural test as a spec
   change, never routine cleanup: stable behavioural suites let a human reviewer
   spot unauthorised behaviour changes from red lines in the test diff alone.
@@ -344,27 +351,42 @@ Before refactoring, characterise current behaviour through public APIs. Commit
 those tests separately while the old implementation still exists. Then refactor
 behind the tests.
 
+For a cross-language or whole-subsystem rewrite, place the characterisation
+suite outside the rewritten package and drive both versions through the public
+CLI, socket, or wire protocol with zero direct or indirect internal imports.
+Freeze recorded fixtures before the rewrite and review any fixture changes
+separately so the rewrite cannot drift code and oracle together.
+
 If behaviour is unclear, preserve it first and ask before changing it. For
 characterisation tests on large output, prefer golden/approval over snapshots
 (see Snapshot & Approval Tests).
 
 ## Fixing Bugs
 
-Prove the bug is detectable before fixing it. Add or adjust a failing test,
-enable the strict check, or reproduce the failing command. The red step does not
-need a commit, but it should be real enough to prove the fix.
+Prove the bug is detectable before fixing it. Reproduce the failure before the
+patch, or run the check against a safe copy of the broken revision (falling
+back to a local replay or planted fault if direct reproduction is unsafe, and
+stating the remaining gap). Confirm the check fails at the target assertion,
+not a build or setup error, then rerun it unchanged against the fix.
 
-After the fix, run the narrowest relevant check first, then the broader checks
-needed for confidence.
+Keep the regression test under Core Rules; discard only temporary scaffolding
+once the retained check reproduces the failure. After the fix, run the
+narrowest relevant check first, then the broader checks needed for confidence.
 
 ## Deleting Tests
 
 A test that fails the earn-its-place rule costs CI time and teaches agents a
-pattern to copy. Rewrite it at the public seam if it guards a real rule;
-otherwise delete it. Judge on evidence, not taste: a test that kills no mutant
-another test misses adds no fault detection. Coverage alone is too weak a guard
-for deletion. Per-test kill data needs Stryker's `disableBail: true`; mechanics
-in the test-coverage skill.
+pattern to copy. Treat deletion or weakening of an existing behavioural test as
+a spec change (see Core Rules): rewrite it at the public seam if it guards a
+real rule; otherwise delete it only on evidence, not taste. Coverage alone or a
+single shared fault is too weak to prove redundancy. Map every assertion, input,
+and boundary you would lose, plant the fault each assertion guards, and confirm
+a surviving test or type catches every one; keep or rewrite any unmatched case.
+For unit-heavy libraries, per-test mutant-kill data (`disableBail: true` in
+Stryker; see `test-coverage` → `references/mutation-testing.md`) can surface
+candidates in bulk. Remove test-only exports, flags, or seams in the same
+change only after confirming no remaining caller or compatibility contract
+depends on them.
 
 ## Flaky Tests
 

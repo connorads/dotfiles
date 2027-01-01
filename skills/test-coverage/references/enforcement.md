@@ -8,7 +8,6 @@
   - Stash-aware testing
   - Python equivalent
   - Go equivalent
-  - Skipping during development
 - CI Pipeline
   - GitHub Actions: TypeScript/JavaScript
   - GitHub Actions: Python
@@ -109,15 +108,6 @@ This means coverage thresholds apply to what you're actually committing, not you
 ```
 
 Where `scripts/check-coverage.sh` runs `go test -coverprofile` and checks the threshold.
-
-### Skipping during development
-
-```bash
-# Skip specific test steps (hk feature)
-HK_SKIP_STEPS=test-unit,test-int,test-components git commit -m "wip: not ready yet"
-```
-
-Use sparingly. Document any skip in the commit message so reviewers know tests were bypassed.
 
 ---
 
@@ -321,6 +311,7 @@ For projects not yet at their target threshold.
 ### The ratcheting workflow
 
 1. **Measure current coverage**: Run coverage, note the baseline
+
 2. **Set threshold at current level**: This prevents regression immediately
 
    ```typescript
@@ -330,6 +321,7 @@ For projects not yet at their target threshold.
    ```
 
 3. **Improve incrementally**: Add tests as you touch code (boy scout rule)
+
 4. **Bump threshold after each improvement**:
 
    ```typescript
@@ -338,7 +330,7 @@ For projects not yet at their target threshold.
    }
    ```
 
-5. **Never lower the threshold**: If a commit lowers coverage, fix it - add tests for the new code or adjust exclusions
+5. **Never lower the threshold**: If a commit lowers coverage, add tests for the new code (or review genuine architectural exclusions under [Coverage exclusions](coverage-exclusions.md))
 
 ### Ratcheting rules
 

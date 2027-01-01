@@ -32,6 +32,11 @@ and leave a banking test exercising only reads. Check important transitions too.
 Keep the model simpler than the implementation rather than copying its logic.
 Preserve the framework's complete replay data, not just its random seed.
 
+When async reply order, restarts, or multi-process interleavings affect the
+outcome, model those events as operations and run them under deterministic
+simulation: see the `verification` skill's `references/agent-scale-oracles.md`
+(Deterministic simulation testing (DST)).
+
 ## Per-ecosystem tooling
 
 | Ecosystem | Framework | Notes |
@@ -41,6 +46,7 @@ Preserve the framework's complete replay data, not just its random seed.
 | **Rust** | [proptest](https://github.com/proptest-rs/proptest) (Hypothesis-inspired) / quickcheck | `proptest!` macro; saves regressions to `proptest-regressions/` |
 | **Go** | [rapid](https://github.com/flyingmutant/rapid) (modern, fully automatic shrinking, generics) / [gopter](https://github.com/leanovate/gopter) (older, pre-generics, `interface{}`) / stdlib `testing/quick` (minimal) | Prefer rapid for new code; stable - backward-compatible within a major version |
 | **Web & Terminal UIs** | [Bombadil](https://antithesishq.github.io/bombadil/) | Autonomous browser/TUI explorer with TypeScript LTL properties (`always`, `eventually`, `next`), `--swarm` fuzzing, and trace shrinking (`bombadil --help` for flags) |
+| **Real apps: services, browser, phone** | [Tear](https://github.com/anomalyco/tear) | Model tests drive the real app under a controlled network, clock, and scheduler with shrinking and replay tokens; native PBT libraries cover TypeScript, Rust, and Swift, while Kotlin has model-test hosts only (checked 2027-01-01 against upstream README; `tear --help` for flags) |
 
 PBT generators count toward normal coverage because the properties run as ordinary unit tests - co-locate them with the tier's other unit tests (`*.unit.spec.ts`, `_test.go`, etc.).
 

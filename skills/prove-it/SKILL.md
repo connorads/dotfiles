@@ -30,10 +30,13 @@ Each step produces something stated, not merely considered.
    entails it. Reading code establishes what a system could do. Logs, traces,
    live config and state address what it is doing.
 
-2. **Audit inherited premises and priors.** Treat every premise from a prompt,
-   ticket, summary or earlier turn as a claim. Check the ones the conclusion rests on and
-   report a false one promptly. Include relevant base rates. The reporter's
-   diagnosis, including yours, is Hypothesis #0 rather than a fact.
+2. **Audit inherited premises and priors.** Treat every factual claim from a
+   prompt, ticket, summary, earlier turn, or repo doc (README, architecture
+   notes, workflow comments - standing instructions remain instructions) as a
+   claim. Check the ones the conclusion rests on against live config and
+   observed runs, and report a false one promptly. Include relevant base rates.
+   The reporter's diagnosis, including yours, is Hypothesis #0 rather than a
+   fact.
 
 3. **Validate the evidence channel.** Before asking what a signal diagnoses,
    establish its unit and identity, deduplication or aggregation, sampling and
@@ -86,10 +89,15 @@ that relation. Do not compress a multi-factor incident into one tidy culprit.
 - related failures or general correctness are covered.
 
 A sound ABA toggle - fail with the candidate off, pass on, fail off again - is
-strong causal evidence only when the runs are safe and comparable. A quiet
-period supports a recurrence bound only when event identity, denominator,
-independence and detector coverage are valid. Neither alone proves general
-correctness.
+strong causal evidence only when the runs are safe and comparable, track the
+same observation and test identity across all three runs, and reproduce the
+target symptom through the same validated detector on both off runs (excluding
+unrelated build, setup, or selector errors that never reach the target
+observation).
+
+A quiet period supports a recurrence bound only when event identity,
+denominator, independence and detector coverage are valid. Neither alone proves
+general correctness.
 
 ## Stop and revise
 

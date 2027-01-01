@@ -5,6 +5,18 @@ stderr, files, environment effects, and integration with real command lookup.
 Keep static gates (ShellCheck/shfmt/zsh parse checks) in the mechanical-
 enforcement skill.
 
+## Contents
+
+- [Tool choice](#tool-choice)
+- [Bats pattern for CLI contracts](#bats-pattern-for-cli-contracts)
+- [ShellSpec pattern for shell functions](#shellspec-pattern-for-shell-functions)
+- [zsh isolation](#zsh-isolation)
+- [POSIX sh portability](#posix-sh-portability)
+- [Faking commands with `PATH`](#faking-commands-with-path)
+- [Driving a TTY in tests](#driving-a-tty-in-tests)
+- [Speed and determinism](#speed-and-determinism)
+- [Assertion quality](#assertion-quality)
+
 ## Tool choice
 
 | Tool | Best fit | Avoid as default when |

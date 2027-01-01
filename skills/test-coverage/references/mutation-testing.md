@@ -42,6 +42,7 @@ Run it as a **separate CI job that fires after the normal suite goes green**, no
 
 - **CI gate:** `thresholds` config, default `{ high: 80, low: 60, break: null }`. Only `break` fails the build - score `< break` → **exit code 1**. `high`/`low` only colour the report. `break` is `null` by default (never fails), so set it explicitly. The exception is a separate consumer that reads the report - a score ratchet, a CI parser. Keep `break: null` there on purpose: with `break` set, exit 1 means both "score under threshold" and "run failed", so the consumer reads a complete measurement as a missing one. Let the consumer own the threshold.
 - **Incremental:** `--incremental` tracks code/test changes and mutates only changed code while still emitting a full report (state in `reports/stryker-incremental.json`). Available since Stryker 6.2.
+- **Per-test redundancy:** set `disableBail: true` when auditing redundant tests. Without it, Stryker stops at the first test that kills a mutant and cannot report which surviving tests also kill it.
 - Pitfall: maintainers recommend a periodic `--force` full run so the incremental cache doesn't drift.
 
 Sources: [Stryker config](https://stryker-mutator.io/docs/stryker-js/configuration/), [incremental mode](https://stryker-mutator.io/docs/stryker-js/incremental/).

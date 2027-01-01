@@ -20,7 +20,8 @@
 // TRAPS THAT SURVIVE THIS FILE (no config key closes them):
 // - `vi.setConfig({ expect: { requireAssertions: false } })` and
 // `vi.setConfig({ restoreMocks: false, ... })` disable those gates for one file from
-// inside the test. Nothing lints for it; grep for `vi.setConfig` in review.
+// inside the test. The native `no-restricted-properties` rule in typescript-oxlintrc.jsonc
+// closes direct `vi.setConfig` calls; see typescript-testing.md, Test lint rules.
 // - `test.concurrent` with the global `expect`: one assertion in an overlapping
 // concurrent batch satisfies every other concurrent test, so requireAssertions passes
 // assertion-free tests (upstream vitest issue #8469). Destructure the context-local

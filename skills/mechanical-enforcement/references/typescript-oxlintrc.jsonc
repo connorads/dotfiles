@@ -130,6 +130,14 @@
         "vitest/no-focused-tests": "error", // a committed `.only` silently skips the suite
         "vitest/no-disabled-tests": "error", // `.skip` is a deleted test that still looks present
         "vitest/require-to-throw-message": "error", // `toThrow()` passes on any error, a typo included
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "vi",
+            "property": "setConfig",
+            "message": "Set Vitest runner gates in vitest.config.ts, not inside a test file."
+          }
+        ],
         "typescript/consistent-type-assertions": "off",
         "typescript/no-unsafe-type-assertion": "off",
         "typescript/no-unsafe-assignment": "off",

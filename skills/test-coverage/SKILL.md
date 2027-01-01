@@ -24,7 +24,7 @@ The testing pyramid encodes an economic truth: each tier tests what only it can 
 | **Component** | Rendered UI in a real browser, user interactions, visual states | Medium | Seconds |
 | **E2E** | Full user flows across the entire stack | High | Minutes |
 
-**Coverage is a regression gate**, not a quality metric. High coverage with bad tests is worse than moderate coverage with good tests. The goal is: new code cannot silently skip tests.
+**Coverage is a regression gate**, not a quality metric. High coverage with bad tests is worse than moderate coverage with good tests. The goal is: new code cannot silently skip tests. Keep every configured floor and never widen exclusions to turn a failure into a pass. Coverage cannot prove that every declared test ran or that assertions catch faults; pair it with a test-wiring gate (`mechanical-enforcement` → Test wiring) and planted-fault checks (see [Which technique, when](#which-technique-when)).
 
 **Exclusions are architecture**, not exceptions. Every exclusion documents a deliberate decision about where code is tested. An exclusion at one tier should have coverage at another.
 
@@ -127,7 +127,7 @@ For every uncovered file or function, ask:
 | Access control or authorisation? | Integration tests | Continue |
 | Data validation or parsing? | Unit tests | Continue |
 | API endpoint or mutation? | Integration tests | Continue |
-| UI component with logic? | Component tests | Continue |
+| UI component with logic? | Follow `testing` → Choosing the Layer (extract app logic; component tests only when the component is the product or a11y contract) | Continue |
 | Full user flow? | E2E tests | Continue |
 | Can it run in the test environment? | Write tests | Document exclusion |
 | Auto-generated code? | Exclude with comment | Write tests |
@@ -141,7 +141,7 @@ Triage order (highest value first):
 2. Access control and authorisation (integration)
 3. Data validation and input parsing (unit)
 4. API endpoints and mutations (integration)
-5. UI components with conditional logic (component)
+5. Design-system or accessibility component contracts (component; app logic belongs in hooks/modules tested at unit or integration layers)
 6. Async/server-rendered components (E2E)
 7. Configuration and wiring (tested implicitly by higher tiers)
 
@@ -176,13 +176,16 @@ it('enforces access control on draft posts', async () => {
 })
 ```
 
-**Component tests:** Real browser, real DOM queries (accessibility-first via testing-library).
+**Component tests:** Real browser via Vitest Browser Mode, accessible locators, exact web-first assertions (use only when the component is the product or a11y contract).
 
 ```tsx
-it('renders film title and year', () => {
-  render(<FilmCard film={mockFilm} />)
-  expect(screen.getByText('Film Title')).toBeInTheDocument()
-  expect(screen.getByText('2024')).toBeInTheDocument()
+import { expect, it } from 'vitest'
+import { render } from 'vitest-browser-react'
+
+it('renders film title and year', async () => {
+  const screen = await render(<FilmCard film={testFilm} />)
+  await expect.element(screen.getByRole('heading', { name: 'Film Title' })).toBeVisible()
+  await expect.element(screen.getByText('2024', { exact: true })).toBeVisible()
 })
 ```
 
@@ -231,6 +234,8 @@ Run all tiers with coverage in CI. Upload per-tier reports separately for visibi
   run: pnpm test:unit:coverage
 - name: Integration tests
   run: pnpm test:int:coverage
+- name: Component tests
+  run: pnpm test:components
 - name: E2E tests
   run: pnpm test:e2e
 ```
@@ -243,6 +248,8 @@ For projects not yet at target:
 2. Set threshold at current level
 3. After each improvement, bump the threshold
 4. Never lower it
+
+When a floor fails, add a test that fails on a fault planted in the uncovered lines. A test that merely executes those lines or mocks the code it claims to cover does not count.
 
 Keep the goal and the floor as two separate numbers. The goal is a direction,
 written down where people read it and read by no gate. The floor is per file,
@@ -297,6 +304,8 @@ This skill owns the techniques you **measure and gate in CI** (the left two colu
 | Situation | Reach for | Home |
 |-----------|-----------|------|
 | Coverage high but unsure tests *assert* enough | **Mutation testing** | [mutation-testing.md](references/mutation-testing.md) - here |
+| No usable mutation tool for the stack, or checking one specific fault | **Planted faults** | `verification` → `references/independent-verification.md` (Verifying the verifier) |
+| Test files exist that no CI command selects or executes | **Test-wiring gate** | `mechanical-enforcement` → `references/architecture-boundaries.md` (Test wiring) |
 | Code ingests untrusted/byte input; want crash-finding | **Coverage-guided fuzzing** | [fuzzing.md](references/fuzzing.md) - here |
 | Function has a statable invariant / round-trip / model | **Property-based testing** | `testing` skill |
 | No reliable oracle (compilers, ML, numeric, renderers) | **Differential / metamorphic** | `testing` skill |
@@ -386,8 +395,8 @@ Counter-based (not random) for deterministic debugging. Reset between test runs 
 
 | Issue | Fix |
 |-------|-----|
-| v8 undercounts arrow functions | Lower `functions` threshold or restructure code |
-| Istanbul ignore comments stripped by bundler | Use file-level exclusions in config instead |
+| v8 undercounts arrow functions | Compare the report against a known executed function; fix instrumentation or restructure code rather than lowering thresholds |
+| Istanbul ignore comments stripped by bundler | Fix the bundler transform rather than widening exclusions |
 | Concurrent DB writes in integration tests | Disable parallelism, use single worker |
 | Coverage directories conflict across tiers | Separate `reportsDirectory` per tier config |
 | E2E tests too slow for pre-commit | Run in CI only; document in project README |

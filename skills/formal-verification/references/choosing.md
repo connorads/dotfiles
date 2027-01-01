@@ -34,7 +34,7 @@ Pays:
   production ([NSDI'25](https://arxiv.org/abs/2406.17455)).
 - **Small adversarial units.** Kani found 5 bugs in Firecracker's rate limiter
   where clock interaction defeated testing; on s2n-quic it found in 20 s a
-  boundary bug 16.7M fuzz executions missed
+  boundary bug 16.8M fuzz executions missed
   ([Kani](https://arxiv.org/abs/2607.01504)).
 - **Verified model plus differential testing.** Cedar: Lean proofs found 4
   bugs, differential and property-based testing against the Lean model found
@@ -47,6 +47,10 @@ Costs or misses:
 - **Spec and code drift.** MongoDB's trace checking stalled on a spec that
   made a two-step leader election atomic; its model-based test generation
   then succeeded ([MongoDB](https://www.mongodb.com/blog/post/engineering/conformance-checking-at-mongodb-testing-our-code-matches-our-tla-specs)).
+  For Rust implementation proofs, keep Kani harnesses and `verus!` blocks
+  compiled against the shipping module and run the fast PR subset as a
+  blocking CI check; a separate spec file or nightly-only job cannot prevent
+  pre-merge drift.
 - **The trusted base leaks.** Verified distributed systems had 16 bugs, in
   specs and unverified shims ([Fonseca 2017](https://www.cs.purdue.edu/homes/pfonseca/papers/eurosys2017-dsbugs.pdf));
   CompCert's bugs sat in its unverified front end.

@@ -79,6 +79,13 @@ Use this path whenever someone asks "does this work?", "verify this fix", or
    Alchemy; read `references/browser-and-surfaces.md` when driving a web/UI or
    built preview surface. If the sandbox blocks binding a local port, report
    that step `blocked` and drop only to the closest real unblocked boundary.
+   For a desktop app or daemon, drive its existing CLI, socket, or isolated
+   headless runner (for example `--data-dir`, `--socket`, or structured state
+   output) when it exercises the changed boundary; if missing isolation or
+   state-read controls block local runs, add them per `architecture` →
+   Verification hooks. Use OS-level clicking only for visual or input paths
+   that interface cannot reach, and confirm state inspection leaves pending
+   work and persisted data unchanged.
 5. **Read back an independent effect.** Verify persisted state after a reload
    or restart, query the store from a separate connection, read captured
    emails/webhooks, inspect server logs, or open the captured screenshot/video
@@ -154,8 +161,14 @@ Before trusting a green CI job, local harness, or audit conclusion, verify:
 
 1. **What actually ran?** Trace every expected suite from changed path through
    the CI matrix, runner file selection, target surface, and final job exit
-   code. Compare expected vs selected files per package, and confirm wrappers
-   propagate raw non-zero exit codes instead of grepping output for keywords.
+   code. Distinguish required PR checks from scheduled, release, or manual
+   jobs, and verify which revision each result covers. Look for silent
+   selection gaps such as Cargo packages outside `default-members`, tests
+   behind optional `--features`, `--lib` or `--bin` target filters, and files
+   under `tests/` orphaned by `autotests = false` in `Cargo.toml`. Compare
+   expected, selected, and executed tests per package (reporting skips and
+   cache hits separately), and confirm wrappers propagate raw non-zero exit
+   codes instead of grepping output for keywords.
 2. **Which deployable artefact and network paths?** Exercise the actual
    packaged artefact on its target runtime and architecture (for example, the
    built deployment zip or container, not only mounted local source). Trace

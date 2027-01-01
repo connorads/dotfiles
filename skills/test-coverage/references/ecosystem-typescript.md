@@ -92,6 +92,7 @@ export default defineConfig({
 
 ```typescript
 // vitest.browser.config.mts
+import { playwright } from '@vitest/browser-playwright'
 import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
@@ -100,7 +101,7 @@ export default defineConfig({
     setupFiles: ['tests/setup/browser.setup.ts'],
     browser: {
       enabled: true,
-      provider: 'playwright',
+      provider: playwright(),
       instances: [{ browser: 'chromium' }],
     },
     coverage: {

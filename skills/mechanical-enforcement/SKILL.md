@@ -75,6 +75,8 @@ Rules are organised by **concern**, not by linter: what it prevents, how to enco
 
 | Rule | Encode with | Prevents |
 |---|---|---|
+| Every declared test actually runs | Inventory vs runner selection and completed-result accounting across required CI shards (`references/architecture-boundaries.md`, Test wiring) | Orphaned test files (`autotests = false`, `default-members`, missed globs), missing shards, and skipped suites passing as green |
+| Quarantined skips expire | Reject unapproved skips and missing owner/issue/expiry metadata on PRs; run a scheduled expiry check (`testing` skill, Flaky Tests) | Skipped tests living forever once the blocking bug clears |
 | No committed secrets | gitleaks pre-commit step | Token leaks |
 | Every environment variable the app reads is declared | A committed `.env.schema` (varlock) with `@defaultSensitive=true`, and `varlock load && varlock audit` in the check command | An undeclared or drifted variable: `load` fails the gate when the environment does not satisfy the schema, `audit` fails it when code reads a name the schema does not declare |
 | One policy value spelled across many configs stays in agreement | Custom checker: one expected constant, one (file, regex, unit) row per config, normalise units, fail on drift; glob the step on exactly those files | Silent policy forks - a quarantine hand-encoded in nine files across four time units, where editing one quietly weakens the rest |
@@ -137,7 +139,7 @@ Complexity gates are the archetype. If the number you want produces more than a 
 | Nix | `references/nix.md` |
 | Shell: sh, bash, zsh, PowerShell | `references/shell-quality.md` |
 | Go, SQL, Postgres migrations, CSS / SCSS, Markdown, YAML, TOML | `references/other-stacks.md`; Go complexity drop-in `golangci-complexity.yml` |
-| Layer and graph boundaries, greppable invariants, purity, contract gates (any stack) | `references/architecture-boundaries.md`; drop-ins `typescript-arch-test.ts`, `dependency-cruiser.cjs`, `eslint-boundaries.mjs`, `purity-boundaries.mjs`; command patterns in `references/contract-gates.md` |
+| Layer and graph boundaries, greppable invariants, test wiring (files no command runs), purity, contract gates (any stack) | `references/architecture-boundaries.md`; drop-ins `typescript-arch-test.ts`, `dependency-cruiser.cjs`, `eslint-boundaries.mjs`, `purity-boundaries.mjs`; command patterns in `references/contract-gates.md` |
 | Complexity and duplication: what to gate on, the numbers, off-by-default traps, jscpd | `references/complexity.md` |
 | Gating the agent's own tool calls: per-harness hook contracts, ask versus deny, the VCS bypass surface, testing a guard | `references/agent-tool-gates.md` |
 | Comments and docs that narrate a change or hedge instead of stating the rule | `references/comment-hygiene.md` |

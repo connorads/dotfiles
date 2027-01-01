@@ -81,7 +81,10 @@ For Effect v4 module surfaces (`Interface`/`Service`/`layer` self-exports),
   handles (`Deferred`, `RcMap`, open sockets, request-scoped `Effect.cached`)
   out of module-level layers.
 - **Testing:** Substitute driven `Layer`s with faithful in-memory fakes
-  (preserving real backend limits) plus `TestClock`. Ban module mocking and
+  (preserving real backend limits) plus `TestClock`. When assertions depend on
+  background work, inject a steppable worker or an explicit completion signal
+  (a counter tracking registered in-flight tasks that defaults to a no-op in
+  production) instead of fixed sleeps. Ban module mocking and
   test-to-implementation imports.
 
 ## 3. Pure Core / Action Reducer (Wlaschin I/O Sandwich + Foldkit / Livebook)
@@ -125,7 +128,10 @@ src/
   rejections as typed values.
 - **Testing:** Drive hostile faults (corruption, drops, reorder, clock skew)
   from one printable PRNG seed with adversarial fakes that enforce real backend
-  constraints.
+  constraints. Prefer in-app port injection when you own the core; when using
+  below-the-runtime OS interception to make an unmodified process deterministic,
+  verify which clock and I/O calls the host harness actually controls before
+  claiming bit-for-bit replay.
 
 ## Reality check before adopting
 
@@ -138,5 +144,10 @@ exemplar repository, check:
 2. **Quarantine risk:** Clean leaves do not stop the outer app shell from
    growing god-files (`interactive-mode.ts`, `server.py`). Enforce boundary and
    size checks on the shell early, not just the core.
-3. **Mechanical gates:** Any boundary rule that matters belongs in lint, package
+3. **Hermetic driving port:** Stateful apps and daemons should accept isolated
+   data and socket paths (`--data-dir`, `--socket`) and emit a machine-readable
+   readiness signal carrying the instance's actual endpoint. Confirm two
+   instances run concurrently without touching each other or the live user
+   instance.
+4. **Mechanical gates:** Any boundary rule that matters belongs in lint, package
    exports, or CI (`mechanical-enforcement`), not only in prose.

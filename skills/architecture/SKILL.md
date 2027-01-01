@@ -268,6 +268,24 @@ condition, not an open-ended shim. When an operation serves multiple surfaces
 (HTTP API, OpenAPI, CLI, MCP or agent tools), project them from one canonical
 typed contract schema instead of hand-maintaining parallel definitions.
 
+### Verification hooks
+
+Split verification and debug hooks by risk; agree compatibility before exposing
+new public controls:
+
+- **Isolation flags and readiness signals** (`--data-dir`, `--socket`, ready
+  endpoint output) are ordinary driving interface and may ship.
+- **Test-only controls** (mock switches, fault injection, unredacted state
+  dumps) must not ship: compile them out behind a test feature or strip them
+  from release artefacts, and verify the built release binary rejects them
+  (signing alone does not strip code).
+- **Supported local diagnostics that must ship** require explicit opt-in,
+  binding any TCP listener to `127.0.0.1`, caller authentication (such as a
+  per-launch token; loopback alone is reachable by other local processes and
+  browser pages), and private-data redaction by default.
+- **In-process observation hooks** default to a no-op in production for
+  performance; a no-op default is not a release-exclusion security gate.
+
 ## Domain Modelling
 
 Parse, don't validate (King). A check that answers yes/no throws away what it

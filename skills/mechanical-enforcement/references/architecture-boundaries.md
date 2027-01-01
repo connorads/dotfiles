@@ -15,6 +15,7 @@ table and rules-catalogue index in `SKILL.md`.
 - [Cycle gating on legacy graphs](#cycle-gating-on-legacy-graphs)
 - [Go boundaries](#go-boundaries)
 - [Greppable invariants (agent self-audit tier)](#greppable-invariants-agent-self-audit-tier)
+- [Test wiring](#test-wiring)
 - [Purity: keeping the functional core pure](#purity-keeping-the-functional-core-pure)
 - [Boundary contracts (cross-service compatibility)](#boundary-contracts-cross-service-compatibility)
 
@@ -301,6 +302,30 @@ rules no off-the-shelf linter encodes. Reach for ast-grep first for syntactic ru
 lighter pre-commit); escalate to Opengrep when the rule is a dataflow or security property.
 `severity: ERROR` in a rule doesn't change the CLI exit on its own. The authoring workflow
 for a new bug-class rule is `SKILL.md` (Adding a new rule).
+
+## Test wiring
+
+A test file that no command selects - or that selects and skips every test - stays green forever. Gate both **selection** (every declared file is wired into a runner command) and **execution** (required suites completed pass/fail results on the current revision across every required shard).
+
+1. **Selection inventory (Vitest example).** Compare test files on disk against the files the runner selects using the exact CI `--config`:
+
+```bash
+set -euo pipefail
+root=$(pwd -P); out=$(mktemp -d)
+git ls-files -co --exclude-standard '*.test.ts' '*.test.tsx' | sort > "$out/disk"
+pnpm exec vitest list --filesOnly --json > "$out/list.json"
+jq -r --arg root "$root/" '.[].file | ltrimstr($root)' "$out/list.json" | sort -u > "$out/selected"
+[ -s "$out/disk" ] || { echo "no test files matched"; exit 1; }
+comm -23 "$out/disk" "$out/selected" > "$out/orphans"
+[ ! -s "$out/orphans" ] || { echo "never selected:"; cat "$out/orphans"; exit 1; }
+```
+
+Verified exit 1 with one orphan and exit 0 without (Vitest 4.1.11, 2027-01-01). Match globs to the repository's test suffixes and explicitly exclude helper files.
+
+2. **Execution accounting (selection alone is not execution).** `vitest list --filesOnly` still lists a file whose tests are skipped, and a non-matching `-t` filter exits 0 with skipped tests (verified on Vitest 4.1.11, 2027-01-01). Compare expected test files or IDs per job, platform, and feature set against **completed** pass/fail results across required shards, reporting skipped, filtered, cached, and missing entries separately while preserving raw runner exit codes.
+3. **Cargo selection traps.** With `autotests = false` in `Cargo.toml`, an unreferenced file under `tests/` never compiles while `cargo test` exits 0; compare `tests/*.rs` against `test` targets in `cargo metadata --no-deps` (and any `mod` inclusions from explicit targets). Plain `cargo test` at a workspace root runs `default-members` only; pass `--workspace` (and any required `--features`) in CI.
+4. **Canary the gate.** Prove the wiring check fails on one orphaned test file, one entirely skipped file, and one missing shard before trusting a green pass.
+5. **Expiring quarantines.** Keep unapproved skips at error severity on PRs. Every approved quarantine follows the `testing` skill (`Flaky Tests`) with reason, owner, issue, and expiry date (for example `quarantine: @owner #123 until 2027-03-01`); fail PRs on missing or malformed records, and run a scheduled check that fails once the expiry date passes so date rollovers alert without breaking unrelated PRs.
 
 ## Purity: keeping the functional core pure
 
