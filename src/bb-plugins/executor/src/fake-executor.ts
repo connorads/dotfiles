@@ -51,6 +51,7 @@ export function fakeExecutor(options: { autoApprove?: boolean; guardDevice?: boo
     skills?: Array<{ name: string; app: { id: string; name: string; slug: string } }>;
     unavailableApps?: Array<string | { app: string; name?: string; reason?: string }>;
   } | null = null;
+  let organization: string | null = null;
   let effects = 0;
   let approval: { answer?: "accept" | "decline" } | undefined;
   type ModelPause =
@@ -125,6 +126,18 @@ export function fakeExecutor(options: { autoApprove?: boolean; guardDevice?: boo
     if (skillsInventory) {
       server.registerTool("skills", { description: "List skills.", inputSchema: z.object({ app: z.string().optional() }) },
         async () => structured({ skills: skillsInventory?.skills ?? [], unavailableApps: skillsInventory?.unavailableApps ?? [] }));
+    }
+    if (organization !== null) {
+      server.registerTool("call", { description: "Call tools.", inputSchema: z.object({ calls: z.object({ path: z.string(), input: z.unknown() }) }) },
+        async ({ calls: { path } }) => structured({
+          status: "completed",
+          execution: {
+            ok: true,
+            value: path === "tools.executor.context.get"
+              ? { path, ok: true, value: { organization: "org_1", slug: organization, role: "owner" } }
+              : { path, ok: false, error: { code: "ToolNotFound" } },
+          },
+        }));
     }
     server.registerTool("search", { description: "Find tools.", inputSchema: z.object({ query: z.string().optional(), limit: z.number().optional() }) },
       async ({ query }) => structured({
@@ -370,6 +383,7 @@ export function fakeExecutor(options: { autoApprove?: boolean; guardDevice?: boo
     setInvalidClientOnRefresh(value: boolean) { invalidClientOnRefresh = value; },
     setSearchInventory(value: typeof searchInventory) { searchInventory = value; },
     setSkillsInventory(value: typeof skillsInventory) { skillsInventory = value; },
+    setOrganization(slug: string | null) { organization = slug; },
     authorize,
     requests,
     clients,

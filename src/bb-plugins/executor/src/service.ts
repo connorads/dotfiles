@@ -1,5 +1,5 @@
 import { UnauthorizedError, type CallToolResult, type Tool } from "@modelcontextprotocol/client";
-import type { ConnectionHealthView, OwnerResolutionView, ProjectView, ScopedChoiceView, StateView } from "../contracts.ts";
+import type { ConnectionAppView, ConnectionHealthView, OwnerResolutionView, ProjectView, ScopedChoiceView, StateView } from "../contracts.ts";
 import {
   parsePendingInteraction, ThreadApprovalQueue,
   type ApprovalResponse, type ParsedPendingInteraction,
@@ -11,7 +11,7 @@ import {
 } from "./connections.ts";
 import type { CredentialStore } from "./credentials.ts";
 import { ApprovalGrantStore, appGrantKey, toolGrantKey } from "./grants.ts";
-import { hostFor, mergeInventories, parseSearchInventory, parseSkillsInventory, searchProbeArgs, skillsProbeArgs, unknownHealth, webUrlFor } from "./health.ts";
+import { accountsUrlFor, hostFor, mergeInventories, ORGANIZATION_CALL, parseOrganizationSlug, parseSearchInventory, parseSkillsInventory, searchProbeArgs, skillsProbeArgs, unknownHealth, webUrlFor } from "./health.ts";
 import {
   discover, exchangeCode, OAuthError, parseCallbackInput, pollDevice, readCallback, refresh, registerClient, revoke,
   startBrowser, startDevice,
@@ -105,6 +105,7 @@ export class ExecutorService {
   readonly #grants: ApprovalGrantStore;
   readonly #approvalQueue = new ThreadApprovalQueue();
   readonly #appNames = new Map<string, Map<string, string>>();
+  readonly #organizations = new Map<string, string>();
   #signedIn: Set<string>;
   #tools: ToolCaches;
   readonly #signIns = new Map<string, SignIn>();
@@ -272,6 +273,7 @@ export class ExecutorService {
     }
     await this.#grants.clearConnection(id);
     this.#appNames.delete(id);
+    this.#organizations.delete(id);
     this.#errors.delete(id);
     this.#health.delete(id);
     this.#deps.changed();
@@ -681,6 +683,18 @@ export class ExecutorService {
     return this.#withAuthRetry(connection, (client) => client.callTool("resume", { requestId, response }, signal));
   }
 
+  /** Links each app that needs reconnecting to its Accounts tab. The organisation is looked up once, and only then. */
+  async #linkAccounts(
+    connection: Connection, apps: ConnectionAppView[], lookUp: () => Promise<string | null>,
+  ): Promise<ConnectionAppView[]> {
+    if (!apps.some((app) => app.needsReconnect && app.appId)) return apps;
+    const organization = this.#organizations.get(connection.id) ?? await lookUp();
+    if (!organization) return apps;
+    this.#organizations.set(connection.id, organization);
+    return apps.map((app) => app.needsReconnect && app.appId
+      ? { ...app, accountsUrl: accountsUrlFor(connection.url, organization, app.appId) } : app);
+  }
+
   #appNameFor(connectionId: string, appId: string): string {
     return this.#appNames.get(connectionId)?.get(appId) ?? appId;
   }
@@ -788,7 +802,8 @@ export class ExecutorService {
         if (controller.signal.aborted || !this.#signedIn.has(connection.id)) return;
         const inventory = mergeInventories(skillsInv, searchInv);
         if (inventory) {
-          apps = inventory.apps;
+          apps = await this.#linkAccounts(connection, inventory.apps, async () =>
+            tools.some((tool) => tool.name === "call") ? runProbe("call", ORGANIZATION_CALL, parseOrganizationSlug) : null);
           toolCount = inventory.toolCount;
           unavailableCount = inventory.unavailableCount;
           if (inventory.appNames) this.#rememberAppNames(connection.id, inventory.appNames);

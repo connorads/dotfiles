@@ -1082,6 +1082,27 @@ it('popover: the tray explains every broken app and copies the full errors', asy
   expect(await overlay.findByRole('button', { name: 'Copied' })).toBeTruthy();
 });
 
+it('popover: one app to reconnect turns the tray button into its Accounts link, and several get a link each', async () => {
+  const broken = (app: string) => ({ app, account: null, ok: false, reason: 'Reconnect the affected account.', needsReconnect: true, accountsUrl: `https://northwind.example.com/org/northwind/apps/${app}?view=accounts` });
+  const degraded = (...apps: string[]) => ({ state: 'degraded' as const, checkedAt: Date.now(), message: null, toolCount: 1, apps: apps.map(broken) });
+  const view = stateOf({
+    connections: [
+      connection('one', 'One', { isDefault: true, health: degraded('Mail') }),
+      connection('two', 'Two', { health: degraded('Mail', 'Notion') }),
+    ],
+  });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, {
+    rpc: { state: () => view, threadChoice: () => ({ kind: 'default' }), checkAll: () => null, check: () => null },
+  });
+  act(() => toggle('t-accounts', 'keyboard'));
+  expect((await overlay.findByRole('link', { name: 'Open accounts' })).getAttribute('href')).toBe('https://northwind.example.com/org/northwind/apps/Mail?view=accounts');
+  expect(overlay.queryByRole('link', { name: 'Open Executor' })).toBeNull();
+  fireEvent.focus(overlay.getByRole('button', { name: /^2 Two/ }));
+  expect((await overlay.findByRole('link', { name: 'Open accounts for Notion' })).getAttribute('href')).toBe('https://northwind.example.com/org/northwind/apps/Notion?view=accounts');
+  expect(overlay.getByRole('link', { name: 'Open accounts for Mail' })).toBeTruthy();
+  expect(overlay.getByRole('link', { name: 'Open Executor' })).toBeTruthy();
+});
+
 it('popover: the tray offers no copy when it already shows the whole error', async () => {
   const view = stateOf({
     connections: [connection('agent', 'Agent', {

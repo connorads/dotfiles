@@ -439,7 +439,7 @@ type Kind = ReturnType<typeof healthKind>;
 const retries = (kind: Kind) => kind === 'unreachable' || kind === 'error';
 const signsIn = (kind: Kind) => kind === 'reauth' || kind === 'signed-out';
 
-type Problem = { title: string; reason: string | null };
+type Problem = { title: string; reason: string | null; app?: string; accountsUrl?: string };
 
 /** What a broken connection's tray says. Empty: it works, or its sign-in panel is already open. */
 function problemsOf(connection: ConnectionView, kind: Kind, error: string | undefined): Problem[] {
@@ -453,7 +453,7 @@ function problemsOf(connection: ConnectionView, kind: Kind, error: string | unde
   if (kind === 'degraded') {
     const broken = brokenApps(connection);
     if (broken.length === 0) return [{ title: 'App unavailable', reason }];
-    return broken.map(app => ({ title: `${app.app} ${app.needsReconnect ? 'needs reconnecting' : 'unavailable'}`, reason: app.reason }));
+    return broken.map(app => ({ title: `${app.app} ${app.needsReconnect ? 'needs reconnecting' : 'unavailable'}`, reason: app.reason, app: app.app, accountsUrl: app.accountsUrl }));
   }
   return [];
 }
@@ -485,6 +485,8 @@ function ConnectionTray({ connection, error, busy, onRepair, onCode }: {
   if (kind === 'signing-in') return null;
   const problems = problemsOf(connection, kind, error);
   const broken = problems.length > 0;
+  // One app to fix gets the tray's button. With several, each has its own link.
+  const accountsUrl = problems.length === 1 ? problems[0]?.accountsUrl : undefined;
   const details = kind === 'degraded' ? errorDetails(connection) : null;
   const apps = connection.health?.apps ?? [];
   const checkedAt = connection.health?.checkedAt ?? null;
@@ -495,6 +497,8 @@ function ConnectionTray({ connection, error, busy, onRepair, onCode }: {
       {broken ? problems.map(problem => <div key={problem.title} className="ex-tray-problem">
         <p><strong>{problem.title}</strong></p>
         {problem.reason && <p className="ex-muted">{problem.reason}</p>}
+        {!accountsUrl && problem.accountsUrl && <UrlLink className="ex-link" href={problem.accountsUrl}
+          aria-label={`Open accounts for ${problem.app}`}>Open accounts</UrlLink>}
       </div>)
         : apps.length > 0 ? <p><AppList apps={apps} max={MAX_VISIBLE_APPS} /></p>
         : checkedAt === null && kind !== 'checking' && <p className="ex-muted">Not checked yet</p>}
@@ -507,7 +511,8 @@ function ConnectionTray({ connection, error, busy, onRepair, onCode }: {
       </>}
       {retries(kind) && <button type="button" className="ex-button" title="Retry (r)" aria-disabled={busy || undefined} onClick={onRepair}>Retry</button>}
       {details && <CopyDetails key={details} text={details} />}
-      {kind === 'degraded' && <UrlLink className="ex-button" href={connection.webUrl}>Open Executor</UrlLink>}
+      {kind === 'degraded' && <UrlLink className="ex-button" href={accountsUrl ?? connection.webUrl}>
+        {accountsUrl ? 'Open accounts' : 'Open Executor'}</UrlLink>}
       {!broken && <UrlLink className="ex-link" href={connection.webUrl}>Executor <span aria-hidden="true">↗</span></UrlLink>}
     </div>
   </section>;

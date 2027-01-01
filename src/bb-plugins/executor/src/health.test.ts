@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  describeProblem, formatAccountLabel, hostFor, mergeInventories,
-  parseSearchInventory, parseSkillsInventory, searchProbeArgs, skillsProbeArgs, webUrlFor,
+  accountsUrlFor, describeProblem, formatAccountLabel, hostFor, mergeInventories,
+  parseOrganizationSlug, parseSearchInventory, parseSkillsInventory, searchProbeArgs, skillsProbeArgs, webUrlFor,
 } from "./health.ts";
 
 test("formats Executor account strings into clean human labels", () => {
@@ -94,6 +94,7 @@ test("parses skills({}) apps, prefers display name over opaque app_ UUIDs, and m
     apps: [
       {
         app: "Executor", account: null, ok: false, reason: "Could not reach northwind.example.com to load skills.",
+        appId: "app_44444444-4444-4444-4444-444444444444",
         details: "AppEvaluationFailed (HTTP 502): Could not reach northwind.example.com to load skills. Recovery: Try again. Reference: abc.",
       },
       { app: "Cloudflare MCP", account: "Alice (Read only)", ok: true, reason: null },
@@ -173,6 +174,25 @@ test("keeps a problem's details when inventories merge", () => {
   const listed = parseSearchInventory({ content: [], structuredContent: { namespaces: [{ path: "tools.agent-mail", app: "Agent Mail" }], unavailableApps: [] } });
   const broken = parseSkillsInventory({ content: [], structuredContent: { skills: [], unavailableApps } });
   assert.deepEqual(mergeInventories(listed, broken)?.apps, [
-    { app: "Agent Mail", account: null, ok: false, ...describeProblem(raw) },
+    { app: "Agent Mail", account: null, ok: false, appId: "app_33333333-3333-3333-3333-333333333333", ...describeProblem(raw) },
   ]);
+});
+
+test("links to an app's Accounts tab on the same Executor", () => {
+  assert.equal(
+    accountsUrlFor("https://northwind.example.com/mcp?connection=c_1", "northwind", "app_33333333-3333-3333-3333-333333333333"),
+    "https://northwind.example.com/org/northwind/apps/app_33333333-3333-3333-3333-333333333333?view=accounts",
+  );
+  assert.equal(
+    accountsUrlFor("https://northwind.example.com/mcp", "../evil?x=", "app_1"),
+    "https://northwind.example.com/org/..%2Fevil%3Fx%3D/apps/app_1?view=accounts",
+  );
+});
+
+test("reads the organisation slug only from a successful lookup", () => {
+  const result = (value: unknown, status = "completed") => ({ content: [], structuredContent: { status, execution: { ok: true, value } } });
+  assert.equal(parseOrganizationSlug(result({ ok: true, value: { slug: "northwind" } })), "northwind");
+  assert.equal(parseOrganizationSlug(result({ ok: false, error: {} })), null);
+  assert.equal(parseOrganizationSlug(result({ ok: true, value: {} })), null);
+  assert.equal(parseOrganizationSlug({ content: [], structuredContent: { status: "approval-required" } }), null);
 });

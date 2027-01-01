@@ -12,6 +12,10 @@ export const connectionAppView = z.object({
   needsReconnect: z.boolean().optional(),
   /** Executor's whole error, present when `reason` leaves some of it out. */
   details: z.string().optional(),
+  /** Executor's ID for a broken app. */
+  appId: z.string().optional(),
+  /** The app's Accounts tab in Executor, present when reconnecting there fixes it. */
+  accountsUrl: z.string().optional(),
 });
 export type ConnectionAppView = z.infer<typeof connectionAppView>;
 

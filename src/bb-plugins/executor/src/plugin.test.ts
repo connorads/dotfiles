@@ -529,6 +529,40 @@ test("checkAll verifies auth, discovers apps and accounts, flags unavailableApps
   } finally { await t.harness.lifecycle.dispose(); }
 });
 
+test("an app that needs reconnecting links to its Accounts tab, and the organisation is looked up once", async () => {
+  const t = await setup();
+  try {
+    const id = await t.connect("Northwind", "c_northwind");
+    const appId = "app_33333333-3333-3333-3333-333333333333";
+    const broken = (code: string) => t.executor.setSearchInventory({
+      namespaces: [], remaining: 1,
+      unavailableApps: [{ app: appId, name: "Mail", reason: JSON.stringify({ code, status: 409, message: "Broken." }) }],
+    });
+    const check = async () => {
+      await t.rpc("check", { id, force: true });
+      const connection = (await t.state()).connections.find((c) => c.id === id);
+      return { connection, app: connection?.health.apps.find((a) => a.app === "Mail") };
+    };
+
+    // Without the Executor app there is no lookup, so there is no link.
+    broken("OAuthReconnectRequired");
+    assert.equal((await check()).app?.accountsUrl, undefined);
+
+    t.executor.setOrganization("northwind");
+    const linked = await check();
+    assert.equal(linked.connection?.health.state, "degraded");
+    assert.equal(linked.app?.accountsUrl, `${linked.connection?.webUrl}/org/northwind/apps/${appId}?view=accounts`);
+
+    // The slug is remembered: a later lookup would answer with the new name.
+    t.executor.setOrganization("renamed");
+    assert.equal((await check()).app?.accountsUrl, linked.app?.accountsUrl);
+
+    // Reconnecting would not fix any other failure.
+    broken("AppEvaluationFailed");
+    assert.equal((await check()).app?.accountsUrl, undefined);
+  } finally { await t.harness.lifecycle.dispose(); }
+});
+
 test("checkAll merges skills({}) apps with search({ limit: 1 }) apps so multi-app connections list every app", async () => {
   const t = await setup();
   try {

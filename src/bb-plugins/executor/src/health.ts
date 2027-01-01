@@ -24,6 +24,22 @@ export function webUrlFor(rawUrl: string): string {
   }
 }
 
+/** An app's Accounts tab, on the same Executor the connection talks to. */
+export function accountsUrlFor(rawUrl: string, organization: string, appId: string): string {
+  return `${webUrlFor(rawUrl)}/org/${encodeURIComponent(organization)}/apps/${encodeURIComponent(appId)}?view=accounts`;
+}
+
+/** Arguments for Executor's `call` tool that read the connection's organisation. The Executor app answers it. */
+export const ORGANIZATION_CALL = { calls: { path: "tools.executor.context.get", input: {} } };
+
+/** The organisation's slug from an `ORGANIZATION_CALL` result, or null when the connection cannot read it. */
+export function parseOrganizationSlug(result: CallToolResult): string | null {
+  const execution = extractPayload(result)?.["execution"];
+  const call = isRecord(execution) ? execution["value"] : null;
+  if (!isRecord(call) || call["ok"] !== true || !isRecord(call["value"])) return null;
+  return stringOf(call["value"]["slug"]) ?? null;
+}
+
 /**
  * Turns Executor's `accounts` string (e.g. "service: acc_788a84e2-... (Connor (Read only))")
  * into a concise human label ("Connor (Read only)").
@@ -57,7 +73,7 @@ export function formatAccountLabel(raw: string | undefined): string | null {
 const UNDESCRIBED = "Check this app in Executor.";
 const MAX_REASON = 240;
 
-export type AppProblem = Pick<ConnectionAppView, "needsReconnect" | "details"> & { reason: string };
+export type AppProblem = Pick<ConnectionAppView, "needsReconnect" | "details" | "appId"> & { reason: string };
 
 /**
  * Turns an app's `reason` into one line a person can act on. Executor sends the same error as JSON, as a prose
@@ -301,7 +317,7 @@ function parseUnavailable(entry: unknown): { app: string; slug?: string; problem
     ?? slug;
   if (!app) return null;
   const problem = describeProblem(stringOf(entry["reason"]) ?? stringOf(entry["message"]) ?? stringOf(entry["error"]) ?? stringOf(entry["status"]));
-  return { app, ...(slug ? { slug } : {}), problem };
+  return { app, ...(slug ? { slug } : {}), problem: rawApp && isOpaqueId(rawApp) ? { ...problem, appId: rawApp } : problem };
 }
 
 function isOpaqueId(value: string): boolean {
