@@ -1,4 +1,5 @@
 {
   "ponytail-gain": "Benchmark scoreboard that reads upstream plugin hooks, which are not vendored.",
-  "ponytail-help": "Command list for the upstream plugin, which is not vendored."
+  "ponytail-help": "Command list for the upstream plugin, which is not vendored.",
+  "ponytail-task-to-pr": "Autonomous task-to-PR loop that pushes, posts review comments and resolves threads on GitHub. Not wanted."
 }
