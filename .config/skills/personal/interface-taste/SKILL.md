@@ -119,6 +119,9 @@ Apply these defaults unless the user or codebase explicitly dictates otherwise:
 | **Double-exposure morph** | Crossfading two faces at the same `top: 0` without clipping | Slice each face to its animated box with `clip-path: inset(...)` |
 | **Ghost text copy** | Mounting old + new digit text nodes during a flip | Render leaving digits via `::before { content: attr(data-leaving) }` or `.sr-only` + `aria-hidden` |
 | **Desynced spinner soup** | Staggering `animation-delay` across 15 parallel spinners | Lock all spinners to one phase (`startTime = 0` or shared APNG mask) + offscreen pause |
+| **Media remount flash** | Mounting a fresh `<video>` inside a lightbox while the inline player resets | Borrow the live `<video>` DOM node into the stage on open and return it on close; fly rect with compositor `transform` + `clip-path` |
+| **Pill count jitter** | Unmounting or shrinking status pills between back-to-back tool calls | Hold count drops (`1.0s` busy / `0.35s` idle) while adopting upward surges and urgent states immediately |
+| **Moat hover flicker** | Clearing cross-highlight immediately as the pointer crosses a 2px tile gap | Drive hover with an `idle \| active \| leaving` state machine and ~`115ms` leave grace |
 
 ## References
 
@@ -126,6 +129,6 @@ Read the relevant reference *before* writing code in that area:
 
 | When the task involves… | Read |
 |---|---|
-| Springs, shared `rAF` read/write loop, zero-reflow sidebars, `clip-path` height morphing, transition state machines, or slow-mo tuning | [references/motion-physics.md](references/motion-physics.md) |
-| Rolling/odometer counters, plural suffix morphing, interruptible steppers, GPU text shimmer, phase-locked spinners, safe-triangle flyouts, or edge-peek corridors | [references/micro-interactions.md](references/micro-interactions.md) |
+| Springs, shared `rAF` read/write loop, zero-reflow sidebars, `clip-path` height morphing, shared-element media flight + video borrowing, transition state machines, or slow-mo tuning | [references/motion-physics.md](references/motion-physics.md) |
+| Rolling/odometer counters, plural suffix morphing, interruptible steppers, GPU text shimmer, phase-locked spinners, safe-triangle flyouts, edge-peek corridors, drop hysteresis, or moat hover grace | [references/micro-interactions.md](references/micro-interactions.md) |
 | Light/dark neutral tokens, `0.5px` elevation + dark catchlights, button hover overlays, variable font micro-weights, `text-wrap-style`, flush alignment, or Chromium-safe hover scrollbars | [references/surfaces-and-chrome.md](references/surfaces-and-chrome.md) |

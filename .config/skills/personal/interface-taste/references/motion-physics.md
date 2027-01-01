@@ -196,3 +196,25 @@ Include in every transition machine:
 - A **safety fallback timeout** (slightly longer than CSS transition duration or
   spring settle time) in case `transitionend` never fires (hidden tab, zero-size
   element).
+
+## 6. Shared-Element Media Flight & Live `<video>` Borrowing
+
+Opening an inline image or video into a lightbox by fading a new element from
+the centre breaks spatial continuity and restarts video playback with a visible
+seek flash.
+
+- **Compositor-only flight.** Measure the source thumbnail rect once before open
+  and fly the stage element between source and landing rects using `transform`
+  and `clip-path` only (zero layout reflow). Drive edges with critically damped
+  springs and preserve momentum on mid-flight close or interruption.
+- **Decode timeout gate.** Wait briefly for image decode (capped at ~`1000ms`
+  fallback) before launching the flight so the image never pops in half-way
+  across the screen. On close, cross-fade cleanly behind a subtle veil if the
+  source thumbnail scrolled offscreen or changed aspect ratio.
+- **DOM-level `<video>` borrowing.** Move the live `<video>` element directly
+  from its inline container into the lightbox stage (leaving a sized holder in
+  its place so the timeline never shifts), reading `paused`, `muted` and
+  `controls` state before reparenting. On close, return the exact same `<video>`
+  node to its holder so playback continues with zero seek or restart flash.
+- **Standard DOM events only.** Listen for `seeked` (never `sought`) when
+  extracting canvas posters or refreshing paused scrub controls.

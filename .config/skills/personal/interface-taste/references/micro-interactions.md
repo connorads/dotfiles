@@ -242,3 +242,31 @@ crosses neighbouring rows. Don't let those rows steal focus immediately:
   context menu is open.
 - Clicking dock mid-peek keeps the sidebar right where it is and hands off to
   the docked panel spring seamlessly instead of closing and reopening.
+
+## 5. Settled-Count Drop Hysteresis & Moat Hover Grace
+
+### Drop Hysteresis for Live Activity Pills
+
+Back-to-back shells, tool calls or workers drop a counter to zero for a few
+hundred milliseconds between steps, causing composer pills to shrink, unmount
+and yank surrounding layout.
+
+- **Hold drops, never rises.** Adopt upward count changes and urgent states
+  (approvals, questions, failures) immediately. Hold count drops for ~`1.0s`
+  while the parent session is busy and ~`0.35s` once idle.
+- **Adopt immediately on explicit stop or open.** When the user opens the detail
+  panel or triggers a manual stop, drop held counts at once so the detail view
+  never contradicts the pill.
+- **Keep the state machine pure.** Expose `{ see(value, now, busy), tick(now),
+  dueAt }` so timers schedule one exact wake-up rather than polling.
+
+### Hover Leave-Grace Across Grid Moats
+
+In treemaps, stacked bars or dense grids with 2px gutters between tiles, naive
+`mouseenter`/`mouseleave` handlers flash cross-highlighted rows off and back on
+as the pointer crosses each gap.
+
+- Model hover as a pure three-state machine: `idle | active | leaving`.
+- On `leave`, enter `leaving` with a ~`115ms` grace timer while keeping the
+  active highlight steady; entering another tile switches directly to `active`
+  and cancels the timer, while timer expiry returns cleanly to `idle`.
