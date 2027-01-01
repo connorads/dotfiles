@@ -146,19 +146,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: Retire local workaround and move entry to archive. Markdown Details still stores user toggles by row, ordinal and summary. Its test simulates the historical settled and tail merge. Retain the shared store for remounts.
 - Evidence: Installed BB 0.50.1 `thread-detail-BHTBAR-8.js` (`incrementalBlocks` splitter) and [Markdown Details](../markdown-details/details.test.ts).
 
-### Selection-menu message actions have no success confirmation feedback
-
-- Found: 2026-12-30, draft-cards, BB 0.52.1
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: ready-to-retire
-- Category: sdk-gap
-- Upstream: none
-- Wanted: Give brief visual confirmation when a user triggers a copy action from `messageAction.experimental_selectionItem`.
-- Gap: Fixed in BB 0.52.1. confirm() is still a no-op from the selection menu, as documented. The entry's alternative ask was a toast helper, and that exists: import toast from sonner and call toast.success. BB's own Git plugin does this after copying a commit SHA.
-- Workaround: [app.tsx](../draft-cards/app.tsx) stays silent on success and surfaces `experimental_showErrorToast` only when copy fails. Retirement: The silent success path is still live in draft-cards. Replace it with toast.success and add sonner as a type-only devDependency, as claude-profiles does with 1.7.4.
-- Ask: Retire local workaround and move entry to archive. The silent success path is still live in draft-cards. Replace it with toast.success and add sonner as a type-only devDependency, as claude-profiles does with 1.7.4.
-- Evidence: `@get-bb/plugin-sdk` `ExperimentalMessageActionRunInput.confirm` JSDoc and [SelectionAction.test.tsx](../draft-cards/ui/SelectionAction.test.tsx).
-
 ## Open: SDK gaps
 
 ### No call returns a rendered Mermaid SVG
@@ -1323,13 +1310,13 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ### Antigravity threads lose all BB instructions after the first session resume
 
 - Found: 2027-01-01, global instructions, BB 0.52.0 (`provider-acp`)
-- Verified: 2027-01-02, BB 0.52.0 (observed); 0.52.1 and main 84723544 (code-read)
-- Status: open
+- Verified: 2027-01-02, BB 0.51.0 and 0.52.0 (observed); 0.52.1 and main 84723544 (code-read)
+- Status: tracked
 - Category: provider
-- Upstream: partial [#7537](https://github.com/get-bb/bb/issues/7537) (missing: a regression report; the issue is a wider feature request)
+- Upstream: exact [#10857](https://github.com/get-bb/bb/issues/10857)
 - Wanted: keep BB guide, plugin and `AGENTS.md` instructions in effect for the life of an Antigravity thread.
 - Gap: `provider-acp` sends `_meta.antigravity.systemPrompt.append` on `session/new` only. `session/load` and `session/resume` omit it, then clear `pendingInstructions`. This dates from BB 0.51.0, when [#8456](https://github.com/get-bb/bb/pull/8456) moved the text out of the first prompt. The appended prompt is not part of the conversation history, so nothing restores it. Resumed turns follow Antigravity's own prompt, which requires `file://` links. Rules in the native `~/.gemini/config/AGENTS.md` survive.
-- Workaround: none. Start a new thread to load current instructions.
+- Workaround: [agy-bb](../claude-profiles/README.md#instructions-after-a-resume) refuses the resume, then turns BB's fallback `session/new` into a resume that carries the current instructions. BB shows a false `could not restore the previous session` warning each time.
 - Ask: pass `systemPromptParams` on `session/load` and `session/resume` as well as `session/new`. With that one change, BB 0.52.0 and `agy` 1.5.30 apply the current instructions on each resume and keep the session history.
 - Evidence: `provider-acp/dist/host.js` in BB 0.51.0 and 0.52.0 (`systemPromptParams`, `pendingInstructions`); @thread:thr_rsip69fm6n, where Antigravity's `executor_metadata` holds the BB instructions for runs 0-2 and none of the 59 runs after the first resume.
 

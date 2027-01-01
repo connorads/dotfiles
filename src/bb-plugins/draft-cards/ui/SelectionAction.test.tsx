@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup } from '@testing-library/react';
+import { toast } from 'sonner';
 import { experimental_makeActionContext } from '@get-bb/plugin-sdk/testing';
 import {
   loadPluginApp,
@@ -13,6 +14,7 @@ import {
 } from '@get-bb/plugin-sdk/app';
 
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
 });
 
@@ -77,6 +79,7 @@ describe('copy-selection-for-slack', () => {
 
   it('copies a quoted multi-paragraph draft as an unquoted Slack message', async () => {
     const { action, inspection } = await setup();
+    const successToast = vi.spyOn(toast, 'success');
 
     const item = await runOn(action, {
       text: 'Rollout complete.\nQueue drained\nAlerts quiet',
@@ -90,6 +93,7 @@ describe('copy-selection-for-slack', () => {
         html: '<p>Rollout <strong>complete</strong>.</p><ul><li>Queue drained</li><li>Alerts quiet</li></ul>',
       },
     ]);
+    expect(successToast).toHaveBeenCalledWith('Copied for Slack');
     expect(inspection.experimental_errorToasts).toEqual([]);
   });
 
@@ -120,9 +124,11 @@ describe('copy-selection-for-slack', () => {
 
   it('shows one error toast when the clipboard write fails', async () => {
     const { action, inspection } = await setup({ experimental_copyToClipboard: async () => false });
+    const successToast = vi.spyOn(toast, 'success');
 
     await runOn(action, { text: 'Hello', markdown: '> Hello' });
 
+    expect(successToast).not.toHaveBeenCalled();
     expect(inspection.experimental_errorToasts).toHaveLength(1);
     expect(inspection.experimental_errorToasts[0]?.fallbackMessage).toBe("Couldn't copy for Slack");
   });

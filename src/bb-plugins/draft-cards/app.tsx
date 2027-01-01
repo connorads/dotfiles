@@ -3,6 +3,7 @@ import {
   experimental_MESSAGE_ACTION_GROUPS,
   experimental_showErrorToast,
 } from '@get-bb/plugin-sdk/app';
+import { toast } from 'sonner';
 import { writeClipboard } from './src/clipboard.ts';
 import { DESTINATION_META } from './src/formats.ts';
 import { buildSelectionPayload } from './src/selection.ts';
@@ -37,7 +38,10 @@ export default definePluginApp(app => {
       return {
         label: DESTINATION_META.slack.copyLabel,
         run: async () => {
-          if (await writeClipboard(payload)) return;
+          if (await writeClipboard(payload)) {
+            toast.success('Copied for Slack');
+            return;
+          }
           const fallbackMessage = "Couldn't copy for Slack";
           experimental_showErrorToast({ error: new Error(fallbackMessage), fallbackMessage });
         },
