@@ -7,7 +7,8 @@ const timing = z.object({
 });
 const calls = z.array(timing.extend({ label: z.string(), childThreadId: z.string().nullable() }));
 const run = timing.extend({
-  name: z.string(), phases: z.array(z.object({ calls })), unphasedCalls: calls,
+  name: z.string(), unphasedCalls: calls,
+  phases: z.array(z.object({ title: z.string(), detail: z.string().nullish(), calls })), currentPhase: z.string().nullish(),
 });
 export const runsSchema = z.object({ runs: z.array(run) });
 export const viewSchema = z.object({ run: run.nullable() });
@@ -16,18 +17,46 @@ export type Run = z.infer<typeof run>;
 /** Projects are filled in once the threads are known. */
 const blank = { last: null, approvals: 0, questions: 0, requests: 0, runId: null, projectId: null, projectName: null };
 
+type Call = z.infer<typeof calls>[number];
+
+export const isSettled = ({ status }: Pick<Run, 'status'>) => status !== 'queued' && status !== 'running';
+export const callsOf = (value: Run) => [...value.phases.flatMap(phase => phase.calls), ...value.unphasedCalls];
+
+/** A phase has no status of its own in BB. It reads as idle once it ends with any call that did not succeed, which the call itself reports. */
+function phaseSpan(value: Run, calls: Call[], current: boolean): Pick<Activity, 'state' | 'start' | 'end'> {
+  const starts = calls.flatMap(call => call.startedAt ?? []);
+  const start = starts.length ? Math.min(...starts) : null;
+  if (!isSettled(value) && (current || calls.some(call => call.status === 'running'))) return { state: 'running', start, end: null };
+  if (!isSettled(value) && !calls.every(isSettled)) return { state: 'queued', start, end: null };
+  const ends = calls.flatMap(call => call.finishedAt ?? []);
+  return {
+    state: calls.every(call => call.status === 'succeeded') ? 'succeeded' : 'idle', start,
+    end: ends.length ? Math.max(...ends) : null,
+  };
+}
+
 export function runRows(owner: string, value: Run): Activity[] {
   const base = { ...blank, runId: value.id };
   const root: Activity = {
     ...base, id: value.id, kind: 'workflow', parentId: null, threadId: owner, title: value.name,
     state: value.status, start: value.startedAt, end: value.finishedAt, error: value.error,
   };
-  const workers = [...value.phases.flatMap(phase => phase.calls), ...value.unphasedCalls];
-  return [root, ...workers.map((worker): Activity => ({
-    ...base, id: value.id + '/' + worker.id, parentId: root.id, kind: 'worker',
+  const workers = (calls: Call[], parentId: string) => calls.map((worker): Activity => ({
+    ...base, id: value.id + '/' + worker.id, parentId, kind: 'worker',
     title: worker.label, state: worker.status, threadId: worker.childThreadId ?? owner,
     start: worker.startedAt, end: worker.finishedAt, error: worker.error,
-  }))];
+  }));
+  const phases = value.phases.flatMap(({ title, detail, calls }, index) => {
+    const current = !isSettled(value) && value.currentPhase === title;
+    // A phase without calls has not started, unless the run is in it.
+    if (!calls.length && !current) return [];
+    const row: Activity = {
+      ...base, id: value.id + '/phase/' + title, parentId: root.id, threadId: null, kind: 'phase', title, error: null,
+      phase: { number: index + 1, detail: detail ?? null }, ...phaseSpan(value, calls, current),
+    };
+    return [row, ...workers(calls, row.id)];
+  });
+  return [root, ...phases, ...workers(value.unphasedCalls, root.id)];
 }
 
 export const failureWindow = 60 * 60_000;
@@ -76,10 +105,10 @@ export function automationFailures(result: z.infer<typeof automationSchema>): Au
   });
 }
 
-/** The failed run behind a summary. Each run has its own row, so a later failure never takes over a selected one. */
+/** The failed run behind a summary. Each run has its own row, so a later failure never takes over a selected one. It keeps the ID of its summary, which may have been dismissed. */
 export function withRun({ source, row }: AutomationFailure, run: AutomationRun): Activity {
   return {
-    ...row, id: 'automation/' + source.id + '/' + run.startedAt, runId: run.id, threadId: run.threadId,
+    ...row, id: 'automation/' + source.id + '/' + run.startedAt, summaryId: row.id, runId: run.id, threadId: run.threadId,
     start: run.startedAt, end: run.finishedAt, error: diagnostic([run.error, run.output].filter(Boolean).join('\n')) || null,
   };
 }
@@ -98,21 +127,40 @@ export interface Thread {
   createdAt: number;
 }
 
-// A call without a child links to its origin for navigation only.
+// A call without a child links to its origin for navigation only. A Code Mode group borrows the thread of its origin in the same way.
 export function threadTargets(items: readonly Activity[]) {
-  const origins = new Map(items.filter(row => row.kind === 'workflow').map(row => [row.id, row.threadId]));
+  const origins = new Map<string, string | null>();
+  for (const row of items) {
+    if (row.kind === 'workflow') origins.set(row.id, row.threadId);
+    // Each phase follows its run in the list.
+    if (row.kind === 'phase' && row.parentId) origins.set(row.id, origins.get(row.parentId) ?? null);
+  }
   const targets = new Map<string, Activity>();
   for (const row of items) {
-    if (!row.threadId || row.kind === 'workflow' || targets.has(row.threadId)) continue;
+    if (!row.threadId || row.kind === 'workflow' || row.kind === 'codemode' || targets.has(row.threadId)) continue;
     if (row.parentId && origins.get(row.parentId) === row.threadId) continue;
     targets.set(row.threadId, row);
   }
   return targets;
 }
 
+const codeModePlugin = 'bb-codemode';
+
+/** Stands for the Code Mode work one thread started. Finished workers leave, so nothing here tells when that work began. */
+function codeModeGroup(origin: string, row: Activity | undefined, threads: readonly Thread[]): Activity {
+  const thread = row ? undefined : threads.find(({ id }) => id === origin);
+  const title = thread?.title ?? thread?.titleFallback;
+  return {
+    ...blank, id: 'codemode/' + origin, parentId: row?.id ?? null, threadId: origin, kind: 'codemode',
+    title: title ? 'Code Mode: ' + title : 'Code Mode', state: 'idle', start: null, end: null, error: null,
+  };
+}
+
 export function mergeThreads(workflows: Activity[], threads: readonly Thread[]) {
   const anchors = threadTargets(workflows);
   const children: Activity[] = [];
+  /** Code Mode workers, with the thread that started them. */
+  const spawned = new Map<Activity, string>();
   function include(thread: Thread, parent: string | null, kind: Activity['kind']) {
     const id = 'thread/' + thread.id;
     const row: Activity = {
@@ -123,13 +171,18 @@ export function mergeThreads(workflows: Activity[], threads: readonly Thread[]) 
       start: thread.status === 'pending' ? null : thread.createdAt,
       end: null, error: null,
     };
+    if (parent && thread.originPluginId === codeModePlugin) {
+      row.title = row.title.replace(/^Code Mode: /, '');
+      row.parentId = null;
+      spawned.set(row, parent);
+    }
     anchors.set(thread.id, row);
     children.push(row);
   }
   for (const thread of threads) {
     const parent = thread.parentThreadId ?? thread.lifecycleOwnerThreadId;
     if (anchors.has(thread.id)) continue;
-    if (thread.visibility === 'hidden' && thread.originPluginId !== 'bb-codemode' && thread.originPluginId !== 'workflows') continue;
+    if (thread.visibility === 'hidden' && thread.originPluginId !== codeModePlugin && thread.originPluginId !== 'workflows') continue;
     if (!thread.hasPendingInteraction && !(parent && ['active', 'starting', 'stopping'].includes(thread.status))) continue;
     include(thread, parent, parent ? 'worker' : 'thread');
   }
@@ -140,5 +193,12 @@ export function mergeThreads(workflows: Activity[], threads: readonly Thread[]) 
     }
   }
   for (const row of children) row.parentId = row.parentId && (anchors.get(row.parentId)?.id ?? null);
-  return [...workflows, ...children];
+  const groups = new Map<string, Activity>();
+  for (const [row, origin] of spawned) {
+    const group = groups.get(origin) ?? codeModeGroup(origin, anchors.get(origin), threads);
+    groups.set(origin, group);
+    row.parentId = group.id;
+    if (row.state === 'running') group.state = 'running';
+  }
+  return [...workflows, ...groups.values(), ...children];
 }

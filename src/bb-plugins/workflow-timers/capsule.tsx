@@ -113,7 +113,8 @@ interface CapsuleProps {
   stale?: boolean;
   busy: boolean;
   open: boolean;
-  onOpen: () => void;
+  /** Receives the capsule, so a quick peek can sit above it. */
+  onOpen: (capsule: HTMLElement) => void;
 }
 
 /** Takes no space when there is nothing to show. */
@@ -139,9 +140,9 @@ export function Capsule({ counts, place = 'here', also = null, stale = false, bu
   return <div className="wt-lane">
     <button type="button" className="wt-capsule"
       aria-label={'Open orchestration tree, ' + description} title={description}
-      aria-expanded={open} aria-haspopup="dialog" onClick={onOpen}
+      aria-expanded={open} aria-haspopup="dialog" onClick={event => onOpen(event.currentTarget)}
       onKeyDown={event => {
-        if (event.key === 'ArrowDown') { event.preventDefault(); onOpen(); }
+        if (event.key === 'ArrowDown') { event.preventDefault(); onOpen(event.currentTarget); }
       }}>
       <span className="wt-surface">
         {parts.map(({ count, name }) => <span key={name} className="wt-part" data-status={name} data-alert={isAlert(name) || undefined}>
@@ -170,10 +171,13 @@ export function Outage({ loaded, retrying, retry }: { loaded: boolean; retrying:
   </div>;
 }
 
-export function Breadcrumbs({ items, threadId, go }: {
-  items: readonly Activity[]; threadId: string | null; go: (id: string) => void;
+export function Breadcrumbs({ items, lineage = [], threadId, go }: {
+  items: readonly Activity[];
+  /** The finished run around this thread, once it has left the activity. */
+  lineage?: readonly Activity[];
+  threadId: string | null; go: (id: string) => void;
 }) {
-  const trail = siblings(items, threadId);
+  const trail = siblings(items, threadId) ?? siblings(lineage, threadId);
   if (!trail) return null;
   const { current, previous, next, parent, index, total } = trail;
   return <nav className="wt-crumbs" aria-label="Worker ancestry">

@@ -1,7 +1,8 @@
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
+import { z } from 'zod';
 import type { Activity } from './activity';
 import {
-  automationFailures, automationRunsSchema, automationSchema, failureWindow, isRecent, mergeThreads,
+  automationFailures, automationRunsSchema, automationSchema, callsOf, failureWindow, isRecent, isSettled, mergeThreads,
   runRows, runsSchema, threadTargets, viewSchema, withRun, type Run, type Thread,
 } from './snapshot';
 import { classifyInteraction } from './request-kind';
@@ -25,11 +26,23 @@ async function batch<T>(items: T[], read: (item: T) => Promise<void>, signal: Ab
 
 /** Changes when a run or one of its calls moves on. */
 const progress = (runs: readonly Run[]) => runs.map(run => [
-  run.id, run.status, ...[...run.phases.flatMap(phase => phase.calls), ...run.unphasedCalls].map(call => call.id + call.status),
+  run.id, run.status, run.currentPhase, ...callsOf(run).map(call => call.id + call.status),
 ].join()).join('|');
 
 type Requests = Pick<Activity, 'approvals' | 'questions' | 'requests'>;
 const counter = { approval: 'approvals', question: 'questions', request: 'requests' } as const;
+
+/** What the Workflows plugin stores on each worker it spawns. */
+const workerSchema = z.object({ runId: z.string(), originThreadId: z.string() });
+type WorkerOrigin = z.infer<typeof workerSchema>;
+
+/** Keeps the newest entries, because a server can outlive thousands of runs. */
+function remember<V>(map: Map<string, V>, key: string, value: V) {
+  map.delete(key);
+  map.set(key, value);
+  const [oldest] = map.keys();
+  if (map.size > 200) map.delete(oldest);
+}
 
 /** `onChange` runs when a check finds that a run moved on, or that its runs became unreadable or readable again. */
 export function activitySource(sdk: BbPluginApi['sdk'], onChange: () => void = () => {}) {
@@ -39,6 +52,11 @@ export function activitySource(sdk: BbPluginApi['sdk'], onChange: () => void = (
   const ending = new Map<string, string>();
   const failed = new Map<string, { owner: string; run: Run }>();
   const pending = new Map<string, Requests>();
+  /** The latest event read from each running worker. */
+  const events = new Map<string, number>();
+  const origins = new Map<string, WorkerOrigin | null>();
+  /** Finished runs whose workers have been on screen. */
+  const finished = new Map<string, Run>();
   const projectOf = new Map<string, string>();
   let projectNames = new Map<string, string>();
   /** The latest failure of each automation, and the reading it came from. */
@@ -94,10 +112,16 @@ export function activitySource(sdk: BbPluginApi['sdk'], onChange: () => void = (
     }
   }
 
-  async function terminal(threadId: string, runId: string | null, signal: AbortSignal) {
+  /** One run by ID, or the latest run of a thread. */
+  async function runView(threadId: string, runId: string | null, signal: AbortSignal) {
     const { run } = await sdk.plugins.callRpc({
       pluginId: 'workflows', method: 'workflowRunView', input: { threadId, runId }, outputSchema: viewSchema, signal,
     });
+    return run;
+  }
+
+  async function terminal(threadId: string, runId: string | null, signal: AbortSignal) {
+    const run = await runView(threadId, runId, signal);
     if (runId) ending.delete(runId);
     if (run?.status !== 'failed' || (run.finishedAt ?? run.startedAt ?? 0) < Date.now() - failureWindow) return;
     failed.set(run.id, { owner: threadId, run });
@@ -152,11 +176,14 @@ export function activitySource(sdk: BbPluginApi['sdk'], onChange: () => void = (
   /** Names are decoration. A failed lookup leaves the ID and is retried by the next scan. */
   async function withProjects(items: Activity[], signal: AbortSignal) {
     const byId = new Map(items.map(row => [row.id, row]));
-    const placed = items.map(row => {
-      const parent = row.parentId ? byId.get(row.parentId) : undefined;
-      const thread = [row.threadId, parent?.threadId].find(id => id && projectOf.has(id));
-      return { ...row, projectId: row.projectId ?? (thread ? projectOf.get(thread) ?? null : null) };
-    });
+    function projectFor(row: Activity) {
+      for (let at: Activity | undefined = row; at; at = at.parentId ? byId.get(at.parentId) : undefined) {
+        const project = at.projectId ?? (at.threadId && projectOf.get(at.threadId));
+        if (project) return project;
+      }
+      return null;
+    }
+    const placed = items.map(row => ({ ...row, projectId: projectFor(row) }));
     if (placed.some(row => row.projectId && !row.projectName && !projectNames.has(row.projectId))) {
       try {
         const projects = await sdk.projects.list({ includePersonal: true, signal });
@@ -170,10 +197,16 @@ export function activitySource(sdk: BbPluginApi['sdk'], onChange: () => void = (
     const waiting = new Set(threads.filter(thread => thread.hasPendingInteraction).map(thread => thread.id));
     for (const id of pending.keys()) if (!waiting.has(id)) pending.delete(id);
     const jobs: (() => Promise<void>)[] = [];
-    for (const [id, row] of threadTargets(items)) {
+    const targets = threadTargets(items);
+    for (const id of events.keys()) if (!targets.has(id)) events.delete(id);
+    for (const [id, row] of targets) {
       if (row.kind === 'worker' && row.state === 'running') jobs.push(async () => {
+        row.eventUnreadable = true;
+        row.last = events.get(id) ?? null;
         const [latest] = await sdk.threads.events.list({ threadId: id, order: 'desc', limit: '1', signal });
+        delete row.eventUnreadable;
         row.last = latest?.createdAt ?? null;
+        if (latest) events.set(id, latest.createdAt);
       });
       if (!waiting.has(id)) continue;
       Object.assign(row, pending.get(id));
@@ -224,11 +257,40 @@ export function activitySource(sdk: BbPluginApi['sdk'], onChange: () => void = (
     return read;
   }
 
+  async function originOf(threadId: string, signal: AbortSignal) {
+    const known = origins.get(threadId);
+    if (known !== undefined) return known;
+    const parsed = workerSchema.safeParse(await sdk.threads.getPluginMetadata({ threadId, pluginId: 'workflows', signal }));
+    const origin = parsed.success ? parsed.data : null;
+    remember(origins, threadId, origin);
+    return origin;
+  }
+
+  /** The run a worker belongs to, for its breadcrumb. Null when it could not be read. */
+  async function lineage(threadId: string): Promise<Activity[] | null> {
+    const signal = AbortSignal.timeout(12000);
+    try {
+      const origin = await originOf(threadId, signal);
+      if (!origin) return [];
+      const { runId, originThreadId } = origin;
+      const run = finished.get(runId) ?? await runView(originThreadId, runId, signal);
+      if (!run) return [];
+      if (isSettled(run)) remember(finished, runId, run);
+      return runRows(originThreadId, run);
+    } catch {
+      return null;
+    }
+  }
+
   /** `force` skips the shared cache, for a change the plugin events do not report. */
   async function read(threadId: string | null, { force = false } = {}): Promise<Snapshot> {
     if (force) invalidate();
     const result = await shared();
-    if (!threadId || active.has(threadId)) return result;
+    return threadId ? withLatestRun(threadId, result) : result;
+  }
+
+  async function withLatestRun(threadId: string, result: Snapshot): Promise<Snapshot> {
+    if (active.has(threadId)) return result;
     try {
       const latest = await terminal(threadId, null, AbortSignal.timeout(12000));
       if (!latest || result.items.some(item => item.id === latest.id)) return result;
@@ -237,5 +299,5 @@ export function activitySource(sdk: BbPluginApi['sdk'], onChange: () => void = (
       return { ...result, partial: true };
     }
   }
-  return { check, read, invalidate };
+  return { check, read, lineage, invalidate };
 }

@@ -14,6 +14,8 @@ function createFakePort(initialActive: Record<string, boolean> = {}) {
   const published: string[][] = [];
   const checked: string[] = [];
   let candidates: string[] = [];
+  let complete = true;
+  const reported: boolean[] = [];
   let failIds = new Set<string>();
 
   const port: WorkflowActivityPort = {
@@ -23,7 +25,10 @@ function createFakePort(initialActive: Record<string, boolean> = {}) {
       return active.get(threadId) ?? false;
     },
     async listInitialCandidateThreadIds() {
-      return [...candidates];
+      return { threadIds: [...candidates], complete };
+    },
+    reportDiscovery(result) {
+      reported.push(result);
     },
     publishActiveThreads(threadIds) {
       published.push([...threadIds]);
@@ -35,8 +40,10 @@ function createFakePort(initialActive: Record<string, boolean> = {}) {
     active,
     published,
     checked,
-    setCandidates(ids: string[]) {
+    reported,
+    setCandidates(ids: string[], all = true) {
       candidates = ids;
+      complete = all;
     },
     setFailIds(ids: string[]) {
       failIds = new Set(ids);
@@ -105,7 +112,8 @@ test('coalesces concurrent checks for the same thread without dropping the later
       }
       return Promise.resolve(false);
     },
-    listInitialCandidateThreadIds: async () => [],
+    listInitialCandidateThreadIds: async () => ({ threadIds: [], complete: true }),
+    reportDiscovery: () => {},
     publishActiveThreads: ids => published.push([...ids]),
   };
 
@@ -208,7 +216,8 @@ test('stops polling and ignores late in-flight probes after disposal', async () 
       new Promise<boolean>(resolve => {
         resolveProbe = resolve;
       }),
-    listInitialCandidateThreadIds: async () => [],
+    listInitialCandidateThreadIds: async () => ({ threadIds: [], complete: true }),
+    reportDiscovery: () => {},
     publishActiveThreads: ids => published.push([...ids]),
   };
 
@@ -220,4 +229,41 @@ test('stops polling and ignores late in-flight probes after disposal', async () 
 
   expect(tracker.listActiveThreadIds()).toEqual([]);
   expect(published).toEqual([]);
+});
+
+test('an incomplete discovery is reported, and retried without repeating checks until it completes', async () => {
+  vi.useFakeTimers();
+  const fake = createFakePort({ thr_2: true });
+  fake.setCandidates(['thr_1'], false);
+  const tracker = createWorkflowActivityTracker(fake.port, { pollIntervalMs: 5_000 });
+  await tracker.seed();
+  expect(fake.reported).toEqual([false]);
+
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(fake.checked).toEqual(['thr_1']);
+  fake.setCandidates(['thr_1', 'thr_2']);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(fake.reported.at(-1)).toBe(true);
+  expect(fake.checked).toEqual(['thr_1', 'thr_2']);
+  expect(tracker.listActiveThreadIds()).toEqual(['thr_2']);
+  tracker.dispose();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a discovery that throws counts as incomplete', async () => {
+  vi.useFakeTimers();
+  const fake = createFakePort();
+  let online = false;
+  const tracker = createWorkflowActivityTracker({ ...fake.port, listInitialCandidateThreadIds: async () => {
+    if (!online) throw new Error('Offline');
+    return { threadIds: [], complete: true };
+  } }, { pollIntervalMs: 5_000 });
+  await tracker.seed();
+  expect(fake.reported).toEqual([false]);
+  online = true;
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(fake.reported).toEqual([false, true]);
+  // Nothing is active or unresolved, so polling stops.
+  expect(vi.getTimerCount()).toBe(0);
+  tracker.dispose();
 });

@@ -17,6 +17,11 @@ export const rpcContract = defineRpcContract({
     }),
     output: z.object({ items: z.array(activitySchema), partial: z.boolean() }),
   },
+  /** The run around a worker that the activity no longer lists. Empty outside a workflow, and null when it could not be read. */
+  lineage: {
+    input: z.object({ threadId: z.string() }),
+    output: z.object({ rows: z.array(activitySchema).nullable() }),
+  },
   activeWorkflowThreads: {
     input: z.object({}),
     output: activeWorkflowThreadsSchema,

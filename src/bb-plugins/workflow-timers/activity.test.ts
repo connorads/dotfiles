@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest';
 import {
-  buildTree, capsuleView, failureDraft, hereRoots, repairPlan, siblings, visibleRows, type Activity,
+  buildTree, canDismiss, capsuleView, failureDraft, hasFlag, hereRoots, peekView, repairPlan, siblings, visibleRows, type Activity,
 } from './activity';
-import { mergeThreads, automationFailures, runRows, runsSchema, automationSchema } from './snapshot';
+import { mergeThreads, automationFailures, runRows, runsSchema, automationSchema, threadTargets } from './snapshot';
 
 const root: Activity = {
   id: 'release', parentId: null, threadId: 'owner', kind: 'workflow', title: 'Release',
@@ -55,9 +55,162 @@ test('matches stock run views with phases, missing worker IDs and unphased calls
     unphasedCalls: [{ ...call, id: 'b', status: 'failed', error: 'No host', childThreadId: null }],
   }] });
   const rows = runRows('owner', runs[0]);
-  expect(rows.map(row => row.threadId)).toEqual(['owner', 'builder', 'owner']);
-  expect(rows[2].error).toBe('No host');
-  expect(rows[1].parentId).toBe(rows[0].id);
+  expect(rows.map(row => row.kind)).toEqual(['workflow', 'phase', 'worker', 'worker']);
+  expect(rows.map(row => row.threadId)).toEqual(['owner', null, 'builder', 'owner']);
+  expect(rows[3].error).toBe('No host');
+  expect(rows.map(row => row.parentId)).toEqual([null, rows[0].id, rows[1].id, rows[0].id]);
+});
+
+const call = (id: string, status: string, change: object = {}) =>
+  ({ id, label: id, childThreadId: id, status, startedAt: 10, finishedAt: status === 'running' || status === 'queued' ? null : 20, error: null, ...change });
+const phased = (change: object = {}) => runsSchema.parse({ runs: [{
+  id: 'release', name: 'Release', status: 'running', startedAt: 0, finishedAt: null, error: null, currentPhase: 'Test', unphasedCalls: [],
+  phases: [
+    { title: 'Build', detail: 'Compile it', calls: [call('a', 'succeeded'), call('b', 'succeeded', { startedAt: 5, finishedAt: 40 })] },
+    { title: 'Test', detail: null, calls: [call('c', 'running'), call('d', 'queued', { startedAt: null })] },
+    { title: 'Publish', detail: null, calls: [] },
+  ], ...change,
+}] }).runs[0];
+const phaseRows = (change?: object) => runRows('owner', phased(change)).filter(row => row.kind === 'phase');
+
+test('phases keep their position, span their calls and appear once they have work or are current', () => {
+  expect(phaseRows()).toMatchObject([
+    { title: 'Build', phase: { number: 1, detail: 'Compile it' }, state: 'succeeded', start: 5, end: 40, threadId: null },
+    { title: 'Test', phase: { number: 2, detail: null }, state: 'running', start: 10, end: null },
+  ]);
+  // BB appends phases a script never declared, so an unstarted one says nothing about the total.
+  expect(phaseRows({ currentPhase: 'Publish' }).at(-1)).toMatchObject({ title: 'Publish', phase: { number: 3 }, state: 'running' });
+});
+
+test('a phase never claims a result its calls do not support', () => {
+  const broken = [{ title: 'Build', detail: null, calls: [call('a', 'succeeded'), call('b', 'failed')] }];
+  expect(phaseRows({ phases: broken, currentPhase: null })[0].state).toBe('idle');
+  // A phase between calls is still the current one.
+  expect(phaseRows({ phases: broken, currentPhase: 'Build' })[0]).toMatchObject({ state: 'running', end: null });
+  expect(phaseRows({ phases: broken, currentPhase: 'Build', status: 'failed' })[0].state).toBe('idle');
+});
+
+test('phase rows add no counts of their own, and their workers still roll up to the run', () => {
+  const rows = runRows('owner', phased()).map(row => row.threadId === 'c' ? { ...row, approvals: 1 } : row);
+  const tree = buildTree(rows, 0);
+  expect(tree.counts).toMatchObject({ workflows: 1, running: 0, approvals: 1, failed: 0 });
+  expect(tree.roots[0].children.map(row => [row.title, row.counts.approvals])).toEqual([['Build', 0], ['Test', 1]]);
+  expect(visibleRows(tree, 'Attention', new Set()).map(row => row.title)).toEqual(['c']);
+});
+
+test('breadcrumbs skip phases, so the pager covers the whole run', () => {
+  const rows = runRows('owner', phased());
+  expect(siblings(rows, 'c')).toMatchObject({ parent: { id: 'release' }, previous: { title: 'b' }, next: { title: 'd' }, index: 2, total: 4 });
+});
+
+test('the owner of a phased run keeps its own requests, apart from a call that borrows its thread', () => {
+  const rows = runRows('owner', phased({ phases: [{ title: 'Build', detail: null, calls: [call('a', 'running', { childThreadId: null })] }] }));
+  expect([...threadTargets(rows).keys()]).toEqual([]);
+});
+
+test('a worker whose events cannot be read is unknown, never quiet or stalled', () => {
+  const unread = { ...quiet, eventUnreadable: true };
+  const tree = buildTree([unread], 601000);
+  expect(tree.roots[0]).toMatchObject({ status: 'unknown', silence: null });
+  expect(tree.counts).toMatchObject({ running: 1, quiet: 0, stalled: 0 });
+  expect(buildTree([{ ...unread, approvals: 1 }], 0).roots[0].status).toBe('approval');
+});
+
+test('a dismissed run leaves with its settled workers, but live work and requests below it stay', () => {
+  const items: Activity[] = [{ ...root, state: 'failed' }, { ...child, state: 'failed', runId: 'release' },
+    { ...child, id: 'asking', state: 'failed', runId: 'release', questions: 1 }, { ...child, id: 'stray' }, failed];
+  const tree = buildTree(items, 0, new Set(['release']));
+  expect(tree.roots.map(row => row.id)).toEqual(['asking', 'failed', 'stray']);
+  expect(tree.counts.questions).toBe(1);
+  expect(tree.dismissed).toEqual(['release']);
+  expect(buildTree(items, 0, new Set(['gone'])).dismissed).toEqual([]);
+  // The failed call under the run was dismissed with it. Only its question is left.
+  expect(tree.roots[0].status).toBe('question');
+  expect(tree.counts.failed).toBe(1);
+});
+
+test('a dismissed failure that still waits for approval counts only as the approval', () => {
+  const waiting: Activity = { ...child, state: 'failed', runId: 'release', approvals: 1 };
+  const before = buildTree([root, waiting], 0);
+  expect(before.counts).toMatchObject({ approvals: 1, failed: 1 });
+  const tree = buildTree([root, waiting], 0, new Set(['build']));
+  const [row] = tree.roots[0].children;
+  expect(tree.counts).toMatchObject({ approvals: 1, failed: 0 });
+  expect(row.status).toBe('approval');
+  expect([hasFlag(row, 'approval'), hasFlag(row, 'failed')]).toEqual([true, false]);
+  expect(tree.dismissed).toEqual(['build']);
+});
+
+test('a dismissed call stays in its live run without counting, and only known failures can be dismissed', () => {
+  const broken: Activity = { ...child, state: 'failed', runId: 'release' };
+  const tree = buildTree([root, broken, { ...quiet, last: null }], 0, new Set(['build', 'check', 'release']));
+  expect(tree.roots[0].children.map(row => row.status)).toEqual(['dismissed', 'running']);
+  expect(tree.counts.failed).toBe(0);
+  expect(visibleRows(tree, 'Attention', new Set())).toEqual([]);
+  expect(tree.dismissed).toEqual(['build']);
+  expect([broken, { ...root, state: 'failed' as const }, failed].every(canDismiss)).toBe(true);
+  expect([root, { ...broken, runId: null }, { ...failed, kind: 'thread' as const }].some(canDismiss)).toBe(false);
+});
+
+const codemode = (id: string, change: object = {}) => ({ id, parentThreadId: 'owner', lifecycleOwnerThreadId: null, title: 'Code Mode: ' + id, titleFallback: null,
+  status: 'active', hasPendingInteraction: false, visibility: 'visible', originPluginId: 'bb-codemode', createdAt: 0, ...change });
+const origin = codemode('owner', { parentThreadId: null, title: 'Tidy imports', originPluginId: null, status: 'idle' });
+
+test('Code Mode workers of one origin share a root row that opens the origin', () => {
+  const rows = mergeThreads([], [codemode('lint'), codemode('synth', { visibility: 'hidden', parentThreadId: null, lifecycleOwnerThreadId: 'owner' }), origin]);
+  expect(rows).toMatchObject([
+    { kind: 'codemode', title: 'Code Mode: Tidy imports', threadId: 'owner', parentId: null, state: 'running' },
+    { title: 'lint', parentId: rows[0].id }, { title: 'synth', parentId: rows[0].id },
+  ]);
+  expect(siblings(rows, 'lint')).toMatchObject({ parent: { threadId: 'owner' }, total: 2 });
+  expect(hereRoots(buildTree(rows, 0), 'owner').map(row => row.kind)).toEqual(['codemode']);
+  expect(buildTree(rows, 0).counts).toMatchObject({ running: 2, workflows: 0 });
+});
+
+test('a Code Mode group sits below its origin when that thread already has a row', () => {
+  const waiting = { ...origin, hasPendingInteraction: true };
+  const rows = mergeThreads([], [codemode('lint'), waiting]);
+  const group = rows.find(row => row.kind === 'codemode');
+  expect(group).toMatchObject({ title: 'Code Mode', parentId: 'thread/owner' });
+  // Requests belong to the origin thread, never to the group that borrows its ID.
+  expect(threadTargets(rows).get('owner')?.kind).toBe('thread');
+});
+
+test('the quick peek lists the most urgent work first and counts a failed run once', () => {
+  const items: Activity[] = [{ ...root, state: 'failed' }, { ...child, state: 'failed', runId: 'release' }, { ...quiet, parentId: null },
+    { ...child, id: 'asking', parentId: null, threadId: 'asker', questions: 1 }, { ...blocked, parentId: null }, { ...failed, threadId: 'nightly' }];
+  const peek = peekView(buildTree(items, 601000), 'owner', []);
+  expect(slots(peek)).toEqual(['publish', 'asking', 'release']);
+  expect(peek.more).toBe(2);
+  expect(peek.here).toEqual(new Set(['release', 'build']));
+});
+
+const slots = ({ slots }: ReturnType<typeof peekView>) => slots.map(row => row?.id ?? null);
+const asking = (id: string): Activity => ({ ...blocked, id, parentId: null, threadId: id });
+
+test('a refresh never moves the rows a quick peek already shows', () => {
+  const tree = buildTree([failed, { ...quiet, parentId: null }, asking('late')], 601000);
+  expect(slots(peekView(tree, null, ['failed', 'check', 'gone']))).toEqual(['failed', 'check', 'late']);
+  // Quiet work never asks for anyone.
+  expect(slots(peekView(buildTree([root, { ...quiet, last: 400000 }], 601000), null, [null, null, 'check']))).toEqual([null, null, null]);
+});
+
+test('a settled row gives its own slot to the next one waiting, and every other row keeps its slot', () => {
+  const view = (held: (string | null)[], ...ids: string[]) => peekView(buildTree(ids.map(asking), 0), null, held);
+  expect(slots(view([], 'a', 'b', 'c', 'd'))).toEqual(['a', 'b', 'c']);
+  expect(view([], 'a', 'b', 'c', 'd').more).toBe(1);
+  expect(slots(view(['a', 'b', 'c'], 'b', 'c', 'd'))).toEqual(['d', 'b', 'c']);
+  expect(slots(view(['a', 'b', 'c'], 'a', 'c', 'd'))).toEqual(['a', 'd', 'c']);
+  // With nothing else waiting the slot stays empty, then takes whatever arrives.
+  expect(slots(view(['a', 'b', 'c'], 'a', 'c'))).toEqual(['a', null, 'c']);
+  expect(slots(view(['a', null, 'c'], 'a', 'c', 'e'))).toEqual(['a', 'e', 'c']);
+});
+
+test('the quick peek grows upwards from the capsule, so a new row joins at the top', () => {
+  const view = (held: (string | null)[], ...ids: string[]) => slots(peekView(buildTree(ids.map(asking), 0), null, held));
+  expect(view([], 'a')).toEqual([null, null, 'a']);
+  expect(view([null, null, 'a'], 'a', 'b')).toEqual([null, 'b', 'a']);
+  expect(view([null, null, 'a'], 'a', 'b', 'c')).toEqual(['b', 'c', 'a']);
 });
 
 test('only surfaces failed automation summaries, including scripts without a thread', () => {

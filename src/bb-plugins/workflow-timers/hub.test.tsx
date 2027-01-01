@@ -2,9 +2,10 @@
 import { act } from 'react';
 import type { PluginComposerScope } from '@get-bb/plugin-sdk/app';
 import { renderSlot } from '@get-bb/plugin-sdk/testing/app';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { buildTree, type Activity } from './activity';
 import { rpcContract } from './contracts';
+import { readDismissals, saveDismissals, settleDismissals } from './dismissals';
 import { OrchestrationTree } from './tree';
 import { ActivityPreview } from './preview';
 import { Breadcrumbs, Capsule, Status, Elapsed, duration, useNews } from './capsule';
@@ -14,7 +15,11 @@ const key = (key: string) => act(() => {
 });
 const click = (element: HTMLElement) => act(() => element.click());
 const selected = () => document.querySelector('[aria-selected=true]')?.textContent;
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+beforeEach(() => {
+  // Node 26 defines its own localStorage, undefined without a flag, which hides jsdom's.
+  vi.stubGlobal('localStorage', (globalThis as unknown as { jsdom: { window: Window } }).jsdom.window.localStorage);
+});
+afterEach(() => { vi.useRealTimers(); localStorage.clear(); vi.unstubAllGlobals(); });
 
 /** Stands in for BB's thread change feed. */
 function changes() {
@@ -66,7 +71,8 @@ test('preview uses the actual modal, keyboard scopes, folds, child navigation an
     key('Escape');
     expect(document.activeElement).toBe(trigger);
     click(trigger);
-    key('j');
+    // Past both phases, to the first worker of the open one.
+    for (let step = 0; step < 3; step++) key('j');
     key('Enter');
     const nav = view.getByRole('navigation');
     const text = nav.textContent;
@@ -558,12 +564,16 @@ test('a submitting composer offers a copy, so the label matches what the button 
 });
 
 /** The window-level hub with one composer, as BB mounts them. */
-async function mount({ activity, threadId = 'owner', projectId = 'atlas', scope = { kind: 'thread', threadId } }: {
-  activity: () => { items: Activity[]; partial: boolean }; threadId?: string; projectId?: string; scope?: PluginComposerScope;
+async function mount({ activity, lineage = () => [], threadId = 'owner', projectId = 'atlas', scope = { kind: 'thread', threadId } }: {
+  activity: () => { items: Activity[]; partial: boolean }; lineage?: (threadId: string) => Activity[] | null;
+  threadId?: string; projectId?: string; scope?: PluginComposerScope;
 }) {
   const { ActivityHub, Dock } = await import('./hub');
   const feed = changes();
-  const options = { composer: { scope, text: 'Keep me' }, context: { threadId: scope.kind === 'new-thread' ? null : threadId, projectId } };
+  const ancestry = (input: unknown) => ({ rows: lineage(rpcContract.lineage.input.parse(input).threadId) });
+  const options = {
+    composer: { scope, text: 'Keep me' }, context: { threadId: scope.kind === 'new-thread' ? null : threadId, projectId }, rpc: { lineage: ancestry },
+  };
   /** One entry per read: whether it asked to skip the shared snapshot. */
   const reads: boolean[] = [];
   const dock = renderSlot({ component: Dock }, {}, options);
@@ -783,4 +793,418 @@ test('the modal keeps every key from BB and leaves browser editing alone', () =>
     for (const letter of ['a', 'c', 'v']) expect(press({ key: letter, metaKey: true }).defaultPrevented).toBe(false);
     expect(behind).not.toHaveBeenCalled();
   } finally { view.unmount(); document.removeEventListener('keydown', behind); }
+});
+
+const phase = (number: number, title: string, change: Partial<Activity> = {}): Activity =>
+  ({ ...base, id: 'release/phase/' + title, parentId: 'release', threadId: null, kind: 'phase', title, phase: { number, detail: null }, ...change });
+const inPhase = (title: string, id: string, change: Partial<Activity> = {}) => worker(id, { parentId: 'release/phase/' + title, runId: 'release', ...change });
+const done = { state: 'succeeded', end: 1000 } as const;
+const releaseRun = [
+  base, phase(1, 'Build', done), inPhase('Build', 'Compile', done), inPhase('Build', 'Bundle', done),
+  phase(2, 'Test'), inPhase('Test', 'Unit', done), inPhase('Test', 'Browser'), worker('Tidy up'),
+];
+
+test('finished phases start folded, the active one starts open and each says how far it is', () => {
+  const { view, refresh } = renderTree(releaseRun);
+  try {
+    expect(titles()).toEqual(['Release', 'Build', 'Test', 'Unit', 'Browser', 'Tidy up']);
+    const [, build, test] = view.getAllByRole('treeitem');
+    expect([build, test].map(row => [row.getAttribute('aria-expanded'), row.querySelector('.wt-state')?.textContent]))
+      .toEqual([['false', 'Phase 1 \u00b7 2 of 2 done'], ['true', 'Phase 2 \u00b7 1 of 2 done']]);
+    click(build);
+    key('ArrowRight');
+    key('ArrowRight');
+    expect(selected()).toContain('Compile');
+    key('ArrowLeft');
+    key('ArrowLeft');
+    expect(titles()).toHaveLength(6);
+    // A phase that ends while the tree is open never folds under the reader.
+    refresh(releaseRun.map(row => row.title === 'Test' || row.title === 'Browser' ? { ...row, ...done } : row));
+    expect(titles()).toContain('Browser');
+  } finally { view.unmount(); }
+});
+
+test('a finished phase with a failure stays open, and so does the only phase of a run', () => {
+  const broken = releaseRun.map(row => row.title === 'Bundle' ? { ...row, state: 'failed' as const } : row);
+  const first = renderTree(broken);
+  try { expect(titles()).toContain('Bundle'); } finally { first.view.unmount(); }
+  const only = renderTree([base, phase(1, 'Build', done), inPhase('Build', 'Compile', done)]);
+  try { expect(titles()).toContain('Compile'); } finally { only.view.unmount(); }
+});
+
+test('a phase opens its run, and a worker names both', () => {
+  const { view, go } = renderTree(releaseRun);
+  try {
+    click(view.getByRole('treeitem', { name: /^Test/ }));
+    click(view.getByRole('button', { name: 'Open workflow' }));
+    key('Enter');
+    expect(go.mock.calls).toEqual([['owner'], ['owner']]);
+    click(view.getByRole('treeitem', { name: /Browser/ }));
+    expect(view.container.querySelector('dl')?.textContent).toMatch(/Part ofReleasePhaseTest/);
+  } finally { view.unmount(); }
+});
+
+test('a phase already called Phase does not repeat its number, and one without calls is starting', () => {
+  const { view } = renderTree([base, phase(1, 'Phase 1: Build')]);
+  try {
+    expect(view.getAllByRole('treeitem')[1].querySelector('.wt-state')?.textContent).toBe('starting');
+  } finally { view.unmount(); }
+});
+
+test('an unreadable worker says so without raising an alert', () => {
+  const { view } = renderTree([base, worker('Build', { eventUnreadable: true, last: 1000 })], 900_000);
+  try {
+    click(view.getByRole('treeitem', { name: /Build/ }));
+    expect(selected()).toContain('unknown');
+    expect(view.getByText(/events could not be read/)).toBeTruthy();
+    expect(view.container.querySelector('dl')?.textContent).toContain('Last known event');
+    expect(view.getByRole('button', { name: 'Attention' }).textContent).toBe('Attention');
+  } finally { view.unmount(); }
+});
+
+test('a Code Mode group opens the thread that started it', () => {
+  const group: Activity = { ...base, id: 'codemode/owner', kind: 'codemode', title: 'Code Mode: Tidy imports', start: null };
+  const { view, go } = renderTree([group, worker('lint', { parentId: group.id })]);
+  try {
+    expect(view.getByText('Code Mode')).toBeTruthy();
+    click(view.getByRole('button', { name: 'Open origin thread' }));
+    expect(go).toHaveBeenCalledWith('owner');
+  } finally { view.unmount(); }
+  // Below the origin's own row the group borrows that thread, and still names where it leads.
+  const nested = renderTree([{ ...base, id: 'thread/owner', kind: 'thread', title: 'Tidy' }, { ...group, parentId: 'thread/owner' }, worker('lint', { parentId: group.id })]);
+  try {
+    click(nested.view.getByRole('treeitem', { name: /Code Mode/ }));
+    click(nested.view.getByRole('button', { name: 'Open origin thread' }));
+    expect(nested.go).toHaveBeenCalledWith('owner');
+  } finally { nested.view.unmount(); }
+});
+
+test('a dismissed failure leaves the capsule and the tree, survives a reload and can be restored', async () => {
+  const items = [nightly, { ...nightly, id: 'spelling', title: 'Spelling' }];
+  const activity = () => ({ items, partial: false });
+  const app = await mount({ activity });
+  try {
+    click(app.dock.getByRole('button'));
+    click(app.hub.getByRole('button', { name: 'Dismiss' }));
+    expect(titles()).toEqual(['Spelling']);
+    expect(selected()).toContain('Spelling');
+    expect(app.hub.getByText('Dismissed Link check')).toBeTruthy();
+    expect(capsuleText()).toBe('1 failedelsewhere');
+    key('d');
+    expect(capsuleText()).toBeNull();
+    expect(app.hub.queryAllByRole('treeitem')).toHaveLength(0);
+  } finally { app.unmount(); }
+  const again = await mount({ activity });
+  const { openTree } = await import('./hub');
+  try {
+    expect(again.dock.queryByRole('button')).toBeNull();
+    act(() => openTree());
+    click(again.hub.getByRole('button', { name: 'Restore 2 dismissed' }));
+    expect(titles()).toEqual(['Link check', 'Spelling']);
+    expect(again.hub.queryByRole('button', { name: /^Restore/ })).toBeNull();
+    expect(document.activeElement).toBe(again.hub.getByRole('tree'));
+  } finally { again.unmount(); }
+});
+
+test('only failures offer Dismiss', () => {
+  const view = renderSlot({ component: OrchestrationTree }, {
+    tree: buildTree([base, worker('Publish', { approvals: 1 })], 0), go: vi.fn(), fix: vi.fn(), close: vi.fn(), dismiss: vi.fn(),
+  });
+  try {
+    expect(view.queryByRole('button', { name: 'Dismiss' })).toBeNull();
+  } finally { view.unmount(); }
+});
+
+test('a dismissal holds for the session when the browser blocks storage', async () => {
+  const items = [nightly, { ...nightly, id: 'spelling', title: 'Spelling' }];
+  const app = await mount({ activity: () => ({ items, partial: false }) });
+  const writes = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Blocked'); });
+  try {
+    click(app.dock.getByRole('button'));
+    key('d');
+    await app.feed.emit('status-changed');
+    expect(titles()).toEqual(['Spelling']);
+  } finally { writes.mockRestore(); saveDismissals({}); app.unmount(); }
+});
+
+test('a refresh writes to storage only when a dismissal expires', async () => {
+  const app = await mount({ activity: () => ({ items: [nightly], partial: false }) });
+  const writes = vi.spyOn(Storage.prototype, 'setItem');
+  try {
+    await app.feed.emit('status-changed');
+    expect(writes).not.toHaveBeenCalled();
+    saveDismissals({ gone: 0 });
+    await app.feed.emit('status-changed');
+    expect(readDismissals()).toEqual({});
+  } finally { writes.mockRestore(); app.unmount(); }
+});
+
+test('dismissals expire with their failure, and a damaged store starts empty', () => {
+  const hour = 3_600_000;
+  const listed = [worker('listed')];
+  saveDismissals({ old: 0, listed: 0, fresh: hour });
+  expect(readDismissals()).toEqual({ old: 0, listed: 0, fresh: hour });
+  expect(settleDismissals(readDismissals(), listed, { now: hour + 1, complete: true })).toEqual({ listed: 0, fresh: hour });
+  // An incomplete reading cannot tell whether a failure has gone.
+  expect(settleDismissals(readDismissals(), [], { now: hour + 1, complete: false })).toEqual(readDismissals());
+  const [stored] = Object.keys(localStorage);
+  localStorage.setItem(stored, '{"a":"b"}');
+  expect(readDismissals()).toEqual({});
+  localStorage.setItem(stored, 'nonsense');
+  expect(readDismissals()).toEqual({});
+});
+
+const capsuleText = () => document.querySelector('.wt-capsule')?.textContent ?? null;
+test('the preview covers a folded phase, a dismissible failure and the quick peek', () => {
+  const view = renderSlot({ component: ActivityPreview }, { initialView: 'peek', opens: 'peek' });
+  try {
+    expect(peekTitles()).toEqual(['Publish preview', 'Nightly link check']);
+    click(view.getByRole('button', { name: 'Dismiss' }));
+    click(view.getByRole('button', { name: 'See all' }));
+    expect(view.getByRole('treeitem', { name: /^Prepare Phase 1/ }).getAttribute('aria-expanded')).toBe('false');
+    expect(titles()).not.toContain('Nightly link check');
+    click(view.getByRole('button', { name: 'Restore 1 dismissed' }));
+    expect(titles()).toContain('Nightly link check');
+  } finally { view.unmount(); }
+});
+
+const phone = () => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width: 640px') }));
+const peekTitles = () => Array.from(document.querySelectorAll('.wt-peek .wt-title')).map(title => title.textContent);
+
+test('on a phone the capsule opens a quick peek, and See all opens the tree', async () => {
+  phone();
+  const items = [base, worker('Publish', { approvals: 1 }), worker('Lint', { questions: 1 }), worker('Build'), nightly, { ...nightly, id: 'spelling', title: 'Spelling' }];
+  const app = await mount({ activity: () => ({ items, partial: false }) });
+  try {
+    const capsule = app.dock.getByRole('button');
+    capsule.focus();
+    click(capsule);
+    const card = app.hub.getByRole('dialog', { name: 'Needs you' });
+    expect(peekTitles()).toEqual(['Publish', 'Lint', 'Link check']);
+    expect(card.textContent).toContain('1 more needs you');
+    expect(card.textContent).toContain('1 workflow \u00b7 1 running');
+    expect(app.hub.queryByRole('tree')).toBeNull();
+    click(app.hub.getByRole('button', { name: 'See all' }));
+    expect(app.hub.getByRole('dialog', { name: 'Orchestration tree' })).toBeTruthy();
+    expect(app.hub.getAllByRole('treeitem').length).toBeGreaterThan(4);
+    key('Escape');
+    expect(app.hub.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(capsule);
+  } finally { app.unmount(); }
+});
+
+test('the command palette opens the tree even on a phone', async () => {
+  phone();
+  const app = await mount({ activity: () => ({ items: [nightly], partial: false }) });
+  const { openTree } = await import('./hub');
+  try {
+    act(() => openTree());
+    expect(app.hub.getByRole('tree')).toBeTruthy();
+  } finally { app.unmount(); }
+});
+
+test('each quick peek item has one action that reaches the right place', async () => {
+  phone();
+  const items = [base, worker('Publish', { approvals: 1 }), { ...nightly, projectId: 'docs', projectName: 'Docs' }];
+  const app = await mount({ activity: () => ({ items, partial: false }) });
+  const open = () => click(app.dock.getByRole('button'));
+  try {
+    open();
+    await act(async () => { app.hub.getByRole('button', { name: 'Copy repair prompt' }).click(); });
+    expect(app.hub.getByRole('status').textContent).toBe('Repair prompt copied. Paste it into a thread in Docs.');
+    expect(app.hub.composer.text).toBe('Keep me');
+    click(app.hub.getByRole('button', { name: 'Review approval' }));
+    expect(app.hub.navigateCalls[0]).toMatchObject({ threadId: 'Publish' });
+    expect(app.hub.queryByRole('dialog')).toBeNull();
+  } finally { app.unmount(); }
+});
+
+test('the quick peek names where outside work belongs, and repairs into this draft', async () => {
+  phone();
+  const app = await mount({ threadId: 'other', activity: () => ({ items: [{ ...base, title: 'Docs run' }, worker('Publish', { approvals: 1 }), nightly], partial: false }) });
+  try {
+    click(app.dock.getByRole('button'));
+    const [publish, check] = app.hub.getAllByRole('listitem');
+    expect(publish.textContent).toContain('Docs run');
+    expect(check.textContent).toContain('Atlas');
+    await act(async () => { app.hub.getByRole('button', { name: 'Fix in this thread' }).click(); });
+    expect(app.hub.composer.text).toMatch(/^Keep me\n\nInvestigate/);
+    expect(app.hub.queryByRole('dialog')).toBeNull();
+  } finally { app.unmount(); }
+});
+
+test('dismissing in the quick peek updates the capsule, and Escape or the backdrop closes it', async () => {
+  phone();
+  const items = [nightly, worker('Publish', { parentId: null, approvals: 1 })];
+  const app = await mount({ activity: () => ({ items, partial: false }) });
+  const open = () => click(app.dock.getByRole('button'));
+  try {
+    open();
+    expect(app.hub.getAllByRole('button', { name: 'Dismiss' })).toHaveLength(1);
+    click(app.hub.getByRole('button', { name: 'Dismiss' }));
+    expect(peekTitles()).toEqual(['Publish']);
+    expect(app.hub.getByRole('dialog').contains(document.activeElement)).toBe(true);
+    expect(capsuleText()).toBe('1 approvalelsewhere');
+    key('Escape');
+    expect(app.hub.queryByRole('dialog')).toBeNull();
+    open();
+    click(app.hub.getByRole('dialog'));
+    expect(app.hub.queryByRole('dialog')).toBeNull();
+    open();
+    click(app.hub.getByRole('button', { name: 'Close' }));
+    expect(app.hub.queryByRole('dialog')).toBeNull();
+  } finally { app.unmount(); }
+});
+
+test('a quick peek with only healthy work says that nothing needs you', async () => {
+  phone();
+  const app = await mount({ threadId: 'other', activity: () => ({ items: [base, worker('Build')], partial: true }) });
+  try {
+    click(app.dock.getByRole('button'));
+    const card = app.hub.getByRole('dialog', { name: 'Nothing needs you' });
+    expect(card.textContent).toContain('1 workflow \u00b7 1 running');
+    expect(card.textContent).toContain('Some activity is unavailable');
+  } finally { app.unmount(); }
+});
+
+const finishedRun = releaseRun.map(row => ({ ...row, ...done }));
+const ancestry = (threadId: string) => finishedRun.some(row => row.threadId === threadId) ? finishedRun : [];
+
+test('a worker keeps its breadcrumb after its run succeeds', async () => {
+  let items = releaseRun;
+  const asked: string[] = [];
+  const app = await mount({ threadId: 'Unit', activity: () => ({ items, partial: false }), lineage: id => { asked.push(id); return ancestry(id); } });
+  const crumb = () => app.dock.queryByRole('group', { name: 'Worker 3 of 5 in Release' });
+  try {
+    expect(crumb()).toBeTruthy();
+    expect(asked).toEqual([]);
+    items = [];
+    await app.feed.emit('status-changed');
+    expect(crumb()).toBeTruthy();
+    expect(app.dock.queryByRole('button', { name: /Open orchestration tree/ })).toBeNull();
+    await app.feed.emit('status-changed');
+    expect(asked).toEqual(['Unit']);
+  } finally { app.unmount(); }
+});
+
+test('each worker in a split view keeps its own breadcrumb, whichever thread has focus', async () => {
+  const app = await mount({ threadId: 'unrelated', scope: { kind: 'thread', threadId: 'Unit' }, activity: () => ({ items: [], partial: false }), lineage: ancestry });
+  const { Dock } = await import('./hub');
+  const pane = (threadId: string) => renderSlot({ component: Dock }, {}, {
+    composer: { scope: { kind: 'thread', threadId } }, context: { threadId: 'unrelated' }, rpc: { lineage: () => ({ rows: ancestry(threadId) }) },
+  });
+  const browser = pane('Browser');
+  const unrelated = pane('unrelated');
+  try {
+    expect(await browser.findByRole('group', { name: 'Worker 4 of 5 in Release' })).toBeTruthy();
+    expect(app.dock.getByRole('group', { name: 'Worker 3 of 5 in Release' })).toBeTruthy();
+    await app.feed.emit('status-changed');
+    expect(app.dock.getByRole('group', { name: 'Worker 3 of 5 in Release' })).toBeTruthy();
+    expect(unrelated.container.querySelector('nav')).toBeNull();
+  } finally { browser.unmount(); unrelated.unmount(); app.unmount(); }
+});
+
+test('a breadcrumb that could not be read is tried again after the next refresh', async () => {
+  let online = false;
+  const app = await mount({ threadId: 'Unit', activity: () => ({ items: [], partial: false }), lineage: id => online ? ancestry(id) : null });
+  try {
+    expect(app.dock.queryByRole('navigation')).toBeNull();
+    online = true;
+    await app.feed.emit('status-changed');
+    expect(app.dock.getByRole('navigation')).toBeTruthy();
+  } finally { app.unmount(); }
+});
+
+test('an incomplete reading never forgets what was dismissed', async () => {
+  let items = [nightly];
+  let partial = false;
+  const app = await mount({ activity: () => ({ items, partial }) });
+  const old = { nightly: Date.now() - 3_600_001 };
+  try {
+    saveDismissals(old);
+    items = [];
+    partial = true;
+    await app.feed.emit('status-changed');
+    expect(readDismissals()).toEqual(old);
+    items = [nightly];
+    await app.feed.emit('status-changed');
+    expect(capsuleText()).not.toContain('failed');
+    items = [];
+    partial = false;
+    await app.feed.emit('status-changed');
+    expect(readDismissals()).toEqual({});
+  } finally { app.unmount(); }
+});
+
+test('a failed call that waits for approval can be dismissed, and its approval stays', async () => {
+  const items = [base, worker('Publish', { state: 'failed', runId: 'release', approvals: 1 })];
+  const app = await mount({ activity: () => ({ items, partial: false }) });
+  try {
+    click(app.dock.getByRole('button', { name: /1 approval, 1 failed/ }));
+    click(app.hub.getByRole('treeitem', { name: /Publish/ }));
+    click(app.hub.getByRole('button', { name: 'Dismiss' }));
+    expect(capsuleText()).toBe('1 approval');
+    expect(selected()).toContain('Publish');
+    expect(app.hub.queryByRole('button', { name: 'Dismiss' })).toBeNull();
+    expect(app.hub.getByText('Dismissed Publish')).toBeTruthy();
+    expect(app.hub.getByRole('button', { name: 'Review approval' })).toBeTruthy();
+    key('!');
+    expect(app.hub.queryByRole('button', { name: '1 failed' })).toBeNull();
+    expect(titles()).toEqual(['Publish']);
+  } finally { app.unmount(); }
+});
+
+test('a dismissed automation stays dismissed once its run is read, or when only its summary is left', async () => {
+  const summary: Activity = { ...nightly, id: 'automation/check/unverified/1,2', threadId: null, start: null };
+  const verified: Activity = { ...nightly, id: 'automation/check/1', runId: 'run-1', summaryId: summary.id };
+  let items = [summary];
+  const app = await mount({ activity: () => ({ items, partial: false }) });
+  const show = async (...next: Activity[]) => { items = next; await app.feed.emit('status-changed'); };
+  try {
+    click(app.dock.getByRole('button'));
+    key('d');
+    expect(capsuleText()).toBeNull();
+    await show(verified);
+    expect(capsuleText()).toBeNull();
+    click(app.hub.getByRole('button', { name: 'Restore 1 dismissed' }));
+    expect(titles()).toEqual(['Link check']);
+    await show(summary);
+    await show(verified);
+    expect(titles()).toEqual(['Link check']);
+    // The run is a new row, so it has to be selected before anything acts on it.
+    key('d');
+    expect(titles()).toEqual(['Link check']);
+    key('j');
+    key('d');
+    await show(summary);
+    expect(capsuleText()).toBeNull();
+    // An edit gives the same run a new summary.
+    await show({ ...verified, summaryId: 'automation/check/unverified/1,3' });
+    expect(capsuleText()).toBeNull();
+    await show({ ...verified, id: 'automation/check/9', summaryId: 'automation/check/unverified/9,9' });
+    expect(capsuleText()).toContain('1 failed');
+  } finally { app.unmount(); }
+});
+
+test('a settled row in the quick peek hands its slot to the next one, and the other buttons stay', async () => {
+  phone();
+  const asking = (id: string) => worker(id, { parentId: null, approvals: 1 });
+  let items = ['A', 'B', 'C', 'D'].map(asking);
+  const app = await mount({ activity: () => ({ items, partial: false }) });
+  const rows = () => app.hub.getAllByRole('listitem').map(row => row.querySelector('.wt-title')?.textContent ?? null);
+  const settle = async (...left: string[]) => { items = left.map(asking); await app.feed.emit('interactions-changed'); };
+  try {
+    click(app.dock.getByRole('button'));
+    expect(rows()).toEqual(['A', 'B', 'C']);
+    await settle('B', 'C', 'D');
+    expect(rows()).toEqual(['D', 'B', 'C']);
+    await settle('D', 'C');
+    expect(rows()).toEqual(['D', null, 'C']);
+    // The card rests on the capsule, so a gap above every other row can close without moving them.
+    await settle('C');
+    expect(rows()).toEqual(['C']);
+    await settle();
+    expect(app.hub.getByRole('dialog', { name: 'Nothing needs you' })).toBeTruthy();
+    expect(app.hub.queryByRole('list')).toBeNull();
+  } finally { app.unmount(); }
 });

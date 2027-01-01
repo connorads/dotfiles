@@ -33,7 +33,7 @@
 }
 .wt-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-.wt-lane, .wt-dialog, .wt-crumbs {
+.wt-lane, .wt-dialog, .wt-peek, .wt-crumbs {
   --wt-line: var(--border-seam, light-dark(#e1e1e1, #343434));
   --wt-bg: var(--popover, light-dark(#fff, #1a1a1a));
   --wt-fg: var(--foreground, light-dark(#222, #eee));
@@ -52,11 +52,11 @@
   color: var(--wt-fg); font: 440 12.5px/1.4 var(--font-sans, system-ui);
   font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
 }
-:is(.wt-dialog, .wt-lane, .wt-crumbs) button {
+:is(.wt-dialog, .wt-peek, .wt-lane, .wt-crumbs) button {
   appearance: none; color: inherit; background: transparent; border: 0; border-radius: 6px;
   font: inherit; font-weight: 530; cursor: default; min-height: 28px; padding: 0 9px;
 }
-:is(.wt-dialog, .wt-lane, .wt-crumbs) :focus-visible { outline: 2px solid var(--wt-ring); outline-offset: -2px; }
+:is(.wt-dialog, .wt-peek, .wt-lane, .wt-crumbs) :focus-visible { outline: 2px solid var(--wt-ring); outline-offset: -2px; }
 .wt-glyph {
   display: block; flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor;
   stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
@@ -64,16 +64,16 @@
 
 /* Status marks. Borders draw the dots because forced colours drop backgrounds.
    A solid red mark is a finished failure. A stalled worker is still alive, so it keeps an open ring and a neutral fill. */
-:is(.wt-lane, .wt-dialog) :is([data-status=approval], [data-status=question], [data-status=request]) { color: var(--wt-warn); }
-:is(.wt-lane, .wt-dialog) :is([data-status=failed], [data-status=stalled]) { color: var(--wt-error); }
+:is(.wt-lane, .wt-dialog, .wt-peek) :is([data-status=approval], [data-status=question], [data-status=request]) { color: var(--wt-warn); }
+:is(.wt-lane, .wt-dialog, .wt-peek) :is([data-status=failed], [data-status=stalled]) { color: var(--wt-error); }
 .wt-dialog [data-status=quiet] { color: var(--wt-muted); }
-:is(.wt-lane, .wt-dialog) [data-status=stalled] { --wt-tint: color-mix(in oklab, var(--wt-fg) 8%, var(--wt-bg)); }
+:is(.wt-lane, .wt-dialog, .wt-peek) [data-status=stalled] { --wt-tint: color-mix(in oklab, var(--wt-fg) 8%, var(--wt-bg)); }
 .wt-dot {
   position: relative; box-sizing: border-box; flex: none; width: 6px; height: 6px;
   border: 3px solid currentColor; border-radius: 50%; color: var(--wt-muted);
 }
 .wt-dot[data-status=running] { color: var(--wt-ok); }
-.wt-dot:is([data-status=stalled], [data-status=quiet], [data-status=queued], [data-status=idle]) { border-width: 1.5px; }
+.wt-dot:is([data-status=stalled], [data-status=quiet], [data-status=queued], [data-status=idle], [data-status=unknown]) { border-width: 1.5px; }
 @keyframes wt-breathe {
   from { opacity: .5; transform: scale(1); }
   70%, to { opacity: 0; transform: scale(2.6); }
@@ -146,6 +146,49 @@
 .wt-crumbs strong { flex: 0 1 auto; min-width: 0; font-weight: 560; color: var(--wt-fg); }
 .wt-steps { display: flex; align-items: center; flex: none; margin-inline-start: 4px; font-size: 11.5px; }
 .wt-steps button { display: grid; place-items: center; min-width: 28px; padding: 0; }
+
+/* Quick peek. The card sits above the capsule that opened it, at --wt-left and --wt-bottom. */
+.wt-peek {
+  --wt-left: 8px; --wt-bottom: 8px;
+  position: fixed; inset: auto auto max(var(--wt-bottom), env(safe-area-inset-bottom, 0px)) var(--wt-left); margin: 0; padding: 0;
+  box-sizing: border-box; width: min(400px, calc(100vw - 16px)); max-width: none; pointer-events: auto;
+  max-height: calc(100dvh - var(--wt-bottom) - max(8px, env(safe-area-inset-top, 0px)));
+  overflow: hidden; background: var(--wt-bg); border: 0; border-radius: 14px; transform-origin: 20% 100%;
+  box-shadow: var(--bbp-elevation-overlay, 0 0 0 .5px var(--wt-line), 0 16px 48px #0004);
+}
+.wt-peek:focus { outline: none; }
+.wt-peek[open] { display: flex; flex-direction: column; }
+.wt-peek::backdrop { background: light-dark(#0003, #0007); }
+.wt-peek, .wt-peek::backdrop { transition: opacity .18s var(--wt-ease), transform .18s var(--wt-ease); }
+@starting-style {
+  .wt-peek[open] { opacity: 0; transform: translateY(6px) scale(.98); }
+  .wt-peek[open]::backdrop { opacity: 0; }
+}
+.wt-peek button { min-height: 44px; }
+.wt-peek header { display: flex; flex: none; align-items: center; justify-content: space-between; padding-inline-start: 14px; }
+.wt-peek h2 { margin: 0; font-size: 13px; line-height: 1.4; font-weight: 580; }
+.wt-peek .wt-close { display: grid; place-items: center; min-width: 44px; color: var(--wt-muted); }
+.wt-peek ul { flex: 0 1 auto; min-height: 0; margin: 0; padding: 0 14px; overflow: hidden auto; overscroll-behavior: contain; list-style: none; }
+/* Every slot has the same height, so a row that leaves never moves the others. */
+.wt-peek li { box-sizing: border-box; height: 98px; padding-block: 10px 5px; border-top: 1px solid var(--wt-line); }
+.wt-peek .wt-vacant { display: grid; place-items: center start; color: var(--wt-muted); }
+.wt-peek h3 { margin: 0; font-size: 14px; line-height: 1.35; font-weight: 560; white-space: nowrap; }
+.wt-peek li p { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 1px 0 0; white-space: nowrap; color: var(--wt-muted); }
+.wt-peek li .wt-status { flex: none; font-size: 12px; }
+.wt-peek li .wt-status::first-letter { text-transform: uppercase; }
+.wt-peek li .wt-path { font-size: 12px; }
+.wt-peek li .wt-path::before { content: '\b7'; margin-inline-end: 6px; }
+.wt-peek .wt-actions { gap: 8px; padding: 0; border: 0; }
+/* The transparent edge keeps a 44px target around a lighter 34px button. */
+.wt-peek .wt-actions button {
+  padding: 0 13px; border: 5px solid transparent; border-inline-width: 0; border-radius: 8px / 13px; background-clip: padding-box;
+  background-color: color-mix(in oklab, var(--wt-fg) 8%, var(--wt-bg));
+}
+.wt-peek .wt-actions button:first-of-type { color: var(--wt-bg); background-color: var(--wt-fg); font-weight: 580; }
+.wt-peek footer { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; padding-inline: 14px 5px; border-top: 1px solid var(--wt-line); }
+.wt-peek footer p { display: flex; flex-wrap: wrap; gap: 0 10px; min-width: 0; margin: 0; padding-block: 6px; color: var(--wt-muted); }
+.wt-peek footer strong { font-weight: 560; color: var(--wt-fg); }
+.wt-peek footer button { flex: none; }
 
 /* Orchestration tree */
 .wt-dialog {
@@ -229,6 +272,8 @@
 .wt-row[aria-selected=true] .wt-title { color: var(--wt-fg); }
 .wt-time { grid-column: 5; text-align: right; font-size: 12px; color: var(--wt-muted); }
 .wt-state { display: flex; align-items: center; gap: 8px; }
+/* A dashed ring reads as a gap in the data. Quiet and stalled workers keep a solid one. */
+.wt-dot[data-status=unknown] { border-style: dashed; }
 .wt-status, .wt-rollup { font-size: 11.5px; font-weight: 440; color: var(--wt-muted); white-space: nowrap; }
 .wt-status[data-alert], .wt-rollup [data-status]:not([data-status=quiet]) { font-weight: 560; }
 :is(.wt-row, .wt-alerts) .wt-status[data-alert] { padding: 1px 6px; border-radius: 5px; font-size: 11px; background: var(--wt-tint); }
@@ -281,7 +326,9 @@
 .wt-dialog .wt-actions button:first-of-type { color: var(--wt-bg); background: var(--wt-fg); border-color: transparent; font-weight: 580; }
 
 .wt-notice p { margin: 0; padding: 8px 14px; border-top: 1px solid var(--wt-line); }
-.wt-dialog footer { display: flex; flex: none; flex-wrap: wrap; gap: 4px 16px; padding: 7px 14px; border-top: 1px solid var(--wt-line); color: var(--wt-muted); font-size: 11.5px; }
+.wt-keys { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.wt-dialog .wt-restore { margin: -4px -8px -4px auto; min-height: 26px; padding-inline: 8px; font-weight: 440; text-decoration: underline; text-underline-offset: 2px; }
+.wt-dialog footer { display: flex; flex: none; align-items: center; gap: 4px 16px; padding: 7px 14px; border-top: 1px solid var(--wt-line); color: var(--wt-muted); font-size: 11.5px; }
 .wt-dialog kbd {
   display: inline-block; box-sizing: border-box; min-width: 18px; margin-inline-end: 3px; padding: 0 4px; text-align: center;
   font: 440 11px/1.4 var(--font-mono, ui-monospace, monospace); color: var(--wt-muted); border-radius: 4px; background: color-mix(in oklab, var(--wt-fg) 7%, transparent); box-shadow: inset 0 0 0 1px var(--wt-line);
@@ -295,6 +342,8 @@
   .wt-state { display: contents; }
   .wt-state .wt-status { grid-column: 4; }
   .wt-state .wt-rollup { grid-area: 2 / 3 / 3 / 6; white-space: normal; }
+  /* The order of the rows already shows the position. It stays in the accessible name. */
+  .wt-number { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @container wt-tree (max-width: 900px) {
   .wt-head { flex-wrap: wrap; gap: 0 8px; padding-bottom: 8px; }
@@ -318,7 +367,7 @@
   .wt-detail { padding: 4px 14px 14px; }
   .wt-actions { padding: 0 14px 12px; border-top: 0; }
   .wt-body[data-expanded=true] .wt-actions { padding-top: 11px; border-top: 1px solid var(--wt-line); }
-  .wt-dialog footer { display: none; }
+  .wt-keys, .wt-dialog footer:not(:has(.wt-restore)) { display: none; }
 }
 @container wt-tree (max-width: 560px) {
   .wt-filter { flex-wrap: wrap; gap: 6px; }
@@ -346,7 +395,9 @@
   .wt-search input { font-size: 16px; }
   /* The tint stops short of the 44px target, so a row of filters stays light. */
   .wt-dialog .wt-chips button { border-block: 6px solid transparent; border-radius: 7px / 13px; background-clip: padding-box; }
-  .wt-search kbd, .wt-dialog footer { display: none; }
+  .wt-search kbd, .wt-keys, .wt-dialog footer:not(:has(.wt-restore)) { display: none; }
+  .wt-dialog footer { padding-block: 0; }
+  .wt-dialog .wt-restore { min-height: 44px; margin-block: 0; }
   .wt-row { grid-template-columns: 30px 6px minmax(0, 1fr) auto minmax(54px, auto); height: 44px; }
   .wt-row:has(.wt-rollup) { min-height: 44px; }
   /* Tall rows have space for the parent name below, so it never shortens the title. */
@@ -381,9 +432,10 @@
   .wt-list:not(:focus-visible) .wt-fold .wt-glyph { transition: transform .16s var(--wt-ease); }
 }
 @media (prefers-reduced-motion: reduce) {
-  @starting-style { .wt-dialog[data-motion][open] { transform: none; } }
+  @starting-style { .wt-dialog[data-motion][open], .wt-peek[open] { transform: none; } }
 }
 @media (hover: hover) and (pointer: fine) {
+  .wt-peek footer button:hover { background: var(--wt-hover); }
   :is(.wt-crumbs button, .wt-close, .wt-expander, .wt-alerts button):hover { background: var(--wt-hover); }
   .wt-dialog .wt-scopes button:hover, .wt-crumbs .wt-parent:hover { color: var(--wt-fg); }
   .wt-dialog .wt-chips button:hover { background: color-mix(in oklab, currentColor 16%, transparent); }
@@ -394,7 +446,7 @@
 }
 @media (forced-colors: active) {
   .wt-row[aria-selected=true] { outline: 2px solid Highlight; outline-offset: -2px; }
-  .wt-dialog, .wt-surface { border: 1px solid CanvasText; }
+  .wt-dialog, .wt-peek, .wt-surface { border: 1px solid CanvasText; }
   .wt-dialog .wt-scopes button[aria-pressed=false] { border-bottom-color: Canvas; }
   .wt-dialog .wt-chips button { border: 1px solid ButtonBorder; }
   .wt-dialog .wt-chips button[aria-pressed=true], .wt-dialog .wt-actions button:first-of-type { forced-color-adjust: none; color: HighlightText; background: Highlight; }

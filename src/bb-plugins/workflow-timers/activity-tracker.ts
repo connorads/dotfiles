@@ -5,9 +5,17 @@ export interface ActivityEventThread {
   readonly lifecycleOwnerThreadId: string | null;
 }
 
+export interface Discovery {
+  readonly threadIds: readonly string[];
+  /** False when any of the lists could not be read. */
+  readonly complete: boolean;
+}
+
 export interface WorkflowActivityPort {
   hasActiveRuns(threadId: string): Promise<boolean>;
-  listInitialCandidateThreadIds(): Promise<readonly string[]>;
+  listInitialCandidateThreadIds(): Promise<Discovery>;
+  /** Called after each attempt. Runs may be missing until one is complete. */
+  reportDiscovery(complete: boolean): void;
   publishActiveThreads(threadIds: readonly string[]): void;
 }
 
@@ -54,6 +62,9 @@ export function createWorkflowActivityTracker(
   const inFlight = new Map<string, Promise<void>>();
   /** The one check that follows the one in flight, shared by everyone who asked meanwhile. */
   const queued = new Map<string, Promise<void>>();
+  /** Candidates from earlier attempts, which a retry need not check again. */
+  const discovered = new Set<string>();
+  let discovery: 'idle' | 'reading' | 'incomplete' = 'idle';
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let disposed = false;
   let lastPublishedKey = '';
@@ -63,7 +74,7 @@ export function createWorkflowActivityTracker(
   }
 
   function syncPollTimer() {
-    if (disposed || active.size + unresolved.size === 0) {
+    if (disposed || (active.size + unresolved.size === 0 && discovery === 'idle')) {
       if (pollTimer !== null) {
         clearInterval(pollTimer);
         pollTimer = null;
@@ -75,6 +86,7 @@ export function createWorkflowActivityTracker(
         for (const threadId of new Set([...active, ...unresolved])) {
           void checkThread(threadId);
         }
+        if (discovery === 'incomplete') void seed();
       }, pollIntervalMs);
     }
   }
@@ -121,16 +133,21 @@ export function createWorkflowActivityTracker(
   }
 
   async function seed(): Promise<void> {
+    if (disposed || discovery === 'reading') return;
+    discovery = 'reading';
+    const { threadIds, complete } = await port.listInitialCandidateThreadIds().catch((): Discovery => ({ threadIds: [], complete: false }));
     if (disposed) return;
-    let rawIds: readonly string[];
-    try {
-      rawIds = await port.listInitialCandidateThreadIds();
-    } catch {
-      return;
-    }
-    const uniqueIds = Array.from(new Set(rawIds.filter(Boolean)));
-    if (uniqueIds.length === 0 || disposed) return;
+    const uniqueIds = Array.from(new Set(threadIds)).filter(id => id && !discovered.has(id));
+    for (const id of uniqueIds) discovered.add(id);
+    await checkAll(uniqueIds);
+    if (disposed) return;
+    discovery = complete ? 'idle' : 'incomplete';
+    syncPollTimer();
+    publishIfChanged();
+    port.reportDiscovery(complete);
+  }
 
+  async function checkAll(uniqueIds: readonly string[]) {
     let cursor = 0;
     const workerCount = Math.min(seedConcurrency, uniqueIds.length);
     await Promise.all(
@@ -143,7 +160,6 @@ export function createWorkflowActivityTracker(
         }
       }),
     );
-    publishIfChanged();
   }
 
   function dispose() {

@@ -1,11 +1,14 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   experimental_copyToClipboard, useBbContext, useBbNavigate, useComposer, useComposers, useRealtime,
   useRealtimeConnectionState, useRpc, useSdk,
 } from '@get-bb/plugin-sdk/app';
-import { buildTree, capsuleView, waitingOn, type Activity, type Draft } from './activity';
+import { buildTree, capsuleView, siblings, waitingOn, type Activity, type Draft } from './activity';
+import type { Fix } from './actions';
 import { Breadcrumbs, Capsule, Outage, useNews } from './capsule';
 import { ACTIVE_WORKFLOW_THREADS_CHANNEL, type rpcContract } from './contracts';
+import { readDismissals, saveDismissals, settleDismissals, withoutDismissed, type Dismissals } from './dismissals';
+import { QuickPeek } from './peek';
 import { OrchestrationTree } from './tree';
 
 interface HubState {
@@ -16,10 +19,13 @@ interface HubState {
   /** One read has succeeded, so empty activity means an idle workspace. */
   loaded: boolean;
   retrying: boolean;
+  /** The composer that opened the activity. Empty when the command palette did, and null while closed. */
   key: string | null;
+  /** The capsule a quick peek sits above. The full tree needs none. */
+  anchor: HTMLElement | null;
 }
 
-const empty: HubState = { items: [], tree: buildTree([], 0), partial: false, loaded: false, retrying: false, key: null };
+const empty: HubState = { items: [], tree: buildTree([], 0), partial: false, loaded: false, retrying: false, key: null, anchor: null };
 let state = empty;
 const listeners = new Set<() => void>();
 function subscribe(listener: () => void) {
@@ -31,7 +37,22 @@ function update(change: Partial<typeof state>) {
   listeners.forEach(listener => listener());
 }
 const snapshot = () => state;
-export const openTree = () => update({ key: '' });
+export const openTree = () => update({ key: '', anchor: null });
+const closeTree = () => update({ key: null, anchor: null });
+
+/** Arranges the items without the failures dismissed in this browser. */
+function arrange({ items, partial }: Pick<HubState, 'items' | 'partial'>, change = (current: Dismissals) => current) {
+  const now = Date.now();
+  const before = readDismissals();
+  const next = settleDismissals(change(before), items, { now, complete: !partial });
+  if (JSON.stringify(next) !== JSON.stringify(before)) saveDismissals(next);
+  return { items, partial, tree: buildTree(items, now, new Set(Object.keys(next))) };
+}
+const dismiss = (id: string) => update(arrange(state, current => ({ ...current, [id]: Date.now() })));
+const restore = () => update(arrange(state, current => withoutDismissed(current, state.items, state.tree.dismissed)));
+
+/** A glance fits a phone better than the whole tree. */
+const compact = () => window.matchMedia?.('(max-width: 640px), (pointer: coarse)').matches ?? false;
 // The mounted hub reads for every composer in the window.
 let readAgain: () => Promise<void> = () => Promise.resolve();
 async function retry() {
@@ -45,23 +66,47 @@ const relevant: ReadonlySet<string> = new Set([
   'interactions-changed', 'status-changed', 'archived-changed', 'parent-changed', 'thread-created', 'thread-deleted',
 ]);
 
+/** The run around a worker, once the activity no longer lists it. Each composer asks for its own, because a split view shows several. */
+function useLineage(threadId: string | null, { items, loaded }: Pick<HubState, 'items' | 'loaded'>) {
+  const rpc = useRpc<typeof rpcContract>();
+  const [found, keep] = useState<{ threadId: string; rows: Activity[] } | null>(null);
+  /** The thread whose answer is here or on its way. */
+  const asked = useRef<string | null>(null);
+  const missing = loaded && !siblings(items, threadId);
+  // Each refresh brings new items, which is when a failed lookup is tried again.
+  useEffect(() => {
+    if (!missing || !threadId) { asked.current = null; return; }
+    if (asked.current === threadId) return;
+    asked.current = threadId;
+    const settle = (rows: Activity[] | null) => {
+      if (asked.current !== threadId) return;
+      if (rows) keep({ threadId, rows });
+      else asked.current = null;
+    };
+    rpc.call('lineage', { threadId }).then(({ rows }) => settle(rows), () => settle(null));
+  }, [missing, threadId, rpc, items]);
+  return found?.threadId === threadId ? found.rows : undefined;
+}
+
 export function Dock() {
-  const { tree, key, items, partial, loaded, retrying } = useSyncExternalStore(subscribe, snapshot);
+  const activity = useSyncExternalStore(subscribe, snapshot);
+  const { tree, key, items, partial, loaded, retrying } = activity;
   const composer = useComposer();
   const navigate = useBbNavigate();
   const thread = composer.scope.kind === 'thread' ? composer.scope.threadId : null;
+  const lineage = useLineage(thread, activity);
   const view = capsuleView(tree, thread);
   return <>
-    <Breadcrumbs items={items} threadId={thread} go={id => navigate.toThread(id)} />
+    <Breadcrumbs items={items} lineage={lineage} threadId={thread} go={id => navigate.toThread(id)} />
     {!view && partial ? <Outage loaded={loaded} retrying={retrying} retry={() => void retry()} />
       : <Capsule counts={view?.counts ?? empty.tree.counts} place={view?.place} also={view?.also} stale={partial}
         busy={composer.isRunning || tree.counts.workflows > 0} open={key !== null}
-        onOpen={() => update({ key: composer.key })} />}
+        onOpen={capsule => update({ key: composer.key, anchor: compact() ? capsule : null })} />}
   </>;
 }
 
 export function ActivityHub() {
-  const { tree, partial, loaded, key, items } = useSyncExternalStore(subscribe, snapshot);
+  const { tree, partial, loaded, key, items, anchor } = useSyncExternalStore(subscribe, snapshot);
   const { threadId } = useBbContext();
   const rpc = useRpc<typeof rpcContract>();
   const sdk = useSdk();
@@ -81,7 +126,8 @@ export function ActivityHub() {
       fresh.current = false;
       try {
         const result = await rpc.call('activity', { threadId, force });
-        if (!disposed) update({ ...result, loaded: true, tree: buildTree(result.items, Date.now()) });
+        if (disposed) return;
+        update({ loaded: true, ...arrange(result) });
       } catch {
         fresh.current ||= force;
         if (!disposed) update({ partial: true });
@@ -113,7 +159,7 @@ export function ActivityHub() {
   useEffect(() => () => update(empty), []);
   useRealtime(ACTIVE_WORKFLOW_THREADS_CHANNEL, () => void refresh.current());
   useRealtime('activity-changed', () => void refresh.current());
-  return key === null ? <Announcer tree={tree} ready={loaded} /> : <LiveTree composerKey={key} tree={tree} items={items} partial={partial} />;
+  return key === null ? <Announcer tree={tree} ready={loaded} /> : <LiveActivity composerKey={key} tree={tree} items={items} partial={partial} anchor={anchor} />;
 }
 
 // One region for the window, however many composers show the capsule. The open tree has its own.
@@ -121,8 +167,8 @@ function Announcer({ tree, ready }: { tree: HubState['tree']; ready: boolean }) 
   return <div className="wt-sr" role="status">{useNews(tree.counts, ready)}</div>;
 }
 
-function LiveTree({ composerKey, tree, items, partial }: {
-  composerKey: string; tree: HubState['tree']; items: readonly Activity[]; partial: boolean;
+function LiveActivity({ composerKey, tree, items, partial, anchor }: {
+  composerKey: string; tree: HubState['tree']; items: readonly Activity[]; partial: boolean; anchor: HTMLElement | null;
 }) {
   const composers = useComposers();
   const navigate = useBbNavigate();
@@ -135,15 +181,16 @@ function LiveTree({ composerKey, tree, items, partial }: {
   // The button label and its action share this draft. A submitting composer would drop the insert.
   const composer = origin?.isSubmitting ? undefined : origin;
   const draft: Draft | null = composer ? { threadId: thread, projectId: project } : null;
-  return <OrchestrationTree tree={tree} partial={partial} thread={thread} project={project} draft={draft} close={() => update({ key: null })}
-    go={id => navigate.toThread(id)} fix={async (text, plan) => {
-      if (composer && plan.kind === 'stage') {
-        try {
-          composer.insert(text, { at: 'end', block: true });
-          requestAnimationFrame(() => composer.focus());
-          return 'staged';
-        } catch { /* The originating composer may have closed. */ }
-      }
-      return await experimental_copyToClipboard({ text }) ? 'copied' : 'failed';
-    }} />;
+  const fix: Fix = async (text, plan) => {
+    if (composer && plan.kind === 'stage') {
+      try {
+        composer.insert(text, { at: 'end', block: true });
+        requestAnimationFrame(() => composer.focus());
+        return 'staged';
+      } catch { /* The originating composer may have closed. */ }
+    }
+    return await experimental_copyToClipboard({ text }) ? 'copied' : 'failed';
+  };
+  const shared = { tree, partial, thread, project, draft, fix, dismiss, close: closeTree, go: (id: string) => navigate.toThread(id) };
+  return anchor ? <QuickPeek {...shared} anchor={anchor} seeAll={() => update({ anchor: null })} /> : <OrchestrationTree {...shared} restore={restore} />;
 }

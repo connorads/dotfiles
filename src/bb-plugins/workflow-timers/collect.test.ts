@@ -274,6 +274,7 @@ test('a manual failure during an outage never borrows the identity, time or thre
   const source = activitySource(bb.sdk);
   const [first] = (await source.read(null)).items;
   expect(first).toMatchObject({ runId: 'run-1', threadId: 'scheduled' });
+  expect(first.summaryId).toBeDefined();
 
   vi.advanceTimersByTime(5000);
   const again = Date.now();
@@ -289,6 +290,9 @@ test('a manual failure during an outage never borrows the identity, time or thre
   const recovered = await source.read(null);
   expect(recovered).toMatchObject({ partial: false, items: [{ runId: 'run-2', threadId: null, start: again, error: 'Exit 2\nManual' }] });
   expect([first.id, outage.items[0].id]).not.toContain(recovered.items[0].id);
+  // The run stays tied to its own summary, never to that of the earlier failure.
+  expect(recovered.items[0].summaryId).toBe(outage.items[0].id);
+  expect(first.summaryId).not.toBe(outage.items[0].id);
 });
 
 test('a manual failure shows during an outage even when the last scheduled run is old, then expires', async () => {
@@ -377,4 +381,108 @@ test('runs that cannot be read mark activity as partial until a check succeeds',
   await source.check('other');
   expect(changed).toHaveBeenCalledTimes(4);
   expect(await source.read(null)).toMatchObject({ partial: false });
+});
+
+const publish = { id: 'publish', label: 'Publish', childThreadId: 'worker', status: 'running', startedAt: 0, finishedAt: null, error: null };
+const release = {
+  id: 'release', name: 'Release', status: 'running', startedAt: 0, finishedAt: null, error: null, currentPhase: 'Ship',
+  phases: [{ title: 'Ship', detail: null, calls: [publish] }], unphasedCalls: [],
+};
+
+test('an unreadable worker is marked and keeps its last known event until a read succeeds', async () => {
+  vi.useFakeTimers();
+  let online = true;
+  const { bb } = createFakePluginHost({ sdk: {
+    plugins: { callRpc: ({ method }) => method === 'workflowActiveRuns' ? { runs: [release] } : { automations: [] } },
+    threads: { list: () => [], events: { list: () => {
+      if (!online) throw new Error('Offline');
+      return [{ createdAt: 50 }];
+    } } },
+  } });
+  const source = activitySource(bb.sdk);
+  await source.check('origin');
+  const worker = async () => {
+    const { items, partial } = await source.read(null, { force: true });
+    return { ...items.find(row => row.kind === 'worker'), partial };
+  };
+  const healthy = await worker();
+  expect(healthy).toMatchObject({ last: 50, partial: false });
+  expect(healthy.eventUnreadable).toBeUndefined();
+  online = false;
+  expect(await worker()).toMatchObject({ last: 50, eventUnreadable: true, partial: true });
+  online = true;
+  expect((await worker()).eventUnreadable).toBeUndefined();
+});
+
+test('rows below a phase take the project of their run', async () => {
+  const { bb } = createFakePluginHost({ sdk: {
+    projects: { list: () => [{ id: 'atlas', name: 'Atlas' }] },
+    plugins: { callRpc: ({ method }) => method === 'workflowActiveRuns'
+      ? { runs: [{ ...release, phases: [{ title: 'Ship', detail: null, calls: [{ ...publish, childThreadId: null }] }] }] } : { automations: [] } },
+    threads: { list: () => [makeThreadResponse({ id: 'origin', projectId: 'atlas' })], events: { list: () => [] } },
+  } });
+  const source = activitySource(bb.sdk);
+  await source.check('origin');
+  const { items } = await source.read(null);
+  expect(items.map(row => [row.kind, row.projectName])).toEqual([['workflow', 'Atlas'], ['phase', 'Atlas'], ['worker', 'Atlas']]);
+});
+
+function finishedHost(read: () => object | null) {
+  const views: unknown[] = [];
+  const { bb } = createFakePluginHost({ sdk: {
+    plugins: { callRpc: ({ method, input }) => {
+      if (method === 'automations_overview') return { automations: [] };
+      if ((input as { runId: string | null }).runId === null) return { run: null };
+      views.push(input);
+      return { run: read() };
+    } },
+    threads: {
+      list: () => [],
+      getPluginMetadata: ({ threadId, pluginId }) => pluginId === 'workflows' && threadId === 'worker'
+        ? { workflowWorker: 1, runId: 'release', callId: 'publish', originThreadId: 'origin' } : {},
+    },
+  } });
+  return { source: activitySource(bb.sdk), views };
+}
+
+test('a worker keeps the siblings of its finished run, which never rejoins the activity', async () => {
+  const done = { ...publish, status: 'succeeded', finishedAt: 10 };
+  const { source, views } = finishedHost(() => ({ ...release, status: 'succeeded', finishedAt: 10, phases: [{ title: 'Ship', detail: null,
+    calls: [done, { ...done, id: 'tag', childThreadId: 'tagger' }] }] }));
+  expect((await source.lineage('worker'))?.map(row => row.threadId)).toEqual(['origin', null, 'worker', 'tagger']);
+  expect(await source.read('worker')).toEqual({ items: [], partial: false });
+  await source.lineage('worker');
+  // A finished run cannot change, so one read is enough.
+  expect(views).toEqual([{ threadId: 'origin', runId: 'release' }]);
+  expect(await source.lineage('other')).toEqual([]);
+});
+
+test('a missing run leaves no breadcrumb and never marks the activity as incomplete', async () => {
+  const { source } = finishedHost(() => { throw new Error('This workflow run is not available in this thread'); });
+  expect(await source.lineage('worker')).toBeNull();
+  expect(await source.read('worker')).toEqual({ items: [], partial: false });
+});
+
+test('one deadline covers the whole breadcrumb lookup, and the activity never waits for it', async () => {
+  const deadline = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
+  const signals: unknown[] = [];
+  const { bb } = createFakePluginHost({ sdk: {
+    plugins: { callRpc: ({ method }) => method === 'automations_overview' ? { automations: [] } : { run: null } },
+    threads: {
+      list: () => [],
+      getPluginMetadata: ({ signal }) => {
+        signals.push(signal);
+        return new Promise((_, reject) => { signal?.addEventListener('abort', () => reject(new Error('Timed out'))); });
+      },
+    },
+  } });
+  try {
+    const source = activitySource(bb.sdk);
+    const lookup = source.lineage('worker');
+    expect(await source.read('worker')).toEqual({ items: [], partial: false });
+    expect(signals).toEqual([deadline.signal]);
+    deadline.abort();
+    expect(await lookup).toBeNull();
+  } finally { timeout.mockRestore(); }
 });
