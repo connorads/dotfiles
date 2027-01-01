@@ -90,11 +90,12 @@ This means coverage thresholds apply to what you're actually committing, not you
 ### Python equivalent
 
 ```pkl
+// Replace 85 with each tier's measured baseline and ratchet upward (never chase an arbitrary 100%).
 ["test-unit"] {
-  check = "pytest -m unit --cov --cov-fail-under=100"
+  check = "pytest -m unit --cov --cov-fail-under=85"
 }
 ["test-int"] {
-  check = "pytest -m integration --cov --cov-fail-under=100"
+  check = "pytest -m integration --cov --cov-fail-under=85"
   depends = List("test-unit")
 }
 ```
@@ -113,7 +114,7 @@ Where `scripts/check-coverage.sh` runs `go test -coverprofile` and checks the th
 
 ## CI Pipeline
 
-CI runs all tiers including E2E. This is the comprehensive check gate before merge.
+CI runs all tiers including E2E. This is the comprehensive check gate before merge. In real workflows, pin third-party actions by commit SHA (for example `actions/checkout@<sha> # v4`) per `mechanical-enforcement` (`arbitre unpinned-uses`) and `supply-chain-hardening`; short tags below are readability placeholders only.
 
 ### GitHub Actions: TypeScript/JavaScript
 
@@ -188,10 +189,10 @@ jobs:
         run: pip install -e ".[test]"
 
       - name: Unit tests
-        run: pytest -m unit --cov --cov-report=xml:coverage/unit.xml --cov-fail-under=100
+        run: pytest -m unit --cov --cov-report=xml:coverage/unit.xml --cov-fail-under=85
 
       - name: Integration tests
-        run: pytest -m integration --cov --cov-report=xml:coverage/int.xml --cov-fail-under=100
+        run: pytest -m integration --cov --cov-report=xml:coverage/int.xml --cov-fail-under=85
 
       - name: Upload coverage
         uses: codecov/codecov-action@v4
@@ -308,11 +309,11 @@ reporter produces a different file. This check needs `jq`.
 ```bash
 #!/usr/bin/env bash
 # scripts/check-coverage-threshold.sh
-# Usage: ./scripts/check-coverage-threshold.sh coverage/unit/coverage-summary.json 100
+# Usage: ./scripts/check-coverage-threshold.sh coverage/unit/coverage-summary.json 85
 set -euo pipefail
 
 SUMMARY_FILE="$1"
-THRESHOLD="${2:-100}"
+THRESHOLD="${2:-85}"
 
 if ! jq -es --argjson floor "$THRESHOLD" '
   length == 1
@@ -331,7 +332,7 @@ Add to CI:
 
 ```yaml
 - name: Check unit coverage threshold
-  run: ./scripts/check-coverage-threshold.sh coverage/unit/coverage-summary.json 100
+  run: ./scripts/check-coverage-threshold.sh coverage/unit/coverage-summary.json 85
 ```
 
 ---
@@ -368,7 +369,7 @@ For projects not yet at their target threshold.
 
 - **Let the raise ride along in the PR that earned it.** With the runner's built-in auto-raise (below), the bumped floor lands in that PR's own diff - reviewed with the tests that justify it. Only when ratcheting by hand, do it as a deliberate step (never let a red PR lower the floor); an auto-raise that only ever raises is safe to run locally.
 - **Document each ratchet.** The comment on the threshold line should include the date and what was added.
-- **Set a target date.** "100% by end of Q2" gives the team a goal to work toward.
+- **Set a realistic milestone.** "90% on core modules by end of Q2" gives the team a concrete target without turning 100% into a vanity goal.
 - **Protect against gaming.** Deleting tested code raises the percentage but doesn't improve quality. Review PRs that significantly change coverage.
 
 ### Automated ratcheting (prefer the runner's built-in)
