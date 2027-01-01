@@ -27,6 +27,50 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 
 ## Open: SDK gaps
 
+### No call returns a rendered Mermaid SVG
+
+- Found: 2027-01-01, media-quicklook, SDK 0.6.271
+- Wanted: render Mermaid source into a crisp SVG for Space-on-hover Quick Look and drawer thumbnails.
+- Gap: the SDK exposes no Mermaid rendering helper to plugins.
+- Workaround: [media-quicklook](../media-quicklook/README.md) mounts BB's Markdown component off screen and copies the rendered SVG.
+- Ask: add `renderMermaid(source)` to the plugin app SDK.
+- Status: open
+- Category: sdk-gap
+- Evidence: [media-quicklook](../media-quicklook/app.tsx)
+
+### No way to preview text in the composer without saving it as the draft
+
+- Found: 2027-01-01, composer-keys, SDK 0.6.37
+- Wanted: preview earlier prompt history inside the composer without overwriting the saved draft.
+- Gap: `useComposer()` writes directly to the active draft and exposes no transient preview state.
+- Workaround: [composer-keys](../composer-keys/app.tsx) draws an overlay over the editor and intercepts the send buttons while previewing.
+- Ask: add `composer.experimental_setPreview(draft | null)`.
+- Status: open
+- Category: sdk-gap
+- Evidence: [composer-keys](../composer-keys/app.tsx)
+
+### Attachments are removed by path alone, so two files with one path clash
+
+- Found: 2027-01-01, composer-keys, SDK 0.6.37
+- Wanted: preserve and selectively remove composer attachments when merging edited prompts across hosts or projects.
+- Gap: attachment removal keys only by file path, so two attachments sharing one path collide.
+- Workaround: [composer-keys](../composer-keys/rewind.ts) refuses the merge and asks the user to remove one attachment.
+- Ask: identify attachments by path plus `hostId` or `sourceProjectId`.
+- Status: open
+- Category: sdk-gap
+- Evidence: [rewind.ts](../composer-keys/rewind.ts)
+
+### No slot for extra keys in the mobile terminal row
+
+- Found: 2027-01-01, terminal-tweaks, SDK 0.6.37
+- Wanted: render a 44 pt touch extra-key strip (`Esc`, `Tab`, `Ctrl`, arrows) alongside mobile terminal controls.
+- Gap: BB exposes no terminal keybar slot for plugins.
+- Workaround: [terminal-tweaks](../terminal-tweaks/app.ts) injects extra keys into BB's own terminal controls in the page.
+- Ask: add a declarative terminal extra-key slot.
+- Status: open
+- Category: sdk-gap
+- Evidence: [terminal-tweaks](../terminal-tweaks/app.ts)
+
 ### No exclusive `threadSearch` palette slot or search-provider hook for `⌘K`
 
 - Found: 2026-12-28, thread-search, BB 0.51.0, SDK 0.6.216
@@ -255,7 +299,8 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 - Wanted: a shortcut and a message button that fork the thread and report failures.
 - Gap: `PluginCommandContext` and `PluginMessageActionContext` carry no `sdk`, unlike
   `PluginThreadActionItemInput`. `useSdk()` is a hook, so `run` cannot call it. Errors
-  from `run` are only logged, and the SDK has no toast API.
+  from `run` are only logged, and the SDK has no toast API. Composer commands and menu
+  rows share the same gap and also lack `rpc`.
 - Workaround: an `experimental_appOverlay` lends its `useSdk()` client to the callbacks
   and renders its own progress and error notice: [app.tsx](../fork/app.tsx).
 - Ask: `sdk` on both contexts, and a host toast for `run` failures.
@@ -527,7 +572,9 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 - Gap: BB creates xterm.js with fixed options (`fontSize: 12`, `cursorBlink: true` in
   `ThreadTerminalView`). No setting or SDK hook exists, and plugins cannot reach the
   `Terminal` instance. `vtExtensions.kittyKeyboard` is off. Content scripts get no
-  settings, so an option toggle cannot be built.
+  settings, so an option toggle cannot be built. There is also no public access to
+  terminal start, selection, paste or replay state; command timing relies on
+  `isDrawingOldOutput`, which BB 0.52.0 lacks.
 - Workaround: a content script walks up to 40 React fibers from `.xterm` to the
   Terminal ref and sets options at runtime: [app.ts](../terminal-tweaks/app.ts),
   [xterm.ts](../terminal-tweaks/xterm.ts). A BB refactor breaks it without an error.
@@ -568,7 +615,8 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 - Gap: `PluginCommandContext` is `{ threadId, projectId, openPanel }`, with no rpc,
   navigation or `openTerminal`. `projectId` comes from the route, so it is null at `/`.
   `navigate.experimental_openTerminal` returns false outside a thread view or composer
-  subtree. In an overlay, `useComposer()` returns an unmounted draft with `projectId: null`.
+  subtree. In an overlay, `useComposer()` returns an unmounted draft with `projectId: null`
+  (even when no composer is on screen; an `isMounted` flag would distinguish them).
 - Workaround: invisible per-thread header openers
   ([run-in-terminal/app.tsx](../run-in-terminal/app.tsx)), and always-mounted overlays
   with module stores. The lazygit command fails on the New thread screen.
@@ -711,7 +759,8 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
   The host toast renders under `showModal` dialogs.
 - Workaround: vox draws its own notice stack; a modal makes it inert
   ([vox-recorder/README.md](../vox-recorder/README.md)). machine-health keeps a launchd
-  daemon for banners. skill-loader closes with no feedback.
+  daemon for banners. skill-loader closes with no feedback. composer-keys also draws its
+  own transient notices.
 - Ask: `app.experimental_toast({ text, tone })` above top-layer dialogs, and
   `app.experimental_notify({ title, body, threadId })` for OS notifications.
 - Status: open
@@ -799,7 +848,9 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
   account switch.
 - Gap: no thread-opened, visible or window-closed event. `bb.realtime.publish` reaches
   every client of the plugin, with no channel filter, and never other plugins. No
-  account-switch event. Cross-plugin `callRpc` has no output typing.
+  account-switch event. Cross-plugin `callRpc` has no output typing, and its `outputSchema`
+  parameter requires a Zod type even though the runtime only calls `parse` (accepting any
+  object with `parse` would suffice).
 - Workaround: each window renews a 30 s lease per thread; leases expire after 75 s.
   A `cache-hits.invalidate` RPC.
 - Ask: client presence events or a host `onClientDetached`, scoped realtime channels,
@@ -1236,7 +1287,8 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 - Wanted: popover shortcuts such as Alt+K and Alt+G that work anywhere.
 - Gap: xterm with `macOptionIsMeta` stops propagation, and BB attaches no
   `customKeyEventHandler` (`usePluginCommandBindings.ts:30-36`).
-- Workaround: none: blocked.
+- Workaround: a capture listener on the selected terminal works around this in
+  [run-in-terminal](../run-in-terminal/app.tsx); other shortcuts remain blocked.
 - Ask: route registered app shortcuts through an xterm `customKeyEventHandler`.
 - Status: open
 - Category: app-bug
@@ -1287,7 +1339,8 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
 - Wanted: a per-thread Codex account through `CODEX_HOME`.
 - Gap: contributed env reaches only tool shells, not the Codex app-server
   (`session-params.ts:586-606`). `BB_CODEX_BRIDGE_APP_SERVER_COMMAND` is global.
-- Workaround: none: blocked.
+- Workaround: a capture listener on the selected terminal works around this in
+  [run-in-terminal](../run-in-terminal/app.tsx); other shortcuts remain blocked.
 - Ask: apply contributed env to the provider process.
 - Status: open
 - Category: provider
@@ -1438,6 +1491,8 @@ When BB ships a fix, set the status, then delete the workaround in its own commi
   copies break `callRpc` types. The harness needs undeclared `better-sqlite3` and `cron-parser`.
   Its `CapturedPluginApp` declaration omits the runtime `commandPaletteActions`
   collection. Clone Repository tests use a narrow cast to inspect registered commands.
+  Cost and Cache Hits builds also warn that `experimental_threadHeaderAction` is retired,
+  though BB still runs it.
 - Workaround: casts, feature detection, a local SDK build, a pnpm catalog pin for zod and
   declared peers.
 - Ask: publish the SDK with each BB release, make zod a peer, declare harness peers, and
