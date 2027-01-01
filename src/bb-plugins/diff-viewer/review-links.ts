@@ -1,4 +1,6 @@
-import { anchorSchema, reviewSchema, type Anchor, type OpenRequest, type Review } from './contracts.ts';
+import { anchorSchema, openRequestSchema, reviewSchema, type Anchor, type OpenRequest, type Review } from './contracts.ts';
+import type { OpenRequests } from './src/open-requests.ts';
+import { panelKey } from './src/place.ts';
 export type ReviewLink = OpenRequest;
 export const openReviewEvent = 'diff-viewer:open';
 
@@ -86,4 +88,24 @@ export function mountReviewLinks(doc: Document, open: (request: ReviewLink) => v
   sync();
   observer.observe(doc.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-timeline-row-id'] });
   return () => { observer.disconnect(); for (const cleanup of owned.values()) cleanup(); owned.clear(); };
+}
+
+/** One thread's pane, as the place a review can open. */
+export interface ReviewPane {
+  threadId: string;
+  /** A split layout shows the focused pane's side panel only. */
+  isFocused: () => boolean;
+  openPanel: (review: Review) => boolean;
+  ask: OpenRequests['ask'];
+}
+
+/** Whether the pane opened the requested review. Null when the request is malformed or for another thread. */
+export function openInPane(event: Event, { threadId, isFocused, openPanel, ask }: ReviewPane): boolean | null {
+  const parsed = openRequestSchema.safeParse(event instanceof CustomEvent ? event.detail : null);
+  if (!parsed.success || parsed.data.threadId !== threadId) return null;
+  const { target, scope, anchor = null } = parsed.data;
+  if (!isFocused() || !openPanel({ target, scope })) return false;
+  event.preventDefault();
+  ask(panelKey(threadId, { target, scope }), { scope, anchor });
+  return true;
 }

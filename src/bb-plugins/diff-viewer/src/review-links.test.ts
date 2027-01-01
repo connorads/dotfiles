@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseReviewReference } from '../review-links.ts';
+import { openInPane, openReviewEvent, parseReviewReference } from '../review-links.ts';
+import { panelKey } from './place.ts';
 
 test('review references identify an exact host, path and comparison', () => {
   assert.deepEqual(parseReviewReference('git-review://host_test/work/review%20copy?scope=uncommitted'), {
@@ -32,4 +33,39 @@ test('a malformed file, line or text leaves the reference plain', () => {
   for (const extra of ['&line=4', '&text=x', '&file=', '&file=/etc/hosts', '&file=../x', '&file=a/../../x', '&file=a%0ab', '&file=a&file=b',
     '&file=a&line=0', '&file=a&line=-1', '&file=a&line=1.5', '&file=a&line=x', '&file=a&line=', '&file=a&line=99999999', '&file=a%GG', `&file=a&text=${'x'.repeat(501)}`])
     assert.equal(parseReviewReference(base + extra), null, extra);
+});
+
+const review = { target: { hostId: 'host_test', path: '/work/review' }, scope: { kind: 'uncommitted' as const } };
+const anchor = { file: 'a.ts', line: 4, text: null };
+
+/** Sends one request to split panes showing these threads, and reports what each pane did. */
+function send(detail: unknown, { panes, focused, accepts = true }: { panes: string[]; focused: string; accepts?: boolean }) {
+  const event = new CustomEvent(openReviewEvent, { cancelable: true, detail });
+  const opened: string[] = [], asked: string[] = [];
+  const answers = panes.map(threadId => openInPane(event, {
+    threadId,
+    isFocused: () => threadId === focused,
+    openPanel: () => { opened.push(threadId); return accepts; },
+    ask: panel => { asked.push(panel); },
+  }));
+  return { answers, opened, asked, handled: event.defaultPrevented };
+}
+
+test('a request opens in the pane of its own thread, which also receives its place', () => {
+  assert.deepEqual(send({ ...review, threadId: 'thr_a', anchor }, { panes: ['thr_b', 'thr_a'], focused: 'thr_a' }),
+    { answers: [null, true], opened: ['thr_a'], asked: [panelKey('thr_a', review)], handled: true });
+});
+
+test('a request for an unfocused pane opens nothing, in that pane or the focused one', () => {
+  assert.deepEqual(send({ ...review, threadId: 'thr_a' }, { panes: ['thr_a', 'thr_b'], focused: 'thr_b' }),
+    { answers: [false, null], opened: [], asked: [], handled: false });
+});
+
+test('a request stays unhandled when its thread is not shown, BB declines the panel, or it is malformed', () => {
+  assert.deepEqual(send({ ...review, threadId: 'thr_a' }, { panes: ['thr_b'], focused: 'thr_b' }),
+    { answers: [null], opened: [], asked: [], handled: false });
+  assert.deepEqual(send({ ...review, threadId: 'thr_a' }, { panes: ['thr_a'], focused: 'thr_a', accepts: false }),
+    { answers: [false], opened: ['thr_a'], asked: [], handled: false });
+  assert.deepEqual(send({ threadId: 'thr_a' }, { panes: ['thr_a'], focused: 'thr_a' }),
+    { answers: [null], opened: [], asked: [], handled: false });
 });

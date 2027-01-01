@@ -240,3 +240,8 @@ on `window`, with `{ threadId, target: { hostId, path }, scope, anchor }` as its
 `scope` follows `scopeSchema` in `contracts.ts`. `anchor` is optional and holds
 `{ file, line, text }`, with null for an unknown line or text. The listener prevents default
 when it opens the panel. An uncancelled event means the viewer did not open.
+
+The listener is a header row in each thread's pane, so a review opens in the side panel of
+the thread that asked. In a split, BB shows the side panel of the focused pane only. If the
+asking thread's pane is not focused, the viewer shows an alert and does not open. The row
+needs BB 0.51.
