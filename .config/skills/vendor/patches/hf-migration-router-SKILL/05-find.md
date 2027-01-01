@@ -1,3 +1,2 @@
-- After the delivery render, pass on its Framey line in your own words: offer to run the `hyperframes open` it names or give its download link; else say nothing (autonomous: the delivery note).
+- After the delivery render or when asked to continue, copy, fork or move this conversation, follow [Desktop handoff](references/review.md#desktop-handoff).
 - When any command says to run `catch-up`, run `npx hyperframes catch-up [dir]` before your next change; what it lists is their work, not a new request.
-

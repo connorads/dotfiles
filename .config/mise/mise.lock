@@ -828,7 +828,7 @@ version = "0.25.0"
 backend = "npm:hunkdiff"
 
 [[tools."npm:hyperframes"]]
-version = "0.10.40"
+version = "0.10.80"
 backend = "npm:hyperframes"
 
 [tools."npm:hyperframes".options]

@@ -27,11 +27,25 @@ test(
       mode: 0o755,
     });
 
-    spawnSync("bash", [join(skill, "assets/test-corpus/run.sh"), "tier-1-title-card"], {
-      cwd: project,
-      encoding: "utf8",
-      env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` },
-    });
+    const run = () =>
+      spawnSync("bash", [join(skill, "assets/test-corpus/run.sh"), "tier-1-title-card"], {
+        cwd: project,
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` },
+      });
+    run();
     assert.equal(readFileSync(ran, "utf8"), "managed\nmanaged\n");
+    writeFileSync(
+      join(bin, "hyperframes"),
+      `#!${process.execPath}
+      if (process.argv[2] === "diff") {
+        console.log(JSON.stringify({ssim: {mean: 0.5}, sheet: "diff/worst-1.jpg"}));
+        process.exitCode = 1;
+      }
+    `,
+      { mode: 0o755 },
+    );
+    const failed = run();
+    assert.match(failed.stdout, /sheet diff\/worst-1\.jpg/);
   },
 );

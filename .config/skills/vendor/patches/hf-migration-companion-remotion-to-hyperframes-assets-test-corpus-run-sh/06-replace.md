@@ -1,2 +1,2 @@
-  local mean
+  local mean sheet
   if hyperframes diff \

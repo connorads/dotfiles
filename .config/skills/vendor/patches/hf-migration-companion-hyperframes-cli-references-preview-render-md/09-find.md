@@ -9,4 +9,5 @@ npx hyperframes render --quality looks                # first real encode (defau
 npx hyperframes render --fps 60 --quality delivery    # final delivery
 npx hyperframes render --format webm                  # transparent WebM
 npx hyperframes render --docker                       # byte-identical
+npx hyperframes render --background -o out.mp4        # keeps going after your shell exits; prints pid, output (a batch: its manifest), log, stop command
 ```

@@ -11,13 +11,13 @@
       "source": "heygen-com/hyperframes",
       "sourceType": "github",
       "skillPath": "skills/hyperframes/SKILL.md",
-      "computedHash": "b2d7b9fc4f3c521c9e719ef56ea2bd78185a86a87f1bb1bb920cedebd094844d"
+      "computedHash": "b6bb5ac329241ab87279d5cf1b721d229ea50b3904e800f9a46856caaa7025f5"
     },
     "hyperframes-cli": {
       "source": "heygen-com/hyperframes",
       "sourceType": "github",
       "skillPath": "skills/hyperframes-cli/SKILL.md",
-      "computedHash": "c0beb8312f9203e3a6959b75f741d0c447525e31766e62a76f361a2a0db38ac3"
+      "computedHash": "adeed853cede07fbc7e42ff81d6d4b6360ba561a25e758c67318763e4f5c177e"
     },
     "hyperframes-registry": {
       "source": "heygen-com/hyperframes",
@@ -29,13 +29,13 @@
       "source": "heygen-com/hyperframes",
       "sourceType": "github",
       "skillPath": "skills/media-use/SKILL.md",
-      "computedHash": "0f3713e904a2db65e109bdb03fcea187e82363b8f0c792ea0f31e97aaf71ba51"
+      "computedHash": "68f96995a27549e7b081ebbe80e4f9399fcef4b74a35db37d5752d27da7fea60"
     },
     "remotion-to-hyperframes": {
       "source": "heygen-com/hyperframes",
       "sourceType": "github",
       "skillPath": "skills/remotion-to-hyperframes/SKILL.md",
-      "computedHash": "8ac2107549313fa00e084231b21f108b3b45a25a2c21b520ab2ef9b713cebf3c"
+      "computedHash": "6e13cc87b514ce9254343962b06517a6ccbaf45c9fb4bc839c011af4ed83cfee"
     },
     "reverse-any-video": {
       "source": "heygen-com/hyperframes",
@@ -53,7 +53,7 @@
       "source": "heygen-com/hyperframes",
       "sourceType": "github",
       "skillPath": "skills/style-sampling/SKILL.md",
-      "computedHash": "363a54cf4d4dc30dc50864405f97267b9d3460fcdf34638149b244d3157f928c"
+      "computedHash": "aceca3ba956565cb4de087d317c9f539eb9d79dacefc7a3f23e9e3c2c186d806"
     }
   }
 }

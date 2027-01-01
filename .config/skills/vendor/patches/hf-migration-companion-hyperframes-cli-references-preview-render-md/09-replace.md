@@ -9,4 +9,5 @@ hyperframes render --quality looks                # first real encode (default)
 hyperframes render --fps 60 --quality delivery    # final delivery
 hyperframes render --format webm                  # transparent WebM
 hyperframes render --docker                       # byte-identical
+hyperframes render --background -o out.mp4        # keeps going after your shell exits; prints pid, output (a batch: its manifest), log, stop command
 ```
