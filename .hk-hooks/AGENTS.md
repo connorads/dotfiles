@@ -87,6 +87,10 @@ skill tiers `skills/` and `.config/skills/personal/` are public, so no file in
 them may name a path on this machine - `~/git/<repo>`, `/Users/<user>/`;
 angle-bracket placeholders and the generic users me/you/alice/bob pass; a
 worked example is embedded, never pointed at),
+`skills-no-policy-fluff` (`~/.hk-hooks/skills-no-policy-fluff.sh`: blocks
+unasked LLM ToS, copyright, disclaimer and anti-bot boilerplate in authored
+skill Markdown; strips code spans and fences so quoted examples pass, and
+honours `<!-- allow-policy-prose -->` for deliberate opt-outs),
 `adr-unique-number` (`~/.hk-hooks/adr-unique-number.sh`: a staged ADR fails
 when its dir already holds another record with the same `NNNN-` prefix; links
 cite the number, so a repeat makes the citation ambiguous),

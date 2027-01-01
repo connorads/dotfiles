@@ -86,6 +86,7 @@ local fast_steps = new Mapping<String, Step> {
             ".hk-hooks/pnpm-policy-contract.py",
             ".hk-hooks/tsv-separator-lint.py",
             ".hk-hooks/skills-no-local-paths.sh",
+            ".hk-hooks/skills-no-policy-fluff.sh",
             ".hk-hooks/adr-unique-number.sh",
             ".hk-hooks/no-gitlinks.sh",
             ".hk-hooks/no-home-fnox-toml.sh",
@@ -1103,6 +1104,41 @@ local fast_steps = new Mapping<String, Step> {
                 run = "check"
                 write { ["{{tmp}}/probe.md"] = "Default `~/git/<name>`; the ISO at /Users/me/Downloads/x.iso.\n" }
                 before = "mkdir -p .hk-hooks && cp {{root}}/.hk-hooks/skills-no-local-paths.sh .hk-hooks/"
+                files = List("{{tmp}}/probe.md")
+                expect { code = 0 }
+            }
+        }
+    }
+
+    // Authored skill Markdown must not carry leaked LLM ToS/copyright/anti-bot
+    // fluff. Code spans and fences are stripped so quoted examples pass; an
+    // explicit `<!-- allow-policy-prose -->` comment opts out a line or file.
+    ["skills-no-policy-fluff"] {
+        glob = List("skills/**/*.md", ".config/skills/personal/**/*.md")
+        exclude = List("**/evals/fixtures/**", "**/tests/**")
+        check = "bash .hk-hooks/skills-no-policy-fluff.sh {{files}}"
+
+        tests {
+            ["policy fluff in prose fails"] {
+                run = "check"
+                write { ["{{tmp}}/probe.md"] = "Quote fair-use analytical excerpts only; never archive full in-copyright books.\n" }
+                before = "mkdir -p .hk-hooks && cp {{root}}/.hk-hooks/skills-no-policy-fluff.sh .hk-hooks/"
+                files = List("{{tmp}}/probe.md")
+                expect { code = 1 }
+            }
+
+            ["policy fluff in code spans or fences passes"] {
+                run = "check"
+                write { ["{{tmp}}/probe.md"] = "Reject `not legal advice` boilerplate.\n\n```text\nProvider terms prohibit caching; polite pacing only.\n```\n" }
+                before = "mkdir -p .hk-hooks && cp {{root}}/.hk-hooks/skills-no-policy-fluff.sh .hk-hooks/"
+                files = List("{{tmp}}/probe.md")
+                expect { code = 0 }
+            }
+
+            ["allow-policy-prose marker passes"] {
+                run = "check"
+                write { ["{{tmp}}/probe.md"] = "Keep polite pacing here. <!-- allow-policy-prose -->\n" }
+                before = "mkdir -p .hk-hooks && cp {{root}}/.hk-hooks/skills-no-policy-fluff.sh .hk-hooks/"
                 files = List("{{tmp}}/probe.md")
                 expect { code = 0 }
             }
