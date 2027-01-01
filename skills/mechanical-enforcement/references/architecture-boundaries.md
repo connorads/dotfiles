@@ -178,7 +178,7 @@ Gate by level:
 
 - **Package / namespace / module cycles: zero-tolerance.** These layers carry
   architectural intent, so any cycle between them is a violation - this is
-  where `import/no-cycle` / dependency-cruiser / `cargo modules --acyclic`
+  where `import/no-cycle` / dependency-cruiser / `cargo modules dependencies --acyclic`
   pay off. Python's is import-linter's `acyclic_siblings` contract,
   which names a cycle-breaking edge in the failure message
   (`It could be made acyclic by removing 1 dependency: .infra -> .domain`).

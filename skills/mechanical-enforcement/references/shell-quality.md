@@ -77,7 +77,9 @@ bats test
 find .config/zsh/functions -type f -exec shfmt -ln=zsh -d {} +
 
 # Parse every zsh file/function in a clean zsh parser pass.
-find .config/zsh/functions -type f -exec zsh -n {} +
+# Never batch paths into one `zsh -n {} +` call: zsh checks only the first path
+# and ignores syntax errors in later arguments.
+find .config/zsh/functions -type f -exec sh -c 'for f do zsh -n "$f" || exit 1; done' _ {} +
 ```
 
 For files that source other files or depend on `fpath`, add a behaviour smoke in

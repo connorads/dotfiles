@@ -23,24 +23,24 @@ allow_attributes          = "warn"
 # --- Common allows (adjust per-project) ---
 
 # Numeric code (casts) — allow in emulator/embedded/math-heavy projects
-cast-possible-lossless    = "allow"  # u8 as u16 etc.
-cast-possible-truncation  = "allow"  # intentional width narrowing
-cast-precision-loss       = "allow"  # f64 as f32
-cast-sign-loss            = "allow"  # i32 as u32
+cast_lossless             = "allow"  # u8 as u16 etc.
+cast_possible_truncation  = "allow"  # intentional width narrowing
+cast_precision_loss       = "allow"  # f64 as f32
+cast_sign_loss            = "allow"  # i32 as u32
 
 # Naming
-module-name-repetitions   = "allow"  # idiomatic Rust (error::Error)
-similar-names             = "allow"  # register names, coordinate pairs
-unreadable-literal        = "allow"  # hex addresses (0x3CD70)
+module_name_repetitions   = "allow"  # idiomatic Rust (error::Error)
+similar_names             = "allow"  # register names, coordinate pairs
+unreadable_literal        = "allow"  # hex addresses (0x3CD70)
 
 # Documentation (non-library crates only)
-missing-errors-doc        = "allow"
-missing-panics-doc        = "allow"
+missing_errors_doc        = "allow"
+missing_panics_doc        = "allow"
 
 # Low signal-to-noise
-must-use-candidate        = "allow"
-wildcard-imports          = "allow"  # common in tests and enum re-exports
-struct-excessive-bools    = "allow"  # state/config structs
+must_use_candidate        = "allow"
+wildcard_imports          = "allow"  # common in tests and enum re-exports
+struct_excessive_bools    = "allow"  # state/config structs
 
 [workspace.lints.rust]
 unsafe_code = "warn"  # visible, not denied — FFI crates need escape hatch

@@ -19,9 +19,9 @@
 ---
 {id: no-strip-unsafe-syntax-tsx, language: tsx, severity: error, message: "Node type stripping rejects decorators and accessor fields.", files: ["**/src/**"], rule: { any: [{ kind: decorator }, { kind: public_field_definition, regex: '^accessor[[:space:]]' }] }}
 ---
-{id: shell-sink-non-literal, language: typescript, severity: error, message: "Use execFile or spawn with a literal command and argv.", files: ["**/src/**"], rule: { kind: call_expression, all: [{ has: { field: function, regex: '(^|\\.)(exec|execSync|spawn|spawnSync)$' } }, { has: { field: arguments, has: { nthChild: 1, not: { kind: string } } } }] }}
+{id: shell-sink-non-literal, language: typescript, severity: error, message: "Use execFile or spawn with a literal command and argv.", files: ["**/src/**"], rule: { kind: call_expression, all: [{ has: { field: function, regex: '(^|\.)(exec|execSync|spawn|spawnSync)$' } }, { has: { field: arguments, has: { nthChild: 1, not: { kind: string } } } }] }}
 ---
-{id: shell-sink-non-literal-tsx, language: tsx, severity: error, message: "Use execFile or spawn with a literal command and argv.", files: ["**/src/**"], rule: { kind: call_expression, all: [{ has: { field: function, regex: '(^|\\.)(exec|execSync|spawn|spawnSync)$' } }, { has: { field: arguments, has: { nthChild: 1, not: { kind: string } } } }] }}
+{id: shell-sink-non-literal-tsx, language: tsx, severity: error, message: "Use execFile or spawn with a literal command and argv.", files: ["**/src/**"], rule: { kind: call_expression, all: [{ has: { field: function, regex: '(^|\.)(exec|execSync|spawn|spawnSync)$' } }, { has: { field: arguments, has: { nthChild: 1, not: { kind: string } } } }] }}
 ---
 {id: unvalidated-archive-extract, language: typescript, severity: error, message: "Reject traversal members before extracting an archive.", files: ["**/src/**"], rule: { any: [{ pattern: tar.x($$$) }, { pattern: $Z.extractAllTo($$$) }] }}
 ---
@@ -31,17 +31,17 @@
 ---
 {id: unsafe-deserialise-tsx, language: tsx, severity: error, message: "Do not deserialize untrusted bytes or unsafe YAML.", files: ["**/src/**"], rule: { any: [{ pattern: yaml.load($$$) }, { pattern: $Y.unsafeLoad($$$) }, { pattern: v8.deserialize($$$) }, { pattern: deserialize($$$) }] }}
 ---
-{id: string-built-sql-at-sink, language: typescript, severity: error, message: "Use bound parameters or a recognised driver SQL tag.", files: ["**/src/**"], rule: { kind: call_expression, all: [{ has: { field: function, regex: '(^|\\.)(query|execute|raw|unsafe)$' } }, { has: { field: arguments, has: { nthChild: 1, any: [{ kind: template_string, has: { kind: template_substitution } }, { pattern: $A + $B }] } } }] }}
+{id: string-built-sql-at-sink, language: typescript, severity: error, message: "Use bound parameters or a recognised driver SQL tag.", files: ["**/src/**"], rule: { kind: call_expression, all: [{ has: { field: function, regex: '(^|\.)(query|execute|raw|unsafe)$' } }, { has: { field: arguments, has: { nthChild: 1, any: [{ kind: template_string, has: { kind: template_substitution } }, { pattern: $A + $B }] } } }] }}
 ---
-{id: string-built-sql-at-sink-tsx, language: tsx, severity: error, message: "Use bound parameters or a recognised driver SQL tag.", files: ["**/src/**"], rule: { kind: call_expression, all: [{ has: { field: function, regex: '(^|\\.)(query|execute|raw|unsafe)$' } }, { has: { field: arguments, has: { nthChild: 1, any: [{ kind: template_string, has: { kind: template_substitution } }, { pattern: $A + $B }] } } }] }}
+{id: string-built-sql-at-sink-tsx, language: tsx, severity: error, message: "Use bound parameters or a recognised driver SQL tag.", files: ["**/src/**"], rule: { kind: call_expression, all: [{ has: { field: function, regex: '(^|\.)(query|execute|raw|unsafe)$' } }, { has: { field: arguments, has: { nthChild: 1, any: [{ kind: template_string, has: { kind: template_substitution } }, { pattern: $A + $B }] } } }] }}
 ---
 {id: tls-verification-off, language: typescript, severity: error, message: "Pin a CA instead of disabling TLS verification.", files: ["**/src/**"], rule: { kind: pair, all: [{ has: { field: key, regex: '^rejectUnauthorized$' } }, { has: { field: value, kind: "false" } }] }}
 ---
 {id: tls-verification-off-tsx, language: tsx, severity: error, message: "Pin a CA instead of disabling TLS verification.", files: ["**/src/**"], rule: { kind: pair, all: [{ has: { field: key, regex: '^rejectUnauthorized$' } }, { has: { field: value, kind: "false" } }] }}
 ---
-{id: weak-hash-algorithm, language: typescript, severity: error, message: "Use sha256 or a keyed HMAC instead of md5 or sha1.", files: ["**/src/**"], rule: { kind: call_expression, all: [{ has: { field: function, regex: '(^|\\.)createHash$' } }, { has: { field: arguments, has: { kind: string, regex: '^[''"](md5|sha1)' } } }] }}
+{id: weak-hash-algorithm, language: typescript, severity: error, message: "Use sha256 or a keyed HMAC instead of md5 or sha1.", files: ["**/src/**"], rule: { kind: call_expression, all: [{ has: { field: function, regex: '(^|\.)createHash$' } }, { has: { field: arguments, has: { kind: string, regex: '^[''"](md5|sha1)' } } }] }}
 ---
-{id: weak-hash-algorithm-tsx, language: tsx, severity: error, message: "Use sha256 or a keyed HMAC instead of md5 or sha1.", files: ["**/src/**"], rule: { kind: call_expression, all: [{ has: { field: function, regex: '(^|\\.)createHash$' } }, { has: { field: arguments, has: { kind: string, regex: '^[''"](md5|sha1)' } } }] }}
+{id: weak-hash-algorithm-tsx, language: tsx, severity: error, message: "Use sha256 or a keyed HMAC instead of md5 or sha1.", files: ["**/src/**"], rule: { kind: call_expression, all: [{ has: { field: function, regex: '(^|\.)createHash$' } }, { has: { field: arguments, has: { kind: string, regex: '^[''"](md5|sha1)' } } }] }}
 ---
 {id: weak-rsa-key, language: typescript, severity: error, message: "RSA modulusLength must be at least 2048 bits.", files: ["**/src/**"], rule: { any: [{ pattern: '$C.generateKeyPairSync($ALG, { modulusLength: 512 })' }, { pattern: '$C.generateKeyPairSync($ALG, { modulusLength: 768 })' }, { pattern: '$C.generateKeyPairSync($ALG, { modulusLength: 1024 })' }, { pattern: '$C.generateKeyPairSync($ALG, { modulusLength: 1536 })' }] }}
 ---

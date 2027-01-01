@@ -147,8 +147,15 @@ unimplemented checks, indistinguishable from "checked and clean". Re-evaluate at
 add the opt-in codes:
 
 ```sh
-mypy --strict --enable-error-code=exhaustive-match,explicit-any,deprecated,\
-explicit-override,ignore-without-code,redundant-expr,unused-ignore,mutable-override src
+mypy --strict --disallow-any-explicit \
+  --enable-error-code=exhaustive-match \
+  --enable-error-code=explicit-any \
+  --enable-error-code=deprecated \
+  --enable-error-code=explicit-override \
+  --enable-error-code=ignore-without-code \
+  --enable-error-code=redundant-expr \
+  --enable-error-code=unused-ignore \
+  --enable-error-code=mutable-override src
 ```
 
 It flags extra keys under a PEP 728 `closed = True` `TypedDict`, but has no
@@ -306,10 +313,13 @@ ban is still armed *and* still scoped - `--stdin-filename` honours
 meaningful:
 
 ```sh
-printf 'import random\nx = random.choice([1])\n' | ruff check --no-cache --quiet \
-  --select TID251 --stdin-filename src/myproject/domain/_canary.py -   # MUST exit 1
-printf 'import random\nx = random.choice([1])\n' | ruff check --no-cache --quiet \
-  --select TID251 --stdin-filename src/myproject/infra/_canary.py -    # MUST exit 0
+# Do not pass `--select TID251`: that forces the rule on even when your config
+# dropped it from `extend-select`. Assert the real config reports TID251 in
+# domain and stays clean in infra.
+printf 'import random\nx = random.choice([1])\n' | ruff check --no-cache \
+  --stdin-filename src/myproject/domain/_canary.py - | grep -q 'TID251'   # MUST match
+printf 'import random\nx = random.choice([1])\n' | ruff check --no-cache \
+  --stdin-filename src/myproject/infra/_canary.py -                       # MUST exit 0
 ```
 
 ## Testing

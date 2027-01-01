@@ -11,7 +11,7 @@
 //   pnpm add -D @biomejs/biome ultracite
 //   pnpm exec biome check src tests          # lint + format + assists
 //   pnpm exec biome lint --error-on-warnings src tests
-// Verified 2026-09-03 against biome 2.5.11 and ultracite 7.10.7: this file as
+// Verified 2027-01-01 against biome 2.6.12 and ultracite 8.4.2: this file as
 // shipped exits 1 on a test file carrying `test.only`, `test.skip` and an
 // assertion-free test (3 lint diagnostics), and 0 on a clean file.
 //
@@ -35,8 +35,9 @@
 //    that command's diff before applying: it rewrites a pretty-printed
 //    `rules: { recommended: true }` to `preset: "none"`, which switches the
 //    linter off while still exiting 0.
-//  - NURSERY RULES CANNOT BE ENABLED FROM `overrides[]`. `useExpect` below is
-//    nursery and has to sit in the top-level `linter.rules`.
+//  - NURSERY RULES CANNOT BE ENABLED FROM `overrides[]`. Any nursery rule must
+//    sit in the top-level `linter.rules` (Biome 2.6 graduated `useExpect` to
+//    `suspicious`, so the old `nursery.useExpect` key now fails config load).
 //  - SEVERITY MUST BE THE LITERAL `"error"`. `"on"` keeps a rule's default
 //    severity, so a rule that visibly reads as enabled still does not gate; and
 //    `--error-on-warnings` lifts warnings only, never the info tier.
@@ -46,7 +47,7 @@
 //  - A misspelled rule key fails closed (`Found an unknown key`, exit 1, nothing
 //    linted), so config typos are loud. Path globs are the quiet half.
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.11/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
   "extends": [
     "ultracite/biome/core",
     "ultracite/biome/react",
@@ -90,9 +91,9 @@
         // every new use site by hand.
         "noDangerouslySetInnerHtml": "off"
       },
-      "nursery": {
-        // A test with no assertion passes whatever the code does. Nursery, so
-        // it is off in every preset and cannot be enabled from overrides.
+      "suspicious": {
+        // A test with no assertion passes whatever the code does. Graduated
+        // from nursery to suspicious in Biome 2.6 (default warn; lift to error).
         "useExpect": "error"
       }
     }

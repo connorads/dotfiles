@@ -83,7 +83,7 @@ exits non-zero on any `error`-severity problem. It is the cheapest, most
 deterministic web gate, closest to the static spine.
 
 ```js
-// .htmlvalidate.js (or html-validate.config.js flat config)
+// .htmlvalidate.js (legacy single-object config; for html-validate.config.js flat config, export an array: `export default [defineConfig({...})]`)
 import { defineConfig } from "html-validate"; // defineConfig is optional (IDE hints only)
 export default defineConfig({
   extends: ["html-validate:standard"],

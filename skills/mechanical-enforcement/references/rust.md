@@ -114,22 +114,22 @@ When enabling `clippy::pedantic`, these lints are typically too noisy. Allow the
 
 | Lint | When to allow | Why |
 |---|---|---|
-| `cast-possible-truncation` | Numeric/embedded/emulator code | Intentional width casts are the norm |
-| `cast-possible-lossless` | Same | Would flag every `u8 as u16` |
-| `cast-precision-loss` | Float/audio/timing code | `f64 as f32` is intentional |
-| `cast-sign-loss` | Bitwise/register code | `i32 as u32` is intentional |
-| `module-name-repetitions` | Always | Idiomatic Rust (`error::Error`) |
-| `must-use-candidate` | Always | Too many suggestions, low signal |
-| `missing-errors-doc` | Non-library crates | Only useful for published APIs |
-| `missing-panics-doc` | Non-library crates | Same |
-| `similar-names` | Domain code with similar identifiers | Register names, coordinate pairs |
-| `unreadable-literal` | Code with hex addresses/constants | `0x3CD70` shouldn't need `0x0003_CD70` |
-| `wildcard-imports` | Test modules, enum re-exports | Common Rust pattern |
-| `struct-excessive-bools` | State/config structs | Game state, feature flags |
+| `cast_possible_truncation` | Numeric/embedded/emulator code | Intentional width casts are the norm |
+| `cast_lossless` | Same | Would flag every `u8 as u16` |
+| `cast_precision_loss` | Float/audio/timing code | `f64 as f32` is intentional |
+| `cast_sign_loss` | Bitwise/register code | `i32 as u32` is intentional |
+| `module_name_repetitions` | Always | Idiomatic Rust (`error::Error`) |
+| `must_use_candidate` | Always | Too many suggestions, low signal |
+| `missing_errors_doc` | Non-library crates | Only useful for published APIs |
+| `missing_panics_doc` | Non-library crates | Same |
+| `similar_names` | Domain code with similar identifiers | Register names, coordinate pairs |
+| `unreadable_literal` | Code with hex addresses/constants | `0x3CD70` shouldn't need `0x0003_CD70` |
+| `wildcard_imports` | Test modules, enum re-exports | Common Rust pattern |
+| `struct_excessive_bools` | State/config structs | Game state, feature flags |
 
 ## Workspace lint wiring
 
-Requires Rust 1.74+. Define lints once in root `Cargo.toml`, inherit in each crate. FFI/sys crates get per-crate overrides. See `references/rust-workspace-lints.toml` for a complete template.
+Requires Rust 1.74+. Define lints once in root `Cargo.toml`, inherit in each crate. Cargo forbids combining `[lints] workspace = true` with `[lints.clippy]` in the same manifest: for an FFI/sys crate, keep inheritance and add `#![expect(clippy::missing_safety_doc, reason = "...")]` in the crate root, or drop `workspace = true` and declare that crate's lints explicitly. See `references/rust-workspace-lints.toml` for a complete template.
 
 ```toml
 # Root Cargo.toml
@@ -139,14 +139,19 @@ pedantic = { level = "warn", priority = -1 }
 
 [workspace.lints.rust]
 unsafe_code = "warn"
+```
 
-# Each crate's Cargo.toml
+```toml
+# Standard member crate Cargo.toml (cannot be combined with [lints.clippy])
 [lints]
 workspace = true
+```
 
-# FFI crate override example
+```toml
+# Standalone FFI crate Cargo.toml (replaces workspace = true; restate needed lints)
 [lints.clippy]
-missing-safety-doc = "allow"
+pedantic = { level = "warn", priority = -1 }
+missing_safety_doc = "allow"
 ```
 
 ## Supply chain (cargo-deny)
@@ -155,7 +160,7 @@ missing-safety-doc = "allow"
 
 | Concern | Config section | What it catches | Notes |
 |---|---|---|---|
-| Known vulnerabilities | `[advisories]` | CVEs in transitive deps via RustSec DB | Set `severity = "low"` to flag everything. |
+| Known vulnerabilities | `[advisories]` | CVEs in transitive deps via RustSec DB | All vulnerability advisories error by default in cargo-deny 0.20+; add `ignore` entries with a `reason` for exceptions. |
 | Licence compliance | `[licenses]` with allowlist | Unapproved or missing SPDX licences | Use `[[licenses.clarify]]` for deps with missing metadata. |
 | Banned crates | `[bans]` | Specific crates (e.g. `openssl` → use `rustls`) or duplicate versions | `multiple-versions = "warn"` catches dep tree bloat. |
 | Registry restriction | `[sources]` | Deps from unknown registries or git repos | `unknown-registry = "deny"`, `unknown-git = "warn"`. |

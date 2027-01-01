@@ -141,8 +141,10 @@ hooks {
                 check = "arbitre --format sarif {{files}}"
                 fix = "arbitre --fix {{files}}"
             }
+            // Scan staged additions rather than git history (`detect` reads log only
+            // and misses newly staged secrets). Keep history scans as a separate CI job.
             ["gitleaks"] {
-                check = "gitleaks detect --no-banner --redact --log-level=error"
+                check = "gitleaks git --staged --no-banner --redact --log-level=error"
             }
             // Detective supply-chain layer: scan lockfiles against the OSV DB (CVEs +
             // MAL-* malware advisories), catching what the release-age quarantine

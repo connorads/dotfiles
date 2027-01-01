@@ -97,8 +97,8 @@ carries the reason-bearing suppression. Its test rules are **warning**-severity,
 and Biome's exit code counts errors only:
 
 - Recommended defaults report `noFocusedTests` alone, as a warning, exit 0. `linter.domains.test = "all"` adds `noSkippedTests`, still both warnings, still exit 0.
-- Spelling `"error"` on `suspicious.noFocusedTests`, `suspicious.noSkippedTests` and `nursery.useExpect` gives 3 errors and exit 1; `--error-on-warnings` also exits 1. A misspelt rule name fails closed (config deserialisation error, exit 1).
-- `nursery.useExpect` takes **no options** (`Found an unknown key 'assertFunctionNames'`, exit 1), so every custom assertion helper is a false positive, and a bare `expect(1)` satisfies it. Biome has no `valid-expect` equivalent.
+- Spelling `"error"` on `suspicious.noFocusedTests`, `suspicious.noSkippedTests` and `suspicious.useExpect` gives 3 errors and exit 1; `--error-on-warnings` also exits 1. A misspelt rule name fails closed (config deserialisation error, exit 1).
+- `suspicious.useExpect` (graduated from `nursery` in Biome 2.6) takes **no options** (`Found an unknown key 'assertFunctionNames'`, exit 1), so every custom assertion helper is a false positive, and a bare `expect(1)` satisfies it. Biome has no `valid-expect` equivalent.
 - A suppression reason alone does not authorise a skip. Keep `vitest/no-disabled-tests` at `"error"`, track any approved quarantine under the `testing` skill (`Flaky Tests`), and carry its reason in the narrow suppression (`// biome-ignore lint/suspicious/noSkippedTests: ...` on Biome; on oxlint, enforce disable reasons per `typescript.md`, [Lint families and suppressions](typescript.md#lint-families-and-suppressions)).
 - Biome misses dynamic `ctx.skip(reason)` while oxlint reports it. Both miss `test.todo`; verbose reporting is visibility only and skips still exit 0.
 

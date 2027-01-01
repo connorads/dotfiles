@@ -6,14 +6,15 @@
 all-features = true
 
 # --- Security advisories (RustSec DB) ---
+# All vulnerability advisories error by default in cargo-deny 0.20+; add
+# `ignore = [{ id = "RUSTSEC-...", reason = "..." }]` for audited exceptions.
 [advisories]
-severity = "low"  # flag everything, not just critical
 
 # --- Licence compliance ---
+# Licences outside `allow` (including unlicensed and copyleft crates) are denied
+# by default in cargo-deny 0.20+; the old `unlicensed` and `copyleft` keys were removed.
 [licenses]
-unlicensed = "deny"
 confidence-threshold = 0.8
-copyleft = "deny"
 allow = [
     "MIT",
     "Apache-2.0",

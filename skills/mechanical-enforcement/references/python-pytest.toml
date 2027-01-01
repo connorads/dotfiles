@@ -18,17 +18,18 @@ testpaths = ["tests"]
 # `env`, vendored trees and build variants. A missing entry is dropped in
 # silence; no match at all falls back to the CURRENT directory.
 
-addopts = "-ra --import-mode=importlib --disable-socket"
+addopts = "-ra --import-mode=importlib --disable-socket --allow-unix-socket"
 #   -ra: Remove -> skip and xfail reasons vanish, and an unread skip goes
 #     unaudited. Never `-q` either: it hides the `configfile:` header, the one
 #     tell that a stray config has shadowed this block, and the seed line.
 #   --import-mode=importlib: Remove -> two same-named test modules abort
 #     collection at exit 2 as an "import file mismatch". The cost is rootdir off
 #     sys.path, so a project-root helper module becomes a collection error.
-#   --disable-socket: blocks connect and DNS. Remove -> a unit test makes a
-#     real network call, coupled to someone else's uptime. Module-scope and
-#     collection-time calls stay unblocked (the plugin patches in
-#     pytest_runtest_setup); `--allow-hosts` un-patches DNS altogether.
+#   --disable-socket --allow-unix-socket: blocks network connect and DNS while
+#     keeping AF_UNIX (asyncio event-loop self-pipes and local IPC) working.
+#     Remove -> a unit test makes a real network call, coupled to someone else's
+#     uptime. Module-scope and collection-time calls stay unblocked (the plugin
+#     patches in pytest_runtest_setup); `--allow-hosts` un-patches DNS altogether.
 
 strict_markers = true
 # Remove -> @pytest.mark.slwo is a warning and a CI `-m slow` selection silently
@@ -68,10 +69,13 @@ timeout = 60
 # alarm, SIGALRM being absent there.
 
 # asyncio_mode = "strict"
-# Commented out because it cannot live in a shared template: with only anyio
-# installed it is an unknown option, which under strict_config is exit 4 with
-# ZERO tests collected. Enable it only where pytest-asyncio is a dependency, and
-# expect a migration - async fixtures then need @pytest_asyncio.fixture.
+# asyncio_default_fixture_loop_scope = "function"
+# Commented out because they cannot live in a shared template: with only anyio
+# installed they are unknown options, which under strict_config is exit 4 with
+# ZERO tests collected. Enable both together where pytest-asyncio is a
+# dependency (`filterwarnings = ["error"]` promotes an unset fixture loop scope
+# to exit 3 on pytest-asyncio 1.5+), and expect a migration - async fixtures
+# then need @pytest_asyncio.fixture.
 
 filterwarnings = [
   "error",

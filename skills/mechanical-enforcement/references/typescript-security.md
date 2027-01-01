@@ -119,11 +119,17 @@ identifier is uncovered, and it needs a TypeScript parser TS 7 denies it. A
 greppable step is stronger and free:
 
 ```sh
-! git grep -nP '[\x{202A}-\x{202E}\x{2066}-\x{2069}]' -- 'src'   # exit 1 when poisoned
+git grep -nP '(*UTF)[\x{202A}-\x{202E}\x{2066}-\x{2069}]' -- 'src'
+status=$?
+case "$status" in
+  1) exit 0 ;;   # clean
+  0) exit 1 ;;   # poisoned
+  *) exit "$status" ;;  # execution or repo error; fail closed
+esac
 ```
 
-- Verified against a file holding a real U+202E in a comment and one holding U+2066 inside a string: exit 1 dirty, exit 0 on a clean subtree.
-- **Two fail-open modes.** `git grep` searches *tracked* files only, so a poisoned file that is written but never staged is invisible - run the step over a staged path set or after `git add`. Outside a work tree `git grep` exits 128, which the leading `!` converts to a pass; a hook step must assert it is in a repo.
+- Verified against a file holding a real U+202E in a comment and one holding U+2066 inside a string: exit 1 dirty, exit 0 on a clean subtree, including under `LC_ALL=C`.
+- **Three fail-open modes if simplified to `! git grep ...`.** `git grep` searches *tracked* files only, so a poisoned file that is written but never staged is invisible - run the step over a staged path set or after `git add`. Outside a work tree `git grep` exits 128, which a bare `!` converts to a pass. Under `LC_ALL=C` (or unset `LANG`/`LC_ALL`), `\x{202A}` without `(*UTF)` also exits 128, turning `!` into a silent pass on poisoned files. Prefix `(*UTF)` and dispatch explicitly on `$?` (`1` clean, `0` finding, `>1` error).
 - `grep -P` is unavailable on the BSD grep macOS ships, and a `LC_ALL=C` byte-range alternative behaves differently under grep replacements. Git's own PCRE2 is the portable route.
 
 ## Opengrep
