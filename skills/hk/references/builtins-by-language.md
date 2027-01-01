@@ -112,7 +112,7 @@ index. Neither is an equivalent replacement for a history scan.
 ["rumdl"] = (Builtins.rumdl) {}
 ```
 
-Requires `rumdl = "latest"` in `mise.toml`. Configure in `.rumdl.toml`:
+Requires `rumdl` in `mise.toml` (pin a version or commit `mise.lock` per `supply-chain-hardening`). Configure in `.rumdl.toml`:
 
 ```toml
 [global]
@@ -176,14 +176,13 @@ Add `"*.astro"`, `"*.svelte"`, `"*.vue"` to glob if using those frameworks.
 
 ### Type checking
 
-`tsc`/`tsgo --noEmit` are silent on success. `astro check` / `svelte-check` print a result
-summary on success, dropped by wrapper-level `-q`.
+`mechanical-enforcement` owns the greenfield TS 7 default (`./node_modules/.bin/tsrs --noEmit -p tsconfig.json`; see its `references/typescript.md`). Invoke the repo-local binary explicitly rather than bare `tsc` so a missing local install cannot fall through to `PATH`. `astro check` / `svelte-check` print a result summary on success, dropped by wrapper-level `-q`.
 
 **Plain TypeScript (`tsconfig.json`):**
 
 ```pkl
 ["typecheck"] {
-    check = "pnpm exec tsc --noEmit"   // silent on success
+    check = "./node_modules/.bin/tsrs --noEmit -p tsconfig.json"   // or ./node_modules/.bin/tsc --noEmit -p tsconfig.json on TS 6
 }
 ```
 
@@ -316,8 +315,15 @@ Tests:
 
 ### Type checking
 
+Default for new Python repos is `basedpyright` (`mechanical-enforcement` → `references/python.md`); keep `Builtins.mypy` for repos already on mypy:
+
 ```pkl
-["mypy"] = (Builtins.mypy) {}   // check-only builtin (no fix command)
+["basedpyright"] {
+    glob = List("*.py", "*.pyi")
+    check = "uv run basedpyright"
+}
+// Existing mypy repos:
+// ["mypy"] = (Builtins.mypy) {}   // check-only builtin (no fix command)
 ```
 
 Tests:

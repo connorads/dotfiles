@@ -43,6 +43,8 @@ Identify:
 
 ### 2. Choose steps (tiered)
 
+For greenfield tool picks, follow the `mechanical-enforcement` skill (oxfmt + oxlint + `tsrs` for TypeScript, `ruff` + `basedpyright` for Python). The language table below maps both those defaults and existing-repo tools (`prettier`, `eslint`, `mypy`, `tsc`) onto hk steps.
+
 **Tier 1 - Universal (always add):**
 
 | Step | Builtin |
@@ -63,12 +65,13 @@ Identify:
 
 | Signal file | Steps to add |
 |------------|-------------|
-| `package.json` + `biome.json`/`biome.jsonc` | biome (or ultracite), eslint |
-| `package.json` (no biome) | prettier, eslint |
-| `tsconfig.json` | typecheck (tsc/tsgo/astro check/svelte-check) |
+| `package.json` + `.oxlintrc*` / `.oxfmtrc*` (default) | oxfmt, oxlint |
+| `package.json` + `biome.json`/`biome.jsonc` | biome (or ultracite) |
+| `package.json` (existing Prettier/ESLint repo) | prettier, eslint |
+| `tsconfig.json` | typecheck (`./node_modules/.bin/tsrs --noEmit -p tsconfig.json`, or `./node_modules/.bin/tsc` / `astro check` / `svelte-check`) |
 | `go.mod` | go_fmt, go_vet, golangci_lint, gomod_tidy |
 | `Cargo.toml` | cargo_fmt, cargo_clippy |
-| `pyproject.toml`/`requirements.txt` | ruff (format+lint), mypy |
+| `pyproject.toml`/`requirements.txt` | ruff (format+lint), basedpyright (or mypy on existing repos) |
 | `flake.nix`/`*.nix` | nix_fmt (nixfmt), deadnix |
 | `*.sh`/`*.zsh` | shfmt, shellcheck |
 
