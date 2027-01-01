@@ -57,3 +57,4 @@ pn = "pn"             # pnpm alias, awk counter
 nd = "nd"             # ordinal-suffix regex (st|nd|rd|th), Nd age token
 ba = "ba"             # catppuccin hex f38ba8; "a BA owns" (business analyst)
 mis = "mis"           # hyphenated prefix (mis-routed, mis-enforce)
+seeked = "seeked"     # HTMLMediaElement DOM event name

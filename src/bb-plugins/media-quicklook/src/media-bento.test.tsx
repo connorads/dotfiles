@@ -83,3 +83,23 @@ test('leaves out a file that does not load, and shows nothing when none does', a
   await show([image('b', '/gone.png')]);
   expect(document.body.textContent).toBe('');
 });
+
+test('renders a scaled scriptless preview frame for own HTML pages and keeps external links as a badge', async () => {
+  const ownUrl = '/api/v1/threads/thr_demo/thread-storage/files/reports/budget.html';
+  const fetchPage = vi.fn(() => Promise.resolve(new Response('<h1>Budget</h1>', { headers: { 'content-type': 'text/html; charset=utf-8' } })));
+  vi.stubGlobal('fetch', fetchPage);
+  const ownPage: MediaItem = { kind: 'html', id: 'p1', rowId: 't1:p1', name: 'budget.html', origin: 'linked', page: { kind: 'url', url: ownUrl } };
+  const otherPage: MediaItem = { kind: 'html', id: 'p2', rowId: 't1:p2', name: 'ext.html', origin: 'linked', page: { kind: 'url', url: 'https://example.com/ext.html' } };
+
+  await show([ownPage, otherPage]);
+  await act(async () => { await Promise.resolve(); });
+
+  const [first, second] = tiles();
+  const frame = first?.querySelector('iframe');
+  expect(fetchPage).toHaveBeenCalledTimes(1);
+  expect(frame?.getAttribute('sandbox')).toBe('');
+  expect(frame?.hasAttribute('inert')).toBe(true);
+  expect(frame?.srcdoc).toContain('<h1>Budget</h1>');
+  expect(second?.querySelector('iframe')).toBeNull();
+  expect(second?.textContent).toContain('HTML');
+});

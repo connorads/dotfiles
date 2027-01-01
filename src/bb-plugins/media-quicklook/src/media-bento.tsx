@@ -9,8 +9,11 @@ import { viaOf } from './lightbox-machine.ts';
 import { useLinkedHover } from './linked-hover.ts';
 import { useMediaFacts } from './media-facts.ts';
 import { collapseDuplicates, gallery, quietMedia, type MediaItem, type MediaTurn } from './media-index.ts';
+import { isOwnPage, usePageFrame } from './page-frame.ts';
+import { useInView } from './thumb.tsx';
 
 const pageAspect = 1.6;
+const pageFrameWidthPx = 960;
 
 export function MediaBento({ turn, onOpen }: { turn: MediaTurn; onOpen: (request: OpenRequest) => void }) {
   const wrap = useRef<HTMLDivElement>(null);
@@ -61,10 +64,34 @@ function Tile({ item, tile, facts, onOpen }: { item: MediaItem; tile: BentoTile;
   const { x, y, width, height, fit } = tile;
   const common = { ...useLinkedHover(item.id), 'data-mq-media-id': item.id, 'data-fit': fit, style: { left: x, top: y, width, height } };
   if (item.kind === 'video') return <VideoTile item={item} facts={facts} common={common} onOpen={onOpen} />;
+  if (item.kind === 'html') return <PageTile item={item} tile={tile} common={common} onOpen={onOpen} />;
   return <button type="button" className="mq-tile" aria-label={`Open ${item.name}`} {...common} onClick={onOpen}>
     {item.kind === 'image' ? <img src={item.src} alt="" draggable={false} /> : <span className="mq-page" data-mq-picture="">HTML</span>}
     <span className="mq-caption">{item.name}</span>
   </button>;
+}
+
+function PageTile({ item, tile, common, onOpen }: {
+  item: Extract<MediaItem, { kind: 'html' }>; tile: BentoTile; common: ReturnType<typeof useLinkedHover>; onOpen: OnPress;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const isInView = useInView(button);
+  const canPreview = isInView && isOwnPage(item.page);
+  return <button ref={button} type="button" className="mq-tile" aria-label={`Open ${item.name}`} {...common} onClick={onOpen}>
+    <span className="mq-page" data-mq-picture="">
+      {canPreview ? <PageTileFrame item={item} width={tile.width} height={tile.height} /> : 'HTML'}
+    </span>
+    {canPreview && <span className="mq-length">HTML</span>}
+    <span className="mq-caption">{item.name}</span>
+  </button>;
+}
+
+function PageTileFrame({ item, width, height }: { item: Extract<MediaItem, { kind: 'html' }>; width: number; height: number }) {
+  const frame = usePageFrame(item, 'still');
+  const scale = width > 0 ? width / pageFrameWidthPx : 0.25;
+  const frameHeight = Math.max(1, Math.ceil(height / scale));
+  return <iframe ref={frame} title="" sandbox="" inert tabIndex={-1}
+    style={{ width: pageFrameWidthPx, height: frameHeight, transform: `scale(${scale})` }} />;
 }
 
 function VideoTile({ item, facts, common, onOpen }: {

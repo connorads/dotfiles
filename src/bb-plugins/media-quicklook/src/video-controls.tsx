@@ -11,7 +11,7 @@ export function VideoControls({ video, onToggle }: { video: HTMLVideoElement | n
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   useEffect(() => {
     if (!video) return;
-    const events = ['play', 'pause', 'volumechange', 'durationchange', 'sought', 'timeupdate', 'ended'];
+    const events = ['play', 'pause', 'volumechange', 'durationchange', 'seeked', 'timeupdate', 'ended'];
     events.forEach(name => video.addEventListener(name, redraw));
     // `timeupdate` comes four times a second, and the clock shows tenths.
     const timer = setInterval(() => { if (!video.paused) redraw(); }, 100);

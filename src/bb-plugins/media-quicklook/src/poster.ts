@@ -19,7 +19,7 @@ export function drawPoster(src: string, canvas: HTMLCanvasElement, onDrawn: () =
   video.preload = 'metadata';
   // A seek loads the frame it lands on, even at zero.
   video.addEventListener('loadedmetadata', () => { video.currentTime = posterTime(video.duration); }, { signal });
-  video.addEventListener('sought', () => {
+  video.addEventListener('seeked', () => {
     const { videoWidth, videoHeight } = video;
     const context = canvas.getContext('2d');
     if (context && videoWidth > 0 && videoHeight > 0) {

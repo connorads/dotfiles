@@ -20,14 +20,15 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 const fire = (name: string) => clip.dispatchEvent(new Event(name));
 
-test('draws the frame a tenth in, in the shape of the clip, and lets the file go', () => {
+test('draws the frame a tenth in on seeked, ignores sought, and lets the file go', () => {
   const canvas = document.createElement('canvas');
   const onDrawn = vi.fn();
   drawPoster('/walk.webm', canvas, onDrawn);
   fire('loadedmetadata');
   expect(clip.currentTime).toBe(2);
-  expect(onDrawn).not.toHaveBeenCalled();
   fire('sought');
+  expect(onDrawn).not.toHaveBeenCalled();
+  fire('seeked');
   expect(canvas.width / canvas.height).toBeCloseTo(16 / 9, 1);
   expect(drawImage).toHaveBeenCalledWith(clip, 0, 0, canvas.width, canvas.height);
   expect(onDrawn).toHaveBeenCalledTimes(1);
@@ -38,9 +39,9 @@ test('draws nothing once stopped, or when the file does not load', () => {
   const onDrawn = vi.fn();
   const stop = drawPoster('/walk.webm', document.createElement('canvas'), onDrawn);
   stop();
-  fire('sought');
+  fire('seeked');
   drawPoster('/gone.webm', document.createElement('canvas'), onDrawn);
   fire('error');
-  fire('sought');
+  fire('seeked');
   expect(onDrawn).not.toHaveBeenCalled();
 });
