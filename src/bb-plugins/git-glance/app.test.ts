@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { PluginThreadHeaderActionProps } from '@get-bb/plugin-sdk';
+import type { ThreadHeaderChipProps } from '@bb-plugins/chip/header';
 import { loadPluginApp, renderSlot, type RenderedSlot } from '@get-bb/plugin-sdk/testing/app';
 import type { FetchHealth, Repo, rpcContract } from './contracts.ts';
 
@@ -17,7 +17,7 @@ afterEach(() => { slot?.lifecycle.unmount(); slot = undefined; vi.unstubAllGloba
 
 async function chip(snapshot: Repo, fetch: FetchHealth, isCompactViewport = false) {
   const app = await loadPluginApp(() => import('./app.tsx'));
-  slot = renderSlot<PluginThreadHeaderActionProps, Pick<typeof rpcContract, 'watch' | 'unwatch'>>(app.threadHeaderActions[0]!,
+  slot = renderSlot<ThreadHeaderChipProps, Pick<typeof rpcContract, 'watch' | 'unwatch'>>(app.threadHeaderActions[0]!,
     { threadId: crypto.randomUUID(), projectId: 'project-example', isCompactViewport },
     { rpc: { watch: () => ({ root: '/trees/example', selected: false, snapshot, op: null, fetch }), unwatch: () => ({}) } });
   return slot.findByRole('button', { name: /^Git: / });

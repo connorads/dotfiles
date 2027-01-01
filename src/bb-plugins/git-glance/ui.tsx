@@ -1,7 +1,7 @@
-import { createContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createContext, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { experimental_copyToClipboard, experimental_Icon as Icon } from '@get-bb/plugin-sdk/app';
 import type { Change, Repo } from './contracts.ts';
-import { age, ago, diffBlocks } from './src/format.ts';
+import { age, ago, countColumns } from './src/format.ts';
 
 export const codeNames: Record<Change['code'], string> = {
   A: 'Added', C: 'Copied', D: 'Deleted', M: 'Modified', R: 'Renamed', T: 'Type changed', U: 'Conflicted', '?': 'Untracked',
@@ -49,10 +49,10 @@ export function LineCounts({ added, removed }: { added: number; removed: number 
   if (added === 0 && removed === 0) return null;
   return <span className="gg-stat">{added > 0 && <span className="gg-add">+{added}</span>}{removed > 0 && <span className="gg-del">−{removed}</span>}</span>;
 }
-export function DiffBar({ added, removed }: { added: number | null; removed: number | null }) {
-  return <span className="gg-blocks" aria-hidden>
-    {diffBlocks(added ?? 0, removed ?? 0).map((block, index) => <i key={index} data-block={block} />)}
-  </span>;
+/** Set on an element around file rows: the column widths their line counts share. */
+export function countColumnStyle(files: Parameters<typeof countColumns>[0]): CSSProperties {
+  const { added, removed } = countColumns(files);
+  return { '--gg-added': `${added}ch`, '--gg-removed': removed ? `calc(${removed}ch + 6px)` : '0px' } as CSSProperties;
 }
 /** Copy and Check stacked, cross-faded, so the swap has both an exit and an entry. */
 export function CopyIcon({ done }: { done: boolean }) {

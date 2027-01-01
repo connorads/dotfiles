@@ -1,7 +1,8 @@
-import { useContext, useEffect, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { experimental_Diff as Diff, useRpc } from '@get-bb/plugin-sdk/app';
 import type { Change, DiffSource, rpcContract } from './contracts.ts';
 import { splitPath } from './src/format.ts';
+import { trimContext } from './src/trim-context.ts';
 import { codeNames, LineCounts, message, Zoomed } from './ui.tsx';
 
 /** A changed file, from the working tree or from one commit. */
@@ -63,6 +64,9 @@ export function DiffPane({ file, source, threadId, fill = false }: { file: FileR
       .then(value => { if (live) setResult(value); }, cause => { if (live) setResult({ error: message(cause) }); });
     return () => { live = false; };
   }, [rpc, threadId, file.path, file.origPath, file.added, file.removed, sourceKey]);
+  const patch = result && 'patch' in result ? result.patch : '';
+  // Under a row there is little height, so the diff opens on its first change.
+  const shown = useMemo(() => fill ? patch : trimContext(patch), [patch, fill]);
   if (!result) return <div className="gg-diff gg-diff-loading" aria-busy><i /><i /><i /></div>;
   if ('error' in result) return <div className="gg-diff gg-note gg-danger">{result.error}</div>;
   if (result.images) return <div className="gg-diff gg-images" data-fill={fill || undefined}>
@@ -78,7 +82,7 @@ export function DiffPane({ file, source, threadId, fill = false }: { file: FileR
   </div>;
   if (!result.patch.trim()) return <div className="gg-diff gg-note">No textual changes.</div>;
   return <div className="gg-diff" data-fill={fill || undefined}>
-    <Diff patch={result.patch} path={file.path} view={zoomed ? 'split' : 'unified'} overflow="scroll" className="gg-diff-view" />
+    <Diff patch={shown} path={file.path} view={zoomed ? 'split' : 'unified'} overflow={zoomed ? 'scroll' : 'wrap'} className="gg-diff-view" />
     {result.truncated && <p className="gg-note">Diff truncated. Open lazygit for the rest.</p>}
   </div>;
 }

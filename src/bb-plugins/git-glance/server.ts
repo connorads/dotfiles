@@ -2,8 +2,9 @@ import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute, relative } from 'node:path';
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
-import { hostContract, hostSignals, rpcContract, subjectProject, type FetchHealth, type HostRepo, type OpMessage, type Snapshot, type SnapshotMessage } from './contracts.ts';
+import { hostContract, hostSignals, rpcContract, subjectProject, worktreeTag, type FetchHealth, type HostRepo, type OpMessage, type Snapshot, type SnapshotMessage } from './contracts.ts';
 import { checkoutKey, createLeases, type Checkout } from './src/leases.ts';
+import { createWorktrees } from './src/worktrees.ts';
 import { finish, progress, start, type OpState } from './src/ops.ts';
 import { addPick, parsePicks, type Pick } from './src/recent-picks.ts';
 
@@ -22,6 +23,18 @@ export default function plugin(bb: BbPluginApi) {
   bb.onDispose(() => { for (const draft of drafts.values()) draft.abort.abort(); });
   const host = bb.hosts.experimental_client({ contract: hostContract, experimental_signals: hostSignals });
   const leases = createLeases(leaseTtlMs);
+  const worktrees = createWorktrees({
+    async probe(environmentId) {
+      const { environmentProviderId, managed, status, path, hostId } = await bb.sdk.environments.get({ environmentId });
+      if (environmentProviderId !== 'git-worktree' || !managed || status !== 'ready' || !path) return null;
+      const dirt = await host.call('dirt', { root: path }, { hostId, timeoutMs: 10_000 });
+      return { key: checkoutKey({ hostId, root: path }), dirt };
+    },
+    changed: id => bb.rpc.experimental_invalidate([worktreeTag(id)]),
+  });
+  for (const event of ['thread.idle', 'thread.failed'] as const) {
+    bb.events.on(event, ({ thread }) => { if (thread.environmentId) worktrees.refresh(thread.environmentId); });
+  }
   const fetches = new Map<string, FetchHealth>();
   const fetchHealth = (target: Checkout): FetchHealth => fetches.get(checkoutKey(target)) ?? { lastSucceededAt: null, failure: null };
   const selecting = new Set<string>();
@@ -96,7 +109,11 @@ export default function plugin(bb: BbPluginApi) {
     return {};
   }
 
-  host.experimental_onSignal('snapshot', ({ hostId, payload }) => publishSnapshot({ hostId, root: payload.root }, payload.snapshot));
+  host.experimental_onSignal('snapshot', ({ hostId, payload }) => {
+    const target = { hostId, root: payload.root };
+    publishSnapshot(target, payload.snapshot);
+    worktrees.refreshCheckout(checkoutKey(target));
+  });
   host.experimental_onSignal('progress', ({ hostId, payload }) => {
     const target = { hostId, root: payload.root };
     const current = ops.get(checkoutKey(target));
@@ -117,6 +134,7 @@ export default function plugin(bb: BbPluginApi) {
   bb.onDispose(() => clearInterval(sweep));
 
   bb.rpc.register(rpcContract, {
+    worktrees: ({ keys }) => worktrees.read(keys),
     findCommit: async ({ threadId, sha }) => {
       const target = await required(threadId);
       const search = (roots: string[]) => host.call('findCommit', { roots, sha }, { hostId: target.hostId, timeoutMs: 7000 });
@@ -155,7 +173,9 @@ export default function plugin(bb: BbPluginApi) {
     reviewTarget: async ({ threadId, root }) => {
       const target = await required(threadId);
       if (target.root !== root) throw new Error('Repository selection changed. Reopen Git Glance and try again.');
-      return { hostId: target.hostId, path: target.root };
+      // A checkout can start below its repository's root, and Diff Viewer takes only a root.
+      const { root: path } = await host.call('select', { root, path: '.' }, { hostId: target.hostId });
+      return { hostId: target.hostId, path };
     },
     openCheckout: async ({ threadId, hostId, path }) => {
       if (selecting.has(threadId)) throw new Error('Repository selection is already running.');
@@ -311,5 +331,8 @@ export default function plugin(bb: BbPluginApi) {
       ops.get(checkoutKey(target))?.abort?.abort();
       return {};
     },
+  });
+  bb.rpc.experimental_whileWatched('worktrees', (read, signal) => {
+    if ('key' in read) worktrees.watch(read.key, signal);
   });
 }

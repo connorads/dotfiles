@@ -2,6 +2,7 @@ import { defineRpcContract } from '@get-bb/plugin-sdk';
 import { z } from 'zod';
 import { pickSchema } from './src/recent-picks.ts';
 
+const operationSchema = z.enum(['bisect', 'cherry-pick', 'merge', 'rebase', 'revert']);
 const area = z.enum(['conflicted', 'staged', 'unstaged', 'untracked']);
 const change = z.object({
   path: z.string(), origPath: z.string().nullable(), area,
@@ -22,7 +23,7 @@ export const snapshotSchema = z.discriminatedUnion('kind', [
       head: z.string().nullable(), oid: z.string().nullable(), upstream: z.string().nullable(),
       ahead: z.number(), behind: z.number(),
     }),
-    operation: z.enum(['bisect', 'cherry-pick', 'merge', 'rebase', 'revert']).nullable(),
+    operation: operationSchema.nullable(),
     /** Newest first; `index` is its current `stash@{n}`. */
     stashes: z.array(z.object({ sha: z.string(), index: z.number(), subject: z.string(), time: z.number() })),
     remotes: z.array(z.string()),
@@ -144,7 +145,24 @@ export type CommitReview = z.infer<typeof reviewSchema>;
 const draftInput = { head: z.string().nullable(), index: z.string(), draftKey: z.string() };
 const draftOutput = z.object({ message: z.string().min(1).max(8192) });
 
+const count = z.number().int().nonnegative();
+/** A path can contribute to both staged and unstaged, but only once to files. */
+const dirtSchema = z.object({
+  files: count, conflicted: count, staged: count, unstaged: count, untracked: count,
+  operation: operationSchema.nullable(),
+});
+export type Dirt = z.infer<typeof dirtSchema>;
+const worktreeSchema = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('unknown') }),
+  z.object({ state: z.literal('clean') }),
+  z.object({ state: z.literal('dirty'), dirt: dirtSchema }),
+]);
+export type Worktree = z.infer<typeof worktreeSchema>;
+export const worktreeLimit = 200;
+export const worktreeTag = (environmentId: string) => `worktree:${environmentId}`;
+
 export const hostContract = defineRpcContract({
+  dirt: { input: z.object({ root }), output: dirtSchema, experimental_retryable: true },
   checkout: { input: z.object({ root }), output: z.object({ root }) },
   generateMessage: { input: z.object({ root, ...draftInput, model: z.string().min(1).max(200), executable: z.string().min(1).max(4096) }), output: draftOutput },
   folders: { input: z.object({ root, path: z.string() }), output: folderList },
@@ -177,6 +195,11 @@ const thread = { threadId: z.string().min(1) };
 /** Identifies one app window's interest in one thread, for leases. */
 const holder = { ...thread, clientId: z.string().min(1) };
 export const rpcContract = defineRpcContract({
+  worktrees: {
+    input: z.object({ keys: z.array(z.string().min(1)).max(worktreeLimit) }),
+    output: z.record(z.string(), worktreeSchema),
+    keyTags: key => [worktreeTag(key)],
+  },
   reviewTarget: { input: z.object({ ...thread, root }), output: checkoutTargetSchema },
   openCheckout: { input: checkoutTargetSchema.extend(thread), output: z.object({}) },
   generateMessage: { input: z.object({ ...thread, ...draftInput, requestId: z.string().min(1).max(100) }), output: draftOutput },

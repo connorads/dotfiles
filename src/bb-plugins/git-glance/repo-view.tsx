@@ -9,15 +9,17 @@ import { ChangeRow, DiffPane } from './rows.tsx';
 import { StashList } from './stash-list.tsx';
 import { freshKeys, plural } from './src/format.ts';
 import { describe, hasDiverged, hints, SyncBar } from './sync-bar.tsx';
-import { changeKey, DiffBar, HoldButton, LineCounts, operationNames, useCopy, Zoomed } from './ui.tsx';
+import { changeKey, countColumnStyle, HoldButton, LineCounts, operationNames, useCopy, Zoomed } from './ui.tsx';
 
 const sections = [
-  { area: 'conflicted', label: 'Conflicts', icon: 'DiffConflict' },
-  { area: 'staged', label: 'Staged', icon: 'CircleCheck' },
-  { area: 'unstaged', label: 'Changes', icon: 'DiffModified' },
-  { area: 'untracked', label: 'Untracked', icon: 'DiffAdded' },
+  { area: 'conflicted', label: 'Conflicts' },
+  { area: 'staged', label: 'Staged' },
+  { area: 'unstaged', label: 'Changes' },
+  { area: 'untracked', label: 'Untracked' },
 ] as const;
 
+/** What Diff Viewer's `diff-viewer:open` event shows: a comparison, and optionally the file to start at. */
+type ReviewRequest = { scope: { kind: 'uncommitted' | 'turn' }; anchor?: { file: string; line: null; text: null } };
 type Selection = { kind: 'file'; key: string } | { kind: 'commit'; sha: string } | { kind: 'stash'; sha: string };
 /** An action that failed, or that the server refused because another operation was running. */
 export type ActionError = { text: string; refused: boolean };
@@ -90,7 +92,7 @@ export function RepoView({ repo, threadId, state, actionError, dismissed, onDism
           : change.area === 'unstaged' || change.area === 'untracked' ? onRun({ kind: 'stage', path: change.path, area: change.area }) : null;
         // An action that never started must not later select a row someone else staged.
         void started?.then(ok => { if (!ok && pendingFile.current === pending) pendingFile.current = null; });
-      }}>{change.area === 'staged' ? '− Unstage' : '+ Stage'}</button>;
+      }}><Icon name={change.area === 'staged' ? 'Minus' : 'Plus'} className="size-3.5" /><span>{change.area === 'staged' ? 'Unstage' : 'Stage'}</span></button>;
   const running = op?.status === 'running' ? op : null;
   const fetched = state.fetch.lastSucceededAt;
   const fetchError = state.fetchRequestError ?? state.fetch.failure?.message ?? null;
@@ -104,16 +106,25 @@ export function RepoView({ repo, threadId, state, actionError, dismissed, onDism
 
   const rpc = useRpc<typeof rpcContract>();
   const [reviewError, setReviewError] = useState<string | null>(null);
-  const openReview = async () => {
+  // The New thread screen has no thread to hold the panel.
+  const reviewable = state.root !== null && !threadId.startsWith('project:');
+  const openReview = async (request: ReviewRequest) => {
     if (!state.root) return;
     setReviewError(null);
     try {
       const target = await rpc.call('reviewTarget', { threadId, root: state.root });
-      const unhandled = window.dispatchEvent(new CustomEvent('diff-viewer:open', { cancelable: true, detail: { threadId, target, scope: { kind: 'uncommitted' } } }));
+      const unhandled = window.dispatchEvent(new CustomEvent('diff-viewer:open', { cancelable: true, detail: { threadId, target, ...request } }));
       if (unhandled) throw new Error('Diff Viewer is unavailable. Enable it and focus this thread.');
       onClose();
     } catch (cause) { setReviewError(cause instanceof Error ? cause.message : String(cause)); }
   };
+  // An untracked folder is not a file in the diff.
+  const reviewAction = (path: string) => !reviewable || path.endsWith('/') ? null :
+    <button type="button" className="bbp-icon-button" aria-label={`Open ${path} in Diff Viewer`} title="Open this file in Diff Viewer"
+      onClick={() => void openReview({ scope: { kind: 'uncommitted' }, anchor: { file: path, line: null, text: null } })}><Icon name="FileDiff" className="size-3.5" /></button>;
+  // Diff Viewer records turns in the thread's own checkout only.
+  const lastTurn = reviewable && !state.selected && <button type="button" className="gg-ghost gg-last-turn"
+    title="Open what changed since this thread’s latest turn started in Diff Viewer" onClick={() => void openReview({ scope: { kind: 'turn' } })}><Icon name="FileDiff" className="size-3.5" />Last turn</button>;
   return <>
     <header className="gg-header">
       <div className="gg-title">
@@ -127,7 +138,7 @@ export function RepoView({ repo, threadId, state, actionError, dismissed, onDism
         </button></h2>
         {picker !== 'closed' && <BranchPicker threadId={threadId} instant={picker === 'keyboard'} trigger={branchButton} onSwitch={onRun} onLeave={() => onPicker('closed')} onClose={() => { onPicker('closed'); branchButton.current?.focus({ preventScroll: true }); }} />}
         <span className="gg-spacer" />
-        <button type="button" className="bbp-icon-button" onClick={() => void openReview()} disabled={!state.root || threadId.startsWith('project:')} aria-label="Open in Diff Viewer" title="Open in Diff Viewer"><Icon name="FileDiff" className="size-3.5" /></button>
+        <button type="button" className="bbp-icon-button" onClick={() => void openReview({ scope: { kind: 'uncommitted' } })} disabled={!reviewable} aria-label="Open in Diff Viewer" title="Open in Diff Viewer"><Icon name="FileDiff" className="size-3.5" /></button>
         <button type="button" className="bbp-icon-button" onClick={onZoom} aria-pressed={zoomed}
           aria-label={zoomed ? 'Shrink to pop-up' : 'Expand'} title={zoomed ? 'Shrink to pop-up (_)' : 'Expand (+)'}>
           <span className="gg-swap" data-done={zoomed || undefined} aria-hidden>
@@ -146,6 +157,7 @@ export function RepoView({ repo, threadId, state, actionError, dismissed, onDism
           <Icon name="AlertTriangle" className="size-3.5" />Diverged
           {onLazygit && <button type="button" className="gg-ghost" title="Rebase or merge in lazygit (l)" onClick={onLazygit}>Open lazygit</button>}
         </span>}
+        {lastTurn}
       </div>
       {fetchError && repo.remotes.length > 0 && <div className="gg-banner gg-failure" role="alert">
         <Icon name="AlertTriangle" className="size-4" />
@@ -182,13 +194,12 @@ export function RepoView({ repo, threadId, state, actionError, dismissed, onDism
     </header>
 
     <div className="gg-body" data-split={zoomed || undefined}>
-      <div className="gg-list">
+      <div className="gg-list" style={countColumnStyle(repo.changes)}>
       <CommitComposer key={`${threadId}:${state.root}`} threadId={threadId} repository={state.root ?? repo.name} stagedCount={stagedCount} indexKey={indexKey} op={state.op} onRun={onRun}>
         {files === 0 ? <div className="gg-summary"><Icon name="Check" className="gg-clean-mark" />Working tree clean</div>
           : <div className="gg-summary">
             <span><strong>{plural(files, 'file')}</strong> changed</span>
             <LineCounts {...totals} />
-            <DiffBar added={totals.added} removed={totals.removed} />
           </div>}
       </CommitComposer>
       {files > 0 && <>
@@ -199,12 +210,12 @@ export function RepoView({ repo, threadId, state, actionError, dismissed, onDism
           return <section key={section.area} className="gg-section" data-area={section.area}>
             <button type="button" data-row className="gg-section-head" aria-expanded={!closed} onClick={() => toggle(section.area)}>
               <Icon name="ChevronRight" className="gg-chevron" />
-              <Icon name={section.icon} className="gg-section-icon" />
+              {section.area === 'conflicted' && <Icon name="DiffConflict" className="gg-section-icon" />}
               {section.label}<span className="gg-count">{items.length}</span>
             </button>
             {!closed && <ul>{items.map(change => <ChangeRow key={changeKey(change)} file={change} source={{ kind: 'work-tree', area: change.area }} threadId={threadId}
               flash={fresh.changes.has(changeKey(change)) ? fresh.stamp : null}
-              action={<>{indexAction(change)}{discardAction(change)}</>}
+              action={<>{!zoomed && expanded === changeKey(change) && reviewAction(change.path)}{indexAction(change)}{discardAction(change)}</>}
               inline={!zoomed}
               open={zoomed ? selection?.kind === 'file' && selection.key === changeKey(change) : expanded === changeKey(change)}
               onToggle={zoomed ? () => setSelection({ kind: 'file', key: changeKey(change) })
@@ -217,7 +228,6 @@ export function RepoView({ repo, threadId, state, actionError, dismissed, onDism
       {repo.stashes.length > 0 && <section className="gg-section gg-stashes">
         <button type="button" data-row className="gg-section-head" aria-expanded={!collapsed.has('stashes')} onClick={() => toggle('stashes')}>
           <Icon name="ChevronRight" className="gg-chevron" />
-          <Icon name="Archive" className="gg-section-icon" />
           Stashes<span className="gg-count">{repo.stashes.length}</span>
         </button>
         {!collapsed.has('stashes') && <StashList stashes={repo.stashes} threadId={threadId} op={op} copied={copied} onCopy={copy} onRun={onRun}
@@ -227,7 +237,6 @@ export function RepoView({ repo, threadId, state, actionError, dismissed, onDism
       {repo.commits.length > 0 && <section className="gg-section gg-commits">
         <button type="button" data-row className="gg-section-head" aria-expanded={!collapsed.has('commits')} onClick={() => toggle('commits')}>
           <Icon name="ChevronRight" className="gg-chevron" />
-          <Icon name="Clock" className="gg-section-icon" />
           Commits<span className="gg-count">{repo.commits.length}</span>
         </button>
         {!collapsed.has('commits') && <CommitList commits={repo.commits} threadId={threadId} copied={copied} onCopy={copy} fresh={fresh.commits} stamp={fresh.stamp}
@@ -240,6 +249,7 @@ export function RepoView({ repo, threadId, state, actionError, dismissed, onDism
             <span className="gg-code" data-code={selectedFile.code}>{selectedFile.code === '?' ? 'U' : selectedFile.code === 'U' ? '!' : selectedFile.code}</span>
             {indexAction(selectedFile)}
             <span className="gg-detail-path">{selectedFile.origPath ? `${selectedFile.origPath} → ` : ''}{selectedFile.path}</span>
+            {reviewAction(selectedFile.path)}
           </div>
           {selectedFile.path.endsWith('/')
             ? <p className="gg-note">An untracked folder. Its files appear once one of them is added.</p>

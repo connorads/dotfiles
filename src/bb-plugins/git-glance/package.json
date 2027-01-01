@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "bb": ">=0.45", "bbPluginSdk": ">=0.6.37" },
+  "engines": { "bb": ">=0.51", "bbPluginSdk": ">=0.6.216" },
   "bb": {
     "name": "Git Glance",
     "description": "See the thread checkout's branch, changes and recent commits in a header pop-up.",
@@ -14,14 +14,14 @@
     "skills": []
   },
   "scripts": {
-    "test": "node --experimental-strip-types --test src/*.test.ts && vitest run app.test.ts chat-links.test.ts checkout-links.test.ts checkout-preview.test.ts composer-shortcut.test.ts commit-preview.test.ts folder-picker.test.ts popover.test.ts",
+    "test": "node --experimental-strip-types --test src/*.test.ts && vitest run app.test.ts chat-links.test.ts checkout-links.test.ts checkout-preview.test.ts composer-shortcut.test.ts commit-preview.test.ts dirty-badge.test.tsx folder-picker.test.ts popover.test.ts pr-repo-badge.test.tsx",
     "typecheck": "tsc --noEmit",
     "build": "bb plugin build",
     "dev": "bb plugin dev"
   },
   "dependencies": { "@bb-plugins/chip": "workspace:*", "zod": "catalog:" },
   "devDependencies": {
-    "@get-bb/plugin-sdk": "catalog:",
+    "@get-bb/plugin-sdk": "0.6.271",
     "@types/better-sqlite3": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",

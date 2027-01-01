@@ -10,7 +10,9 @@ number of changed files. Click it or press `Alt+G` to open a pop-up with:
 - discard for unstaged edits and untracked paths, held, clicked twice or pressed twice
 - the repository and branch, an upstream of a different name, and any merge or rebase in progress
 - conflicted, staged, unstaged and untracked files with line counts
-- an inline diff for each file, in BB's diff viewer
+- an inline diff for each file, in BB's diff viewer. It opens three lines above the first
+  change, whatever `diff.context` says, and wraps long lines. The large view keeps all
+  the context git sends.
 - Before and After previews for PNG, JPEG, GIF, WebP, AVIF, SVG, BMP and ICO images.
   Previews use the selected commit, index or working file, with a 2 MiB limit per side.
   Working-file previews reject symbolic links.
@@ -20,8 +22,13 @@ number of changed files. Click it or press `Alt+G` to open a pop-up with:
   Click a commit for its message, author and changed files, each with a diff.
 - diffs use BB's own viewer, which is built on Pierre diffs
 - **Open in Diff Viewer** in the header opens every uncommitted change in one
-  continuous panel, using the selected checkout. The local Diff Viewer plugin
+  continuous panel, using the selected checkout's repository, from its root even
+  when the thread works in a folder below it. The local Diff Viewer plugin
   must be enabled and the source thread focused.
+- the same button beside an open file starts Diff Viewer at that file
+- **Last turn** in the header opens what changed since the thread's
+  latest turn started, committed or not. It shows only for the thread's own
+  checkout, the only one where Diff Viewer records turns.
 
 On the New thread screen, `Alt+G` opens the pop-up for the picked project's
 default checkout. That screen shows no chip.
@@ -89,6 +96,26 @@ flowchart LR
 
 The inline-code decoration uses BB's content-script API. It depends on BB's rendered
 timeline markup and removes its attributes and listeners when the plugin unloads.
+
+## Sidebar worktree warnings
+
+Turn on **Organize → Rows → Metadata** in BB (`showRowMetadata`) to see the badge.
+It checks the thread's own BB-managed Git worktree, even if the header shows another repository.
+In environments with multiple folders, it checks only the main worktree. Changes in sibling worktrees do not trigger a warning.
+Project checkouts and adopted worktrees have no badge.
+Threads sharing a worktree share its warning. BB schedules cleanup when you archive the last live thread.
+
+`3 dirty` counts distinct conflicted, staged, unstaged and untracked files.
+Hover for exact counts above `999+`. Conflicts and active merges, rebases, cherry-picks, reverts or bisects take priority.
+An operation alone triggers a warning.
+
+Git Glance refreshes after completed or failed turns, on matching checkout updates and every 30 seconds while watched.
+It checks the first 200 distinct worktrees in sidebar order.
+A failed check keeps the last dirty warning. A blank row can mean clean or unknown.
+
+The badge does not block archiving. Removing a worktree also deletes ignored files, which the badge excludes.
+
+Rows with an active GitHub pull request also show the repository name from the PR URL immediately before BB's PR number badge, using BB's cached `bb--github-pr-status` data with no extra network calls.
 
 ## Live updates
 

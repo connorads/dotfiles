@@ -357,11 +357,14 @@ it('asks for another review when staged files change under an open form, and kee
   await waitFor(() => expect(view.baseElement.ownerDocument.activeElement).toBe(view.getByRole('textbox', { name: /Commit subject/ })));
 });
 
-it('shows line counts, not diff blocks, on file rows', async () => {
-  const { view } = await showing(staged);
-  expect(row(view).querySelector('.gg-blocks')).toBeNull();
-  expect(row(view).textContent).toContain('+1');
-  expect(view.baseElement.querySelector('.gg-summary .gg-blocks')).toBeTruthy();
+it('opens a file preview on its first change, however much context git sends', async () => {
+  const { view, diff } = await showing(repo);
+  const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => ` line ${from + i}\n`).join('');
+  diff.mockReturnValue({ patch: `--- a/README.md\n+++ b/README.md\n@@ -1,20 +1,21 @@\n${lines(1, 20)}+needle\n`, truncated: false });
+  act(() => row(view).click());
+  await waitFor(() => expect(view.baseElement.querySelector('.gg-diff')?.textContent).toContain('needle'));
+  expect(view.baseElement.querySelector('.gg-diff')!.textContent).toContain('line 18');
+  expect(view.baseElement.querySelector('.gg-diff')!.textContent).not.toContain('line 17');
 });
 
 it('sends a rejected push to lazygit, since Pull cannot take the remote commits either', async () => {
@@ -633,4 +636,66 @@ it('keeps the draft when a commit is refused, and sends it only on a deliberate 
   await act(async () => { submit.click(); });
   expect(attempts).toBe(2);
   expect(localStorage.getItem('git-glance:commit:example:pending')).not.toBeNull();
+});
+
+/** The pop-up beside a Diff Viewer that accepts, or ignores, each request to open. */
+function reviewing({ threadId = crypto.randomUUID(), selected = false, snapshot = repo, accepts = true }: { threadId?: string; selected?: boolean; snapshot?: Repo; accepts?: boolean } = {}) {
+  const opened = vi.fn<(detail: unknown) => void>(), onClose = vi.fn();
+  const listen = (event: Event) => { if (accepts) event.preventDefault(); opened(event instanceof CustomEvent ? event.detail : null); };
+  window.addEventListener('diff-viewer:open', listen);
+  onTestFinished(() => window.removeEventListener('diff-viewer:open', listen));
+  slot = renderSlot<Parameters<typeof GitPopover>[0], Pick<typeof rpcContract, 'watch' | 'unwatch' | 'run' | 'diff' | 'reviewTarget'>>({ component: GitPopover },
+    { threadId, anchor: null, instant: true, onClose },
+    { rpc: {
+      watch: () => ({ root, selected, snapshot, op: null, fetch: { lastSucceededAt: null, failure: null } }),
+      unwatch: () => ({}),
+      run: () => ({ op: null }),
+      diff: () => ({ patch: '', truncated: false }),
+      reviewTarget: () => ({ hostId: 'host_example', path: root }),
+    } });
+  return { view: slot, opened, onClose, threadId, target: { hostId: 'host_example', path: root } };
+}
+
+it('opens every uncommitted change in Diff Viewer from the header', async () => {
+  const { view, opened, onClose, threadId, target } = reviewing();
+  await waitFor(() => expect(row(view)).toBeTruthy());
+  act(() => view.getByRole('button', { name: 'Open in Diff Viewer' }).click());
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(opened.mock.calls).toEqual([[{ threadId, target, scope: { kind: 'uncommitted' } }]]);
+});
+
+it('opens the last turn in Diff Viewer, even when everything was committed', async () => {
+  const { view, opened, onClose, threadId, target } = reviewing({ snapshot: { ...repo, changes: [] } });
+  await view.findByText('Working tree clean');
+  act(() => view.getByRole('button', { name: 'Last turn' }).click());
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(opened.mock.calls).toEqual([[{ threadId, target, scope: { kind: 'turn' } }]]);
+});
+
+it('offers no last turn for another checkout or outside a thread, where none is recorded', async () => {
+  const other = reviewing({ selected: true });
+  await waitFor(() => expect(row(other.view)).toBeTruthy());
+  expect(other.view.queryByRole('button', { name: 'Last turn' })).toBeNull();
+  other.view.lifecycle.unmount();
+  const project = reviewing({ threadId: `project:${crypto.randomUUID()}` });
+  await waitFor(() => expect(row(project.view)).toBeTruthy());
+  expect(project.view.queryByRole('button', { name: 'Last turn' })).toBeNull();
+});
+
+it('opens Diff Viewer at an open file', async () => {
+  const { view, opened, onClose, threadId, target } = reviewing();
+  await waitFor(() => expect(row(view)).toBeTruthy());
+  expect(view.queryByRole('button', { name: 'Open README.md in Diff Viewer' })).toBeNull();
+  act(() => row(view).click());
+  act(() => view.getByRole('button', { name: 'Open README.md in Diff Viewer' }).click());
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(opened.mock.calls).toEqual([[{ threadId, target, scope: { kind: 'uncommitted' }, anchor: { file: 'README.md', line: null, text: null } }]]);
+});
+
+it('stays open and says so when no Diff Viewer answers', async () => {
+  const { view, onClose } = reviewing({ accepts: false });
+  await waitFor(() => expect(row(view)).toBeTruthy());
+  act(() => view.getByRole('button', { name: 'Last turn' }).click());
+  await view.findByText('Diff Viewer is unavailable. Enable it and focus this thread.');
+  expect(onClose).not.toHaveBeenCalled();
 });

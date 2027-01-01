@@ -4,6 +4,7 @@ import { browseFolders, findRepositories, resolveCheckout, selectFolder } from '
 import { createMonitor, type Monitor } from './src/monitor.ts';
 import { commitDetail, diff, resolveRepo, type Repo } from './src/repo.ts';
 import { listBranches, switchBranch } from './src/branches.ts';
+import { probeDirt, tally } from './src/dirt.ts';
 import { discard } from './src/discard.ts';
 import { review, editIndex, createCommit } from './src/index-edit.ts';
 import { generateMessage } from './src/message-draft.ts';
@@ -13,7 +14,8 @@ import type { OpOptions, OpResult } from './src/spawn.ts';
 import { sync } from './src/sync.ts';
 import { findCommit } from './src/find-commit.ts';
 
-const monitors = new Map<string, Promise<Monitor | null>>();
+interface CheckoutMonitor extends Monitor { cwd: string }
+const monitors = new Map<string, Promise<CheckoutMonitor | null>>();
 const syncing = new Set<string>();
 async function required(root: string): Promise<Repo> {
   const repo = await resolveRepo(root);
@@ -54,17 +56,31 @@ export default experimental_defineHostEntry({
     watch: async ({ root }, context) => {
       let monitor = monitors.get(root);
       if (!monitor) {
-        monitor = resolveRepo(root).then(repo => repo && createMonitor(repo, {
-          // Watch callbacks outlive this call; signals still reach the server.
-          watch: (options, listener) => context.experimental_watch(options, listener),
-          publish: next => { void context.experimental_emitSignal('snapshot', { root, snapshot: next }); },
-          log: message => console.warn(`[git-glance] ${message}`),
-        }));
+        monitor = resolveRepo(root).then(async repo => {
+          if (!repo) return null;
+          const live = await createMonitor(repo, {
+            // Watch callbacks outlive this call. Signals still reach the server.
+            watch: (options, listener) => context.experimental_watch(options, listener),
+            publish: next => { void context.experimental_emitSignal('snapshot', { root, snapshot: next }); },
+            log: message => console.warn(`[git-glance] ${message}`),
+          });
+          return { ...live, cwd: repo.cwd };
+        });
         monitors.set(root, monitor);
         monitor.catch(() => monitors.delete(root));
       }
       const ready = await monitor;
       return ready ? ready.current() : { kind: 'none' as const };
+    },
+    dirt: async ({ root }, context) => {
+      // Give a resolved monitor one turn, without waiting for a watch that is still starting.
+      const monitor = monitors.get(root);
+      if (monitor) {
+        const ready = await Promise.race([monitor.catch(() => null), new Promise<null>(resolve => setImmediate(resolve, null))]);
+        const live = ready?.cwd === root ? ready.current() : null;
+        if (live?.kind === 'repo' && live.hidden === 0) return tally(live.changes, live.operation);
+      }
+      return probeDirt(root, AbortSignal.any([context.signal, context.lifecycle.signal]));
     },
     unwatch: async ({ root }) => {
       const monitor = monitors.get(root);

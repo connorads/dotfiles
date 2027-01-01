@@ -5,7 +5,7 @@ import { GraphCell, graphWidth, laneColour, laneX } from './graph.tsx';
 import { ChangeRow } from './rows.tsx';
 import { plural } from './src/format.ts';
 import { layoutGraph } from './src/graph.ts';
-import { Age, Ago, CopyIcon, DiffBar, LineCounts, message } from './ui.tsx';
+import { Age, Ago, CopyIcon, countColumnStyle, LineCounts, message } from './ui.tsx';
 
 export function CommitList({ commits, threadId, copied, onCopy, fresh, stamp, selected, onSelect }: {
   commits: Commit[]; threadId: string; copied: string | null; onCopy: (sha: string) => void;
@@ -30,7 +30,7 @@ export function CommitList({ commits, threadId, copied, onCopy, fresh, stamp, se
         <GraphCell row={row} width={width} head={index === 0} unpushed={commit.unpushed} merge={commit.parents.length > 1} />
         <span className="gg-subject">{commit.subject}</span>
         {refs.map(ref => <span key={`${ref.kind}:${ref.name}`} className="gg-ref" data-kind={ref.kind}>
-          <Icon name={ref.kind === 'tag' ? 'Pin' : ref.kind === 'remote' ? 'Cloud' : 'GitBranch'} className="size-3" /><span className="gg-ref-name" title={ref.name}>{ref.name}</span>
+          {ref.kind === 'tag' && <Icon name="Pin" className="size-3" />}<span className="gg-ref-name" title={ref.name}>{ref.name}</span>
         </span>)}
         {/* A narrow list shows one ref and this count of the rest. */}
         {refs.length > 1 && <span className="gg-ref gg-ref-more" title={refs.slice(1).map(ref => ref.name).join(', ')}>+{refs.length - 1}</span>}
@@ -91,9 +91,8 @@ export function CommitPanel({ sha, threadId, copied, onCopy, lanes, width, stash
           <div className="gg-summary gg-commit-summary">
             <span><strong>{plural(detail.files.length + detail.hidden, 'file')}</strong> changed</span>
             {totals && <LineCounts {...totals} />}
-            {totals && <DiffBar added={totals.added} removed={totals.removed} />}
           </div>
-          <ul className="gg-commit-files">{detail.files.map(f => <ChangeRow key={f.path} file={f} source={{ kind: 'commit', sha: detail.sha }}
+          <ul className="gg-commit-files" style={countColumnStyle(detail.files)}>{detail.files.map(f => <ChangeRow key={f.path} file={f} source={{ kind: 'commit', sha: detail.sha }}
             threadId={threadId} open={file === f.path} onToggle={() => setFile(current => current === f.path ? null : f.path)} />)}</ul>
           {detail.hidden > 0 && <p className="gg-note">{plural(detail.hidden, 'more file')} not shown.</p>}
         </>}

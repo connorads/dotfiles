@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
 import { createFakePluginHost, makeThreadResponse } from '@get-bb/plugin-sdk/testing';
 import plugin from '../server.ts';
 import { hostContract, rpcContract } from '../contracts.ts';
@@ -31,7 +32,7 @@ function setup(run: () => Promise<unknown> = async () => ({ ok: true, summary: '
     experimental_callHostRpc: async ({ method, input, hostId }) => {
       assert.equal(hostId, 'remote');
       const args = input as { root: string; path?: string; worktree?: string };
-      if (method === 'select') return { root: args.worktree ?? (args.path?.startsWith('/') ? args.path : `${args.root}/${args.path}`) };
+      if (method === 'select') return { root: args.worktree ?? resolve(args.root, args.path ?? '.') };
       if (method === 'checkout') {
         if (args.root === '/missing') throw new Error('Checkout missing');
         return { root: args.root };

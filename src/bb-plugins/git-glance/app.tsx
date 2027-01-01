@@ -1,8 +1,10 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { definePluginApp, experimental_Icon as Icon, useComposer, useRealtime, useRealtimeConnectionState, useRpc } from '@get-bb/plugin-sdk/app';
-import type { PluginThreadHeaderActionProps } from '@get-bb/plugin-sdk';
+import { registerThreadHeaderChip, type ThreadHeaderChipProps } from '@bb-plugins/chip/header';
 import { Chip as GlanceChip, ChipValue } from '@bb-plugins/chip';
 import { projectSubject, rpcContract } from './contracts.ts';
+import { DirtyBadge, useWorktrees } from './dirty-badge.tsx';
+import { PrRepoBadge, usePullRequestRepos } from './pr-repo-badge.tsx';
 import { chip, GitPopover, type Anchor } from './popover.tsx';
 import { receiveOp, receiveSnapshot, renew, renewAll, useRepo } from './repo-store.ts';
 import { describe } from './sync-bar.tsx';
@@ -55,7 +57,7 @@ function Overlay() {
   return <GitPopover key={current.threadId} threadId={current.threadId} anchor={current.anchor} instant={current.instant} onClose={close} />;
 }
 
-function Chip({ threadId, isCompactViewport }: PluginThreadHeaderActionProps) {
+function Chip({ threadId, isCompactViewport }: ThreadHeaderChipProps) {
   const rpc = useRpc<typeof rpcContract>();
   const { snapshot: data, op, error, fetch, fetchRequestError } = useRepo(threadId, rpc);
   const isOpen = useSyncExternalStore(subscribe, () => opened?.threadId === threadId);
@@ -105,7 +107,9 @@ export default definePluginApp(app => {
     show({ threadId, commit: sha, anchor: null, instant: true });
   }) });
   app.slots.experimental_appOverlay({ id: 'popover', component: Overlay });
-  app.slots.experimental_threadHeaderAction({ id: 'status', title: 'Git status', component: Chip });
+  app.slots.experimental_threadRowMetadata({ id: 'dirty-worktree', order: 0, useData: useWorktrees, component: DirtyBadge });
+  app.slots.experimental_threadRowMetadata({ id: 'pr-repo', order: 10, useData: usePullRequestRepos, component: PrRepoBadge });
+  registerThreadHeaderChip(app, { id: 'status', title: 'Git status', component: Chip });
   app.composer.customize({ id: 'status', scopes: ['new-thread'], actions: [{ id: 'status', component: ComposerSubject }] });
   app.commands.register({
     id: 'toggle', title: 'Toggle git status', defaultShortcut: { key: 'g', alt: true },
