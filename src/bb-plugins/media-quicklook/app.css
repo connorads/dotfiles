@@ -130,6 +130,8 @@
   display: block; box-sizing: border-box; width: 100%; height: 100%; max-width: none; margin: 0; overflow: hidden; border: 0; border-radius: 8px; box-shadow: 0 0 0 1px var(--border-hairline, var(--border));
 }
 .mq-zoom > iframe { background: var(--background); touch-action: auto; }
+/* A page with colours of its own expects the white sheet a browser gives it. */
+:is(.mq-thumb, .mq-zoom) > iframe[data-look="own"] { color-scheme: light; background: Canvas; }
 /* A borrowed video keeps the classes it has in chat. React still sends its events to the chat, so the stage takes them. */
 .mq-video > video { display: block !important; pointer-events: none !important; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; margin: 0 !important; border-radius: 0 !important; object-fit: contain !important; background: #0a0a0a; }
 .mq-diagram { background: var(--mq-diagram); }

@@ -124,7 +124,7 @@ test('arrows step through the turn, and wrap', () => {
   press(dialog, 'ArrowLeft');
   press(dialog, 'ArrowLeft');
   expect(dialog.getAttribute('aria-label')).toBe('budget.html');
-  expect(dialog.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
+  expect(dialog.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts');
 });
 
 test('Space toggles a video and closes a diagram', async () => {

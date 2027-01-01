@@ -18,4 +18,3 @@ export function createLightboxStore() {
     },
   };
 }
-export type LightboxStore = ReturnType<typeof createLightboxStore>;

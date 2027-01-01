@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { MediaItem, MediaTurn } from './media-index.ts';
 import type { ThreadMedia } from './media-store.ts';
 import { MediaPanel, type MediaPanelProps } from './media-panel.tsx';
 
-afterEach(() => { cleanup(); document.body.replaceChildren(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
 const image = (id: string, name: string): MediaItem => ({ kind: 'image', id, rowId: 'r', name, origin: 'viewed', src: `/${name}` });
 const diagram: MediaItem = { kind: 'diagram', id: 'm', rowId: 'r', name: 'flowchart', origin: 'inline', source: 'flowchart', ordinal: 0, total: 1 };
 const turns: MediaTurn[] = [
@@ -99,12 +99,16 @@ describe('a row pictures its media', () => {
     expect(frame?.srcdoc).not.toContain('<script');
   });
 
-  test('without asking another site for a page nobody opened', () => {
+  test('without asking another site for a page nobody opened', async () => {
+    const own = '/api/v1/threads/thr_demo/thread-storage/files/budget.html';
+    const fetchPage = vi.fn((_url: string) => Promise.resolve(new Response('<h2>Budget</h2>', { headers: { 'content-type': 'text/html; charset=utf-8' } })));
+    vi.stubGlobal('fetch', fetchPage);
     show(only(page({ kind: 'url', url: 'https://example.com/budget.html' })));
     expect(row().querySelector('iframe')).toBeNull();
     cleanup();
-    show(only(page({ kind: 'url', url: '/api/v1/threads/thr_demo/thread-storage/files/budget.html' })));
-    expect(row().querySelector('iframe')?.getAttribute('src')).toContain('budget.html');
+    show(only(page({ kind: 'url', url: own })));
+    await waitFor(() => expect(row().querySelector('iframe')?.srcdoc).toContain('<h2>Budget</h2>'));
+    expect(fetchPage.mock.calls.map(([url]) => url)).toEqual([new URL(own, location.href).href]);
   });
 
   test('and tells its kind or length once', () => {

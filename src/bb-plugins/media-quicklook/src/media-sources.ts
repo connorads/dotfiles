@@ -92,6 +92,15 @@ export function workspacePageUrl(place: ThreadPlace, file: string): string | nul
   return path === null || place.environmentId === null ? null : `${api}/environments/${encodeURIComponent(place.environmentId)}/files/${encodePath(path)}`;
 }
 
+const fileRoute = new RegExp(`^${api}/(?:threads/[^/]+/(?:host-files|thread-storage/files)|environments/[^/]+/files)/.`);
+
+/** The full address of a file BB serves by the routes above, or null for any other URL. */
+export function fileAddress(url: string, base: string): string | null {
+  if (!URL.canParse(url, base)) return null;
+  const { href, origin, pathname } = new URL(url, base);
+  return origin === new URL(base).origin && fileRoute.test(pathname) ? href : null;
+}
+
 /** Whether two URLs load the same file. BB and this plugin may escape one path in different ways. */
 export function sameSource(a: string, b: string, base = 'http://localhost'): boolean {
   const parts = (value: string) => {

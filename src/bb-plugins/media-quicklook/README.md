@@ -67,6 +67,13 @@ While a reply streams, Quick Look keeps the last complete diagram until the new 
 - `src/preview.tsx` exports `MediaQuicklookPreview`, which shows the real views over a made-up thread without BB.
 
 HTML pages run in a sandboxed frame without access to BB.
+Only a page written in a reply can submit forms. A page from a file gets the permissions BB's own file header allows.
+`src/page-frame.ts` writes BB's colours and font names into each page, under the names BB's inline pages use in chat.
+A page shown in a reply also starts from BB's background, text colour and font.
+A linked page keeps its own look, unless its HTML reads one of BB's colours that it does not set itself.
+An open page follows a theme change without loading again, through the same message BB sends its inline pages.
+Only HTML from BB's file routes is read this way. Anything else loads by its address, without BB's theme.
+
 The page script depends on BB's `data-timeline-row-id`, `data-markdown-image`, `data-app-composer` and `Mermaid diagram` markup.
 If that markup changes, chat clicks fall back to BB's own viewer. The grid and panel keep working.
 

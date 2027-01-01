@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { mediaKindOf, resolveAttachment, resolveLink, resolveMedia, storageUrl, type ThreadPlace, sameSource } from './media-sources.ts';
+import { mediaKindOf, resolveAttachment, resolveLink, resolveMedia, storageUrl, type ThreadPlace, sameSource, fileAddress, workspacePageUrl } from './media-sources.ts';
 
 const place: ThreadPlace = { threadId: 'thr_demo', projectId: 'proj_demo', environmentId: 'env_demo', root: '/work/demo' };
 
@@ -63,4 +63,21 @@ test('sameSource ignores escaping, fragments and the host of a relative URL', ()
   expect(sameSource('/a?path=x+y.png', '/a?path=x%20y.png')).toBe(true);
   expect(sameSource('/a?path=x.png', '/a?path=y.png')).toBe(false);
   expect(sameSource('data:image/png;base64,AA', 'data:image/png;base64,AB')).toBe(false);
+});
+
+describe('fileAddress', () => {
+  const base = 'http://localhost:4000/threads/thr_demo';
+  test('knows every route this plugin gives a page', () => {
+    for (const url of [storageUrl(place, 'a.html'), workspacePageUrl(place, 'a.html'), resolveLink(place, '/work/demo/a.html')]) {
+      expect(url && fileAddress(url, base)).toBe(`http://localhost:4000${url}`);
+    }
+  });
+  test.each([
+    'https://example.com/api/v1/threads/thr_demo/host-files/a.html', '//example.com/api/v1/environments/env_demo/files/a.html',
+    '/api/v1/threads/thr_demo?view=a.html', '/api/v1/threads/thr_demo/thread-storage/files?view=a.html', '/api/v1/threads/thr_demo/host-files/',
+    '/api/v1/threads/thr_demo/host-files/../timeline?view=a.html', '/api/v1/threads/thr_demo/host-files/%2e%2e/timeline?view=a.html',
+    '/other?next=/api/v1/threads/thr_demo/host-files/a.html', 'http://',
+  ])('is null for %s', url => {
+    expect(fileAddress(url, base)).toBeNull();
+  });
 });

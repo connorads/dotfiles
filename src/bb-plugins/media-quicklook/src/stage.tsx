@@ -6,6 +6,7 @@ import { posterTime } from './hover-preview.ts';
 import type { Size } from './lightbox-machine.ts';
 import type { MediaItem } from './media-index.ts';
 import { findVideo, rowElement, type Picture } from './origins.ts';
+import { usePageFrame } from './page-frame.ts';
 import { borrowVideo } from './video-loan.ts';
 
 type ItemOf<Kind extends MediaItem['kind']> = Extract<MediaItem, { kind: Kind }>;
@@ -125,22 +126,8 @@ export function DiagramStage({ item, onNatural, onNotice, renderDiagram }: {
   </>;
 }
 
-/** The page's scripts run without this origin, so they cannot reach BB. */
+/** The page's scripts run without this origin, so they cannot reach BB. A page from a file may do what BB's own header allows it. */
 export function HtmlStage({ item }: { item: ItemOf<'html'> }) {
-  const frame = useRef<HTMLIFrameElement>(null);
-  const { page } = item;
-  useLayoutEffect(() => {
-    if (frame.current && page.kind === 'markup') frame.current.srcdoc = themed(page.markup, frame.current);
-  }, [page]);
-  return <iframe ref={frame} title={item.name} sandbox="allow-scripts allow-forms" src={page.kind === 'url' ? page.url : undefined} />;
-}
-
-/** Inline pages are written against BB's colour tokens, which a frame does not inherit. */
-export function themed(markup: string, frame: Element): string {
-  const style = getComputedStyle(frame);
-  const names = ['--background', '--foreground', '--card', '--card-foreground', '--popover', '--popover-foreground', '--primary', '--primary-foreground', '--secondary', '--muted',
-    '--muted-foreground', '--subtle-foreground', '--accent', '--border', '--input', '--ring', '--destructive', '--warning', '--success', '--font-sans', '--font-mono'];
-  const tokens = names.map(name => `${name}:${style.getPropertyValue(name).trim() || 'initial'}`).join(';').replaceAll('<', '');
-  const scheme = frame.closest('.dark') ? 'dark' : 'light';
-  return `<!doctype html><style>:root{color-scheme:${scheme};${tokens}}body{margin:16px;background:var(--background);color:var(--foreground);font:14px/1.5 var(--font-sans,system-ui)}</style>${markup}`;
+  const frame = usePageFrame(item, 'live');
+  return <iframe ref={frame} title={item.name} sandbox={item.page.kind === 'url' ? 'allow-scripts' : 'allow-scripts allow-forms'} />;
 }

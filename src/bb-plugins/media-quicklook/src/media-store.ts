@@ -5,7 +5,6 @@ export interface ThreadMedia { readonly status: 'loading' | 'ready' | 'failed'; 
 /** `whole` reads the thread back to its start. */
 export type Reach = 'recent' | 'whole';
 export interface Want { readonly threadId: string; readonly reach: Reach; readonly rows: readonly string[] }
-export type MediaStore = ReturnType<typeof createMediaStore>;
 
 const unknown: ThreadMedia = { status: 'loading', turns: [], history: 'partial' };
 
