@@ -76,22 +76,25 @@ original binary, or peer library):
 - **N+1 voting oracles:** comparing your implementation against a single
   reference cannot tell an implementation bug from a reference bug. Where a
   second reference exists, vote across them: `candidate != {refA, refB}` flags
-  a candidate bug; `refA != refB` flags an oracle discrepancy or spec ambiguity.
+  a strong candidate-bug hypothesis (check the spec before concluding, since
+  two references can share a convention or bug); `refA != refB` flags an oracle
+  discrepancy or spec ambiguity.
 - **Lockstep compare with `--resync`:** stopping on the first mismatch hides
   every downstream defect. Add a diagnostic-only `--resync` mode that logs each
   mismatch, copies the reference state back into the candidate, and continues -
-  yielding the full list of independent divergences in one run. Never enable
-  resync in the shipping gate.
+  surfacing downstream divergences in one run (deduplicate repeated reports of
+  the same root defect). Never enable resync in the shipping gate.
 - **Delta-debugging (`ddmin`) to shrink traces:** a 1,000-step failing sequence
   is unreadable. Automate binary-search shrinking over the input sequence to
-  produce the smallest input (often 3-5 steps) that still triggers the exact
-  same divergence, then commit that minimal reproducer.
+  produce a 1-minimal failing input (often 3-5 steps, where no single deletion
+  still reproduces the divergence), then commit that minimal reproducer.
 
 ## Swarm testing (feature-omission diversity)
 
 Uniform-random action selection often hides bugs because actions cancel each
-other out (a queue tested with 50% push and 50% pop stays shallow and never
-triggers capacity or wraparound bugs):
+other out (for example, a queue tested with 50% push and 50% pop spends most of
+its budget near shallow depths and reaches capacity or wraparound far less
+often than push-heavy mixes):
 
 - Instead of running one "all actions enabled" fuzzer, generate a swarm of
   configurations, each randomly **omitting a subset of actions or features**

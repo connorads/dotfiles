@@ -14,8 +14,9 @@ commands, fixtures, and repo-specific traps live inside each repository's own
 ## Design rules
 
 - **Name it `verify`, never `verification`.** Project skills use `verify` so
-  they never collide with this shared catalogue skill, and built-in app
-  launchers (such as Claude Code's `run`) can discover them naturally.
+  they never collide with this shared catalogue skill (and mirror Claude Code's
+  `.claude/skills/verify/SKILL.md` verification convention; app launchers use
+  `.claude/skills/run-<name>/`).
 - **Standalone and short (target 40-80 lines).** The repo recipe must work
   even when the shared `verification` skill is not installed. Put long
   multi-step scripts in `scripts/` or automated test files and link them from

@@ -21,15 +21,17 @@ production or paid accounts.
 | --- | --- | --- | --- |
 | SaaS APIs (Stripe, Resend, GitHub, Slack, Google, Clerk, Linear, Twilio) | `vercel-labs/emulate` (`port: 0`, real SDK aimed at localhost) | Custom `emulate` service (`CustomEmulator<State>`) for proprietary HTTP APIs; Mailpit for SMTP | Live inbox delivery/SPF/DKIM, provider-side anti-abuse, deployed OAuth consent |
 | LLM APIs - transport, retries, tool loops, streaming | `vercel-labs/emulate` (`service: "ai"`, **`strict: true`**) | Local HTTP stub with strict route matching + call recorder | Prompt quality, reasoning accuracy, real refusal/model behaviour (needs real-model evals) |
-| AWS + Terraform / OpenTofu | Floci (`AWS_ENDPOINT_URL=http://127.0.0.1:4566`) + real IaC | Authorised ephemeral live AWS stage for IAM/VPC claims | Fine-grained IAM policies, VPC/NAT routing, real SES delivery, undocumented service quirks |
+| AWS + Terraform / OpenTofu | Floci (`AWS_ENDPOINT_URL=http://127.0.0.1:4566`) + real IaC | Authorised ephemeral live AWS stage for IAM/VPC claims | Real AWS IAM parity (Floci defaults permissive; optional enforcement still differs from live AWS), VPC/NAT routing, real SES delivery, undocumented service quirks |
 | Cloudflare Workers / bindings | Local `workerd` / Miniflare (`wrangler dev`, `@cloudflare/vitest-pool-workers`) | Authorised `"remote": true` single binding or ephemeral preview stage | Edge cache propagation, real Access OTP, live WAF/DNS |
 | Relational database constraints, locks, migrations | Testcontainers (real Postgres/MySQL image) or real SQLite WAL file | In-memory fake only when storage semantics are outside the claim | Production query plans at scale, managed failover |
 | Existing SSR/web app needing per-test HTTP scenarios | MSW / Scenarist (`x-scenarist-test-id`, strict unhandled-request mode) | WireMock for non-JS stacks | Server-side vs browser interception mismatch if only `page.route()` is used |
 
 ## SaaS and AI APIs (`vercel-labs/emulate`)
 
-Verified 2026-11-28 against `emulate` `0.14.0` and `emulate.dev/docs`; run
-`emulate list` or check `--help` for newly added services.
+Verified 2027-01-01 against `emulate` `0.15.0` and `emulate.dev/docs`; run
+`pnpm exec emulate list` (or `pnpm dlx emulate list`) and `--help` for newly
+added services. Avoid bare `emulate` in zsh - zsh has a built-in `emulate`
+command that silently shadows the binary and exits 0.
 
 - **Unified sandbox:** boot built-in services (`resend`, `stripe`, `ai`, etc.)
   and app-specific `CustomEmulator<State>` services together on ephemeral

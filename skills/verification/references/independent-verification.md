@@ -49,8 +49,10 @@ values, skipping tests, or editing fixtures:
   separate acceptance runner or CI-only suite) that combine features the writer
   tested only in isolation.
 - **Separate the grader process.** Run the code under test in its own process
-  or sandbox so it cannot monkey-patch test runners, swallow crashes, or spoof
-  exit codes.
+  or sandbox so it cannot monkey-patch the grader's assertions or state; still
+  verify external effects and output rather than trusting exit code 0 alone
+  (a child process that catches and calls `exit(0)` still controls its own exit
+  status).
 
 ## Verifying the verifier
 
@@ -80,9 +82,10 @@ A passing check belongs to one exact tree state, environment, and tool version:
 
 - **Invalidate on any edit.** Any file modification after the check ran
   invalidates the pass; re-run the affected verification before reporting.
-- **Record revision identity.** Include the git commit SHA plus dirty-tree
-  status (or a tree hash) beside every reported pass so reviewers can tell
-  immediately whether an edit landed after verification.
+- **Record revision identity.** Include the git commit SHA plus a diff/tree
+  hash (not just `git status --short`, since two edits to the same modified
+  file keep the same HEAD and porcelain status) beside every reported pass so
+  reviewers can tell immediately whether an edit landed after verification.
 - **Never trust a transcript summary alone.** Verify that every claimed test or
   command actually ran against the current tree rather than being inferred from
   code reading or an earlier run.
