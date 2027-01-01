@@ -133,7 +133,8 @@
 .ex-tray-copy { display: grid; flex: 1 1 220px; gap: 2px; min-width: 0; }
 .ex-tray p { margin: 0; overflow-wrap: anywhere; text-wrap: pretty; }
 .ex-tray strong { font-weight: 500; }
-.ex-tray-actions { display: flex; flex: none; align-items: center; gap: 6px; }
+.ex-tray-problem + .ex-tray-problem { margin-top: 6px; }
+.ex-tray-actions { display: flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; }
 .ex-sep { margin: 0 5px; color: var(--subtle-foreground); user-select: none; }
 .ex-app-list [data-ok="false"] { color: var(--warning-text); }
 .ex-app-dot { margin-right: 4px; vertical-align: 1px; }

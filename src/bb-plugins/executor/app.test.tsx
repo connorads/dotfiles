@@ -1053,6 +1053,50 @@ it('popover: inspector tray shows discovered apps, inline Sign in on reauth, Ret
   await waitFor(() => expect(overlay.rpcCalls.find(c => c.method === 'check')?.input).toEqual({ id: 'staging', force: true }));
 });
 
+it('popover: the tray explains every broken app and copies the full errors', async () => {
+  const details = '{"code":"OAuthReconnectRequired","reference":"abc"}';
+  const view = stateOf({
+    connections: [connection('agent', 'Agent', {
+      isDefault: true,
+      health: {
+        state: 'degraded', checkedAt: Date.now(), message: '2 apps need attention in Executor.', toolCount: 12,
+        apps: [
+          { app: 'Agent Mail', account: null, ok: false, reason: 'Reconnect the affected account.', needsReconnect: true, details },
+          { app: 'Notion', account: null, ok: false, reason: 'Token expired' },
+          { app: 'GitHub', account: null, ok: true, reason: null },
+        ],
+      },
+    })],
+  });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, {
+    rpc: { state: () => view, threadChoice: () => ({ kind: 'default' }), checkAll: () => null, check: () => null },
+  });
+  act(() => toggle('t-broken', 'keyboard'));
+  expect(await overlay.findByText('Agent Mail needs reconnecting')).toBeTruthy();
+  expect(overlay.getByText('Reconnect the affected account.')).toBeTruthy();
+  expect(overlay.getByText('Notion unavailable')).toBeTruthy();
+  expect(overlay.getByText('Token expired')).toBeTruthy();
+  expect(overlay.getByRole('link', { name: 'Open Executor' })).toBeTruthy();
+  fireEvent.click(overlay.getByRole('button', { name: 'Copy details' }));
+  await waitFor(() => expect(overlay.experimental_clipboardWrites).toEqual([{ text: `Agent Mail: ${details}\nNotion: Token expired` }]));
+  expect(await overlay.findByRole('button', { name: 'Copied' })).toBeTruthy();
+});
+
+it('popover: the tray offers no copy when it already shows the whole error', async () => {
+  const view = stateOf({
+    connections: [connection('agent', 'Agent', {
+      isDefault: true,
+      health: { state: 'degraded', checkedAt: Date.now(), message: null, toolCount: 1, apps: [{ app: 'Notion', account: null, ok: false, reason: 'Token expired' }] },
+    })],
+  });
+  const overlay = renderSlot(app.appOverlays[0]!, {}, {
+    rpc: { state: () => view, threadChoice: () => ({ kind: 'default' }), checkAll: () => null, check: () => null },
+  });
+  act(() => toggle('t-broken-plain', 'keyboard'));
+  expect(await overlay.findByText('Notion unavailable')).toBeTruthy();
+  expect(overlay.queryByRole('button', { name: 'Copy details' })).toBeNull();
+});
+
 it('settings: supports Check, Reconnect, app pills and browser approval checkbox', async () => {
   const rich = stateOf({
     connections: [

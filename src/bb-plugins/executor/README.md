@@ -130,7 +130,8 @@ flowchart LR
   `search({ limit: 1 })` when exposed) to surface live status dots, connected
   apps and accounts, `unavailableApps` warnings, and offline states without
   wiping saved grants. Results cache for two minutes and refresh on demand with
-  **Check all** or `c`. A check you ask for reports its failure. When BB cannot
+  **Check all** or `c`. The popover names each broken app and how to fix it.
+  **Copy details** copies Executor's full errors. A check you ask for reports its failure. When BB cannot
   refresh, the last rows stay with **Could not refresh** and **Try again**.
 - Tool schemas and instructions are cached separately for model and browser
   approval modes. The plugin reloads when either changes, including changes

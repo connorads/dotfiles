@@ -54,18 +54,42 @@ export function formatAccountLabel(raw: string | undefined): string | null {
   return cleaned || trimmed;
 }
 
-/** Trims verbose Executor diagnostic footers ("Recovery: ... Reference: ...") down to the core reason. */
-export function conciseReason(raw: string | undefined): string {
-  if (!raw) return "Needs attention in Executor";
-  let text = raw.trim();
-  text = text.replace(/^AppEvaluationFailed\s*\(([^)]+)\):\s*/i, "$1: ");
-  text = text.replace(/\s+Recovery:[\s\S]*$/i, "");
-  text = text.replace(/\s+Retryable\b[\s\S]*$/i, "");
-  text = text.replace(/\s+Phase:[\s\S]*$/i, "");
-  text = text.replace(/\s+Reference:[\s\S]*$/i, "");
-  text = text.trim();
-  if (text.length > 120) text = `${text.slice(0, 117).trimEnd()}…`;
-  return text || "Needs attention in Executor";
+const UNDESCRIBED = "Check this app in Executor.";
+const MAX_REASON = 240;
+
+export type AppProblem = Pick<ConnectionAppView, "needsReconnect" | "details"> & { reason: string };
+
+/**
+ * Turns an app's `reason` into one line a person can act on. Executor sends the same error as JSON, as a prose
+ * summary ("Code (HTTP 409): Message Recovery: …") or as a bare code, and none of them is shown as it arrives.
+ */
+export function describeProblem(raw: string | undefined): AppProblem {
+  const text = raw?.trim();
+  if (!text) return { reason: UNDESCRIBED };
+  const error = parseError(text);
+  const needsReconnect = error.code === "OAuthReconnectRequired";
+  // The reconnect title already says what broke, so its line says how to fix it.
+  const line = (needsReconnect ? error.action?.replace(/,? then return to Tools\.?$/i, ".") : undefined) ?? error.message ?? UNDESCRIBED;
+  const reason = line.length > MAX_REASON ? `${line.slice(0, MAX_REASON - 1).trimEnd()}…` : line;
+  return { reason, ...(needsReconnect ? { needsReconnect } : {}), ...(reason === text ? {} : { details: text }) };
+}
+
+function parseError(text: string): { code?: string; message?: string; action?: string } {
+  if (/^[{[]/.test(text)) {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (!isRecord(parsed)) return {};
+      const recovery = isRecord(parsed["recovery"]) ? parsed["recovery"] : {};
+      return { code: stringOf(parsed["code"]), message: stringOf(parsed["message"]), action: stringOf(recovery["action"]) };
+    } catch {
+      return {};
+    }
+  }
+  if (/^(?:Error|[A-Z]\w*[A-Z]\w*)$/.test(text)) return { code: text };
+  const [, code, body = text] = /^(\w+) \(HTTP \d+\):\s*([\s\S]*)$/.exec(text) ?? [];
+  const footer = /\s+(?:Recovery:|Retryable\b|Phase:|Reference:)[\s\S]*$/;
+  const action = /\sRecovery:\s*([\s\S]*)$/.exec(body)?.[1]?.replace(footer, "");
+  return { code, message: stringOf(body.replace(footer, "")), action: stringOf(action) };
 }
 
 export type ParsedInventory = {
@@ -115,10 +139,9 @@ export function parseSkillsInventory(result: CallToolResult): ParsedInventory | 
       unavailableCount++;
       const existing = byKey.get(parsed.app.toLowerCase()) ?? (parsed.slug ? byKey.get(parsed.slug.toLowerCase()) : undefined);
       if (existing) {
-        existing.ok = false;
-        existing.reason = parsed.reason;
+        Object.assign(existing, parsed.problem, { ok: false });
       } else {
-        const item: ConnectionAppView = { app: parsed.app, account: null, ok: false, reason: parsed.reason };
+        const item: ConnectionAppView = { app: parsed.app, account: null, ok: false, ...parsed.problem };
         apps.push(item);
         byKey.set(parsed.app.toLowerCase(), item);
       }
@@ -169,10 +192,9 @@ export function parseSearchInventory(result: CallToolResult): ParsedInventory | 
       unavailableCount++;
       const existing = byKey.get(parsed.app.toLowerCase()) ?? (parsed.slug ? byKey.get(parsed.slug.toLowerCase()) : undefined);
       if (existing) {
-        existing.ok = false;
-        existing.reason = parsed.reason;
+        Object.assign(existing, parsed.problem, { ok: false });
       } else {
-        const item: ConnectionAppView = { app: parsed.app, account: null, ok: false, reason: parsed.reason };
+        const item: ConnectionAppView = { app: parsed.app, account: null, ok: false, ...parsed.problem };
         apps.push(item);
         byKey.set(parsed.app.toLowerCase(), item);
       }
@@ -209,8 +231,8 @@ export function mergeInventories(...parts: Array<ParsedInventory | null | undefi
       } else {
         if (!existing.account && app.account) existing.account = app.account;
         if (!app.ok) {
-          existing.ok = false;
-          existing.reason = app.reason ?? existing.reason;
+          const { app: _app, account: _account, ...problem } = app;
+          Object.assign(existing, problem);
         }
       }
     }
@@ -265,9 +287,9 @@ function extractPayload(result: CallToolResult): Record<string, unknown> | null 
   return null;
 }
 
-function parseUnavailable(entry: unknown): { app: string; slug?: string; reason: string } | null {
+function parseUnavailable(entry: unknown): { app: string; slug?: string; problem: AppProblem } | null {
   if (typeof entry === "string" && entry.trim()) {
-    return { app: entry.trim(), reason: "Needs attention in Executor" };
+    return { app: entry.trim(), problem: describeProblem(undefined) };
   }
   if (!isRecord(entry)) return null;
   const rawApp = stringOf(entry["app"]);
@@ -278,8 +300,8 @@ function parseUnavailable(entry: unknown): { app: string; slug?: string; reason:
     ?? (rawApp && !isOpaqueId(rawApp) ? rawApp : undefined)
     ?? slug;
   if (!app) return null;
-  const reason = conciseReason(stringOf(entry["reason"]) ?? stringOf(entry["message"]) ?? stringOf(entry["error"]) ?? stringOf(entry["status"]));
-  return { app, ...(slug ? { slug } : {}), reason };
+  const problem = describeProblem(stringOf(entry["reason"]) ?? stringOf(entry["message"]) ?? stringOf(entry["error"]) ?? stringOf(entry["status"]));
+  return { app, ...(slug ? { slug } : {}), problem };
 }
 
 function isOpaqueId(value: string): boolean {

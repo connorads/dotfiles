@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  conciseReason, formatAccountLabel, hostFor, mergeInventories,
+  describeProblem, formatAccountLabel, hostFor, mergeInventories,
   parseSearchInventory, parseSkillsInventory, searchProbeArgs, skillsProbeArgs, webUrlFor,
 } from "./health.ts";
 
@@ -30,7 +30,7 @@ test("parses search structuredContent with namespaces, accounts, unavailableApps
     apps: [
       { app: "Cloudflare MCP", account: "Connor (Read only)", ok: true, reason: null },
       { app: "Notion", account: "Workspace", ok: false, reason: "Token expired" },
-      { app: "Linear", account: null, ok: false, reason: "Needs attention in Executor" },
+      { app: "Linear", account: null, ok: false, reason: "Check this app in Executor." },
     ],
     toolCount: 3772,
     unavailableCount: 2,
@@ -92,7 +92,10 @@ test("parses skills({}) apps, prefers display name over opaque app_ UUIDs, and m
   const merged = mergeInventories(skillsInv, searchInv);
   assert.deepEqual(merged, {
     apps: [
-      { app: "Executor", account: null, ok: false, reason: "HTTP 502: Could not reach northwind.example.com to load skills." },
+      {
+        app: "Executor", account: null, ok: false, reason: "Could not reach northwind.example.com to load skills.",
+        details: "AppEvaluationFailed (HTTP 502): Could not reach northwind.example.com to load skills. Recovery: Try again. Reference: abc.",
+      },
       { app: "Cloudflare MCP", account: "Alice (Read only)", ok: true, reason: null },
       { app: "FreeAgent", account: null, ok: true, reason: null },
       { app: "Google", account: null, ok: true, reason: null },
@@ -106,6 +109,70 @@ test("parses skills({}) apps, prefers display name over opaque app_ UUIDs, and m
       google: "Google",
     },
   });
-  assert.equal(conciseReason("AppEvaluationFailed (HTTP 502): Bad gateway. Recovery: retry"), "HTTP 502: Bad gateway.");
   assert.deepEqual(skillsProbeArgs([{ name: "skills", inputSchema: { type: "object", properties: { app: { type: "string" } } } }]), {});
+});
+
+const reconnect = {
+  code: "OAuthReconnectRequired",
+  status: 409,
+  message: "The saved sign-in can no longer be used for this account.",
+  recovery: {
+    action: "Open the app’s Accounts tab and reconnect the affected account, then return to Tools.",
+    instructions: "Identify the selected account whose OAuth grant needs renewal.",
+  },
+  retryable: false,
+  phase: "discover",
+  reference: "f55c0713b6fb99283bed3b97f9712f96",
+};
+
+test("describes a JSON reconnect error by its fix and keeps the whole error as details", () => {
+  const raw = JSON.stringify(reconnect);
+  assert.deepEqual(describeProblem(raw), {
+    reason: "Open the app’s Accounts tab and reconnect the affected account.",
+    needsReconnect: true,
+    details: raw,
+  });
+});
+
+test("keeps who must reconnect when the account belongs to the app", () => {
+  const action = "Ask someone who can edit this app to reconnect the app’s account from its Accounts tab.";
+  assert.equal(describeProblem(JSON.stringify({ ...reconnect, recovery: { action } })).reason, action);
+});
+
+test("describes a prose summary like its JSON form", () => {
+  const raw = "OAuthReconnectRequired (HTTP 409): The saved sign-in can no longer be used for this account. Recovery: Open the app’s Accounts tab and reconnect the affected account, then return to Tools. Retryable (unchanged call): no. Phase: discover. Reference: abc.";
+  assert.deepEqual(describeProblem(raw), {
+    reason: "Open the app’s Accounts tab and reconnect the affected account.",
+    needsReconnect: true,
+    details: raw,
+  });
+});
+
+test("describes any other error by its message, without codes", () => {
+  const raw = JSON.stringify({ code: "AppEvaluationFailed", status: 502, message: "Bad gateway.", recovery: { action: "Try again." } });
+  assert.deepEqual(describeProblem(raw), { reason: "Bad gateway.", details: raw });
+});
+
+test("never shows JSON or a bare error code it cannot describe", () => {
+  for (const raw of ['{"code":"Oops"}', '{"code":"OAuthRec', "[1]", "ToolListingTimedOut", "Error"]) {
+    assert.deepEqual(describeProblem(raw), { reason: "Check this app in Executor.", details: raw });
+  }
+  assert.deepEqual(describeProblem("OAuthReconnectRequired"), {
+    reason: "Check this app in Executor.", needsReconnect: true, details: "OAuthReconnectRequired",
+  });
+});
+
+test("offers no details when the reason already says everything", () => {
+  assert.deepEqual(describeProblem("Token expired"), { reason: "Token expired" });
+  assert.deepEqual(describeProblem(undefined), { reason: "Check this app in Executor." });
+});
+
+test("keeps a problem's details when inventories merge", () => {
+  const raw = JSON.stringify(reconnect);
+  const unavailableApps = [{ app: "app_18a21e6c-a8a0-4605-80cc-7921084b74eb", name: "Agent Mail", reason: raw }];
+  const listed = parseSearchInventory({ content: [], structuredContent: { namespaces: [{ path: "tools.agent-mail", app: "Agent Mail" }], unavailableApps: [] } });
+  const broken = parseSkillsInventory({ content: [], structuredContent: { skills: [], unavailableApps } });
+  assert.deepEqual(mergeInventories(listed, broken)?.apps, [
+    { app: "Agent Mail", account: null, ok: false, ...describeProblem(raw) },
+  ]);
 });

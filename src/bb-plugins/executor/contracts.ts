@@ -8,6 +8,10 @@ export const connectionAppView = z.object({
   account: z.string().nullable(),
   ok: z.boolean(),
   reason: z.string().nullable(),
+  /** The app's account must sign in again in Executor. */
+  needsReconnect: z.boolean().optional(),
+  /** Executor's whole error, present when `reason` leaves some of it out. */
+  details: z.string().optional(),
 });
 export type ConnectionAppView = z.infer<typeof connectionAppView>;
 

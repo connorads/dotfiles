@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { experimental_Icon as Icon, UrlLink } from '@get-bb/plugin-sdk/app';
+import { experimental_copyToClipboard, experimental_Icon as Icon, UrlLink } from '@get-bb/plugin-sdk/app';
 import { ChipPopover } from '@bb-plugins/chip';
 import { AddForm, looksLikeMcpUrl } from './add-form.tsx';
 import { AppList } from './app-list.tsx';
@@ -439,20 +439,38 @@ type Kind = ReturnType<typeof healthKind>;
 const retries = (kind: Kind) => kind === 'unreachable' || kind === 'error';
 const signsIn = (kind: Kind) => kind === 'reauth' || kind === 'signed-out';
 
-/** What a broken connection's tray says. Null: it works, or its sign-in panel is already open. */
-function problemOf(connection: ConnectionView, kind: Kind, error: string | undefined): { title: string; reason: string | null } | null {
+type Problem = { title: string; reason: string | null };
+
+/** What a broken connection's tray says. Empty: it works, or its sign-in panel is already open. */
+function problemsOf(connection: ConnectionView, kind: Kind, error: string | undefined): Problem[] {
   const reason = connection.health?.message ?? error ?? null;
-  if (kind === 'reauth') return { title: 'Sign-in needs renewal', reason };
-  if (kind === 'signed-out') return { title: `${connection.name} is signed out`, reason };
+  if (kind === 'reauth') return [{ title: 'Sign-in needs renewal', reason }];
+  if (kind === 'signed-out') return [{ title: `${connection.name} is signed out`, reason }];
   if (kind === 'unreachable') {
-    return { title: `Could not reach ${connection.host || connection.url}`, reason: reason ? `${reason} · Saved sign-in kept.` : 'Saved sign-in kept.' };
+    return [{ title: `Could not reach ${connection.host || connection.url}`, reason: reason ? `${reason} · Saved sign-in kept.` : 'Saved sign-in kept.' }];
   }
-  if (kind === 'error') return { title: 'Last request failed', reason };
+  if (kind === 'error') return [{ title: 'Last request failed', reason }];
   if (kind === 'degraded') {
-    const broken = connection.health?.apps.filter(app => !app.ok) ?? [];
-    return { title: `${broken.map(app => app.app).join(', ') || 'App'} unavailable`, reason: broken[0]?.reason ?? reason };
+    const broken = brokenApps(connection);
+    if (broken.length === 0) return [{ title: 'App unavailable', reason }];
+    return broken.map(app => ({ title: `${app.app} ${app.needsReconnect ? 'needs reconnecting' : 'unavailable'}`, reason: app.reason }));
   }
-  return null;
+  return [];
+}
+
+const brokenApps = (connection: ConnectionView) => connection.health?.apps.filter(app => !app.ok) ?? [];
+
+/** Every broken app's whole error, or null when the tray already shows all of it. */
+function errorDetails(connection: ConnectionView): string | null {
+  const broken = brokenApps(connection);
+  if (!broken.some(app => app.details)) return null;
+  return broken.map(app => `${app.app}: ${app.details ?? app.reason ?? 'unavailable'}`).join('\n');
+}
+
+function CopyDetails({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return <button type="button" className="ex-button ex-button-quiet"
+    onClick={() => void experimental_copyToClipboard({ text }).then(setCopied)}>{copied ? 'Copied' : 'Copy details'}</button>;
 }
 
 /** The target row's apps, or its problem with the one action that fixes it. */
@@ -465,14 +483,19 @@ function ConnectionTray({ connection, error, busy, onRepair, onCode }: {
 }) {
   const kind = healthKind(connection, error);
   if (kind === 'signing-in') return null;
-  const problem = problemOf(connection, kind, error);
+  const problems = problemsOf(connection, kind, error);
+  const broken = problems.length > 0;
+  const details = kind === 'degraded' ? errorDetails(connection) : null;
   const apps = connection.health?.apps ?? [];
   const checkedAt = connection.health?.checkedAt ?? null;
-  const works = !problem || kind === 'degraded';
+  const works = !broken || kind === 'degraded';
 
   return <section className="ex-tray" aria-label={`${connection.name} details`}>
     <div className="ex-tray-copy">
-      {problem ? <p><strong>{problem.title}</strong>{problem.reason && <> · <span className="ex-muted">{problem.reason}</span></>}</p>
+      {broken ? problems.map(problem => <div key={problem.title} className="ex-tray-problem">
+        <p><strong>{problem.title}</strong></p>
+        {problem.reason && <p className="ex-muted">{problem.reason}</p>}
+      </div>)
         : apps.length > 0 ? <p><AppList apps={apps} max={MAX_VISIBLE_APPS} /></p>
         : checkedAt === null && kind !== 'checking' && <p className="ex-muted">Not checked yet</p>}
       {works && connection.approvalMode === 'browser' && <p className="ex-muted">Approves in browser</p>}
@@ -483,8 +506,9 @@ function ConnectionTray({ connection, error, busy, onRepair, onCode }: {
         <button type="button" className="ex-button" title="Sign in with a code instead" aria-disabled={busy || undefined} onClick={onCode}>Code</button>
       </>}
       {retries(kind) && <button type="button" className="ex-button" title="Retry (r)" aria-disabled={busy || undefined} onClick={onRepair}>Retry</button>}
+      {details && <CopyDetails key={details} text={details} />}
       {kind === 'degraded' && <UrlLink className="ex-button" href={connection.webUrl}>Open Executor</UrlLink>}
-      {!problem && <UrlLink className="ex-link" href={connection.webUrl}>Executor <span aria-hidden="true">↗</span></UrlLink>}
+      {!broken && <UrlLink className="ex-link" href={connection.webUrl}>Executor <span aria-hidden="true">↗</span></UrlLink>}
     </div>
   </section>;
 }
