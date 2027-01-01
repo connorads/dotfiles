@@ -15,5 +15,10 @@ checks yourself before you commit:
 - **A removed plugin.** Run `pnpm test` in `shortcut-guide/`, which loads other
   plugins by name.
 
+Commit a change to many plugins in batches of about eight. The hook stops after
+180 seconds, and seven plugins can take 90. Checks read the files on disk, so each
+batch is checked against the whole change. Put the workspace file and lockfile in
+the first batch, and push after the last.
+
 Declare any import from another plugin's directory in `package.json` when that
 plugin is a shared package, so that `build:chip` and pnpm filters can see it.
