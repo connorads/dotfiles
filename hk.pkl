@@ -92,6 +92,7 @@ local fast_steps = new Mapping<String, Step> {
             ".hk-hooks/no-home-fnox-toml.sh",
             ".hk-hooks/codex-config-guard.sh",
             ".hk-hooks/private-terms.py",
+            ".hk-hooks/agents-word-budget.py",
             ".hk-hooks/bb-plugins-scope.sh",
             ".hk-hooks/ts-tests.sh",
             "src/bb-plugins/scripts/check-frictions.mjs"
@@ -757,6 +758,40 @@ local fast_steps = new Mapping<String, Step> {
     // tracked generic launcher implementation, but not concrete profile names.
     ["claude-profile-leak-guard"] {
         check = "python3 .hk-hooks/claude-profile-leak-guard.py"
+    }
+
+    // Word budget on always-loaded AGENTS.md files so new rules must shorten
+    // or retire older ones instead of growing monotonically.
+    ["agents-word-budget"] {
+        glob = List(".agents/AGENTS.md", ".bb/AGENTS.md")
+        check = "python3 .hk-hooks/agents-word-budget.py {{files}}"
+
+        local setup = "mkdir -p .hk-hooks .agents && cp '{{root}}/.hk-hooks/agents-word-budget.py' .hk-hooks/"
+
+        tests {
+            ["a file within budget passes"] {
+                tmpdir = true
+                write {
+                    [".agents/AGENTS.md"] = "Keep rules short and clear.\n"
+                }
+                env { ["HK_AGENTS_WORD_BUDGET"] = "{\".agents/AGENTS.md\": 10}" }
+                before = setup
+                expect { code = 0 }
+            }
+
+            ["a file over budget fails with word count"] {
+                tmpdir = true
+                write {
+                    [".agents/AGENTS.md"] = "One two three four five six seven.\n"
+                }
+                env { ["HK_AGENTS_WORD_BUDGET"] = "{\".agents/AGENTS.md\": 5}" }
+                before = setup
+                expect {
+                    code = 1
+                    stderr = "exceeds budget 5"
+                }
+            }
+        }
     }
 
     // Local-only private-terms blocklist: block staged public-content leaks
