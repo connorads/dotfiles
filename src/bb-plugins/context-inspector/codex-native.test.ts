@@ -2,7 +2,8 @@ import { beforeEach, expect, test } from 'vitest';
 import { mkdtemp, mkdir, writeFile, readFile, lstat, symlink, readdir, utimes, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { prepareTraceRoot, readCodex, purgeCodex } from './codex-native';
+import { exportSnapshot, prepareTraceRoot, purgeCodex, readCodex, readRawIndex, readRawPart, readTraceStatus } from './codex-native';
+import { rawSectionLimit } from './native-contract';
 
 let home: string;
 beforeEach(async () => { home = await mkdtemp(join(await realpath(tmpdir()), 'native-counts-')); });
@@ -32,8 +33,8 @@ test('counts request material without returning raw text or inferred owners', as
   expect(report.kind).toBe('available');
   if (report.kind !== 'available') throw new Error(report.reason);
   expect(report.scope).toBe('last-request');
-  expect(report.categories.find(c => c.id === 'user')).toMatchObject({ tokens: 2 });
-  expect(report.categories.find(c => c.id === 'developer')).toMatchObject({ tokens: 2 });
+  expect(report.categories.find(c => c.id === 'chat')).toMatchObject({ tokens: 2 });
+  expect(report.categories.find(c => c.id === 'baseline')).toMatchObject({ tokens: 2 });
   expect(JSON.stringify(report)).not.toContain('hello');
   expect(JSON.stringify(report)).not.toContain('😀');
   expect(report.notes.join(' ')).toContain('attempted');
@@ -46,8 +47,8 @@ test('counts calls and string results and names unsupported material', async () 
   ] });
   const report = await readCodex(threadId, sessionId, home);
   if (report.kind !== 'available') throw new Error(report.reason);
-  expect(report.categories.find(c => c.id === 'calls')?.tokens).toBe(4);
-  expect(report.categories.find(c => c.id === 'results')?.tokens).toBe(3);
+  // Arguments are JSON at 3.5 bytes per token: 15 bytes. The result is prose at 4: 12 bytes.
+  expect(report.categories.find(c => c.id === 'codemode')).toMatchObject({ tokens: 8, inputTokens: 5, outputTokens: 3, entries: [{ label: 'tool call 0', rawIndex: 0 }, { rawIndex: 1 }] });
   expect(report.notes.join(' ')).toContain('1 unsupported');
 });
 test('never joins another native session or child thread', async () => {
@@ -133,4 +134,62 @@ test('wholly unsupported material is unavailable rather than a zero-token claim'
 test('concurrent environment resolution creates one private trace root', async () => {
   const roots = await Promise.all(Array.from({ length: 5 }, () => prepareTraceRoot(threadId, home)));
   expect(new Set(roots.map(root => root.path)).size).toBe(1);
+});
+
+test('the raw index lists parts in wire order without their bodies', async () => {
+  await bundle({ instructions: 'Synthetic rules.', tools: [{ type: 'function', name: 'synthetic_tool' }], input: [message('synthetic question')] });
+  const index = await readRawIndex(threadId, sessionId, home);
+  if (index.kind !== 'available') throw new Error(index.reason);
+  expect(index.parts.map(part => part.slot)).toEqual(['system', 'tools', 'messages']);
+  expect(index.totalTokens).toBe(index.parts[2].offset + (index.parts[2].tokens ?? 0));
+  expect(index.parts[2]).toMatchObject({ title: 'User message 0', excerpt: 'synthetic question' });
+  expect(index).not.toHaveProperty('parts.0.sections');
+});
+test('a raw part returns bounded text and its full length', async () => {
+  await bundle({ input: [message('a'.repeat(rawSectionLimit + 5))] });
+  const part = await readRawPart({ threadId, sessionId, requestId: 'request-synthetic', index: 0 }, home);
+  if (part.kind !== 'available') throw new Error(part.reason);
+  expect(part.sections[0]).toMatchObject({ kind: 'text', chars: rawSectionLimit + 5 });
+  expect(part.sections[0].text).toHaveLength(rawSectionLimit);
+  expect(await readRawPart({ threadId, sessionId, requestId: 'request-synthetic', index: 9 }, home)).toMatchObject({ kind: 'unavailable' });
+  expect(await readRawPart({ threadId, sessionId, requestId: 'request-older', index: 0 }, home)).toMatchObject({ kind: 'unavailable', reason: expect.stringContaining('newer') });
+});
+test('reports a writer as stopped only when every trace has ended', async () => {
+  expect(await readTraceStatus(threadId, home)).toEqual({ writer: 'stopped' });
+  const path = await bundle({ input: [] });
+  expect(await readTraceStatus(threadId, home)).toEqual({ writer: 'writing' });
+  const old = new Date(Date.now() - 2 * 3600000);
+  await utimes(join(path, 'trace.jsonl'), old, old);
+  expect(await readTraceStatus(threadId, home)).toEqual({ writer: 'unknown' });
+  await bundle({ input: [] }, { complete: true });
+  expect(await readTraceStatus(threadId, home)).toEqual({ writer: 'stopped' });
+  await writeFile(join(path, 'manifest.json'), 'not json');
+  expect(await readTraceStatus(threadId, home)).toEqual({ writer: 'unknown' });
+});
+test('a purge also forgets the request a reader had open', async () => {
+  await bundle({ input: [message('synthetic question')] }, { complete: true });
+  const read = () => readRawPart({ threadId, sessionId, requestId: 'request-synthetic', index: 0 }, home);
+  await readRawIndex(threadId, sessionId, home);
+  expect(await read()).toMatchObject({ kind: 'available' });
+  expect(await purgeCodex(threadId, home)).toEqual({ purged: true });
+  expect(await read()).toMatchObject({ kind: 'unavailable' });
+});
+test('a read that began before a purge cannot bring the request back', async () => {
+  await bundle({ input: [message('synthetic question')] }, { complete: true });
+  const [, purge, after] = await Promise.all([readRawIndex(threadId, sessionId, home), purgeCodex(threadId, home), readRawPart({ threadId, sessionId, requestId: 'request-synthetic', index: 0 }, home)]);
+  expect(purge).toEqual({ purged: true });
+  expect(after).toMatchObject({ kind: 'unavailable' });
+  expect(await readRawPart({ threadId, sessionId, requestId: 'request-synthetic', index: 0 }, home)).toMatchObject({ kind: 'unavailable' });
+});
+test('exports to a private directory and writes the manifest last', async () => {
+  await bundle({ input: [message('synthetic question')] });
+  const result = await exportSnapshot({ threadId, sessionId, context: '{"usage":null}' }, home);
+  expect(result).toMatchObject({ hasRequest: true, files: ['context.json', 'request.json', 'parts.json', 'manifest.json'] });
+  expect((await lstat(result.path)).mode & 0o777).toBe(0o700);
+  for (const file of result.files) expect((await lstat(join(result.path, file))).mode & 0o777).toBe(0o600);
+  expect(JSON.parse(await readFile(join(result.path, 'manifest.json'), 'utf8'))).toMatchObject({ request: 'included' });
+});
+test('exports the recorded context alone when no request was captured', async () => {
+  const result = await exportSnapshot({ threadId, sessionId: null, context: '{}' }, home);
+  expect(result).toMatchObject({ hasRequest: false, files: ['context.json', 'manifest.json'] });
 });

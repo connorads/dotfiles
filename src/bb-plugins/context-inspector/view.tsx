@@ -1,7 +1,12 @@
 import { useState, type ReactNode } from 'react';
-import { describeObservation, type Target, type ObservationState } from './observation';
+import { describeObservation, reconcileMessage, targetKey, type Target, type ObservationState } from './observation';
 import { previewIntroduction } from './patch-preview';
 import { fixtures, fixtureOwner, fixtureTarget, fixtureInventory } from './fixtures';
+import { contextInput } from './src/context-input';
+import { formatShare } from './src/format';
+import { ShareBar } from './src/share-bar';
+import { buildContextView } from './src/view-model';
+import './src/context-panel.css';
 import './view.css';
 
 export interface ContextInspectorViewProps {
@@ -16,12 +21,16 @@ export interface ContextInspectorViewProps {
   inventoryError?: string;
   controls?: ReactNode;
   native?: ReactNode;
+  providerId?: string;
+  /** Absent on a BB that cannot open thread tabs. */
+  onOpenPanel?: () => void;
+  panelOpen?: boolean;
 }
 export function ContextInspectorView(props: ContextInspectorViewProps) {
   // A target change discards the previous target's draft.
-  return <InspectorTarget key={JSON.stringify(props.target)} {...props} />;
+  return <InspectorTarget key={targetKey(props.target)} {...props} />;
 }
-function InspectorTarget({ target, state, ownerText, synthetic = false, ownerUnavailable, savedIntroduction, onExportPatch, inventory, inventoryError, controls, native }: ContextInspectorViewProps) {
+function InspectorTarget({ target, state, ownerText, synthetic = false, ownerUnavailable, savedIntroduction, onExportPatch, inventory, inventoryError, controls, native, providerId = '', onOpenPanel, panelOpen = false }: ContextInspectorViewProps) {
   const [tab, setTab] = useState<'recorded' | 'sources' | 'future'>('recorded');
   const [sourceQuery, setSourceQuery] = useState('');
   const [introduction, setIntroduction] = useState(() => {
@@ -32,15 +41,20 @@ function InspectorTarget({ target, state, ownerText, synthetic = false, ownerUna
   const preview = ownerUnavailable ? { ok: false as const, error: ownerUnavailable } : previewIntroduction(ownerText, introduction);
   const usage = observation.kind === 'recorded' ? observation.usage : undefined;
   const capacityKnown = usage && Number.isFinite(usage.modelContextWindow) && usage.modelContextWindow > 0 && Number.isFinite(usage.usedTokens) && usage.usedTokens >= 0;
+  const unmeasured = observation.kind === 'unmeasured';
+  const summary = buildContextView(contextInput({ observation, sessionId: target.providerSessionId, providerId, model: null, report: null }));
+  const reconcile = observation.reconcile;
+  const reconcileNote = reconcile ? reconcileMessage(reconcile) : null;
   const percent = capacityKnown ? Math.min(100, usage.usedTokens / usage.modelContextWindow * 100) : undefined;
   return <section className="context-inspector" aria-label="Context inspector">
     <header className="ci-header">
       <div className="ci-eyebrow"><span className="ci-status-dot" /> Context inspector<span className="ci-spacer" />{controls}</div>
-      <div className="ci-headline"><h2>{usage ? usage.usedTokens.toLocaleString('en-GB') : 'Context'}</h2>
-        <span>{usage ? 'tokens in this session' : 'Session overview'}</span>
+      <div className="ci-headline"><h2 aria-label={unmeasured ? 'Not measured' : undefined}>{usage ? usage.usedTokens.toLocaleString('en-GB') : unmeasured ? '--' : 'Context'}</h2>
+        <span>{usage ? 'tokens in this session' : unmeasured ? 'not measured yet' : 'Session overview'}</span>
         {percent !== undefined && <span className="ci-pill">{Math.round(percent)}% used</span>}</div>
-      {capacityKnown && <meter className="ci-meter" aria-label="Recorded token usage" min={0} max={usage.modelContextWindow} value={Math.min(usage.usedTokens, usage.modelContextWindow)} />}
-      <div className="ci-capacity">{usage ? <><span>{capacityKnown ? `${usage.usedTokens.toLocaleString('en-GB')} / ${usage.modelContextWindow.toLocaleString('en-GB')} tokens` : `${usage.usedTokens.toLocaleString('en-GB')} tokens, window size unknown`}</span><span>{usage.estimated ? 'Estimated' : 'Reported'} usage</span></> : <span>No usage report available</span>}</div>
+      {capacityKnown && summary.kind === 'measured' && <div className="cx"><ShareBar view={summary} /></div>}
+      <div className="ci-capacity">{usage ? <><span>{capacityKnown ? `${usage.usedTokens.toLocaleString('en-GB')} / ${usage.modelContextWindow.toLocaleString('en-GB')} tokens` : `${usage.usedTokens.toLocaleString('en-GB')} tokens, window size unknown`}</span><span>{usage.estimated ? 'Estimated' : 'Reported'} usage</span></> : <span>{unmeasured ? observation.message : 'No usage report available'}</span>}</div>
+      {onOpenPanel && <button className="ci-inline-action ci-open-panel" type="button" onClick={onOpenPanel}>{panelOpen ? 'Show side panel' : 'Open in side panel'} <span aria-hidden="true">→</span></button>}
     </header>
     {synthetic && <p className="ci-fixture">Synthetic fixture. Values are for rendering tests.</p>}
     <nav className="ci-tabs" aria-label="Context views">
@@ -58,14 +72,21 @@ function InspectorTarget({ target, state, ownerText, synthetic = false, ownerUna
     {tab === 'recorded' ? <div aria-label="Recorded context">
       {observation.kind === 'recorded' && observation.snapshot && <div className="ci-section-heading"><h3>Context breakdown</h3><span>Share of context window</span></div>}
       {observation.kind === 'recorded' && observation.snapshot ? <>
-        <div className="ci-categories">{observation.snapshot.categories.map((category, index) => <div className="ci-category" key={`${category.id}-${index}`}>
-          <div><span>{category.label} <small className="ci-category-kind">{category.kind}</small></span><span className="ci-number">{category.tokens.toLocaleString('en-GB')} <small>tokens</small></span></div>
-          <div className="ci-category-track" data-kind={category.kind}><i style={{ width: `${capacityKnown ? Math.min(100, Math.max(0, category.tokens / usage.modelContextWindow * 100)) : 0}%` }} /></div>
+        {reconcile?.kind === 'mismatch' && <p className="ci-alert" role="status">{reconcileNote}</p>}
+        <div className="ci-categories">{observation.categories.map((category, index) => <div className="ci-category" key={`${category.id}-${index}`}>
+          <div><span>{category.label} <small className="ci-category-kind">{category.kind}</small></span><span className="ci-number">{category.shown.toLocaleString('en-GB')} <small>tokens</small></span></div>
+          {reconcile?.kind !== 'mismatch' && <div className="ci-category-track" data-kind={category.kind}><i style={{ width: `${capacityKnown ? Math.min(100, Math.max(0, category.shown / usage.modelContextWindow * 100)) : 0}%` }} /></div>}
           {category.entries.length > 0 && <details className="ci-recorded-entries"><summary>{category.entries.length} reported sources</summary>
             {[...category.entries].sort((a, b) => b.tokens - a.tokens).map((entry, entryIndex) => <div className="ci-native-entry" key={`${entry.id}-${entryIndex}`}><span>{entry.label}</span><span className="ci-number">{entry.tokens.toLocaleString('en-GB')} tokens</span></div>)}
             {category.entries.reduce((sum, entry) => sum + entry.tokens, 0) !== category.tokens && <p className="ci-note">Source estimates and category total are independently reported.</p>}
           </details>}
-        </div>)}</div>
+        </div>)}
+          {reconcile?.kind === 'under' && <div className="ci-category" data-residual="">
+            <div><span>Unattributed <small className="ci-category-kind">{formatShare(reconcile.share)} of used</small></span><span className="ci-number">{reconcile.residual.toLocaleString('en-GB')} <small>tokens</small></span></div>
+            <div className="ci-category-track" data-kind="unattributed"><i style={{ width: `${capacityKnown ? Math.min(100, reconcile.residual / usage.modelContextWindow * 100) : 0}%` }} /></div>
+          </div>}
+        </div>
+        {reconcileNote && reconcile?.kind !== 'mismatch' && <p className="ci-note">{reconcileNote}</p>}
         <p className="ci-note" role="status">{observation.message}</p>
       </> : <div className="ci-report-summary">
         {capacityKnown && <div className="ci-remaining"><span>Remaining capacity</span><strong>{Math.max(0, usage.modelContextWindow - usage.usedTokens).toLocaleString('en-GB')} <small>tokens</small></strong></div>}

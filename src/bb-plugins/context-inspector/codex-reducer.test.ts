@@ -78,10 +78,6 @@ test('wrong native graph identity is refused', async () => {
 test('oversized reduced output is refused', async () => {
   await expect(reduceTraceRequest(directory, identity, async (_snapshot, output) => { await writeFile(output, 'x'.repeat(32 * 1024 * 1024 + 1)); })).rejects.toThrow(/limit/);
 });
-test.skipIf(process.env.CONTEXT_NATIVE_TESTS !== '1')('installed native reducer restores a synthetic previous-response chain', async () => {
-  const reduced = await reduceTraceRequest(directory, identity);
-  expect(reduced.input).toEqual([first, call, result]);
-});
 test('failed native execution removes its private snapshot', async () => {
   let copied = '';
   await expect(reduceTraceRequest(directory, identity, async snapshot => { copied = snapshot; throw new Error('synthetic failure'); })).rejects.toThrow('synthetic failure');
@@ -97,17 +93,4 @@ test('excess payload references are refused before native execution', async () =
   let ran = false;
   await expect(reduceTraceRequest(directory, identity, async () => { ran = true; })).rejects.toThrow(/limit/);
   expect(ran).toBe(false);
-});
-test.skipIf(process.env.CONTEXT_NATIVE_TESTS !== '1')('collector reports the full native-reduced incremental request', async () => {
-  const { rename } = await import('node:fs/promises');
-  const { prepareTraceRoot, readCodex } = await import('./codex-native');
-  const home = await mkdtemp(join(await realpath(tmpdir()), 'codex-native-chain-'));
-  const root = (await prepareTraceRoot('thread-synthetic', home)).path;
-  await rename(directory, join(root, 'trace-synthetic'));
-  const report = await readCodex('thread-synthetic', sessionId, home);
-  expect(report.kind).toBe('available');
-  if (report.kind !== 'available') throw new Error(report.reason);
-  expect(report.categories.map(category => category.id)).toEqual(['user', 'calls', 'results']);
-  expect(report.notes.join(' ')).toContain('native reducer');
-  expect(JSON.stringify(report)).not.toContain('Synthetic retained result.');
 });

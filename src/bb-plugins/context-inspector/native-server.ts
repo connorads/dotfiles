@@ -1,5 +1,7 @@
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
-import { claudeLaunchOverrides, nativeHostContract, type NativeResult } from './native-contract';
+import { claudeLaunchOverrides, nativeHostContract, type ExportResult, type NativeResult, type RawIndexResult, type RawPartResult } from './native-contract';
+import { recordingChannel, type Recording } from './contracts';
+import { createTimeline } from './src/timeline-server';
 
 type Sdk = BbPluginApi['sdk'];
 const recordingKey = (threadId: string) => `recording:${threadId}`;
@@ -21,14 +23,51 @@ export async function nativeTarget(sdk: Sdk, threadId: string) {
 
 export function nativeServices(bb: BbPluginApi) {
   const host = bb.hosts.experimental_client({ contract: nativeHostContract });
+  const timeline = createTimeline(bb, (request, hostId) => host.call('transcript', request, { hostId, timeoutMs: 30000 }));
   const busy = new Set<string>();
-  const enabled = async (threadId: string) => await bb.storage.kv.get<boolean>(recordingKey(threadId)) === true;
+  const preference = (threadId: string) => bb.storage.kv.get<boolean>(recordingKey(threadId));
+  const enabled = async (threadId: string) => await preference(threadId) === true;
   bb.providers.experimental_contributeEnv('codex', async input => {
     if (!await enabled(input.threadId)) return [];
     const root = await host.call('traceRoot', { threadId: input.threadId }, { hostId: input.hostId, timeoutMs: 3500 });
     return [{ name: 'CODEX_ROLLOUT_TRACE_ROOT', value: root.path, reason: 'Opt-in native context diagnostics for this thread.' }];
   });
+  const announce = (threadId: string) => bb.realtime.publish(recordingChannel, { threadId });
+  /** Raw request bodies exist only in Codex traces, so other providers never reach the host. */
+  async function rawTarget(threadId: string) {
+    const { thread, environment, sessionId } = await nativeTarget(bb.sdk, threadId);
+    if (thread.providerId !== 'codex') return { kind: 'unavailable', reason: 'Only Codex can record the raw request. Other providers do not expose it to BB.' } as const;
+    if (!sessionId) return { kind: 'unavailable', reason: 'Native session identity is unavailable. Send a message after a context reset.' } as const;
+    return { kind: 'target', input: { threadId, sessionId }, options: { hostId: environment.hostId, timeoutMs: 15000 } } as const;
+  }
   return {
+    timeline: ({ threadId }: { threadId: string }) => timeline.read(threadId),
+    async recording({ threadId }: { threadId: string }): Promise<Recording> {
+      const { providerId, environmentId } = await bb.sdk.threads.get({ threadId });
+      if (providerId !== 'codex' || !environmentId) return { enabled: false, writer: 'stopped' };
+      const saved = await preference(threadId);
+      try {
+        const { hostId } = await bb.sdk.environments.get({ environmentId });
+        const { writer } = await host.call('traceStatus', { threadId }, { hostId, timeoutMs: 10000 });
+        return { enabled: saved === true, writer };
+      } catch {
+        // An unreachable host proves nothing, but a thread that never had recording on has no writer to warn about.
+        return { enabled: saved === true, writer: typeof saved === 'boolean' ? 'unknown' : 'stopped' };
+      }
+    },
+    async rawIndex({ threadId }: { threadId: string }): Promise<RawIndexResult> {
+      const target = await rawTarget(threadId);
+      return target.kind === 'target' ? host.call('rawIndex', target.input, target.options) : target;
+    },
+    async rawPart({ threadId, requestId, index }: { threadId: string; requestId: string; index: number }): Promise<RawPartResult> {
+      const target = await rawTarget(threadId);
+      return target.kind === 'target' ? host.call('rawPart', { ...target.input, requestId, index }, target.options) : target;
+    },
+    async exportSnapshot({ threadId }: { threadId: string }): Promise<ExportResult> {
+      const [target, context] = await Promise.all([nativeTarget(bb.sdk, threadId), bb.sdk.threads.context({ threadId })]);
+      const sessionId = target.thread.providerId === 'codex' ? target.sessionId : null;
+      return host.call('exportSnapshot', { threadId, sessionId, context: JSON.stringify(context, null, 2) }, { hostId: target.environment.hostId, timeoutMs: 20000 });
+    },
     async native({ threadId, collect }: { threadId: string; collect: boolean }) {
       const tracingEnabled = await enabled(threadId);
       const before = await nativeTarget(bb.sdk, threadId);
@@ -69,6 +108,7 @@ export function nativeServices(bb: BbPluginApi) {
       if (thread.providerId !== 'codex') throw new Error('Trace recording is available for Codex threads.');
       if (busy.has(threadId)) throw new Error('Wait for native collection to finish.');
       await bb.storage.kv.set(recordingKey(threadId), desired);
+      announce(threadId);
       return { enabled: desired };
     },
     async purge({ threadId }: { threadId: string }) {
@@ -78,6 +118,7 @@ export function nativeServices(bb: BbPluginApi) {
       busy.add(threadId);
       try {
         await bb.storage.kv.set(recordingKey(threadId), false);
+        announce(threadId);
         const stillIdle = async () => {
           const current = await nativeTarget(bb.sdk, threadId);
           if (current.sessionId !== target.sessionId || current.environment.hostId !== target.environment.hostId || current.environment.id !== target.environment.id || current.thread.providerId !== 'codex' || current.revision !== target.revision || !['idle', 'error'].includes(current.thread.status) || current.thread.activeBackgroundAgentCount || current.thread.queuedMessageCount) throw new Error('The session changed. Trace deletion was cancelled.');

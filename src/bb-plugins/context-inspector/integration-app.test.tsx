@@ -11,11 +11,14 @@ function deferred<T>() {
   const promise = new Promise<T>(done => { resolve = done; });
   return { promise, resolve };
 }
+let sessionEvent: { type: string; data: object } | null = null;
+afterEach(() => { sessionEvent = null; });
 const usage = (usedTokens: number) => ({ usage: { usedTokens, modelContextWindow: 1000, estimated: false } });
+let changed: () => void = () => {};
 function setup(firstContext?: Promise<ReturnType<typeof usage>>, anchored = false, hangInventory = false) {
   let contextReads = 0;
   const { sdk } = createFakeSdk({ pluginId: 'context-inspector', overrides: {
-      threads: { get: ({ threadId }) => ({ id: threadId, environmentId: 'environment-synthetic' }), events: { list: () => [] },
+      threads: { get: ({ threadId }) => ({ id: threadId, environmentId: 'environment-synthetic' }), events: { list: ({ types }) => types?.[0] === 'thread/identity' && sessionEvent ? [sessionEvent] : [] },
         context: ({ threadId }) => {
           contextReads++;
           return threadId === 'thread-first' && firstContext && contextReads === 1 ? firstContext : usage(222);
@@ -31,6 +34,8 @@ function setup(firstContext?: Promise<ReturnType<typeof usage>>, anchored = fals
     composer: { scope: { kind: 'thread', threadId: 'thread-first' }, text: 'Synthetic draft' },
     rpc: { owner: () => ({ kind: 'unavailable', reason: 'Synthetic remote owner unavailable.' }), native: () => ({ providerId: 'codex', tracingEnabled: false, report: { kind: 'unavailable', reason: 'No trace recorded.' } }) },
     sdk: {
+      // The popup follows its thread, so it needs a subscription to hold.
+      subscribe: ({ callback }) => { changed = () => { Reflect.apply(callback, undefined, []); }; return () => { changed = () => {}; }; },
       threads: { get: args => sdk.threads.get(args), context: args => sdk.threads.context(args), events: { list: args => sdk.threads.events.list(args) } },
       environments: { get: args => sdk.environments.get(args) },
       plugins: { list: args => sdk.plugins.list(args), getSettings: args => sdk.plugins.getSettings(args) },
@@ -72,6 +77,16 @@ test('refresh discards an older response for the same thread', async () => {
   await act(async () => { pending.resolve(usage(111)); await pending.promise; });
   expect(slot.queryByText(/111 \/ 1,000 tokens/)).toBeNull();
 });
+test('a change in the thread updates the counts without a manual refresh or a lost tab', async () => {
+  const slot = setup(Promise.resolve(usage(111)));
+  await slot.findByText(/111 \/ 1,000 tokens/);
+  fireEvent.click(slot.getByRole('button', { name: 'Configure' }));
+  await act(async () => { changed(); changed(); await new Promise(resolve => setTimeout(resolve, 600)); });
+  expect(slot.getByText(/222 \/ 1,000 tokens/)).toBeTruthy();
+  expect(slot.queryByText('Refreshing')).toBeNull();
+  expect(slot.getByRole('button', { name: 'Configure' }).getAttribute('aria-pressed')).toBe('true');
+  expect(slot.sdkCalls.filter(call => call.method === 'plugins.list')).toHaveLength(1);
+});
 test('leaving the thread clears pending reads and removes the previous target', async () => {
   const slot = setup();
   await slot.findByText('thread-first');
@@ -88,6 +103,7 @@ test('registers a thread-only popup and plus menu without an extra composer butt
   expect(registration?.actions?.map(action => action.id)).toEqual(['native-context-anchor']);
   expect(registration?.plusMenu?.map(item => item.label)).toEqual(['Inspect context']);
   expect(app.navPanels.map(panel => panel.id)).toEqual(['fixtures']);
+  expect(app.threadHeaderActions.map(action => action.id)).toEqual(['trace-recording']);
 });
 
 test('caps an anchored popup at the space above the composer and responds to resizing', async () => {
@@ -125,4 +141,18 @@ test('a read that never settles fails alone instead of holding the popup on load
     fireEvent.click(slot.getByRole('button', { name: /Sources/ }));
     expect(slot.getByText('Current inventory read failed.')).toBeTruthy();
   } finally { vi.useRealTimers(); }
+});
+test('a cleared session drops its identity, its draft and its diagnostics', async () => {
+  sessionEvent = { type: 'thread/identity', data: { providerThreadId: 'session-first' } };
+  const slot = setup();
+  await slot.findByText('session-first');
+  fireEvent.click(slot.getByRole('button', { name: /Sources/ }));
+  fireEvent.change(slot.getByRole('searchbox'), { target: { value: 'synthetic draft filter' } });
+  const nativeReads = () => slot.rpcCalls.filter(call => call.method === 'native').length;
+  const before = nativeReads();
+  sessionEvent = { type: 'thread/context/cleared', data: {} };
+  await act(async () => { changed(); await new Promise(resolve => setTimeout(resolve, 600)); });
+  expect(slot.queryByText('session-first')).toBeNull();
+  expect(slot.getByRole('button', { name: 'Overview' }).getAttribute('aria-pressed')).toBe('true');
+  expect(nativeReads()).toBe(before + 1);
 });

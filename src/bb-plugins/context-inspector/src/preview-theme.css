@@ -1,0 +1,57 @@
+/* BB theme tokens for mounting the preview on a page outside BB. Inside BB the app supplies them. */
+:root, .light {
+  color-scheme: light;
+  --canvas: oklch(100% 0 0);
+  --ink: oklch(32.11% 0 0);
+  --background: var(--canvas);
+  --popover: var(--canvas);
+  --foreground: var(--ink);
+  --popover-foreground: var(--ink);
+  --muted-foreground: oklch(44% 0 0);
+  --readback-foreground: oklch(47% 0 0);
+  --subtle-foreground: oklch(50% 0 0);
+  --secondary: color-mix(in oklch, var(--ink) 8%, var(--canvas));
+  --muted: color-mix(in oklch, var(--ink) 11%, var(--canvas));
+  --border-seam: color-mix(in oklch, var(--ink) 9.5%, var(--canvas));
+  --border: color-mix(in oklch, var(--ink) 14%, var(--canvas));
+  --border-hairline: color-mix(in oklch, var(--ink) 14.7%, var(--canvas));
+  --surface-recessed: color-mix(in oklab, var(--ink) 4.2%, var(--canvas));
+  --state-hover: color-mix(in oklab, var(--ink) 5.9%, transparent);
+  --shadow-color: #3333331a;
+  --ring: oklch(48% 0.11 250);
+  --timeline-accent: oklch(55% 0.1 250);
+  --destructive: oklch(45% 0.19 25.8625);
+  --destructive-text: oklch(45% 0.19 25.8625);
+  --warning: oklch(70% 0.16 50);
+  --warning-text: oklch(55% 0.14 50);
+}
+.dark {
+  color-scheme: dark;
+  --canvas: oklch(19.5% 0 0);
+  --ink: oklch(81% 0 0);
+  --background: var(--canvas);
+  --popover: oklch(21.5% 0 0);
+  --foreground: var(--ink);
+  --popover-foreground: var(--ink);
+  --muted-foreground: oklch(78% 0 0);
+  --readback-foreground: oklch(71.5% 0 0);
+  --subtle-foreground: oklch(68% 0 0);
+  --secondary: color-mix(in oklch, var(--ink) 13%, var(--canvas));
+  --muted: color-mix(in oklch, var(--ink) 16%, var(--canvas));
+  --border-seam: color-mix(in oklch, var(--ink) 11%, var(--canvas));
+  --border: color-mix(in oklch, var(--ink) 19.4%, var(--canvas));
+  --border-hairline: color-mix(in oklch, var(--ink) 21%, var(--canvas));
+  --surface-recessed: color-mix(in oklab, var(--ink) 5%, var(--canvas));
+  --state-hover: color-mix(in oklab, var(--ink) 10%, transparent);
+  --shadow-color: #00000066;
+  --ring: oklch(72% 0.09 250);
+  --timeline-accent: oklch(72% 0.09 250);
+  --destructive: oklch(56% 0.19 22.1703);
+  --destructive-text: oklch(68% 0.16 22);
+  --warning: oklch(75% 0.16 50);
+  --warning-text: oklch(75% 0.16 50);
+}
+:root {
+  --font-sans: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}

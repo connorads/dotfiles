@@ -27,13 +27,14 @@ export async function refuseTraceSymlinks(path: string) {
     if ((await lstat(current)).isSymbolicLink()) throw new Error('Trace path contains a symlink.');
   }
 }
-export async function readTraceFile(path: string, limit: number) {
+/** A `growing` file is append-only, so the bytes it held when opened are final. A `settled` one must not change. */
+export async function readTraceBytes(path: string, limit: number, writer: 'settled' | 'growing') {
   await refuseTraceSymlinks(path);
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const stat = await file.stat();
     if (!stat.isFile() || stat.size > limit) throw new Error('Trace file exceeds the read limit or is not regular.');
-    const bytes = Buffer.alloc(Math.min(stat.size + 1, limit + 1));
+    const bytes = Buffer.alloc(writer === 'growing' ? stat.size : Math.min(stat.size + 1, limit + 1));
     let length = 0;
     while (length < bytes.length) {
       const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
@@ -41,9 +42,14 @@ export async function readTraceFile(path: string, limit: number) {
       length += bytesRead;
     }
     const after = await file.stat();
-    if (length > limit || length !== stat.size || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs) throw new Error('Trace changed during read. Try again.');
-    return { text: bytes.subarray(0, length).toString('utf8'), modified: stat.mtimeMs };
+    const changed = writer === 'growing' ? after.size < stat.size : after.size !== stat.size || after.mtimeMs !== stat.mtimeMs;
+    if (length > limit || length !== stat.size || changed) throw new Error('Trace changed during read. Try again.');
+    return { bytes: bytes.subarray(0, length), modified: stat.mtimeMs };
   } finally { await file.close(); }
+}
+export async function readTraceFile(path: string, limit: number, writer: 'settled' | 'growing' = 'settled') {
+  const { bytes, modified } = await readTraceBytes(path, limit, writer);
+  return { text: bytes.toString('utf8'), modified };
 }
 async function runNativeReducer(snapshot: string, output: string) {
   await execute('codex', ['debug', 'trace-reduce', snapshot, '--output', output], {

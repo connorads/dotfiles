@@ -10,10 +10,12 @@ function setup(providerId = 'codex') {
   const calls: { method: string; input: unknown; hostId: string }[] = [];
   const sequence: string[] = [];
   let mutate = false;
+  let offline = false;
   const fixture = createFakePluginHost({ pluginId: 'context-inspector', sdk: {
     threads: {
       get: () => ({ id: 'thread-synthetic', environmentId: 'env-synthetic', providerId, status: state.status, activeBackgroundAgentCount: 0, queuedMessageCount: 0 }),
       stop: () => { sequence.push('stop'); return {}; },
+      context: () => ({ usage: null }),
       events: { list: ({ types }) => {
         if (types?.[0] === 'provider.env-resolved') return [{ type: 'provider.env-resolved', seq: 1, data: { providerThreadId: sessionId, entries: state.entries } }];
         return [{ type: state.cleared ? 'thread/context/cleared' : 'thread/identity', seq: state.revision, data: { providerThreadId: sessionId } }];
@@ -23,11 +25,14 @@ function setup(providerId = 'codex') {
     calls.push({ method, input, hostId }); sequence.push(method);
     if (method === 'traceRoot') return { path: '/synthetic/private/thread-synthetic' };
     if (method === 'purge') return { purged: true };
+    if (method === 'traceStatus') { if (offline) throw new Error('Host timed out.'); return { writer: 'writing' }; }
+    if (method === 'rawIndex') return { kind: 'available', requestId: 'request-synthetic', providerSessionId: sessionId, capturedAt: '2026-01-01T00:00:00Z', totalTokens: 0, parts: [] };
+    if (method === 'exportSnapshot') return { path: '/synthetic/export', files: ['context.json'], hasRequest: false };
     if (mutate) state.revision++;
     return { kind: 'available', provider: providerId, scope: providerId === 'codex' ? 'last-request' : 'saved-session', capturedAt: '2026-01-01T00:00:00Z', providerSessionId: sessionId, requestId: null, method: 'Synthetic estimate', totalTokens: 10, categories: [], notes: [] };
   } });
   hosts.push(fixture); plugin(fixture.bb);
-  return { ...fixture, state, calls, sequence, race: () => { mutate = true; } };
+  return { ...fixture, state, calls, sequence, race: () => { mutate = true; }, disconnect: () => { offline = true; } };
 }
 test('recording is off by default and contributes only to the selected execution host', async () => {
   const f = setup();
@@ -80,4 +85,33 @@ test('trace deletion refuses running work and never stops a runtime', async () =
   f.state.status = 'idle';
   expect(await f.harness.behavior.callRpc('purge', { threadId: 'thread-synthetic' })).toEqual({ purged: true });
   expect(f.sequence).toEqual(['purge']);
+});
+
+test('recording state covers the preference and a trace still being written', async () => {
+  const f = setup();
+  expect(await f.harness.behavior.callRpc('recording', { threadId: 'thread-synthetic' })).toEqual({ enabled: false, writer: 'writing' });
+  await f.harness.behavior.callRpc('tracing', { threadId: 'thread-synthetic', enabled: true });
+  expect(await f.harness.behavior.callRpc('recording', { threadId: 'thread-synthetic' })).toEqual({ enabled: true, writer: 'writing' });
+  expect(await setup('claude-code').harness.behavior.callRpc('recording', { threadId: 'thread-synthetic' })).toEqual({ enabled: false, writer: 'stopped' });
+});
+test('an unreachable host is not proof that a recorder stopped', async () => {
+  const f = setup(); f.disconnect();
+  const recording = () => f.harness.behavior.callRpc('recording', { threadId: 'thread-synthetic' });
+  expect(await recording()).toEqual({ enabled: false, writer: 'stopped' });
+  await f.harness.behavior.callRpc('tracing', { threadId: 'thread-synthetic', enabled: true });
+  await f.harness.behavior.callRpc('tracing', { threadId: 'thread-synthetic', enabled: false });
+  expect(await recording()).toEqual({ enabled: false, writer: 'unknown' });
+});
+test('raw requests come from Codex traces only', async () => {
+  const f = setup();
+  expect(await f.harness.behavior.callRpc('rawIndex', { threadId: 'thread-synthetic' })).toMatchObject({ kind: 'available' });
+  expect(f.calls[0]).toMatchObject({ method: 'rawIndex', hostId: 'host-execution', input: { threadId: 'thread-synthetic', sessionId } });
+  const claude = setup('claude-code');
+  expect(await claude.harness.behavior.callRpc('rawIndex', { threadId: 'thread-synthetic' })).toMatchObject({ kind: 'unavailable', reason: expect.stringContaining('Only Codex') });
+  expect(claude.calls).toHaveLength(0);
+});
+test('an export runs on the execution host and names a session only for Codex', async () => {
+  const claude = setup('claude-code');
+  expect(await claude.harness.behavior.callRpc('exportSnapshot', { threadId: 'thread-synthetic' })).toMatchObject({ path: '/synthetic/export' });
+  expect(claude.calls[0]).toMatchObject({ method: 'exportSnapshot', hostId: 'host-execution', input: { sessionId: null, context: expect.stringContaining('usage') } });
 });

@@ -7,13 +7,13 @@ const detailed: RecordedContext = { usage: { ...usage, snapshot: {
   autoCompactAtTokens: null, categories: [{ id: 'instructions', kind: 'used', label: 'Instructions', tokens: 1000, entries: [] }],
 } } };
 function recorded(context: RecordedContext): ObservationState {
-  return { kind: 'recorded', observation: { target: fixtureTarget, receivedAt: '2026-01-01T12:01:00Z', context } };
+  return { kind: 'recorded', observation: { target: fixtureTarget, receivedAt: '2026-01-01T12:01:00Z', context, request: null } };
 }
 export const fixtures = {
   'Count only': recorded({ usage }),
   'Categories': recorded(detailed),
   'Unavailable': recorded({ usage: null }),
-  'Late other target': { kind: 'recorded', observation: { target: { threadId: 'thread-other', hostId: 'host-demo' }, receivedAt: '2026-01-01T12:01:00Z', context: detailed } },
+  'Late other target': { kind: 'recorded', observation: { target: { threadId: 'thread-other', hostId: 'host-demo' }, receivedAt: '2026-01-01T12:01:00Z', context: detailed, request: null } },
 } satisfies Record<string, ObservationState>;
 export const fixtureOwner = JSON.stringify({ 'bb-guide': { introduction: true, skills: true }, 'demo-plugin': { enabled: true } }, null, 2) + '\n';
 export const fixtureInventory = { truncated: false, rows: [

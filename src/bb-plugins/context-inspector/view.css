@@ -111,3 +111,5 @@
 .ci-report-summary p { color: var(--muted-foreground); font-size: 12px; }
 .ci-inline-action { justify-self: start; padding: 0; border: 0; background: transparent; color: var(--ci-accent); font-size: 12px !important; }
 .ci-inline-action:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ci-category-track[data-kind="unattributed"] i { background: repeating-linear-gradient(-45deg, transparent 0 2px, var(--muted-foreground) 2px 3.2px); }
+.ci-open-panel { width: fit-content; }

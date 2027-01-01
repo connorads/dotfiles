@@ -124,3 +124,43 @@ it('states an unknown window size instead of a zero denominator', () => {
   expect(screen.getByText('12,000 tokens, window size unknown')).toBeTruthy();
   expect(screen.queryByText(/\/ 0 tokens/)).toBeNull();
 });
+
+function withCounts(used: number, category: number) {
+  const state = structuredClone(fixtures.Categories);
+  if (state.kind !== 'recorded' || !state.observation.context.usage?.snapshot) throw new Error('Expected snapshot');
+  state.observation.context.usage.usedTokens = used;
+  state.observation.context.usage.snapshot.categories[0].tokens = category;
+  return <ContextInspectorView target={fixtureTarget} state={state} ownerText={fixtureOwner} />;
+}
+it('lists an unexplained remainder apart from the reported categories', () => {
+  render(withCounts(12000, 1000));
+  expect(screen.getByText('Unattributed').closest('.ci-category')?.textContent).toContain('11,000');
+  expect(screen.getByText('11k tokens (92%) have no known source.')).toBeTruthy();
+});
+it('scales small drift and draws no bars for a mismatch', () => {
+  const { container, rerender } = render(withCounts(10000, 11000));
+  expect(screen.getByText('Instructions').closest('.ci-category')?.textContent).toContain('10,000');
+  expect(screen.getByText(/tokenizer drift/)).toBeTruthy();
+  rerender(withCounts(10000, 13000));
+  expect(screen.getByText('Instructions').closest('.ci-category')?.textContent).toContain('13,000');
+  expect(container.querySelector('.ci-category-track')).toBeNull();
+  expect(screen.getByText(/shown unscaled and without bars/)).toBeTruthy();
+});
+it('shows no count between a compaction and the next request', () => {
+  const state = structuredClone(fixtures.Categories);
+  if (state.kind !== 'recorded') throw new Error('Expected recorded fixture');
+  render(<ContextInspectorView target={fixtureTarget} state={{ ...state, observation: { ...state.observation, boundary: 'compacted' } }} ownerText={fixtureOwner} />);
+  expect(screen.getByLabelText('Not measured').textContent).toBe('--');
+  expect(screen.queryByText(/12,000/)).toBeNull();
+});
+it('offers the side panel only where BB can open one', () => {
+  let opened = 0;
+  const props = { target: fixtureTarget, state: fixtures['Count only'], ownerText: fixtureOwner };
+  const { rerender } = render(<ContextInspectorView {...props} />);
+  expect(screen.queryByRole('button', { name: /side panel/ })).toBeNull();
+  rerender(<ContextInspectorView {...props} onOpenPanel={() => { opened++; }} />);
+  fireEvent.click(screen.getByRole('button', { name: /^Open in side panel/ }));
+  expect(opened).toBe(1);
+  rerender(<ContextInspectorView {...props} onOpenPanel={() => {}} panelOpen />);
+  expect(screen.getByRole('button', { name: /^Show side panel/ })).toBeTruthy();
+});

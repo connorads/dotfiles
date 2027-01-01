@@ -1,8 +1,12 @@
-import type { NativeReport, NativeResult } from './native-contract';
+import type { NativeReport } from './native-contract';
+import { reconcileMessage } from './observation';
+import { computeReconcile } from './src/reconcile';
 import './native-view.css';
 
 export interface NativeCostsProps {
-  report: NativeResult | null;
+  report: NativeReport | null;
+  /** Why the last read brought no newer report. */
+  problem?: string | null;
   loading?: boolean;
   onCollect?: () => void;
   provider?: string;
@@ -11,6 +15,8 @@ export interface NativeCostsProps {
   onPurge?: () => void;
   /** Offered after a failed read when no provider action is available to retry with. */
   onRetry?: () => void;
+  /** The prompt size the provider last reported, to compare the estimate with. */
+  measured?: number | null;
 }
 const tokens = (value: number) => value.toLocaleString('en-GB');
 type Category = NativeReport['categories'][number];
@@ -29,13 +35,13 @@ function CategoryCosts({ category }: { category: Category }) {
   </div>;
 }
 
-export function NativeCosts({ report, loading = false, onCollect, provider, tracingEnabled = false, onTracingChange, onPurge, onRetry }: NativeCostsProps) {
-  const available = report?.kind === 'available' ? report : null;
+export function NativeCosts({ report: available, problem = null, loading = false, onCollect, provider, tracingEnabled = false, onTracingChange, onPurge, onRetry, measured = null }: NativeCostsProps) {
   const currentProvider = provider ?? available?.provider;
   const used = available?.categories.filter(category => category.kind === 'used') ?? [];
   const other = available?.categories.filter(category => category.kind !== 'used') ?? [];
   const scope = available?.scope === 'last-request' ? 'Last captured request' : 'Saved-session diagnostic';
   const captured = available ? new Date(available.capturedAt) : null;
+  const comparison = available && measured ? reconcileMessage(computeReconcile(available.totalTokens, measured)) ?? 'Within 5% of the measured prompt.' : null;
   const validDate = captured && Number.isFinite(captured.getTime());
   return <section className="ci-native" aria-label="Native source costs" aria-busy={loading}>
     <div className="ci-native-heading"><h3>Native source costs</h3>
@@ -47,10 +53,11 @@ export function NativeCosts({ report, loading = false, onCollect, provider, trac
       <p className="ci-native-note">Raw diagnostic files include conversation and tool content. Applies when Codex next starts. Disabling recording does not stop a current writer. Existing requests are not recovered.</p>
     </div>}
     {loading && <p className="ci-native-note" role="status">Reading native source costs.</p>}
-    {!loading && report?.kind === 'unavailable' && <p className="ci-native-note" role="status">{report.reason}</p>}
-    {!loading && !report && <p className="ci-native-note">No native source-cost report has been read for this thread.</p>}
+    {!loading && problem && <p className="ci-native-note" role="status">{problem}{available && ' The report below is from the last good read.'}</p>}
+    {!loading && !available && !problem && <p className="ci-native-note">No native source-cost report has been read for this thread.</p>}
     {available && <>
       <div className="ci-native-scope"><span>{scope}</span><span className="ci-native-count">{tokens(available.totalTokens)} <small>estimated tokens</small></span></div>
+      {comparison && measured && <p className="ci-native-note">Measured prompt {tokens(measured)} tokens. {comparison}</p>}
       <p className="ci-native-note">{available.method}</p>
       {validDate && <p className="ci-native-capture">Captured <time dateTime={available.capturedAt}>{captured.toLocaleString('en-GB')}</time></p>}
       <div className="ci-native-used" role="region" aria-label="Used material estimates">
