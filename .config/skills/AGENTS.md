@@ -253,6 +253,7 @@ Symlinked globals stay absent from `~/.agents/.skill-lock.json` so
   | Skill | Paired tool / extra steps |
   | --- | --- |
   | `blood` | `http:blood` in mise; keep tag pin aligned with exact mise version; patch `blood-managed-cli`. |
+  | `database-deslop` | Restore MIT `LICENSE` from the recorded upstream revision during preview refreshes. |
   | `modern-web-guidance` | `npm:modern-web-guidance` (1.x) in mise; refresh Apache-2.0 `LICENSE` from the same upstream revision; patch `modern-web-guidance-managed-cli`. |
   | `reverse-engineer-anything` | `npm:rea-agents` in mise; keep tag pin aligned with exact mise version; patches `rea-managed-cli`, `rea-cli-recovery`, `rea-desktop-build-managed-cli`. |
   | `varlock` | Preserve local `references/nextjs.md` and `evals/` during preview refreshes; restore `LICENSE` from the recorded revision; patch `varlock-workflow`. |

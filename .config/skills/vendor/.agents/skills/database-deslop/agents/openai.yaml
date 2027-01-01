@@ -1,0 +1,4 @@
+interface:
+  display_name: "Database Deslop"
+  short_description: "Audit and design SQL schemas, migrations, and TypeScript ORM/driver layers"
+  default_prompt: "Use $database-deslop to audit this branch diff or design these tables, queries, and migrations across Postgres, MySQL, or SQLite."
