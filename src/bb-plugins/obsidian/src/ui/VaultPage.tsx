@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBbNavigate, useRpc } from '@get-bb/plugin-sdk/app';
 import type { GraphEdge, GraphNode, rpcContract, SearchHit, VaultSummary } from '../../contracts.ts';
 import { getTypeStyle } from './colors.ts';
+import { useGraphControls } from './graphControls.ts';
+import { GraphZoomButtons } from './GraphZoomButtons.tsx';
 import {
   boxesOverlap,
   computeFitTransform,
@@ -10,6 +12,7 @@ import {
   type PhysicsNode,
   type RectBox,
 } from './graphPhysics.ts';
+import { arrowPan, clampZoom } from './graphView.ts';
 import {
   openFileViaActiveSurface,
   registerSurfaceFileOpener,
@@ -21,6 +24,12 @@ import {
 interface CanvasNode extends GraphNode, PhysicsNode {
   displayLabel: string;
   color: string;
+}
+
+interface Camera {
+  camX: number;
+  camY: number;
+  scale: number;
 }
 
 interface GraphPayload {
@@ -391,7 +400,7 @@ export function VaultPage() {
     camX: number;
     camY: number;
     scale: number;
-    targetCam: { camX: number; camY: number; scale: number } | null;
+    targetCam: Camera | null;
     userMovedCamera: boolean;
     hoveredId: string | null;
     focusedId: string | null;
@@ -518,29 +527,28 @@ export function VaultPage() {
     };
   }, [rpc, activeVaultRoot, vaultUi.mode, vaultUi.selectedType, vaultUi.selectedTag, vaultUi.searchQuery]);
 
-  const fitView = useCallback((animate = true) => {
+  /** Forgets any camera move, and gives the camera that shows the whole graph if there is one to show. */
+  const releaseCamera = useCallback((): Camera | null => {
     const sim = simRef.current;
-    const container = containerRef.current;
-    if (!container || sim.nodes.length === 0) return;
-    const rect = container.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-
-    const fit = computeFitTransform(sim.nodes, rect.width, rect.height, 64);
     sim.userMovedCamera = false;
-    if (animate) {
-      sim.targetCam = fit;
-    } else {
-      sim.camX = fit.camX;
-      sim.camY = fit.camY;
-      sim.scale = fit.scale;
-      sim.targetCam = null;
-      setZoomPct(Math.round(fit.scale * 100));
-    }
+    sim.targetCam = null;
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0 || sim.nodes.length === 0) return null;
+    return computeFitTransform(sim.nodes, rect.width, rect.height, 64);
+  }, []);
+
+  const fitView = useCallback(() => {
+    simRef.current.targetCam = releaseCamera();
+  }, [releaseCamera]);
+
+  const jumpTo = useCallback((camera: Camera) => {
+    Object.assign(simRef.current, camera, { targetCam: null });
+    setZoomPct(Math.round(camera.scale * 100));
   }, []);
 
   const zoomBy = useCallback((factor: number) => {
     const sim = simRef.current;
-    const nextScale = Math.max(0.15, Math.min(4.5, sim.scale * factor));
+    const nextScale = clampZoom(sim.scale * factor);
     sim.userMovedCamera = true;
     sim.targetCam = { camX: sim.camX, camY: sim.camY, scale: nextScale };
   }, []);
@@ -557,21 +565,17 @@ export function VaultPage() {
           const focusNode = sim.byId.get(sim.focusedId);
           const rect = container.getBoundingClientRect();
           if (focusNode && rect.width > 0 && rect.height > 0) {
-            const cam = computeFocusCamera(focusNode, rect.width, rect.height);
-            sim.camX = cam.camX;
-            sim.camY = cam.camY;
-            sim.scale = cam.scale;
-            sim.targetCam = null;
-            setZoomPct(Math.round(cam.scale * 100));
+            jumpTo(computeFocusCamera(focusNode, rect.width, rect.height));
             return;
           }
         }
-        fitView(false);
+        const fit = releaseCamera();
+        if (fit) jumpTo(fit);
       }
     });
     ro.observe(container);
     return () => ro.disconnect();
-  }, [fitView, computeFocusCamera]);
+  }, [releaseCamera, jumpTo, computeFocusCamera]);
 
   useEffect(() => {
     const sim = simRef.current;
@@ -632,26 +636,20 @@ export function VaultPage() {
     sim.edges = edgePairs;
     sim.adjacency = adjacency;
     sim.alpha = 0.22;
-    sim.userMovedCamera = false;
-
-    const rect0 = containerRef.current?.getBoundingClientRect();
-    if (rect0 && rect0.width > 0 && rect0.height > 0) {
-      const fit = computeFitTransform(canvasNodes, rect0.width, rect0.height, 64);
-      sim.camX = fit.camX;
-      sim.camY = fit.camY;
-      sim.scale = fit.scale;
-      sim.targetCam = null;
-      setZoomPct(Math.round(fit.scale * 100));
-    }
+    const fit = releaseCamera();
+    if (fit) jumpTo(fit);
 
     // If a focused node is already set and exists in this graph, smoothly frame its neighbourhood
     if (sim.focusedId) {
       const focusNode = byId.get(sim.focusedId);
       if (focusNode) {
-        sim.targetCam = computeFocusCamera(focusNode, rect0?.width ?? 0, rect0?.height ?? 0);
+        const rect = containerRef.current?.getBoundingClientRect();
+        sim.targetCam = computeFocusCamera(focusNode, rect?.width ?? 0, rect?.height ?? 0);
       }
     }
 
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    let lastScale = sim.scale;
     let lastZoomReport = Math.round(sim.scale * 100);
     const nodesByDegree = [...canvasNodes].sort(
       (a, b) => b.degree - a.degree || a.displayLabel.localeCompare(b.displayLabel),
@@ -683,7 +681,7 @@ export function VaultPage() {
       }
 
       if (sim.targetCam) {
-        const ease = 0.2;
+        const ease = reducedMotion?.matches ? 1 : 0.2;
         sim.camX += (sim.targetCam.camX - sim.camX) * ease;
         sim.camY += (sim.targetCam.camY - sim.camY) * ease;
         sim.scale += (sim.targetCam.scale - sim.scale) * ease;
@@ -699,8 +697,11 @@ export function VaultPage() {
         }
       }
 
+      // Every report renders the page, so a moving zoom reports in steps and the exact figure follows once it stops.
       const curZoom = Math.round(sim.scale * 100);
-      if (Math.abs(curZoom - lastZoomReport) >= 3) {
+      const isStill = sim.scale === lastScale;
+      lastScale = sim.scale;
+      if (curZoom !== lastZoomReport && (isStill || Math.abs(curZoom - lastZoomReport) >= 3)) {
         lastZoomReport = curZoom;
         setZoomPct(curZoom);
       }
@@ -1089,6 +1090,43 @@ export function VaultPage() {
     return best;
   }, []);
 
+  const hasDrawing = graph !== null && graph.nodes.length > 0;
+  useGraphControls(canvasRef, containerRef, {
+    enabled: hasDrawing,
+    onZoom: (factor, client) => {
+      const sim = simRef.current;
+      sim.targetCam = null;
+      sim.userMovedCamera = true;
+      const before = screenToWorld(client.x, client.y);
+      sim.scale = clampZoom(sim.scale * factor);
+      const after = screenToWorld(client.x, client.y);
+      sim.camX += after.x - before.x;
+      sim.camY += after.y - before.y;
+    },
+    onPanKey: (key) => {
+      const delta = canvasRef.current && arrowPan(key, canvasRef.current.getBoundingClientRect());
+      if (!delta) return false;
+      const sim = simRef.current;
+      const from = sim.targetCam ?? sim;
+      sim.userMovedCamera = true;
+      sim.targetCam = {
+        camX: from.camX + delta.x / from.scale,
+        camY: from.camY + delta.y / from.scale,
+        scale: from.scale,
+      };
+      return true;
+    },
+    onEscape: (focused) => {
+      if (simRef.current.userMovedCamera) {
+        fitView();
+        return true;
+      }
+      if (!focused || !vaultUi.focusedNodeId) return false;
+      updateVaultUi({ focusedNodeId: null });
+      return true;
+    },
+  });
+
   const activeScopeTypes = useMemo(() => {
     return Object.entries(scopeTypeCounts)
       .filter(([, count]) => count > 0)
@@ -1156,7 +1194,7 @@ export function VaultPage() {
               title="Return to full graph view"
               onClick={() => {
                 updateVaultUi({ focusedNodeId: null });
-                fitView(true);
+                fitView();
               }}
             >
               Clear focus
@@ -1187,7 +1225,7 @@ export function VaultPage() {
         {!loading && errorMsg && (
           <div className="obs-vault-empty">Failed to load vault graph: {errorMsg}</div>
         )}
-        {!loading && !errorMsg && (!graph || graph.nodes.length === 0) && (
+        {!loading && !errorMsg && !hasDrawing && (
           <div className="obs-vault-empty">
             {activeVaultRoot
               ? 'No notes match the current filter.'
@@ -1198,17 +1236,12 @@ export function VaultPage() {
         <canvas
           ref={canvasRef}
           className="obs-vault-canvas"
-          onWheel={(event) => {
-            event.preventDefault();
-            const sim = simRef.current;
-            sim.targetCam = null;
-            sim.userMovedCamera = true;
-            const before = screenToWorld(event.clientX, event.clientY);
-            const factor = event.deltaY < 0 ? 1.12 : 0.89;
-            sim.scale = Math.max(0.14, Math.min(4.5, sim.scale * factor));
-            const after = screenToWorld(event.clientX, event.clientY);
-            sim.camX += after.x - before.x;
-            sim.camY += after.y - before.y;
+          tabIndex={0}
+          role="group"
+          aria-label="Vault graph. Scroll to zoom, Shift+Arrow to pan, double-click or Escape to reset."
+          onDoubleClick={(event) => {
+            const at = screenToWorld(event.clientX, event.clientY);
+            if (!hitTest(at.x, at.y)) fitView();
           }}
           onPointerDown={(event) => {
             const sim = simRef.current;
@@ -1375,36 +1408,12 @@ export function VaultPage() {
         )}
 
         {/* Bottom-right floating zoom controls */}
-        {graph && graph.nodes.length > 0 && (
-          <div className="obs-vault-zoom" role="group" aria-label="Graph zoom controls">
-            <button
-              type="button"
-              className="obs-zoom-btn"
-              aria-label="Zoom out"
-              onClick={() => zoomBy(0.8)}
-            >
-              −
-            </button>
-            <button
-              type="button"
-              className="obs-zoom-pct"
-              title="Reset zoom and center graph"
-              onClick={() => fitView(true)}
-            >
-              {zoomPct}%
-            </button>
-            <button
-              type="button"
-              className="obs-zoom-btn"
-              aria-label="Zoom in"
-              onClick={() => zoomBy(1.25)}
-            >
-              +
-            </button>
-            <button type="button" className="obs-zoom-fit" onClick={() => fitView(true)}>
+        {hasDrawing && (
+          <GraphZoomButtons percent={zoomPct} onZoom={zoomBy} onReset={fitView}>
+            <button type="button" className="obs-zoom-fit" onClick={fitView}>
               Fit
             </button>
-          </div>
+          </GraphZoomButtons>
         )}
       </div>
     </div>

@@ -1,3 +1,5 @@
+import { MIN_ZOOM } from './graphView.ts';
+
 export interface PhysicsNode {
   id: string;
   degree: number;
@@ -281,7 +283,7 @@ export function computeFitTransform(
   const spanY = Math.max(120, maxY - minY);
   const availW = Math.max(120, viewportWidth - padding * 2);
   const availH = Math.max(120, viewportHeight - padding * 2);
-  const scale = Math.max(0.18, Math.min(1.65, Math.min(availW / spanX, availH / spanY)));
+  const scale = Math.max(MIN_ZOOM, Math.min(1.65, Math.min(availW / spanX, availH / spanY)));
 
   return {
     camX: -(minX + maxX) * 0.5,

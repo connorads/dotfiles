@@ -105,7 +105,7 @@ function NoteEmbedBlock({
   const rpc = useRpc<typeof rpcContract>();
   const [state, setState] = useState<
     | { kind: 'loading' }
-    | { kind: 'ready'; title: string; markdown: string; truncated: boolean }
+    | { kind: 'ready'; title: string; absolutePath: string; markdown: string }
     | { kind: 'error' }
   >({ kind: 'loading' });
 
@@ -125,7 +125,7 @@ function NoteEmbedBlock({
       .then((res) => {
         if (!active) return;
         if (!res.found) setState({ kind: 'error' });
-        else setState({ kind: 'ready', title: res.title, markdown: res.markdown, truncated: res.truncated });
+        else setState({ kind: 'ready', title: res.title, absolutePath: res.absolutePath, markdown: res.markdown });
       })
       .catch(() => {
         if (active) setState({ kind: 'error' });
@@ -160,7 +160,7 @@ function NoteEmbedBlock({
         </button>
         <span className="obs-embed-badge">Embedded note</span>
       </div>
-      <div className="obs-embed-note-body">
+      <div className="obs-embed-note-body" data-obs-source={state.kind === 'ready' ? state.absolutePath : undefined}>
         {state.kind === 'loading' && <div className="obs-muted">Loading embedded note…</div>}
         {state.kind === 'error' && <div className="obs-muted">Could not load embedded note.</div>}
         {state.kind === 'ready' && (
@@ -348,7 +348,7 @@ function renderNode(node: AstNode, ctx: MdastRenderContext, key: string): ReactN
       const aligns = table.align ?? [];
       return (
         <div key={key} className="obs-table-wrap">
-          <table className="obs-table">
+          <table className="obs-table" data-bb-md-table="">
             {headerRow && (
               <thead>
                 <tr>

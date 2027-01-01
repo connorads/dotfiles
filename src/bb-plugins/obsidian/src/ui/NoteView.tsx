@@ -14,6 +14,7 @@ import {
 import { buildObsidianUri, getTypeStyle } from './colors.ts';
 import { LocalGraph } from './LocalGraph.tsx';
 import { MdastRenderer, type HoverTriggerInfo } from './MdastRenderer.tsx';
+import { QuoteToolbar } from './QuoteToolbar.tsx';
 import {
   consumePendingHeading,
   setActiveNote,
@@ -155,6 +156,8 @@ export function NoteView({
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const articleRef = useRef<HTMLElement | null>(null);
+  const graphButtonRef = useRef<HTMLButtonElement | null>(null);
   const backlinksRef = useRef<HTMLElement | null>(null);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
@@ -553,6 +556,7 @@ export function NoteView({
               </button>
             )}
             <button
+              ref={graphButtonRef}
               type="button"
               className={showGraph ? 'obs-tool-btn obs-tool-btn-active' : 'obs-tool-btn'}
               aria-pressed={showGraph}
@@ -647,7 +651,10 @@ export function NoteView({
             hops={hops}
             onChangeHops={setHops}
             onOpenFullGraph={handleOpenFullGraph}
-            onClose={() => setShowGraph(false)}
+            onClose={() => {
+              setShowGraph(false);
+              graphButtonRef.current?.focus();
+            }}
             onSelectNode={(node) => {
               if (node.relPath && node.absolutePath) {
                 openNoteTarget(node.relPath, node.absolutePath, null);
@@ -657,7 +664,7 @@ export function NoteView({
         )}
 
         {/* Rendered Obsidian Markdown Body */}
-        <article className="obs-article">
+        <article ref={articleRef} className="obs-article" data-obs-source={documentPath}>
           <MdastRenderer root={parsed.root} ctx={mdastCtx} />
         </article>
 
@@ -716,6 +723,8 @@ export function NoteView({
           )}
         </section>
       </div>
+
+      <QuoteToolbar rootRef={rootRef} articleRef={articleRef} workspaceRoot={workspaceRoot} />
 
       {/* Floating Hover Preview Card */}
       {hoverPopover && (
