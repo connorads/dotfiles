@@ -1,35 +1,27 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { buildTree, failureDraft, scopes, visibleRows, type Row, type Scope, type Totals } from './activity';
-import { Elapsed, Glyph, Status } from './capsule';
+import { Fragment, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  buildTree, failureDraft, flags, hasFlag, needsAttention, scopes, visibleRows,
+  type Flag, type Row, type Scope,
+} from './activity';
+import { Elapsed, Glyph, plural, Status, useNews } from './capsule';
 
 interface TreeProps {
   tree: ReturnType<typeof buildTree>;
   partial?: boolean;
+  /** The thread on screen behind the tree. Its row is marked. */
+  thread?: string | null;
+  /** Whether a repair prompt can reach the composer that opened the tree. Otherwise it is copied. */
+  canStage?: boolean;
   close: () => void;
   go: (id: string) => void;
   fix: (text: string) => Promise<'staged' | 'copied' | 'failed'>;
 }
 
-function plural(count: number, label: string) {
-  return count + ' ' + label + (count === 1 ? '' : 's');
-}
-
-function warnings(counts: Totals) {
-  return [
-    counts.approvals && plural(counts.approvals, 'approval'),
-    counts.questions && plural(counts.questions, 'question'),
-    counts.failed && counts.failed + ' failed',
-    counts.quiet > counts.stalled && (counts.quiet - counts.stalled) + ' quiet',
-    counts.stalled && counts.stalled + ' stalled',
-  ].filter(Boolean).join(' · ');
-}
-
-function rollupTone({ failed, stalled, approvals, questions }: Totals) {
-  if (failed || stalled) return 'failed';
-  return approvals || questions ? 'approval' : 'quiet';
-}
-
+const none: ReadonlySet<string> = new Set();
+const urgency = (row: Row) => flags.findIndex(flag => hasFlag(row, flag));
 const waiting = (row: Row) => row.approvals + row.questions > 0;
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const silentFor = (row: Row) => row.silence === null ? null : Math.floor(row.silence / 60_000) + 'm';
 
 function clock(ms: number) {
   const date = new Date(ms);
@@ -44,22 +36,97 @@ function RowTime({ row }: { row: Row }) {
   return <>{new Date(row.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</>;
 }
 
-export function OrchestrationTree({ tree, partial, go, close, fix }: TreeProps) {
+const below = (row: Row, scope: Scope = 'All') => visibleRows({ roots: row.children }, scope, none);
+
+/** Rows carrying each flag. A worker with three approvals is still one row to visit. */
+const tally = (rows: readonly Row[]) => flags.map(flag => ({ flag, count: rows.filter(row => hasFlag(row, flag)).length }));
+
+function Rollup({ rows }: { rows: readonly Row[] }) {
+  return <span className="wt-rollup">
+    {tally(rows).filter(({ count }) => count > 0).map(({ flag, count }, i) => <Fragment key={flag}>
+      {i > 0 && ' \u00b7 '}<span data-status={flag}>{plural(count, flag)}</span>
+    </Fragment>)}
+  </span>;
+}
+
+function requestLabel(row: Row, only: Flag | null) {
+  if (row.approvals && row.questions && only !== 'approval' && only !== 'question') return 'Review requests';
+  return row.questions && (only === 'question' || !row.approvals) ? 'Answer question' : 'Review approval';
+}
+
+/** The row whose thread opens. A call without its own thread borrows the workflow's. */
+const destination = (row: Row, parent: Row | undefined) =>
+  row.kind === 'worker' && parent?.threadId === row.threadId ? parent : row;
+
+function openLabel(row: Row, parent: Row | undefined) {
+  const target = destination(row, parent).kind;
+  return 'Open ' + (target === 'automation' ? 'run' : target);
+}
+
+/** Wrapped lines hang past their own indent, and a short aside such as "(404 Not Found)" never splits. */
+function Output({ text }: { text: string }) {
+  return <pre tabIndex={0} role="region" aria-label="Failure output">
+    {text.split('\n').map((line, i) => {
+      const hang = Math.min(12, line.length - line.trimStart().length) + 2 + 'ch';
+      return <span key={i} style={{ paddingInlineStart: hang, textIndent: '-' + hang }}>
+        {line.split(/(\([^()]{1,24}\))/).map((part, at) => at % 2 ? <span key={at} className="wt-keep">{part}</span> : part)}{'\n'}
+      </span>;
+    })}
+  </pre>;
+}
+
+/** Labelled facts for the selected row. Status and request counts sit above them. */
+function facts(row: Row, parent: Row | undefined): [string, ReactNode][] {
+  const workers = below(row).filter(child => child.kind === 'worker');
+  const list: [string, ReactNode][] = [];
+  if (parent) list.push(['Part of', parent.title]);
+  if (workers.length) list.push(['Workers', workers.filter(child => child.status === 'running').length + ' of ' + workers.length + ' running']);
+  if (row.start !== null) list.push(['Started', clock(row.start)]);
+  if (row.start !== null && (row.end !== null || row.state === 'running')) {
+    list.push([row.end === null ? 'Elapsed' : 'Took', <Elapsed key="time" start={row.start} end={row.end} />]);
+  }
+  if (row.last !== null) list.push(['Last event', clock(row.last)]);
+  if (row.last !== null && row.silence !== null) list.push(['Silent for', <Elapsed key="silence" start={row.last} end={null} />]);
+  return list;
+}
+
+/** Sibling position for each row. The rows are flat in the DOM, so assistive technology cannot count them. */
+function positions(rows: readonly Row[], flat: boolean) {
+  const sizes = new Map<string | null, number>();
+  const placed = rows.map(row => {
+    const group = flat || row.depth === 1 ? null : row.parentId;
+    const place = (sizes.get(group) ?? 0) + 1;
+    sizes.set(group, place);
+    return { group, place };
+  });
+  return placed.map(({ group, place }) => ({ place, size: sizes.get(group) }));
+}
+
+export function OrchestrationTree({ tree, partial, thread, canStage = true, go, close, fix }: TreeProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  const expander = useRef<HTMLButtonElement>(null);
+  const returning = useRef<'list' | 'search' | null>(null);
   const [scope, setScope] = useState<Scope>('All');
+  const [only, setOnly] = useState<Flag | null>(null);
   const [query, setQuery] = useState('');
   const [selected, select] = useState<string | null>();
   const [folded, fold] = useState(new Set<string>());
+  const [expanded, expand] = useState(false);
+  const [pinned, pin] = useState<{ row: string; request: string } | null>(null);
   const [feedback, report] = useState('');
+  const news = useNews(tree.counts);
   const uid = useId();
   const filter = query.trim().toLowerCase();
   const flat = scope === 'Attention' || Boolean(filter);
-  const visible = visibleRows(tree, scope, flat ? new Set() : folded);
-  const rows = filter ? visible.filter(row =>
-    (filter === 'question' && row.questions > 0) || (filter === 'failed' && row.state === 'failed') ||
-    (row.title + ' ' + row.kind + ' ' + row.status).toLowerCase().includes(filter)) : visible;
+  const all = visibleRows(tree, 'All', none);
+  const byId = new Map(all.map(row => [row.id, row]));
+  const parentOf = (row: Row) => row.parentId === null ? undefined : byId.get(row.parentId);
+  const rows = visibleRows(tree, scope, flat ? none : folded).filter(row => (!only || hasFlag(row, only)) &&
+    (!filter || (filter === 'question' && row.questions > 0) || (filter === 'failed' && row.state === 'failed') ||
+      (row.title + ' ' + row.kind + ' ' + row.status).toLowerCase().includes(filter)));
+  const places = positions(rows, flat);
   // Start on the branch waiting for a decision. A typed filter starts on its first match.
   const initial = filter ? 0 : Math.max(0, rows.findIndex(row => row.counts.approvals + row.counts.questions > 0));
   const index = selected === undefined ? initial : rows.findIndex(row => row.id === selected);
@@ -70,26 +137,22 @@ export function OrchestrationTree({ tree, partial, go, close, fix }: TreeProps) 
     if (selected === undefined && current) select(current.id);
     if (selected && !current) select(null);
   }, [selected, current?.id]);
-  const alerts = current ? visibleRows({ roots: current.children, counts: current.counts }, 'Attention', new Set())
-    .sort((a, b) => Number(waiting(b)) - Number(waiting(a))) : [];
-  const request = current && [current, ...alerts].find(row => waiting(row) && row.threadId);
-  const chips = [
-    { status: 'approval', count: tree.counts.approvals, label: plural(tree.counts.approvals, 'approval') },
-    { status: 'question', count: tree.counts.questions, label: plural(tree.counts.questions, 'question') },
-    { status: 'failed', count: tree.counts.failed, label: tree.counts.failed + ' failed' },
-    { status: 'stalled', count: tree.counts.stalled, label: tree.counts.stalled + ' stalled' },
-    { status: 'quiet', count: tree.counts.quiet - tree.counts.stalled, label: (tree.counts.quiet - tree.counts.stalled) + ' quiet' },
-  ].filter(chip => chip.count > 0);
+  const shownStatus = (row: Row) => only && hasFlag(row, only) ? only : row.status;
+  const alerts = current ? below(current, 'Attention').sort((a, b) => urgency(a) - urgency(b)) : [];
+  // Keep the first request while it waits, so a newer one cannot take over a button about to be pressed.
+  const pending = current ? [current, ...alerts].filter(row => waiting(row) && row.threadId) : [];
+  const request = pending.find(row => pinned?.row === current?.id && pinned?.request === row.id) ?? pending.at(0);
+  useLayoutEffect(() => {
+    pin(current && request ? { row: current.id, request: request.id } : null);
+  }, [current?.id, request?.id]);
+  const attention = all.filter(needsAttention).length;
+  // The Attention tab carries the total. Its parts show inside that tab, when there is more than one to choose from.
+  const chips = scope === 'Attention' ? tally(all).filter(({ flag, count }) => count > 0 || only === flag) : [];
 
   function reveal(target: Row | undefined) {
     if (!target) return;
-    const parents = new Map(visibleRows(tree, 'All', new Set()).map(row => [row.id, row.parentId]));
     const next = new Set(folded);
-    let id = target.parentId;
-    while (id) {
-      next.delete(id);
-      id = parents.get(id) ?? null;
-    }
+    for (let parent = parentOf(target); parent; parent = parentOf(parent)) next.delete(parent.id);
     fold(next);
     chooseScope('All');
     select(target.id);
@@ -99,6 +162,8 @@ export function OrchestrationTree({ tree, partial, go, close, fix }: TreeProps) 
     const element = dialog.current;
     if (!element) return;
     const trigger = document.activeElement;
+    // A pointer press leaves its trigger without a focus ring. Keyboard opening stays instant.
+    element.toggleAttribute('data-motion', !trigger?.matches(':focus-visible'));
     if (element.showModal) element.showModal();
     else element.open = true;
     list.current?.focus();
@@ -111,12 +176,28 @@ export function OrchestrationTree({ tree, partial, go, close, fix }: TreeProps) 
     if (active) document.getElementById(active)?.scrollIntoView?.({ block: 'nearest' });
     report('');
   }, [active, current?.id]);
+  useLayoutEffect(() => {
+    if (returning.current) (returning.current === 'list' ? list : search).current?.focus();
+    returning.current = null;
+    // Any refresh can remove the focused control. Expanded details hide the list, so Details is the fallback.
+    for (const place of [list, expander]) {
+      if (!dialog.current?.contains(document.activeElement)) place.current?.focus();
+    }
+  });
 
-  function chooseScope(next: Scope, query = '') {
+  // Narrow details cover the list and search. Neither can take focus until the next render shows it.
+  function enter(place: 'list' | 'search') {
+    expand(false);
+    if (expanded) returning.current = place;
+    (place === 'list' ? list : search).current?.focus();
+  }
+
+  function chooseScope(next: Scope, flag: Flag | null = null) {
     setScope(next);
-    setQuery(query);
+    setOnly(flag);
+    setQuery('');
     select(undefined);
-    list.current?.focus();
+    enter('list');
   }
 
   function toggle(id: string) {
@@ -125,7 +206,7 @@ export function OrchestrationTree({ tree, partial, go, close, fix }: TreeProps) 
     else updated.add(id);
     fold(updated);
     select(id);
-    list.current?.focus();
+    enter('list');
   }
 
   function open(row: Row | undefined) {
@@ -142,11 +223,13 @@ export function OrchestrationTree({ tree, partial, go, close, fix }: TreeProps) 
   function keyboard(event: KeyboardEvent<HTMLDialogElement>) {
     if (event.ctrlKey || event.metaKey || event.altKey || event.nativeEvent.isComposing) return;
     const key = event.key;
-    if (event.target instanceof HTMLPreElement && key !== 'Escape') return;
-    if (event.target === search.current && !['Escape', 'ArrowUp', 'ArrowDown', 'Enter'].includes(key)) return;
-    if ((key === 'Enter' || key === ' ') && event.target instanceof HTMLButtonElement) return;
-    if (!['Escape', '[', ']', '!', '/', 'Enter', 'f', 'r', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight',
-      'Home', 'End', 'j', 'k'].includes(key)) return;
+    const { target } = event;
+    if (target instanceof HTMLPreElement && key !== 'Escape') return;
+    if (target === search.current && !['Escape', 'ArrowUp', 'ArrowDown', 'Enter'].includes(key)) return;
+    // Arrows scroll the details and Enter presses a button, unless the tree or search has focus.
+    const roving = target === list.current || target === dialog.current || target === search.current;
+    if (!['Escape', '[', ']', '!', '/', 'f', 'r', 'j', 'k'].includes(key) && !(roving &&
+      ['Enter', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key))) return;
     event.stopPropagation();
     event.preventDefault();
     if (key === 'Escape') close();
@@ -154,106 +237,151 @@ export function OrchestrationTree({ tree, partial, go, close, fix }: TreeProps) 
       const step = key === ']' ? 1 : -1;
       chooseScope(scopes[(scopes.indexOf(scope) + step + scopes.length) % scopes.length]);
     } else if (key === '!') chooseScope(scope === 'Attention' ? 'All' : 'Attention');
-    else if (key === '/') search.current?.focus();
-    else if (rows.length) {
-      list.current?.focus();
-      if (key === 'Enter') open(current);
-      if (key === 'f') void repair();
-      if (key === 'r') reveal(alerts[0]);
-      if (key === 'ArrowDown' || key === 'j') select(rows[(index + 1) % rows.length].id);
-      if (key === 'ArrowUp' || key === 'k') select(rows[(Math.max(0, index) + rows.length - 1) % rows.length].id);
-      if (key === 'Home') select(rows[0].id);
-      if (key === 'End') select(rows[rows.length - 1].id);
-      if (current && !flat && key === 'ArrowLeft') {
-        if (current.children.length && !folded.has(current.id)) toggle(current.id);
-        else if (current.parentId) select(current.parentId);
-      }
-      if (!flat && key === 'ArrowRight' && current?.children.length) {
-        if (folded.has(current.id)) toggle(current.id);
-        else select(current.children[0].id);
-      }
+    else if (key === '/') enter('search');
+    else if (rows.length) act(key, target === search.current);
+  }
+
+  function act(key: string, searching: boolean) {
+    if (key === 'Enter') { open(current); return; }
+    if (key === 'f') { void repair(); return; }
+    enter('list');
+    // Leaving the search lands on the match it already selected.
+    if (searching && current) return;
+    if (key === 'r') reveal(alerts[0]);
+    if (key === 'ArrowDown' || key === 'j') select(rows[(index + 1) % rows.length].id);
+    if (key === 'ArrowUp' || key === 'k') select(rows[(Math.max(0, index) + rows.length - 1) % rows.length].id);
+    if (key === 'Home') select(rows[0].id);
+    if (key === 'End') select(rows[rows.length - 1].id);
+    if (!current || flat) return;
+    const shut = folded.has(current.id);
+    if (key === 'ArrowLeft') {
+      if (current.children.length && !shut) toggle(current.id);
+      else if (current.parentId) select(current.parentId);
+    }
+    if (key === 'ArrowRight' && current.children.length) {
+      if (shut) toggle(current.id);
+      else select(current.children[0].id);
     }
   }
 
-  return <dialog className="wt-dialog" ref={dialog} aria-label="Orchestration tree"
+  const removed = !current && rows.length > 0;
+  const notice = feedback || (partial && 'Some activity is unavailable. Retrying\u2026') ||
+    (removed && 'Activity changed. Select a row to continue.');
+  const matches = rows.length ? rows.length + (rows.length === 1 ? ' match' : ' matches') + '. First: ' + rows[0].title
+    : 'No matching activity';
+
+  return <dialog className="wt-dialog" ref={dialog} tabIndex={-1} aria-label="Orchestration tree"
     onKeyDown={keyboard} onCancel={close} onClick={event => {
       if (event.target === dialog.current) close();
     }}>
     <div className="wt-head">
-      {scopes.map(value => <button type="button" key={value} aria-pressed={scope === value}
-        onClick={() => chooseScope(value)}>{value}</button>)}
+      <div className="wt-scopes" role="group" aria-label="Show">
+        {scopes.map(value => <button type="button" key={value} aria-pressed={scope === value}
+          onClick={() => chooseScope(value)}>{value}{value === 'Attention' && attention > 0 && <> <span>{attention}</span></>}</button>)}
+      </div>
+      <div className="wt-filter">
+        <label className="wt-search">
+          <Glyph name="search" />
+          <input type="search" aria-label="Filter activity" placeholder="Filter by title, kind or status" ref={search}
+            value={query} onChange={event => { setQuery(event.target.value); select(undefined); }} />
+          <kbd aria-hidden="true">/</kbd>
+        </label>
+        {(chips.length > 1 || only) && <div className="wt-chips" role="group" aria-label="Filter by status">
+          {chips.map(({ flag, count }) => <button type="button" key={flag} data-status={flag} aria-pressed={only === flag}
+            onClick={() => chooseScope('Attention', only === flag ? null : flag)}>{plural(count, flag)}</button>)}
+        </div>}
+      </div>
       <button type="button" className="wt-close" aria-label="Close orchestration tree" onClick={close}><Glyph name="close" /></button>
     </div>
-    <div className="wt-filter" aria-live="polite">
-      <input type="search" aria-label="Filter activity" placeholder="Filter…" ref={search}
-        value={query} onChange={event => { setQuery(event.target.value); select(undefined); }} />
-      {chips.map(({ status, label }) => {
-        const pressed = scope === 'Attention' && filter === status;
-        return <button type="button" key={status} data-status={status} aria-pressed={pressed}
-          onClick={() => pressed ? chooseScope('All') : chooseScope('Attention', status)}>{label}</button>;
-      })}
-    </div>
-    {partial && <div role="status">Some activity is unavailable. Retrying…</div>}
-    <div className="wt-body">
-      <div className="wt-list" tabIndex={0} role="tree" ref={list} aria-label={scope + ' activity'}
+    <div className="wt-body" data-expanded={Boolean(current) && expanded}>
+      <div className="wt-list" tabIndex={0} role="tree" ref={list} aria-label={scope + ' activity'} data-flat={flat}
         aria-activedescendant={active} aria-describedby={uid + 'keys'}>
         {rows.map((row, i) => {
           const branch = !flat && row.children.length > 0;
           const collapsed = branch && folded.has(row.id);
-          const rollup = collapsed && warnings(row.counts);
           const level = flat ? 1 : row.depth;
+          const status = shownStatus(row);
+          const buried = collapsed ? below(row, 'Attention') : [];
+          const parent = parentOf(row);
+          const here = Boolean(thread) && row.threadId === thread && destination(row, parent) === row;
           return <div key={row.id} id={uid + i} className="wt-row" role="treeitem" aria-level={level}
+            aria-posinset={places[i].place} aria-setsize={places[i].size}
             aria-selected={row.id === current?.id} aria-expanded={branch ? !collapsed : undefined}
-            style={{ paddingInlineStart: Math.min(5, level - 1) * 15 }}
+            data-calm={!buried.length && !needsAttention(row)}
             onClick={() => { select(row.id); list.current?.focus(); }}>
             <span className="wt-fold" onClick={branch ? () => toggle(row.id) : undefined}>
               {branch && <Glyph name="chevron" />}
             </span>
-            <span className="wt-dot" data-status={row.status} />
-            <span className="wt-title" title={row.title}>{row.title}</span>
-            {rollup ? <span className="wt-rollup" data-status={rollupTone(row.counts)}>{rollup}</span>
-              : <Status value={row.status} />}
+            <span className="wt-dot" data-status={status} />
+            <span className="wt-name">
+              <span className="wt-title" title={row.title}>{row.title}</span>
+              {flat && parent && <span className="wt-path"> {parent.title}</span>}
+              {here && <span className="wt-here"> current</span>}
+            </span>
+            <span className="wt-state">
+              {buried.length > 0 && <Rollup rows={buried} />}
+              {(!buried.length || needsAttention(row)) && <Status value={status} note={silentFor(row)} />}
+            </span>
             <span className="wt-time"><RowTime row={row} /></span>
           </div>;
         })}
-        {!rows.length && <p role="status">No matching activity</p>}
+        {!rows.length && <p className="wt-empty">{filter ? 'No matching activity' : 'Nothing here right now'}</p>}
       </div>
-      {!current && rows.length > 0 && <p role="status">Activity changed. Select a row to continue.</p>}
-      {current && <section className="wt-inspector" aria-label="Selected activity">
-        <div className="wt-detail">
-          <h2>{current.title}</h2>
-          <p className="wt-meta">{[
-            current.kind,
-            current.children.length > 0 && current.counts.running > 0 && current.counts.running + ' running',
-            current.start !== null && 'started ' + clock(current.start),
-            current.last !== null && 'last event ' + clock(current.last),
-          ].filter(Boolean).join(' · ')}</p>
+      {current ? <section className="wt-inspector" aria-label="Selected activity">
+        <div className="wt-summary">
+          <h2 title={current.title}>{current.title}</h2>
+          <p key={current.id}>
+            <span className="wt-dot" data-status={shownStatus(current)} />
+            <Status value={shownStatus(current)} note={silentFor(current)} /> <span>{capital(current.kind)}</span>
+          </p>
+        </div>
+        <button type="button" className="wt-expander" ref={expander} aria-expanded={expanded} aria-controls={uid + 'detail'}
+          onClick={() => expand(!expanded)}>Details<Glyph name="chevron" /></button>
+        <div className="wt-detail" id={uid + 'detail'} key={current.id}>
           {waiting(current) && <p>{[
             current.approvals && plural(current.approvals, 'approval'),
             current.questions && plural(current.questions, 'question'),
           ].filter(Boolean).join(' and ')} waiting for you</p>}
-          {alerts.length > 0 && <ul className="wt-alerts" aria-label="Needs attention">
-            {alerts.map(row => <li key={row.id}>
-              <span className="wt-dot" data-status={row.status} />
-              <span className="wt-title" title={row.title}>{row.title}</span>
-              <Status value={row.status} />
-              <button type="button" onClick={() => reveal(row)} aria-label={'Reveal ' + row.title}>Reveal</button>
-            </li>)}
-          </ul>}
-          {current.state === 'failed' && <pre tabIndex={0}>{current.error || 'No failure output available.'}</pre>}
-          <div role="status">{feedback}</div>
+          {current.state === 'failed' && <Output text={current.error || 'No failure output available.'} />}
+          {alerts.length > 0 && <>
+            <h3 id={uid + 'alerts'}>Needs attention</h3>
+            <ul className="wt-alerts" aria-labelledby={uid + 'alerts'}>
+              {alerts.map(row => <li key={row.id}>
+                <button type="button" onClick={() => reveal(row)} title={row.title}
+                  aria-label={'Reveal ' + row.title + ', ' + row.status}>
+                  <span className="wt-dot" data-status={row.status} />
+                  <span className="wt-title">{row.title}</span>
+                  <Status value={row.status} note={silentFor(row)} />
+                  <Glyph name="next" />
+                </button>
+              </li>)}
+            </ul>
+          </>}
+          <dl>{facts(current, parentOf(current)).map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
         </div>
         {(request || current.threadId || current.state === 'failed') && <div className="wt-actions">
-          {request && <button type="button" title={request.title} onClick={() => open(request)}>
-            {request.approvals ? 'Review approval' : 'Answer question'}</button>}
-          {current.state === 'failed' && <button type="button" onClick={() => void repair()}>Fix in thread</button>}
-          {current.threadId && request !== current && <button type="button" onClick={() => open(current)}>Open thread</button>}
+          {request && request !== current && <p id={uid + 'target'}>Waiting in <strong>{request.title}</strong></p>}
+          {!request && current.state === 'failed' && <p id={uid + 'target'}>{canStage
+            ? 'Adds a repair prompt to your draft. Nothing is sent.' : 'Copies a repair prompt to the clipboard.'}</p>}
+          {request && <button type="button" key={request.id} title={request.title}
+            aria-describedby={request === current ? undefined : uid + 'target'}
+            onClick={() => open(request)}>{requestLabel(request, only)}</button>}
+          {current.state === 'failed' && <button type="button" aria-describedby={request ? undefined : uid + 'target'}
+            onClick={() => void repair()}>{canStage ? 'Fix in thread' : 'Copy repair prompt'}</button>}
+          {current.threadId && request !== current && <button type="button" onClick={() => open(current)}>{openLabel(current, parentOf(current))}</button>}
         </div>}
-      </section>}
+      </section> : <div className="wt-inspector" />}
     </div>
+    <div className="wt-notice" role="status">{notice && <p>{notice}</p>}</div>
+    {/* One region each. Sharing would drop an alert that arrives during a search and repeat it afterwards. */}
+    <div className="wt-sr" aria-live="polite">{filter && matches}</div>
+    <div className="wt-sr" aria-live="polite">{news}</div>
     <footer id={uid + 'keys'}>
-      <span><kbd>j k</kbd> move</span><span><kbd>/</kbd> filter</span><span><kbd>!</kbd> attention</span>
+      <span><kbd>j</kbd><kbd>k</kbd> move</span>
+      {!flat && <span><kbd>←</kbd><kbd>→</kbd> fold</span>}
+      {current?.threadId && <span><kbd>↵</kbd> open</span>}
       {current?.state === 'failed' ? <span><kbd>f</kbd> fix</span> : alerts.length > 0 && <span><kbd>r</kbd> reveal</span>}
+      <span><kbd>esc</kbd> close</span>
     </footer>
   </dialog>;
 }

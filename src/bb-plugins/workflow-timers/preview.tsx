@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { buildTree, type Activity } from './activity';
 import { Breadcrumbs, Capsule } from './capsule';
 import { OrchestrationTree } from './tree';
+import '../chip/elevation.css';
 import './app.css';
 
 function sample(now: number): Activity[] {
@@ -32,7 +33,7 @@ export function ActivityPreview({ initialOpen = true }: { initialOpen?: boolean 
     <Breadcrumbs items={items} threadId={thread} go={go} />
     <Capsule counts={tree.counts} busy={true} open={open} onOpen={() => show(true)} />
     <textarea aria-label="Message" value={draft} placeholder="Reply to thread…" onChange={event => write(event.target.value)} />
-    {open && <OrchestrationTree tree={tree} close={() => show(false)} go={go}
+    {open && <OrchestrationTree tree={tree} thread={thread} close={() => show(false)} go={go}
       fix={async text => { write(value => [value, text].filter(Boolean).join('\n\n')); return 'staged'; }} />}
   </div>;
 }

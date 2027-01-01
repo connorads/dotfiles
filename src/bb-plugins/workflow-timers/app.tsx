@@ -3,6 +3,7 @@ import { Dock, openTree } from './hub';
 import { TimerBridge } from './bridge';
 import { getSetThreadRowStatus, mountWorkflowRowStatus } from './sidebar-status';
 import { mountWorkflowTimers } from './timers';
+import '../chip/elevation.css';
 import './app.css';
 
 export default definePluginApp(app => {

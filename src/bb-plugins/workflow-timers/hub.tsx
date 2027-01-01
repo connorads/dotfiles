@@ -4,7 +4,7 @@ import {
   useRealtimeConnectionState, useRpc,
 } from '@get-bb/plugin-sdk/app';
 import { buildTree, type Activity } from './activity';
-import { Breadcrumbs, Capsule } from './capsule';
+import { Breadcrumbs, Capsule, useNews } from './capsule';
 import { ACTIVE_WORKFLOW_THREADS_CHANNEL, type rpcContract } from './contracts';
 import { OrchestrationTree } from './tree';
 
@@ -12,10 +12,11 @@ interface HubState {
   items: Activity[];
   tree: ReturnType<typeof buildTree>;
   partial: boolean;
+  loaded: boolean;
   key: string | null;
 }
 
-const empty: HubState = { items: [], tree: buildTree([], 0), partial: false, key: null };
+const empty: HubState = { items: [], tree: buildTree([], 0), partial: false, loaded: false, key: null };
 let state = empty;
 const listeners = new Set<() => void>();
 function subscribe(listener: () => void) {
@@ -44,7 +45,7 @@ export function Dock() {
 }
 
 export function ActivityHub() {
-  const { tree, partial, key, items } = useSyncExternalStore(subscribe, snapshot);
+  const { tree, partial, loaded, key, items } = useSyncExternalStore(subscribe, snapshot);
   const { threadId } = useBbContext();
   const rpc = useRpc<typeof rpcContract>();
   const connection = useRealtimeConnectionState();
@@ -59,7 +60,7 @@ export function ActivityHub() {
       loading = true;
       try {
         const result = await rpc.call('activity', { threadId });
-        if (!disposed) update({ ...result, tree: buildTree(result.items, Date.now()) });
+        if (!disposed) update({ ...result, loaded: true, tree: buildTree(result.items, Date.now()) });
       } catch {
         if (!disposed) update({ partial: true });
       } finally {
@@ -85,7 +86,12 @@ export function ActivityHub() {
   useEffect(() => () => update(empty), []);
   useRealtime(ACTIVE_WORKFLOW_THREADS_CHANNEL, () => refresh.current());
   useRealtime('activity-changed', () => refresh.current());
-  return key === null ? null : <LiveTree composerKey={key} tree={tree} partial={partial} />;
+  return key === null ? <Announcer tree={tree} ready={loaded} /> : <LiveTree composerKey={key} tree={tree} partial={partial} />;
+}
+
+// One region for the window, however many composers show the capsule. The open tree has its own.
+function Announcer({ tree, ready }: { tree: HubState['tree']; ready: boolean }) {
+  return <div className="wt-sr" role="status">{useNews(tree.counts, ready)}</div>;
 }
 
 function LiveTree({ composerKey, tree, partial }: {
@@ -93,10 +99,12 @@ function LiveTree({ composerKey, tree, partial }: {
 }) {
   const composers = useComposers();
   const navigate = useBbNavigate();
-  return <OrchestrationTree tree={tree} partial={partial} close={() => update({ key: null })}
+  const { threadId } = useBbContext();
+  // The button label and its action share this check. A submitting composer would drop the insert.
+  const composer = composers.find(handle => handle.key === composerKey && !handle.isSubmitting);
+  return <OrchestrationTree tree={tree} partial={partial} thread={threadId} canStage={Boolean(composer)} close={() => update({ key: null })}
     go={id => navigate.toThread(id)} fix={async text => {
-      const composer = composers.find(handle => handle.key === composerKey);
-      if (composer && !composer.isSubmitting) {
+      if (composer) {
         try {
           composer.insert(text, { at: 'end', block: true });
           requestAnimationFrame(() => composer.focus());

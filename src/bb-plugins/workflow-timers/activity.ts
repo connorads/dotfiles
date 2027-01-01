@@ -14,11 +14,13 @@ export const scopes = ['All', 'Workflows', 'Attention'] as const;
 export type Scope = typeof scopes[number];
 
 function totals() {
-  return { workflows: 0, running: 0, blocked: 0, approvals: 0, questions: 0, failed: 0, quiet: 0, stalled: 0 };
+  return { workflows: 0, running: 0, approvals: 0, questions: 0, failed: 0, quiet: 0, stalled: 0 };
 }
 export type Totals = ReturnType<typeof totals>;
 export interface Row extends Activity {
   status: StatusText;
+  /** Milliseconds since the last event of a quiet or stalled worker. */
+  silence: number | null;
   children: Row[];
   depth: number;
   counts: Totals;
@@ -32,6 +34,21 @@ function statusOf(item: Activity, now: number): StatusText {
     if (level) return level === 'stall' ? 'stalled' : 'quiet';
   }
   return item.state;
+}
+
+/** Most urgent first. */
+export const flags = ['approval', 'question', 'failed', 'stalled', 'quiet'] as const;
+export type Flag = typeof flags[number];
+const flagged = new Set<string>(flags);
+/** Statuses drawn as a tinted label. Quiet work stays neutral. */
+export const isAlert = (status: string) => status !== 'quiet' && flagged.has(status);
+export const needsAttention = (row: Row) => flagged.has(row.status);
+
+/** A worker can wait on both request types, and a failed thread can also ask. Each flag matches on its own. */
+export function hasFlag(row: Row, flag: Flag) {
+  if (flag === 'approval') return row.approvals > 0;
+  if (flag === 'question') return row.questions > 0;
+  return flag === 'failed' ? row.state === 'failed' : row.status === flag;
 }
 
 // SAFETY: totals() returns a closed literal with only numeric, enumerable fields.
@@ -49,7 +66,9 @@ function urgency(row: Row) {
 export function buildTree(items: readonly Activity[], now: number) {
   const nodes = new Map<string, Row>();
   for (const item of items) {
-    nodes.set(item.id, { ...item, depth: 0, status: statusOf(item, now), children: [], counts: totals() });
+    const status = statusOf(item, now);
+    const silence = item.last !== null && (status === 'quiet' || status === 'stalled') ? now - item.last : null;
+    nodes.set(item.id, { ...item, depth: 0, status, silence, children: [], counts: totals() });
   }
   const roots: Row[] = [];
   for (const row of nodes.values()) {
@@ -71,7 +90,6 @@ export function buildTree(items: readonly Activity[], now: number) {
     if (kind === 'workflow' && ['running', 'queued'].includes(row.state)) counts.workflows++;
     if (kind !== 'worker') return;
     if (status === 'running') counts.running++;
-    if (status === 'approval' || status === 'question') counts.blocked++;
     if (status === 'quiet' || status === 'stalled') counts.quiet++;
     if (status === 'stalled') counts.stalled++;
   }
@@ -85,11 +103,11 @@ export function buildTree(items: readonly Activity[], now: number) {
   return { roots, counts };
 }
 
-export function visibleRows(tree: ReturnType<typeof buildTree>, scope: Scope, folded: ReadonlySet<string>) {
+export function visibleRows(tree: { roots: readonly Row[] }, scope: Scope, folded: ReadonlySet<string>) {
   const rows: Row[] = [];
   function visit(row: Row) {
     if (scope === 'Attention') {
-      if (['approval', 'question', 'failed', 'quiet', 'stalled'].includes(row.status)) rows.push(row);
+      if (needsAttention(row)) rows.push(row);
     } else {
       rows.push(row);
       if (folded.has(row.id)) return;

@@ -13,10 +13,10 @@ const failed: Activity = { ...root, id: 'failed', kind: 'automation', state: 'fa
 
 test('folded branches keep disjoint worker totals and count individual approvals', () => {
   const tree = buildTree([blocked, quiet, root, child, failed], 601000);
-  expect(tree.counts).toMatchObject({ workflows: 1, running: 1, blocked: 1, approvals: 2, quiet: 1, failed: 1 });
+  expect(tree.counts).toMatchObject({ workflows: 1, running: 1, approvals: 2, quiet: 1, failed: 1 });
   const rows = visibleRows(tree, 'All', new Set([root.id]));
   expect(rows.map(row => row.id)).toEqual(['failed', 'release']);
-  expect(rows[1].counts).toMatchObject({ approvals: 2, blocked: 1, quiet: 1, stalled: 1, failed: 0 });
+  expect(rows[1].counts).toMatchObject({ approvals: 2, quiet: 1, stalled: 1, failed: 0 });
   expect(visibleRows(tree, 'Attention', new Set([root.id])).map(row => row.id)).toEqual(['failed', 'check', 'publish']);
   expect(visibleRows(tree, 'Workflows', new Set()).map(row => row.id)).toEqual(['release', 'check', 'build', 'publish']);
 });

@@ -31,15 +31,24 @@
   border-radius: 12px; min-height: 100px; border: 1px solid var(--border, #8885);
   color: inherit; background: transparent; font: 13px/1.5 var(--font-sans, system-ui); text-wrap: stable;
 }
+.wt-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 .wt-lane, .wt-dialog, .wt-crumbs {
   --wt-line: var(--border-seam, light-dark(#e1e1e1, #343434));
   --wt-bg: var(--popover, light-dark(#fff, #1a1a1a));
   --wt-fg: var(--foreground, light-dark(#222, #eee));
   --wt-muted: var(--muted-foreground, light-dark(#595959, #b8b8b8));
-  --wt-warn: var(--warning-text, light-dark(#8a4400, #ffaa63));
-  --wt-error: var(--destructive-text, light-dark(#ac2327, #ff8789));
-  --wt-hover: var(--state-hover, light-dark(#0001, #ffffff12));
-  --wt-selected: var(--state-active, light-dark(#e6e6e6, #404040));
+  /* Mixing in the text colour darkens these on light themes and lightens them on dark ones. */
+  --wt-warn: color-mix(in oklab, var(--warning-text, light-dark(#8a4400, #ffaa63)) 78%, var(--wt-fg));
+  --wt-error: color-mix(in oklab, var(--destructive-text, light-dark(#ac2327, #ff8789)) 72%, var(--wt-fg));
+  --wt-ok: color-mix(in oklab, var(--success, #43b77e) 70%, var(--wt-fg));
+  --wt-hover: color-mix(in oklab, var(--state-hover, light-dark(#0001, #ffffff1f)) 55%, transparent);
+  --wt-selected: color-mix(in oklab, var(--state-active, light-dark(#0002, #ffffff38)) 65%, transparent);
+  --wt-recess: color-mix(in oklab, var(--wt-fg) 4%, var(--background, var(--wt-bg)));
+  --wt-ring: var(--ring, #528bdf);
+  /* Opaque, so a label keeps its contrast on hovered and selected rows. */
+  --wt-tint: color-mix(in oklab, currentColor 11%, var(--wt-bg));
+  --wt-ease: cubic-bezier(.23, 1, .32, 1);
   color: var(--wt-fg); font: 440 12.5px/1.4 var(--font-sans, system-ui);
   font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
 }
@@ -47,153 +56,324 @@
   appearance: none; color: inherit; background: transparent; border: 0; border-radius: 6px;
   font: inherit; font-weight: 530; cursor: default; min-height: 28px; padding: 0 9px;
 }
-:is(.wt-dialog, .wt-lane, .wt-crumbs) :focus-visible { outline: 2px solid var(--ring, #528bdf); outline-offset: -2px; }
-.wt-lane { display: flex; align-items: center; height: 34px; min-width: 0; container: wt-lane / inline-size; }
-.wt-lane .wt-capsule:not([hidden]) {
-  display: inline-flex; height: 28px; align-items: stretch; max-width: 100%; overflow: hidden;
-  border: 1px solid var(--border, var(--wt-line)); border-radius: 8px; padding: 0;
-  background: var(--wt-bg); box-shadow: 0 1px 3px #0001, var(--bbp-catchlight, 0 0 transparent);
-  font-size: 12px; white-space: nowrap; transition: transform .16s cubic-bezier(.23,1,.32,1);
+:is(.wt-dialog, .wt-lane, .wt-crumbs) :focus-visible { outline: 2px solid var(--wt-ring); outline-offset: -2px; }
+.wt-glyph {
+  display: block; flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor;
+  stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
 }
-.wt-capsule > span { display: flex; align-items: center; gap: 5px; padding: 0 9px; }
-.wt-capsule > span + span { border-inline-start: 1px solid var(--wt-line); }
-.wt-capsule:active { transform: scale(.985); }
-.wt-capsule strong { font-weight: 580; }
-.wt-capsule .wt-expand { color: var(--wt-muted); }
-.wt-glyph { display: block; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.wt-capsule [data-kind]::before, .wt-dot {
-  content: ''; width: 6px; height: 6px; border-radius: 50%; flex: none; background: currentColor;
-}
-.wt-capsule [data-kind=worker]::before, .wt-dot[data-status=running] { background: var(--success, #43b77e); }
-.wt-capsule :is([data-kind=approval], [data-kind=question]), .wt-dialog :is([data-status=approval], [data-status=question]) { color: var(--wt-warn); }
-.wt-capsule [data-kind=failed], .wt-dialog :is([data-status=failed], [data-status=stalled]) { color: var(--wt-error); }
+
+/* Status marks. Borders draw the dots because forced colours drop backgrounds.
+   A solid red mark is a finished failure. A stalled worker is still alive, so it keeps an open ring and a neutral fill. */
+:is(.wt-lane, .wt-dialog) :is([data-status=approval], [data-status=question]) { color: var(--wt-warn); }
+:is(.wt-lane, .wt-dialog) :is([data-status=failed], [data-status=stalled]) { color: var(--wt-error); }
 .wt-dialog [data-status=quiet] { color: var(--wt-muted); }
-.wt-dot { color: var(--wt-muted); }
-.wt-dot[data-status=quiet] { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
+:is(.wt-lane, .wt-dialog) [data-status=stalled] { --wt-tint: color-mix(in oklab, var(--wt-fg) 8%, var(--wt-bg)); }
+.wt-dot {
+  position: relative; box-sizing: border-box; flex: none; width: 6px; height: 6px;
+  border: 3px solid currentColor; border-radius: 50%; color: var(--wt-muted);
+}
+.wt-dot[data-status=running] { color: var(--wt-ok); }
+.wt-dot:is([data-status=stalled], [data-status=quiet], [data-status=queued], [data-status=idle]) { border-width: 1.5px; }
+@keyframes wt-breathe {
+  from { opacity: .5; transform: scale(1); }
+  70%, to { opacity: 0; transform: scale(2.6); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* One mark per workflow breathes. A halo on every worker would compete with the alerts. */
+  :is(.wt-part, .wt-row[aria-expanded], .wt-summary p) > .wt-dot[data-status=running]::after {
+    content: ''; position: absolute; inset: -3px; border-radius: 50%; background: currentColor;
+    animation: wt-breathe 2.4s var(--wt-ease) infinite;
+  }
+}
+
+/* Activity capsule. The button is the touch target and the surface is the visible pill. */
+.wt-lane { display: flex; align-items: center; height: 34px; min-width: 0; container: wt-lane / inline-size; }
+.wt-lane .wt-capsule { display: flex; align-items: center; max-width: 100%; min-height: 30px; padding: 0; border-radius: 9px; }
+.wt-lane .wt-capsule[hidden] { display: none; }
+.wt-surface {
+  display: flex; align-items: stretch; gap: 1px; box-sizing: border-box; height: 30px; min-width: 0; padding: 3px;
+  overflow: hidden; border-radius: 9px; font-size: 12px; white-space: nowrap;
+  background: var(--wt-bg); box-shadow: var(--bbp-elevation-raised, 0 0 0 .5px var(--wt-line), 0 1px 3px #0002);
+}
+.wt-part { display: flex; flex: none; align-items: center; gap: 5px; padding: 0 8px; border-radius: 6px; }
+/* Long counts shorten the worker label first, never an alert or the chevron. */
+.wt-part[data-status=running] { flex: 0 1 auto; min-width: 0; }
+.wt-part[data-status=running] .wt-label { overflow: hidden; text-overflow: ellipsis; }
+.wt-part strong { font-weight: 600; }
+.wt-label { font-weight: 440; color: var(--wt-muted); }
+.wt-part .wt-dot { margin-right: 1px; }
+.wt-part[data-alert] { background: var(--wt-tint); }
+.wt-part[data-alert] .wt-label { color: inherit; font-weight: 530; }
+.wt-part[data-alert] + .wt-part { margin-inline-start: 2px; }
+.wt-expand { display: flex; flex: none; align-items: center; padding: 0 6px; color: var(--wt-muted); }
 @container wt-lane (max-width: 560px) {
-  .wt-capsule > span { padding-inline: 6px; gap: 4px; }
-  .wt-capsule:has([data-kind=worker]) > [data-kind=workflow] { display: none; }
+  .wt-part { padding-inline: 7px; gap: 4px; }
+  .wt-surface:has(> :is([data-status=running], [data-alert])) > [data-status=workflow] { display: none; }
 }
-@container wt-lane (max-width: 410px) {
-  .wt-capsule:has([data-kind=question]) > [data-kind=worker],
-  .wt-capsule:has([data-kind=question]) > [data-kind=workflow] { display: none; }
+@container wt-lane (max-width: 440px) {
+  .wt-part { padding-inline: 6px; }
+  .wt-surface:has([data-status=question]):has([data-status=approval]):has([data-status=failed], [data-status=stalled]) > [data-status=running] { display: none; }
 }
-@container wt-lane (max-width: 335px) {
-  .wt-capsule:has([data-kind=failed], [data-kind=approval]) > :is([data-kind=worker], [data-kind=workflow]) { display: none; }
-  .wt-capsule > span { padding-inline: 4px; }
-  .wt-capsule > [data-kind]::before { display: none; }
+@container wt-lane (max-width: 350px) {
+  .wt-surface:has([data-alert]) > .wt-part:not([data-alert]) { display: none; }
+  .wt-part { padding-inline: 5px; }
+  .wt-expand { padding-inline: 3px; }
 }
-@container wt-lane (max-width: 245px) {
-  .wt-capsule > [data-kind=question] span, .wt-capsule > .wt-expand { display: none; }
-  .wt-capsule > [data-kind=question]::after { content: '?'; }
+/* Below this width two kinds of pending decision outrank failures and stalls, which the tree still lists. */
+@container wt-lane (max-width: 315px) {
+  .wt-surface:has([data-status=approval]):has([data-status=question]) > :is([data-status=failed], [data-status=stalled]) { display: none; }
 }
 
-.wt-crumbs { display: flex; align-items: center; gap: 4px; white-space: nowrap; color: var(--wt-muted); }
-.wt-crumbs strong, .wt-crumbs button:first-child { overflow: hidden; text-overflow: ellipsis; }
-.wt-crumbs strong { margin-right: auto; font-weight: 530; color: var(--wt-fg); }
-.wt-crumbs button:not(:first-child) { font-size: 17px; min-width: 28px; }
+.wt-crumbs { display: flex; align-items: center; gap: 5px; min-width: 0; white-space: nowrap; color: var(--wt-muted); }
+.wt-crumbs > .wt-glyph { width: 10px; height: 10px; opacity: .8; }
+/* Trimmed padding lines the parent name up with the capsule edge and keeps both separator gaps equal. */
+.wt-crumbs .wt-parent { flex: 0 1 auto; min-width: 0; padding: 0 3px; margin-inline: -1px -3px; font-weight: 440; }
+.wt-crumbs :is(strong, .wt-parent > span) { display: block; overflow: hidden; text-overflow: ellipsis; }
+.wt-crumbs strong { flex: 0 1 auto; min-width: 0; font-weight: 560; color: var(--wt-fg); }
+.wt-steps { display: flex; align-items: center; flex: none; margin-inline-start: 4px; font-size: 11.5px; }
+.wt-steps button { display: grid; place-items: center; min-width: 28px; padding: 0; }
 
+/* Orchestration tree */
 .wt-dialog {
-  position: fixed; inset: 0; margin: auto; padding: 0; pointer-events: auto;
-  width: min(1040px, calc(100vw - 32px)); height: min(650px, calc(100dvh - 48px));
-  max-width: none; max-height: none; overflow: hidden; container: wt-tree / inline-size;
-  background: var(--wt-bg); border: 1px solid var(--border, var(--wt-line)); border-radius: 14px;
-  box-shadow: var(--bbp-elevation-overlay, 0 16px 48px #0004, 0 -.5px #fff3);
+  --wt-max: min(660px, calc(100dvh - 48px));
+  position: fixed; inset: 0; margin: calc((100dvh - var(--wt-max)) / 2) auto auto; padding: 0; pointer-events: auto;
+  box-sizing: border-box; width: min(1040px, calc(100vw - 32px));
+  height: fit-content; min-height: min(484px, var(--wt-max)); max-width: none; max-height: var(--wt-max);
+  overflow: hidden; container: wt-tree / inline-size; background: var(--wt-bg); border: 0; border-radius: 14px;
+  box-shadow: var(--bbp-elevation-overlay, 0 0 0 .5px var(--wt-line), 0 16px 48px #0004);
 }
+.wt-dialog:focus { outline: none; }
 .wt-dialog[open] { display: flex; flex-direction: column; }
-.wt-dialog::backdrop { background: #0008; }
-.wt-dialog .wt-head, .wt-filter, .wt-dialog footer, .wt-actions { display: flex; align-items: center; gap: 6px; }
-.wt-head, .wt-filter { padding: 7px 14px; border-bottom: 1px solid var(--wt-line); }
-.wt-dialog .wt-close { margin-left: auto; min-width: 28px; padding: 0; display: grid; place-items: center; color: var(--wt-muted); }
-.wt-dialog button[aria-pressed=true], .wt-dialog .wt-row[aria-selected=true] { background: var(--wt-selected); }
-.wt-filter, .wt-inspector { background: color-mix(in oklab, var(--wt-fg) 2%, var(--wt-bg)); }
-.wt-filter input, .wt-filter button, .wt-actions button {
-  min-width: 0; background: var(--wt-bg); border: 1px solid var(--wt-line); border-radius: 6px;
-  font: inherit; padding: 0 8px; min-height: 28px;
+.wt-dialog::backdrop { background: light-dark(#0004, #0009); }
+.wt-dialog[data-motion], .wt-dialog[data-motion]::backdrop { transition: opacity .2s var(--wt-ease), transform .2s var(--wt-ease); }
+@starting-style {
+  .wt-dialog[data-motion][open] { opacity: 0; transform: scale(.97); }
+  .wt-dialog[data-motion][open]::backdrop { opacity: 0; }
 }
-.wt-filter input { flex: 1; color: inherit; }
-.wt-filter button { white-space: nowrap; }
-.wt-filter input::placeholder { color: var(--wt-muted); }
-.wt-dialog [role=status]:not(:empty) { padding: 8px 14px; }
-.wt-body { display: grid; flex: 1; min-height: 0; grid-template-columns: minmax(0,1.35fr) minmax(300px,.95fr); }
-.wt-list, .wt-inspector { overflow: hidden auto; min-height: 0; min-width: 0; overscroll-behavior: contain; }
-.wt-list { padding: 6px; border-right: 1px solid var(--wt-line); }
+
+.wt-head { display: flex; flex: none; align-items: center; gap: 12px; padding: 0 10px 0 12px; min-height: 46px; border-bottom: 1px solid var(--wt-line); }
+.wt-scopes { display: flex; align-self: stretch; }
+.wt-dialog .wt-scopes button {
+  border-radius: 0; min-height: 46px; padding: 2px 9px 0; margin-bottom: -1px; color: var(--wt-muted);
+  border-bottom: 2px solid transparent;
+}
+.wt-scopes button span { font-weight: 440; margin-inline-start: 2px; }
+.wt-dialog .wt-scopes button[aria-pressed=true] { color: var(--wt-fg); border-bottom-color: currentColor; }
+.wt-filter { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; }
+.wt-search { position: relative; display: flex; flex: 1; align-items: center; min-width: 120px; color: var(--wt-muted); }
+.wt-search .wt-glyph { position: absolute; left: 9px; pointer-events: none; }
+.wt-search kbd { position: absolute; right: 6px; pointer-events: none; }
+.wt-search:focus-within kbd, .wt-search input:not(:placeholder-shown) + kbd { display: none; }
+.wt-search input {
+  box-sizing: border-box; width: 100%; min-width: 0; min-height: 28px; margin: 0; padding: 0 8px 0 28px; color: var(--wt-fg);
+  background: var(--wt-recess); border: 1px solid var(--border, var(--wt-line)); border-radius: 7px; font: inherit;
+}
+.wt-search input::placeholder { color: var(--wt-muted); opacity: 1; }
+.wt-chips { display: flex; flex: none; gap: 5px; }
+.wt-dialog .wt-chips button {
+  min-height: 24px; padding: 0 8px; white-space: nowrap; font-size: 12px; background: var(--wt-tint);
+}
+.wt-dialog .wt-chips button[aria-pressed=true] { box-shadow: inset 0 0 0 1px currentColor; background: color-mix(in oklab, currentColor 18%, transparent); }
+.wt-dialog .wt-close { flex: none; min-width: 28px; margin-inline-start: auto; padding: 0; display: grid; place-items: center; color: var(--wt-muted); }
+
+.wt-body { display: grid; flex: 1 1 auto; min-height: 0; grid-template: minmax(0, 1fr) / minmax(0, 1.35fr) minmax(300px, .95fr); }
+.wt-list {
+  container: wt-list / inline-size; box-sizing: border-box; min-height: 0; min-width: 0; padding: 6px 6px 18px;
+  overflow: hidden auto; overscroll-behavior: contain;
+  mask-image: linear-gradient(#000 calc(100% - 18px), transparent);
+}
 .wt-dialog .wt-list:focus-visible:has([aria-selected=true]) { outline: none; }
-.wt-list:focus-visible [aria-selected=true] { outline: 1px solid var(--ring, #888); outline-offset: -1px; }
+.wt-list:focus-visible [aria-selected=true] { outline: 1px solid var(--wt-ring); outline-offset: -1px; }
+.wt-empty { margin: 0; padding: 24px 12px; text-align: center; color: var(--wt-muted); }
 .wt-row {
-  display: flex; align-items: center; height: 30px; gap: 6px; padding-right: 8px; cursor: default;
-  user-select: none; white-space: nowrap; border-radius: 6px; overflow: hidden;
+  --wt-step: 22px; --wt-indent: 0;
+  position: relative; display: grid; grid-template-columns: 24px 6px minmax(0, 1fr) auto minmax(54px, auto);
+  align-items: center; column-gap: 7px; height: 30px; padding-inline: calc(var(--wt-indent) * var(--wt-step)) 9px;
+  cursor: default; user-select: none; white-space: nowrap; border-radius: 6px;
 }
-.wt-fold { flex: 0 0 24px; align-self: stretch; display: grid; place-items: center; color: var(--wt-muted); }
+.wt-row[aria-level='2'] { --wt-indent: 1; }
+.wt-row[aria-level='3'] { --wt-indent: 2; }
+.wt-row[aria-level='4'] { --wt-indent: 3; }
+.wt-row[aria-level='5'] { --wt-indent: 4; }
+.wt-row:not([aria-level='1'], [aria-level='2'], [aria-level='3'], [aria-level='4'], [aria-level='5']) { --wt-indent: 5; }
+/* One guide per open ancestor, centred under its chevron. */
+.wt-row::before {
+  content: ''; position: absolute; inset-block: 0; left: 12px; width: calc(var(--wt-indent) * var(--wt-step)); pointer-events: none;
+  background: repeating-linear-gradient(to right, color-mix(in oklab, var(--wt-fg) 20%, transparent) 0 1px, transparent 1px var(--wt-step));
+}
+.wt-list[data-flat=false] .wt-row[aria-level='1']:not(:first-child) { margin-top: 5px; }
+.wt-row[aria-selected=true] { background: var(--wt-selected); }
+.wt-fold { position: relative; align-self: stretch; display: grid; place-items: center; color: var(--wt-muted); }
 .wt-row[aria-expanded=false] .wt-glyph { transform: rotate(-90deg); }
-.wt-rollup, .wt-status, .wt-time, .wt-dialog kbd {
-  font: 440 11px/1.4 var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums;
-  color: var(--wt-muted);
-}
+.wt-name { display: flex; gap: 8px; min-width: 0; }
+.wt-title, .wt-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wt-title { font-weight: 530; }
+.wt-path, .wt-here { color: var(--wt-muted); font-size: 11.5px; align-self: center; }
+.wt-here { flex: none; }
+.wt-row[data-calm=true] .wt-title { font-weight: 440; color: var(--wt-muted); }
+.wt-row[aria-expanded] .wt-title { font-weight: 560; color: var(--wt-fg); }
+.wt-row[aria-selected=true] .wt-title { color: var(--wt-fg); }
+.wt-time { grid-column: 5; text-align: right; font-size: 12px; color: var(--wt-muted); }
+.wt-state { display: flex; align-items: center; gap: 8px; }
+.wt-status, .wt-rollup { font-size: 11.5px; font-weight: 440; color: var(--wt-muted); white-space: nowrap; }
+.wt-status[data-alert], .wt-rollup [data-status]:not([data-status=quiet]) { font-weight: 560; }
+:is(.wt-row, .wt-alerts) .wt-status[data-alert] { padding: 1px 6px; border-radius: 5px; font-size: 11px; background: var(--wt-tint); }
+/* Time since the last event leads the run time beside it. */
+.wt-dialog .wt-row .wt-status[data-status=quiet] { color: var(--wt-fg); }
+.wt-row:not([aria-selected=true]) .wt-dot:is([data-status=stalled], [data-status=quiet]) ~ .wt-time { color: color-mix(in oklab, var(--wt-muted) 85%, var(--wt-bg)); }
 /* Healthy rows stay silent on screen. The status remains in the accessible name. */
-.wt-row .wt-status[data-status=running] {
-  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+.wt-row .wt-status[data-status=running] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.wt-inspector {
+  display: grid; grid-template: 'summary' auto 'detail' minmax(0, 1fr) 'actions' auto / minmax(0, 1fr);
+  min-width: 0; min-height: 0; contain: size; border-left: 1px solid var(--wt-line);
+  background: color-mix(in oklab, var(--wt-fg) 2%, var(--wt-bg));
 }
-.wt-title, .wt-rollup { overflow: hidden; text-overflow: ellipsis; }
-.wt-title { flex: 1; min-width: 32px; }
-.wt-row[aria-expanded] .wt-title { font-weight: 580; }
-.wt-rollup { max-width: 55%; }
-.wt-time { flex: none; min-width: 60px; text-align: right; }
-.wt-inspector { display: flex; flex-direction: column; }
-.wt-detail { flex: 0 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 16px 16px 0; overflow-wrap: anywhere; }
-.wt-inspector .wt-meta::first-letter { text-transform: uppercase; }
-.wt-inspector h2 { font-size: 15px; line-height: 1.4; font-weight: 560; margin: 0 0 2px; }
-.wt-inspector p { margin: 0 0 12px; color: var(--wt-muted); }
-.wt-inspector pre { white-space: pre-wrap; font-size: 12px; padding: 12px 0; max-height: 25dvh; overflow: auto; }
-.wt-alerts { list-style: none; margin: 0 0 6px; padding: 0; }
-.wt-alerts li { display: flex; align-items: center; gap: 8px; min-height: 32px; }
-.wt-alerts li + li { border-top: 1px solid var(--wt-line); }
-.wt-alerts .wt-title { white-space: nowrap; }
-.wt-dialog .wt-alerts button { color: var(--wt-muted); font-weight: 440; margin-right: -9px; padding: 0 9px; }
-.wt-actions { flex: none; padding: 10px 16px 16px; }
-.wt-dialog .wt-actions button:first-child { background: var(--wt-fg); color: var(--wt-bg); font-weight: 560; }
-.wt-dialog footer { flex-wrap: wrap; padding: 8px 14px; border-top: 1px solid var(--wt-line); color: var(--wt-muted); font-size: 11px; gap: 12px; }
-.wt-dialog kbd { border: 1px solid var(--wt-line); border-radius: 4px; padding: 1px 4px; }
-@container wt-tree (max-width: 780px) {
-  .wt-body { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) fit-content(50%); }
-  .wt-list { border: 0; border-bottom: 1px solid var(--wt-line); }
-  .wt-row { height: 36px; }
+.wt-summary { grid-area: summary; min-width: 0; padding: 14px 16px 10px; }
+.wt-summary h2 { margin: 0 0 3px; font-size: 15px; line-height: 1.35; font-weight: 580; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.wt-summary p { display: flex; align-items: center; gap: 7px; min-height: 19px; margin: 0; color: var(--wt-muted); }
+.wt-summary .wt-status { display: inline-block; font-size: inherit; }
+.wt-summary p > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wt-summary p > span:last-child::before { content: '\b7'; margin-inline-end: 7px; }
+.wt-summary .wt-status::first-letter { text-transform: uppercase; }
+.wt-dialog .wt-expander { display: none; }
+.wt-detail { grid-area: detail; min-height: 0; padding: 4px 16px 16px; overflow: hidden auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.wt-detail > p { margin: 0 0 12px; }
+.wt-detail h3 { margin: 6px 0 2px; font-size: 11.5px; font-weight: 530; color: var(--wt-muted); }
+.wt-detail pre {
+  margin: 4px 0 16px; padding: 10px 12px; white-space: pre-wrap; border-radius: 8px; color: var(--wt-fg);
+  font: 440 11.5px/1.6 var(--font-mono, ui-monospace, monospace); background: var(--wt-recess);
+  box-shadow: inset 0 0 0 1px var(--wt-line);
+}
+.wt-detail pre > span { display: block; }
+/* Pretty wrapping splits paths at their hyphens, so only lines without a status aside get it. */
+.wt-detail pre > span:not(:has(.wt-keep)) { text-wrap-style: pretty; }
+.wt-keep { white-space: nowrap; }
+.wt-detail pre > span:first-child { color: var(--wt-error); font-weight: 600; }
+.wt-alerts { list-style: none; margin: 0 -8px 14px; padding: 0; }
+.wt-dialog .wt-alerts button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 8px; text-align: start; }
+.wt-alerts .wt-title { flex: 1; white-space: nowrap; }
+.wt-alerts .wt-glyph { color: var(--wt-muted); }
+.wt-detail dl { margin: 0; padding-top: 10px; border-top: 1px solid var(--wt-line); }
+.wt-detail pre + dl { padding-top: 0; border-top: 0; }
+.wt-detail dl > div { display: flex; justify-content: space-between; gap: 16px; padding: 3px 0; }
+.wt-detail dt { flex: none; color: var(--wt-muted); }
+.wt-detail dd { margin: 0; min-width: 0; text-align: end; }
+.wt-actions { grid-area: actions; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 11px 16px 12px; border-top: 1px solid var(--wt-line); }
+.wt-actions p { flex: 1 0 100%; min-width: 0; max-width: 100%; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--wt-muted); }
+.wt-actions strong { font-weight: 530; color: var(--wt-fg); }
+.wt-dialog .wt-actions button { min-height: 30px; padding: 0 11px; border: 1px solid var(--border, var(--wt-line)); border-radius: 7px; background: var(--wt-bg); }
+.wt-dialog .wt-actions button:focus-visible { outline-offset: 2px; }
+.wt-dialog .wt-actions button:first-of-type { color: var(--wt-bg); background: var(--wt-fg); border-color: transparent; font-weight: 580; }
+
+.wt-notice p { margin: 0; padding: 8px 14px; border-top: 1px solid var(--wt-line); }
+.wt-dialog footer { display: flex; flex: none; flex-wrap: wrap; gap: 4px 16px; padding: 7px 14px; border-top: 1px solid var(--wt-line); color: var(--wt-muted); font-size: 11.5px; }
+.wt-dialog kbd {
+  display: inline-block; box-sizing: border-box; min-width: 18px; margin-inline-end: 3px; padding: 0 4px; text-align: center;
+  font: 440 11px/1.4 var(--font-mono, ui-monospace, monospace); color: var(--wt-muted); border-radius: 4px; background: color-mix(in oklab, var(--wt-fg) 7%, transparent); box-shadow: inset 0 0 0 1px var(--wt-line);
+}
+.wt-dialog .wt-search kbd { margin: 0; }
+
+/* Buried alerts take their own line when the list is narrow. */
+@container wt-list (max-width: 520px) {
+  .wt-row:has(.wt-rollup) { height: auto; min-height: 30px; padding-block: 5px; row-gap: 1px; }
+  .wt-row:has(.wt-rollup) .wt-fold { grid-row: 1 / 3; margin-block: -5px; }
+  .wt-state { display: contents; }
+  .wt-state .wt-status { grid-column: 4; }
+  .wt-state .wt-rollup { grid-area: 2 / 3 / 3 / 6; white-space: normal; }
+}
+@container wt-tree (max-width: 900px) {
+  .wt-head { flex-wrap: wrap; gap: 0 8px; padding-bottom: 8px; }
+  .wt-filter { order: 1; flex: 1 0 100%; margin-top: 6px; }
+  .wt-dialog .wt-scopes button { min-height: 40px; }
+}
+/* Too narrow for two panes. The selection becomes a summary with its actions, and Details covers the list. */
+@container wt-tree (max-width: 720px) {
+  .wt-body { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .wt-inspector { contain: none; grid-template: 'summary expander' auto 'detail detail' minmax(0, 1fr) 'actions actions' auto / minmax(0, 1fr) auto; border: 0; border-top: 1px solid var(--wt-line); }
+  .wt-inspector:empty { display: none; }
+  .wt-summary { padding: 10px 0 8px 14px; }
+  .wt-summary h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wt-dialog .wt-expander { grid-area: expander; display: flex; align-items: center; align-self: center; gap: 6px; margin-inline-end: 6px; color: var(--wt-muted); }
+  .wt-expander .wt-glyph { transform: rotate(180deg); }
+  .wt-expander[aria-expanded=true] .wt-glyph { transform: none; }
+  .wt-body[data-expanded=false] .wt-detail, .wt-body[data-expanded=true] .wt-list { display: none; }
+  .wt-body[data-expanded=true] { grid-template-rows: minmax(0, 1fr); }
+  .wt-body[data-expanded=true] .wt-inspector { border-top: 0; }
+  .wt-head:has(+ .wt-body[data-expanded=true]) .wt-filter { display: none; }
+  .wt-detail { padding: 4px 14px 14px; }
+  .wt-actions { padding: 0 14px 12px; border-top: 0; }
+  .wt-body[data-expanded=true] .wt-actions { padding-top: 11px; border-top: 1px solid var(--wt-line); }
   .wt-dialog footer { display: none; }
-  .wt-filter { flex-wrap: wrap; }
-  .wt-filter input { min-width: 90px; }
-  .wt-head, .wt-filter { padding: 6px; gap: 4px; }
 }
-@container wt-tree (max-width: 480px) {
-  .wt-dialog .wt-row[aria-expanded=false] { height: auto; min-height: 36px; flex-wrap: wrap; align-content: center; gap: 0 6px; padding-block: 5px; }
-  .wt-row:has(.wt-rollup) .wt-title { flex-basis: 30%; }
-  .wt-body { grid-template-columns: minmax(0, 1fr); }
-  .wt-row .wt-rollup { order: 2; flex-basis: 100%; max-width: 100%; margin-left: 42px; }
-  .wt-dialog button { padding-inline: 6px; }
-  .wt-detail { padding: 12px 12px 0; }
-  .wt-actions { padding: 10px 12px 12px; }
+@container wt-tree (max-width: 560px) {
+  .wt-filter { flex-wrap: wrap; gap: 6px; }
+  .wt-search { flex: 1 0 100%; }
+  .wt-chips { flex: 1; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .wt-chips button { flex: none; }
 }
-@media (max-width: 600px) {
-  .wt-dialog { width: calc(100vw - 16px); height: calc(100dvh - 16px); }
+@media (max-width: 720px) {
+  .wt-dialog { --wt-max: calc(100dvh - 16px); width: calc(100vw - 16px); height: var(--wt-max); }
 }
 @media (pointer: coarse), (max-width: 600px) {
-  .wt-dialog footer { display: none; }
-  .wt-dialog button, .wt-filter input { min-height: 44px; min-width: 44px; }
-  .wt-dialog .wt-row, .wt-dialog .wt-row[aria-expanded=false] { min-height: 44px; }
-  .wt-dialog .wt-close { min-width: 44px; background: var(--wt-hover); }
+  .wt-lane { height: 46px; }
+  .wt-lane .wt-capsule, :is(.wt-dialog, .wt-crumbs) button, .wt-dialog .wt-scopes button, .wt-dialog .wt-chips button,
+  .wt-dialog .wt-actions button, .wt-dialog .wt-alerts button, .wt-search input { min-height: 44px; }
+  .wt-surface { height: 36px; border-radius: 11px; padding: 4px; }
+  .wt-part { border-radius: 7px; }
+  :is(.wt-steps, .wt-scopes, .wt-chips, .wt-actions) button, .wt-dialog .wt-close { min-width: 44px; }
+  .wt-search input { font-size: 16px; }
+  /* The tint stops short of the 44px target, so a row of filters stays light. */
+  .wt-dialog .wt-chips button { border-block: 6px solid transparent; border-radius: 7px / 13px; background-clip: padding-box; }
+  .wt-search kbd, .wt-dialog footer { display: none; }
+  .wt-row { grid-template-columns: 30px 6px minmax(0, 1fr) auto minmax(54px, auto); height: 44px; }
+  .wt-row:has(.wt-rollup) { min-height: 44px; }
+  /* Tall rows have space for the parent name below, so it never shortens the title. */
+  .wt-name:has(.wt-path) { display: grid; grid-template-columns: minmax(0, auto) 1fr; row-gap: 0; }
+  .wt-path { grid-area: 2 / 1 / 3 / 3; }
+  .wt-row::before { left: 15px; }
+  /* The chevron's target reaches over the status dot, so it stays 44px wide without widening the indent. */
+  .wt-row[aria-expanded] .wt-fold::after { content: ''; position: absolute; inset: 0 -14px 0 0; }
   .wt-close .wt-glyph { width: 16px; height: 16px; }
+  .wt-steps { margin-inline-start: auto; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .wt-lane .wt-capsule:not([hidden]) { transition: none; transform: none; }
-}
-@media (hover: hover) and (pointer: fine) {
-  :is(.wt-dialog, .wt-crumbs) button:hover { background: var(--wt-hover); }
-  .wt-capsule:hover > span { box-shadow: inset 0 0 0 100px var(--wt-hover); }
-  .wt-row:hover { background: var(--wt-hover); }
+/* Landscape phones put the summary beside its actions, so the details keep the height. */
+@media (max-height: 480px) {
+  .wt-dialog { --wt-max: calc(100dvh - 12px); }
+  @container wt-tree (max-width: 720px) {
+    .wt-inspector { grid-template: 'summary actions expander' auto 'detail detail detail' minmax(0, 1fr) / minmax(0, 1fr) auto auto; }
+    .wt-summary { padding-block: 5px 7px; }
+    .wt-body .wt-actions, .wt-body[data-expanded=true] .wt-actions { padding: 4px; border: 0; }
+    /* The name of the waiting worker stays beside its button. Other hints give way. */
+    .wt-actions { flex-wrap: nowrap; }
+    .wt-actions p { flex: 0 1 auto; max-width: 24cqi; line-height: 1.25; }
+    .wt-actions p:not(:has(strong)) { display: none; }
+    .wt-actions strong { display: block; overflow: hidden; text-overflow: ellipsis; }
+  }
 }
 
-@media (pointer: coarse) {
-  .wt-lane { height: 48px; }
-  :is(.wt-lane, .wt-crumbs) button { min-height: 44px; min-width: 44px; }
-  .wt-crumbs button:not(:first-child) { min-width: 44px; }
-  .wt-row .wt-fold { flex-basis: 32px; }
+@media (prefers-reduced-motion: no-preference) {
+  .wt-surface, .wt-actions button, .wt-crumbs button, .wt-chips button { transition: transform .16s var(--wt-ease); }
+  .wt-capsule:active .wt-surface, :is(.wt-actions, .wt-crumbs, .wt-chips) button:active { transform: scale(.98); transition-duration: .08s; }
+  .wt-list:not(:focus-visible) .wt-fold .wt-glyph { transition: transform .16s var(--wt-ease); }
+}
+@media (prefers-reduced-motion: reduce) {
+  @starting-style { .wt-dialog[data-motion][open] { transform: none; } }
+}
+@media (hover: hover) and (pointer: fine) {
+  :is(.wt-crumbs button, .wt-close, .wt-expander, .wt-alerts button):hover { background: var(--wt-hover); }
+  .wt-dialog .wt-scopes button:hover, .wt-crumbs .wt-parent:hover { color: var(--wt-fg); }
+  .wt-dialog .wt-chips button:hover { background: color-mix(in oklab, currentColor 16%, transparent); }
+  .wt-dialog .wt-actions button:hover { background: color-mix(in oklab, var(--wt-fg) 7%, var(--wt-bg)); }
+  .wt-dialog .wt-actions button:first-of-type:hover { background: color-mix(in oklab, var(--wt-fg) 88%, var(--wt-bg)); }
+  .wt-capsule:hover .wt-surface { background: color-mix(in oklab, var(--wt-fg) 9%, var(--wt-bg)); }
+  .wt-row:not([aria-selected=true]):hover { background: var(--wt-hover); }
+}
+@media (forced-colors: active) {
+  .wt-row[aria-selected=true] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .wt-dialog, .wt-surface { border: 1px solid CanvasText; }
+  .wt-dialog .wt-scopes button[aria-pressed=false] { border-bottom-color: Canvas; }
+  .wt-dialog .wt-chips button { border: 1px solid ButtonBorder; }
+  .wt-dialog .wt-chips button[aria-pressed=true], .wt-dialog .wt-actions button:first-of-type { forced-color-adjust: none; color: HighlightText; background: Highlight; }
+  .wt-detail pre { outline: 1px solid; }
 }

@@ -6,17 +6,25 @@ The sidebar marks workflow origins and inline timers show worker activity.
 ## Activity capsule
 
 Open the capsule above a thread or new-thread composer, or run **Open orchestration tree** from the command palette.
-The capsule reserves 34px, or 48px on touch screens. Counts rise immediately and fall after one second while busy or 350ms when idle.
-Approvals and failures update immediately. Narrow panes shed workflow and worker counts first.
+The capsule reserves 34px, or 46px on phones and touch screens. Counts rise immediately and fall after one second while busy or 350ms when idle.
+Approvals, questions, failures and stalls update immediately. Narrow panes shed the workflow and running counts first.
+Screen readers hear each rise in waiting, failed or stalled work once.
 
-The running count excludes quiet and blocked workers.
-The tree counts a worker once per activity state, even when it needs multiple approvals.
+The running count covers every workflow and excludes quiet and blocked workers. A quiet count shows only when the capsule would otherwise disappear.
+The capsule counts a failed run once. The tree counts each failed row.
+The tree counts a worker once per activity state, even when it needs multiple approvals. The detail pane gives the number of requests.
 Waiting and failed top-level rows come first. The tree opens on the first branch waiting for a decision.
-Healthy running rows show a green dot and no status text. Orange marks approvals and questions. Quiet workers stay neutral.
-Fold a branch to see buried alerts. The detail pane lists each worker needing attention below the selected row.
-Select **Reveal** to expand the route to that worker. Select **Review approval** or **Answer question** to open its thread.
-On narrow windows the detail pane sits below the list and takes only the height it needs.
+Healthy running rows show a green dot and no status text. Orange marks approvals and questions.
+A solid red dot marks a failure. An open red ring marks a stalled worker, which is still running.
+The row for the thread on screen reads **current**.
+Quiet workers stay neutral. Quiet and stalled rows show the time since their last event. The right column shows the run time.
+Fold a branch to see how many rows below it need attention. The branch keeps its own dot and status.
+The detail pane lists each worker needing attention below the selected row, most urgent first. Select one to expand the route to it.
+Select **Review approval** or **Answer question** to open the worker named above the button.
+The second button names its own destination, such as **Open workflow** or **Open worker**.
+On narrow windows the detail pane shrinks to a summary with its actions. Select **Details** to cover the list with the rest.
 A child composer shows its known parent and previous or next sibling where available.
+The pager counts siblings under that parent.
 
 | Key | Action |
 | --- | --- |
@@ -32,13 +40,15 @@ A child composer shows its known parent and previous or next sibling where avail
 | f | Fix in thread on a failed row |
 | Escape | Close and return focus |
 
-Select an approval, question, failed, stalled or quiet count to show matching activity, even under folded branches.
-Select the count again to return to All.
+Open **Attention** to list all activity that needs you, even under folded branches.
+When it holds more than one kind, select a count such as **1 stalled** to show only that kind. Select it again to show the rest.
+Typed filters search titles, kinds and statuses, and can narrow a selected count.
 If a refresh removes the selected row, move to a new row before opening a thread or preparing a fix.
 
 **Fix in thread** appends a repair request and quoted failure output to the composer that opened the tree.
 It preserves the existing draft and never submits it.
-When opened from the palette or without the originating composer, it copies the prompt and reports the result.
+When opened from the palette, without the originating composer or while that composer is sending,
+**Copy repair prompt** replaces it and reports the result.
 Script automations may have no thread to open.
 
 ## Coverage
