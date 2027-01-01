@@ -43,10 +43,10 @@ export default definePluginApp(app => {
         }
         busyThreads.add(threadId);
         try {
-          let confirmed: true | undefined;
+          let confirmed = false;
           const text = await reviewedPaste(raw, async (preview, signal) => {
             const accepted = await reviewPaste(preview, signal);
-            if (accepted) confirmed = true;
+            confirmed = accepted;
             return accepted;
           }, controller.signal);
           if (!text || controller.signal.aborted) return false;

@@ -71,11 +71,11 @@ test('RPC rejects unreviewed tabs, multiline input and unneutralised controls be
   const input = rpcContract.paste.input;
   const threadId = 'thread';
   for (const text of ['ls\npwd', 'ls\tmore']) {
-    assert.equal(input.safeParse({ threadId, text }).success, false);
+    assert.equal(input.safeParse({ threadId, text, confirmed: false }).success, false);
     assert.equal(input.safeParse({ threadId, text, confirmed: true }).success, true);
   }
   for (const text of ['ls\x1b[201~', 'ls\x9b201~', 'ls\x08', 'ls\x0b']) {
     assert.equal(input.safeParse({ threadId, text, confirmed: true }).success, false);
   }
-  assert.equal(input.safeParse({ threadId, text: 'ls\n' }).success, true);
+  assert.equal(input.safeParse({ threadId, text: 'ls\n', confirmed: false }).success, true);
 });
