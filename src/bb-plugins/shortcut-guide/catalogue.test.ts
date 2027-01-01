@@ -12,6 +12,13 @@ test('shows effective native overrides and excludes another platform', () => {
   expect(commands.some(row => row.id === 'thread.next')).toBe(false);
 });
 
+test('the last available binding wins for a native command', () => {
+  const preferred = { key: 'j', alt: true };
+  const bindings = [binding, { ...binding, shortcut: preferred }, { ...binding, desktopOnly: true }];
+  const rows = catalogue({ bindings, overrides: [], plugins: [] }, { platform: 'mac', desktop: false });
+  expect(rows.find(row => row.id === 'thread.search')?.shortcut).toEqual(preferred);
+});
+
 test('platform overrides beat global overrides, including disabled bindings', () => {
   const rows = catalogue({ bindings: [binding], overrides: [
     { command: 'thread.search', shortcut }, { command: 'thread.search', platform: 'mac', shortcut: null },

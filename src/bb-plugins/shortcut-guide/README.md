@@ -38,8 +38,9 @@ If storage is unavailable, they last for the open guide and a notice explains it
 ## Bindings and selection
 
 Essentials is a hand-picked selection. It includes thread navigation, the
-composer, models, files, terminal, Git Glance, agent usage and the command palette.
-Browse adds pane movement, panel tabs, account switching and other local tools.
+composer, model and account switching, files, terminal, Git Glance, agent usage
+and the command palette.
+Browse adds pane movement, panel tabs and other local tools.
 The guide deliberately omits the rest of BB's command catalogue.
 
 Each open reads native defaults, keyboard overrides and enabled plugins through
@@ -51,7 +52,7 @@ Local plugin names and default chords live in `catalogue.ts`. Their overrides
 are read live, and disabled plugins disappear. Native chord conflicts leave a
 plugin default unassigned, as BB does. The SDK does not expose the frontend
 command registry. Unlisted plugins and their potential conflicts are outside
-this reference. Check its entries when changing a listed plugin's defaults.
+this reference.
 
 ## Usage tracking
 
@@ -68,4 +69,6 @@ contract before it can report reliable usage or teach click alternatives.
 Run `pnpm test`, `pnpm typecheck` and `pnpm build` in this directory.
 Tests cover platform bindings, overrides, disabled plugins, native conflicts,
 search, favourites, error display, Escape isolation and draft focus restoration.
+The contract test requires every listed plugin in the workspace.
+It checks command IDs, titles and default shortcuts against each plugin's registrations.
 Use a live browser to check native dialog behaviour and keyboard-layout handling.

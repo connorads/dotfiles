@@ -28,7 +28,7 @@ export interface Command {
 interface Entry extends Omit<Command, 'shortcut'> { plugin?: string; defaultShortcut?: Shortcut }
 
 // This is a reference selection, not a mirror of BB's full command catalogue.
-const entries: readonly Entry[] = [
+export const entries: readonly Entry[] = [
   { id: 'thread.new', title: 'New thread', description: 'Start a conversation in this project.', group: 'Threads', essential: true },
   { id: 'thread.search', title: 'Search threads', description: 'Find a conversation by name.', group: 'Threads', essential: true },
   { id: 'thread.previous', title: 'Previous thread', description: 'Move up the visible sidebar threads.', group: 'Threads', essential: true },
@@ -54,17 +54,15 @@ const entries: readonly Entry[] = [
   { id: 'settings.open', title: 'Settings', description: 'Edit shortcuts in the Keyboard section.', group: 'App', essential: false },
   { id: 'history.back', title: 'Go back', description: 'Return to the previous page.', group: 'App', essential: false },
   { id: 'history.forward', title: 'Go forward', description: 'Revisit the next page.', group: 'App', essential: false },
-  { id: 'plugin:git-glance/toggle', plugin: 'git-glance', title: 'Git Glance', description: 'Branches, changes, diffs and recent commits.', group: 'Tools', essential: true, defaultShortcut: { key: 'g', alt: true } },
-  { id: 'plugin:claude-profiles/open-picker', plugin: 'claude-profiles', title: 'Switch model', description: 'Search models, favourites and saved effort.', group: 'Composer', essential: true, defaultShortcut: { key: 'f', alt: true } },
-  { id: 'plugin:claude-profiles/open-switcher', plugin: 'claude-profiles', title: 'Switch Claude account', description: 'Choose the account for this conversation.', group: 'Composer', essential: false, defaultShortcut: { key: 'a', alt: true } },
-  { id: 'plugin:claude-profiles/next-favourite', plugin: 'claude-profiles', title: 'Next favourite model', description: 'Cycle through your saved models.', group: 'Composer', essential: false, defaultShortcut: { key: 'f', alt: true, shift: true } },
-  { id: 'plugin:claude-profiles/show-usage', plugin: 'claude-profiles', title: 'Agent usage', description: 'Compare account allowances and reset times.', group: 'Tools', essential: true, defaultShortcut: { key: 'a', mod: true, shift: true } },
-  { id: 'plugin:skill-loader/pick', plugin: 'skill-loader', title: 'Find a skill', description: 'Search the skill catalogue for this draft.', group: 'Composer', essential: false, defaultShortcut: { key: 's', alt: true } },
-  { id: 'plugin:diff-viewer/open', plugin: 'diff-viewer', title: 'Diff viewer', description: 'Read the checkout’s changes together.', group: 'Tools', essential: false, defaultShortcut: { key: 'd', mod: true, shift: true } },
-  { id: 'plugin:lazygit/open', plugin: 'lazygit', title: 'Lazygit', description: 'Open the full Git interface.', group: 'Tools', essential: false, defaultShortcut: { key: 'g', mod: true, shift: true } },
-  { id: 'plugin:machine-health/toggle', plugin: 'machine-health', title: 'Machine health', description: 'Memory, CPU, battery and running agents.', group: 'Tools', essential: false, defaultShortcut: { key: 'h', alt: true } },
-  { id: 'plugin:caffeine/toggle', plugin: 'caffeine', title: 'Keep awake', description: 'Choose how long this Mac stays awake.', group: 'Tools', essential: false, defaultShortcut: { key: 'k', alt: true } },
-  { id: 'plugin:shortcut-guide/toggle', plugin: 'shortcut-guide', title: 'Shortcut guide', description: 'Open or close this reference.', group: 'App', essential: false, defaultShortcut: { key: '/', alt: true } },
+  { id: 'plugin:git-glance/toggle', plugin: 'git-glance', title: 'Toggle git status', description: 'Browse branches, changes, diffs and commits in Git Glance.', group: 'Tools', essential: true, defaultShortcut: { key: 'g', alt: true } },
+  { id: 'plugin:claude-profiles/open-switcher', plugin: 'claude-profiles', title: 'Switch model', description: 'Search models and favourites, change effort or switch accounts.', group: 'Composer', essential: true, defaultShortcut: { key: 'm', mod: true, shift: true } },
+  { id: 'plugin:claude-profiles/show-usage', plugin: 'claude-profiles', title: 'Show agent usage', description: 'Compare account allowances and reset times.', group: 'Tools', essential: true, defaultShortcut: { key: 'a', mod: true, shift: true } },
+  { id: 'plugin:skill-loader/pick', plugin: 'skill-loader', title: 'Load skill', description: 'Search the skill catalogue for this draft.', group: 'Composer', essential: false, defaultShortcut: { key: 's', alt: true } },
+  { id: 'plugin:diff-viewer/open', plugin: 'diff-viewer', title: 'Open diff viewer', description: 'Read the checkout’s changes together.', group: 'Tools', essential: false, defaultShortcut: { key: 'd', mod: true, shift: true } },
+  { id: 'plugin:lazygit/open', plugin: 'lazygit', title: 'Open lazygit', description: 'Open the full Git interface.', group: 'Tools', essential: false, defaultShortcut: { key: 'g', mod: true, shift: true } },
+  { id: 'plugin:machine-health/toggle', plugin: 'machine-health', title: 'Toggle machine health', description: 'Memory, CPU, battery and running agents.', group: 'Tools', essential: false, defaultShortcut: { key: 'h', alt: true } },
+  { id: 'plugin:caffeine/toggle', plugin: 'caffeine', title: 'Toggle keep-awake controls', description: 'Keep this Mac awake for a set time.', group: 'Tools', essential: false, defaultShortcut: { key: 'k', alt: true } },
+  { id: 'plugin:shortcut-guide/toggle', plugin: 'shortcut-guide', title: 'Show shortcut guide', description: 'Open or close this reference.', group: 'App', essential: false, defaultShortcut: { key: '/', alt: true } },
 ];
 
 function available(binding: Binding, client: { platform: Platform; desktop: boolean }): boolean {
@@ -78,11 +76,11 @@ function available(binding: Binding, client: { platform: Platform; desktop: bool
 
 export function catalogue(data: CatalogueData, client: { platform: Platform; desktop: boolean }): Command[] {
   const enabled = new Set(data.plugins.filter(plugin => plugin.enabled).map(plugin => plugin.id));
-  const bindings = data.bindings.filter(binding => available(binding, client));
+  const bindings = data.bindings.filter(binding => available(binding, client)).reverse();
   const override = (id: string) => data.overrides.find(row => row.command === id && row.platform === client.platform)
     ?? data.overrides.find(row => row.command === id && row.platform === undefined);
   return entries.flatMap(entry => {
-    const binding = [...bindings].reverse().find(row => row.command === entry.id);
+    const binding = bindings.find(row => row.command === entry.id);
     if (entry.plugin ? !enabled.has(entry.plugin) : !binding) return [];
     const custom = override(entry.id);
     let shortcut = custom ? custom.shortcut : binding?.shortcut ?? entry.defaultShortcut ?? null;

@@ -52,15 +52,15 @@ test('search finds a non-essential command and shows its chord', async () => {
 
 test('favouriting survives remount and can be removed from Favourites', async () => {
   const first = render();
-  fireEvent.click(await first.slot.findByRole('button', { name: 'Favourite Git Glance' }));
-  expect(first.slot.getByRole('button', { name: 'Favourite Git Glance' }).getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(await first.slot.findByRole('button', { name: 'Favourite Toggle git status' }));
+  expect(first.slot.getByRole('button', { name: 'Favourite Toggle git status' }).getAttribute('aria-pressed')).toBe('true');
   first.slot.unmount(); first.draft.remove();
   const second = render();
-  await second.slot.findByRole('button', { name: 'Practise Git Glance' });
+  await second.slot.findByRole('button', { name: 'Practise Toggle git status' });
   fireEvent.click(second.slot.getByRole('button', { name: /^Favourites/ }));
   expect(second.slot.queryByRole('button', { name: 'Practise New thread' })).toBeNull();
-  fireEvent.click(second.slot.getByRole('button', { name: 'Favourite Git Glance' }));
-  expect(second.slot.queryByRole('button', { name: 'Practise Git Glance' })).toBeNull();
+  fireEvent.click(second.slot.getByRole('button', { name: 'Favourite Toggle git status' }));
+  expect(second.slot.queryByRole('button', { name: 'Practise Toggle git status' })).toBeNull();
   expect(second.slot.getByText(/Star shortcuts/)).toBeTruthy();
   second.draft.remove();
 });
