@@ -8,11 +8,13 @@ export const scopeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('uncommitted') }),
   z.object({ kind: z.literal('unpushed'), commit: sha.nullable() }),
   z.object({ kind: z.literal('branch') }),
+  /** Everything changed since the thread's latest turn started, committed or not. */
+  z.object({ kind: z.literal('turn') }),
 ]);
 export type Scope = z.infer<typeof scopeSchema>;
 export type ScopeKind = Scope['kind'];
 
-/** A resolved comparison: tree-ish `from` against commit `to`, or against the work tree when `to` is null. */
+/** A resolved comparison: tree-ish `from` against tree-ish `to`, or against the work tree when `to` is null. */
 export const specSchema = z.object({ from: sha, to: sha.nullable(), untracked: z.boolean() });
 export type Spec = z.infer<typeof specSchema>;
 
@@ -70,19 +72,43 @@ const root = z.string().min(1);
 const targetSchema = z.object({ hostId: z.string().min(1), path: z.string().startsWith('/') });
 export const reviewSchema = z.object({ target: targetSchema, scope: scopeSchema });
 export type Review = z.infer<typeof reviewSchema>;
+
+/** A place in the diff to open at. `text` finds the line again after edits above it moved it. */
+export const anchorSchema = z.object({
+  file: z.string().min(1).max(4096),
+  line: z.number().int().min(1).max(9_999_999).nullable(),
+  text: z.string().max(500).nullable(),
+});
+export type Anchor = z.infer<typeof anchorSchema>;
+export const openRequestSchema = reviewSchema.extend({ threadId: z.string().min(1), anchor: anchorSchema.nullable().optional() });
+export type OpenRequest = z.infer<typeof openRequestSchema>;
 const fileInput = { spec: specSchema, path: z.string().min(1), oldPath: z.string().nullable(), untracked: z.boolean() };
 
+/** A thread's latest turn. The host compares with its start only when it recorded this very generation. */
+const turnSchema = z.object({
+  threadId: z.string().min(1),
+  generation: z.number().int().nonnegative(),
+  /** The start is still being recorded. */
+  recording: z.boolean(),
+});
+export type TurnRef = z.infer<typeof turnSchema>;
+
+const checkout = { root, exact: z.boolean().optional() };
+/** `turn` goes with the `turn` scope; null when the thread has had none. */
+const turn = turnSchema.nullable().optional();
 export const hostContract = defineRpcContract({
-  load: { input: z.object({ root, exact: z.boolean().optional(), scope: scopeSchema }), output: loadResultSchema },
-  /** One file's whole patch (to the expanded cap), for "show all" and deferred files. */
-  file: { input: z.object({ root, exact: z.boolean().optional(), ...fileInput }), output: bodySchema },
-  /** Cheap: changes whenever a load could differ. Null when the checkout is not a git work tree. */
-  fingerprint: { input: z.object({ root, exact: z.boolean().optional() }), output: z.string().nullable() },
+  load: { input: z.object({ ...checkout, scope: scopeSchema, turn }), output: loadResultSchema },
+  /** One file's whole patch (to the expanded cap), for "show all" and deferred files. `threadId` finds a turn comparison's objects. */
+  file: { input: z.object({ ...checkout, threadId: z.string().min(1).optional(), ...fileInput }), output: bodySchema },
+  /** Cheap: changes whenever a load of `scope` could differ. Null when the checkout is not a git work tree. */
+  fingerprint: { input: z.object({ ...checkout, scope: scopeSchema.optional(), turn }), output: z.string().nullable() },
+  /** Record the checkout in its current state, as the start of a turn. False when nothing was recorded: no work tree, or a newer turn came first. */
+  startTurn: { input: turnSchema.omit({ recording: true }).extend({ root }), output: z.boolean() },
 });
 
 const thread = { threadId: z.string().min(1), target: targetSchema.optional() };
 export const rpcContract = defineRpcContract({
   load: { input: z.object({ ...thread, scope: scopeSchema }), output: loadResultSchema },
   file: { input: z.object({ ...thread, ...fileInput }), output: bodySchema },
-  fingerprint: { input: z.object(thread), output: z.string().nullable() },
+  fingerprint: { input: z.object({ ...thread, scope: scopeSchema.optional() }), output: z.string().nullable() },
 });

@@ -11,6 +11,8 @@ interface Props {
   file: FileDiff;
   collapsed: boolean;
   view: DiffViewMode;
+  /** Wrap long lines, where the panel is too narrow to show them. */
+  wrap: boolean;
   fetched: Fetched | undefined;
   /** The reader asked for this file's whole patch. */
   wantFull: boolean;
@@ -47,7 +49,7 @@ function Notice({ children }: { children: ReactNode }) {
  * load's budget fetch when expanded and near the viewport; a large file waits
  * for a click.
  */
-export const FileCard = memo(function FileCard({ file, collapsed, view, fetched, wantFull, onToggle, onFetch, onWantFull }: Props) {
+export const FileCard = memo(function FileCard({ file, collapsed, view, wrap, fetched, wantFull, onToggle, onFetch, onWantFull }: Props) {
   const ref = useRef<HTMLElement>(null);
   const [near, setNear] = useState(false);
   useEffect(() => {
@@ -84,7 +86,7 @@ export const FileCard = memo(function FileCard({ file, collapsed, view, fetched,
         : 'error' in body ? <Notice><span className="dv-error">Could not load this diff. {body.error}</span>
           <button type="button" className="dv-link" onClick={() => onFetch(file)}>Retry</button></Notice>
         : body.kind === 'patch' ? <>
-          <Diff patch={body.patch} path={file.path} view={view} overflow="scroll" className="dv-diff" />
+          <Diff patch={body.patch} path={file.path} view={view} overflow={wrap ? 'wrap' : 'scroll'} className="dv-diff" />
           {body.shownLines < body.totalLines && <Notice>
             Showing {body.shownLines.toLocaleString()} of {body.totalLines.toLocaleString()} lines.
             {fetched === undefined && <button type="button" className="dv-link" onClick={() => onWantFull(file.path)}>Show all</button>}

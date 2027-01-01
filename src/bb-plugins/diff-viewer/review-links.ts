@@ -1,21 +1,43 @@
-import { reviewSchema, type Review } from './contracts.ts';
-export type ReviewLink = Review & { threadId: string };
+import { anchorSchema, reviewSchema, type Anchor, type OpenRequest, type Review } from './contracts.ts';
+export type ReviewLink = OpenRequest;
 export const openReviewEvent = 'diff-viewer:open';
 
-export function parseReviewReference(text: string): Review | null {
+const hasControl = (text: string) => Array.from(text).some(char => char < ' ' || char === '\x7f');
+
+/** Query values by name, or null for an unknown or repeated name. A `+` stays a plus, as in `c++`. */
+function parameters(search: string): Map<string, string> | null {
+  const found = new Map<string, string>();
+  for (const part of search.replace(/^\?/, '').split('&')) {
+    const split = part.indexOf('=');
+    const name = split < 0 ? part : part.slice(0, split);
+    if (!['scope', 'file', 'line', 'text'].includes(name) || found.has(name)) return null;
+    found.set(name, split < 0 ? '' : decodeURIComponent(part.slice(split + 1)));
+  }
+  return found;
+}
+
+/** The place a link names: null when it names none, undefined when it is malformed. */
+function parseAnchor(found: ReadonlyMap<string, string>): Anchor | null | undefined {
+  const file = found.get('file'), line = found.get('line'), text = found.get('text');
+  if (file === undefined) return line === undefined && text === undefined ? null : undefined;
+  if (file.startsWith('/') || file.split('/').includes('..') || hasControl(file)) return undefined;
+  if (line !== undefined && !/^\d+$/.test(line)) return undefined;
+  return anchorSchema.safeParse({ file, line: line === undefined ? null : Number(line), text: text ?? null }).data;
+}
+
+export function parseReviewReference(text: string): Review & { anchor?: Anchor } | null {
   if (!text.startsWith('git-review://')) return null;
   try {
     const url = new URL(text);
-    if (!/^host_[a-zA-Z0-9]+$/.test(url.hostname) || url.username || url.password || url.port || url.hash || [...url.searchParams.keys()].some(key => key !== 'scope') || url.searchParams.getAll('scope').length !== 1) return null;
+    if (!/^host_[a-zA-Z0-9]+$/.test(url.hostname) || url.username || url.password || url.port || url.hash) return null;
     const path = decodeURIComponent(url.pathname);
-    if (!path.startsWith('/')) return null;
-    for (let index = 0; index < path.length; index++) {
-      const code = path.charCodeAt(index);
-      if (code < 32 || code === 127) return null;
-    }
-    const kind = url.searchParams.get('scope');
+    if (!path.startsWith('/') || hasControl(path)) return null;
+    const found = parameters(url.search);
+    const anchor = found && parseAnchor(found);
+    if (!found || anchor === undefined) return null;
+    const kind = found.get('scope');
     const parsed = reviewSchema.safeParse({ target: { hostId: url.hostname, path }, scope: kind === 'unpushed' ? { kind, commit: null } : { kind } });
-    return parsed.success ? parsed.data : null;
+    return parsed.success ? { ...parsed.data, ...(anchor ? { anchor } : {}) } : null;
   } catch { return null; }
 }
 

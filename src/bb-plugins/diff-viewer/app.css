@@ -38,17 +38,77 @@
 :is(.dv-scopes button, .dv-icon-button, .dv-index-row, .dv-commit, .dv-file-toggle, .dv-link):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 
 /* A long checkout path wraps, so the branch and range label stay visible. */
-.dv-context { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 0 14px 6px; font-size: var(--text-xs, 12px); min-width: 0; }
+.dv-context { min-height: 18px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 0 14px 6px; font-size: var(--text-xs, 12px); min-width: 0; }
 .dv-repo { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .dv-label { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono, monospace); }
 .dv-muted { color: var(--muted-foreground); }
 .dv-note { margin: 0 12px 6px; padding: 6px 10px; border-radius: 6px; background: var(--muted); color: var(--muted-foreground); font-size: var(--text-xs, 12px); }
 .dv-error { color: var(--destructive-text, var(--destructive)); }
 
-.dv-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 0 12px 24px; border-top: 1px solid var(--border-hairline, var(--border)); container-type: size; }
+.dv-notice-line:empty { display: none; }
+
+/* The view mode follows this width, which the rail coming and going never changes. */
+.dv-body { position: relative; display: flex; flex: 1; min-height: 0; container: dv-body / inline-size; }
+.dv-scroll { --dv-side: 12px; position: relative; flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 0 var(--dv-side) 24px 12px; border-top: 1px solid var(--border-hairline, var(--border)); container-type: size; }
 .dv-blank { margin: 48px 0; text-align: center; color: var(--muted-foreground); }
 /* Scroll past the end, so a jump can bring even the last file's header to the top before its diff loads. */
 .dv-end { margin: 16px 0 0; padding-bottom: max(0px, calc(100cqh - 80px)); text-align: center; font-size: var(--text-xs, 12px); }
+
+/* A linked line: marked, held to be read, then a short fade. */
+.dv-target {
+  position: absolute; left: 12px; right: var(--dv-side); z-index: 1; pointer-events: none;
+  background: color-mix(in oklab, var(--dv-ren) 26%, transparent); box-shadow: inset 2px 0 0 var(--dv-ren); animation: dv-fade .2s ease-out 1.6s forwards;
+}
+@keyframes dv-fade { to { opacity: 0; } }
+.dv-spoken { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Overview rail: 14px beside the cards, fixed in view while they scroll. Bands are 6px wide in the middle; a mixed band is 3px removed beside 3px added. */
+.dv-scroll[data-rail] { --dv-side: 26px; }
+.dv-rail-dock { position: sticky; top: 0; z-index: 3; height: 0; }
+.dv-rail {
+  /* cqh leaves out the scroll's 24px bottom padding. */
+  position: absolute; top: 0; right: calc(-1 * var(--dv-side)); width: 14px; height: calc(100cqh + 24px); overflow: hidden; cursor: default; user-select: none;
+  box-shadow: inset .5px 0 0 var(--border-hairline, var(--border));
+}
+.dv-band { position: absolute; left: 4px; width: 6px; min-height: 2px; border-radius: 1px; opacity: .78; }
+.dv-band[data-kind="add"] { background: var(--dv-add); }
+.dv-band[data-kind="del"] { background: var(--dv-del); }
+.dv-band[data-kind="mixed"] { border-radius: .5px; background: linear-gradient(to right, var(--dv-del) 3px, var(--dv-add) 3px); }
+.dv-rail:hover .dv-band { opacity: .94; }
+.dv-lens {
+  position: absolute; top: 0; left: 1px; right: 1px; border-radius: 2px; will-change: transform;
+  background: color-mix(in oklab, var(--foreground) 9%, transparent); box-shadow: inset 0 0 0 .5px color-mix(in oklab, var(--foreground) 26%, transparent);
+}
+.dv-rail:active .dv-lens { background: color-mix(in oklab, var(--foreground) 14%, transparent); }
+.dv-crosshair { position: absolute; left: 1px; right: 1px; height: 1px; background: var(--foreground); opacity: .45; }
+.dv-rail-tip {
+  position: absolute; right: -6px; display: flex; align-items: center; gap: 6px; max-width: min(280px, 100%); height: 26px; padding: 0 8px;
+  box-sizing: border-box; border-radius: 6px; pointer-events: none; white-space: nowrap;
+  background: var(--popover, var(--background)); color: var(--popover-foreground, var(--foreground));
+  font: 500 11px/1 var(--font-sans); font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 .5px color-mix(in oklab, var(--foreground) 20%, transparent), 0 4px 8px 0 var(--shadow-color, rgb(0 0 0 / .1)), 0 8px 16px 0 var(--shadow-color, rgb(0 0 0 / .1));
+}
+.dv-rail-tip > :not(.dv-rail-tip-name) { flex: none; }
+.dv-rail-tip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dv-rail-tip-line { color: var(--muted-foreground); font-weight: 400; }
+.dv-rail-tip .dv-counts { font-size: 11px; }
+/* Clear of the file index's counts, which end beside the rail. */
+@container dv-body (min-width: 520px) { .dv-rail-tip { right: 92px; } }
+@container dv-body (max-width: 240px) {
+  .dv-scroll[data-rail] { --dv-side: 12px; }
+  .dv-rail-dock { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .dv-target { animation-timing-function: step-end; } }
+/* One colour for every mark, so the lane tells them apart: removed on the left, added on the right. */
+@media (forced-colors: active) {
+  /* Otherwise the browser drops the gradient that draws both lanes. */
+  .dv-band { opacity: 1; forced-color-adjust: none; }
+  .dv-band[data-kind="del"] { left: 2px; width: 4px; background: CanvasText; }
+  .dv-band[data-kind="add"] { left: 8px; width: 4px; background: CanvasText; }
+  .dv-band[data-kind="mixed"] { left: 2px; width: 10px; background: linear-gradient(to right, CanvasText 4px, transparent 4px 6px, CanvasText 6px); }
+  .dv-lens { border: 1px solid Highlight; }
+  .dv-target { outline: 1px solid Highlight; }
+}
 
 /* Commit list (Unpushed) */
 /* One grid, so the sha column fits git's abbreviation length, whatever the repository picks. */
@@ -67,14 +127,23 @@
 .dv-commit[aria-current="true"] .dv-commit-sha { color: var(--dv-ren); }
 .dv-commit-subject { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* File index: one quiet line per file. */
-.dv-index { display: grid; margin: 10px 0 12px; padding: 4px; border: 1px solid var(--border-hairline, var(--border)); border-radius: 8px; }
+/* File index: one quiet line per file. One grid, so added and removed counts each keep a column. */
+.dv-index {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; column-gap: 8px;
+  padding: 6px 0 8px; border-bottom: 1px solid var(--border-hairline, var(--border));
+}
+.dv-index + .dv-note { margin-top: 8px; }
 .dv-index-row {
-  display: flex; gap: 8px; align-items: baseline; min-width: 0; padding: 2px 6px; border: 0; border-radius: 5px;
+  display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; align-content: center; min-width: 0; padding: 2px 6px; border: 0; border-radius: 5px;
   background: transparent; color: inherit; font: inherit; font-size: var(--text-xs, 12px); text-align: left; cursor: pointer;
 }
 .dv-index-row:hover { background: var(--state-hover); }
-.dv-index-row .dv-path { flex: 1; }
+.dv-index-row .dv-counts { display: contents; }
+.dv-index-row :is(.dv-add, .dv-del) { text-align: right; }
+.dv-index-row .dv-add { grid-column: 3; }
+.dv-index-row .dv-del { grid-column: 4; }
+/* Where only the unified view fits, rows are far enough apart to tap. */
+@container dv-body (max-width: 679.98px) { .dv-index-row { min-height: 32px; } }
 
 .dv-status { flex: none; width: 1.4ch; font: 600 11px/1 var(--font-mono, monospace); text-align: center; color: var(--muted-foreground); }
 .dv-status[data-status="added"] { color: var(--dv-add); }
@@ -89,14 +158,16 @@
 .dv-del { color: var(--dv-del); }
 .dv-tag { flex: none; padding: 1px 6px; border-radius: 999px; background: var(--muted); color: var(--muted-foreground); font-size: 11px; }
 
-/* Files: cards in one scroll, each header sticky while its diff passes. */
+/* Files: one scroll, each header sticky while its diff passes. The line between files sits under the earlier one, so a jump shows the header alone. */
 /* minmax(0, 1fr): a wide diff line scrolls inside its file, not the whole list. */
-.dv-files { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-.dv-file { border: 1px solid var(--border); border-radius: 8px; overflow: clip; background: var(--background); }
+.dv-files { display: grid; grid-template-columns: minmax(0, 1fr); }
+.dv-file { overflow: clip; background: var(--background); }
+.dv-file:not(:last-child) { border-bottom: 1px solid var(--border-hairline, var(--border)); }
+.dv-file:not([data-collapsed], :last-child) { padding-bottom: 12px; }
 .dv-file-header { position: sticky; top: 0; z-index: 2; background: var(--background); border-bottom: 1px solid transparent; }
 .dv-file:not([data-collapsed]) .dv-file-header { border-bottom-color: var(--border-hairline, var(--border)); }
 .dv-file-toggle {
-  display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 7px 10px; border: 0;
+  display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 7px 6px; border: 0;
   background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
 }
 .dv-file-toggle:hover { background: var(--state-hover); }
@@ -110,6 +181,7 @@
 @media (pointer: coarse) {
   .dv-scopes button { min-height: 44px; }
   .dv-icon-button { width: 44px; height: 44px; flex: none; }
+  .dv-index-row, .dv-file-toggle { min-height: 44px; }
 }
 
 .dv-chat-review { cursor: pointer; text-decoration: underline; text-decoration-style: dotted; }

@@ -1,0 +1,36 @@
+/* BB's neutral theme tokens, for a page that has none, and the stand-in diff's look. */
+.dv-preview {
+  --canvas: oklch(1 0 0); --ink: oklch(.32 0 0); --primary: oklch(.27 0 0);
+  --muted: color-mix(in oklch, var(--ink) 11%, var(--canvas)); --muted-foreground: oklch(.44 0 0);
+  --border: color-mix(in oklch, var(--ink) 14%, var(--canvas)); --border-hairline: color-mix(in oklch, var(--ink) 14.7%, var(--canvas));
+  --state-hover: color-mix(in oklab, var(--ink) 5.9%, transparent); --shadow-color: hsl(0 0% 20% / .1);
+  --diff-added: oklch(.4 .13 163); --diff-removed: oklch(.4 .17 28); --attention: oklch(.74 .15 80); --timeline-accent: oklch(.55 .1 250);
+  --destructive-text: oklch(.45 .19 25.9);
+  --background: var(--canvas); --foreground: var(--ink); --popover: var(--canvas); --popover-foreground: var(--ink); --ring: var(--primary);
+  --font-sans: "Inter Variable", Inter, system-ui, sans-serif; --font-mono: "Fira Code", ui-monospace, Menlo, monospace; --text-sm: 13px; --text-xs: 12px;
+  display: inline-grid; gap: 12px; padding: 20px; background: var(--canvas); color: var(--ink); font: 13px/1.45 var(--font-sans); color-scheme: light;
+}
+.dv-preview.dark {
+  --canvas: oklch(.195 0 0); --ink: oklch(.81 0 0); --primary: oklch(.82 0 0);
+  --muted: color-mix(in oklch, var(--ink) 16%, var(--canvas)); --muted-foreground: oklch(.78 0 0);
+  --border: color-mix(in oklch, var(--ink) 19.4%, var(--canvas)); --border-hairline: color-mix(in oklch, var(--ink) 21%, var(--canvas));
+  --state-hover: color-mix(in oklab, var(--ink) 13.8%, transparent); --shadow-color: hsl(0 0% 0% / .4);
+  --diff-added: oklch(.77 .17 163); --diff-removed: oklch(.72 .19 22); --attention: oklch(.8 .15 80); --timeline-accent: oklch(.72 .09 250);
+  --destructive-text: oklch(.65 .16 22); color-scheme: dark;
+}
+.dv-preview-width { display: flex; align-items: center; gap: 10px; color: var(--muted-foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
+.dv-preview-width input { width: 240px; accent-color: var(--primary); }
+.dv-preview-panel { overflow: hidden; border: 1px solid var(--border); border-radius: 10px; }
+
+.dvp-diff { font: 12px/18px var(--font-mono); }
+.dvp-separator { height: 28px; padding-inline: 10px; background: var(--muted); color: var(--muted-foreground); font-size: 11px; line-height: 28px; }
+.dvp-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dvp-sides > * { overflow: hidden; }
+.dvp-sides > * + * { border-left: 1px solid var(--border-hairline); }
+.dvp-row { display: flex; height: 18px; white-space: pre; }
+.dvp-number { flex: none; width: 44px; padding-right: 10px; box-sizing: border-box; color: var(--muted-foreground); text-align: right; }
+.dvp-diff[data-overflow="wrap"] .dvp-row { height: auto; min-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dvp-diff[data-overflow="wrap"] .dvp-text { min-width: 0; }
+.dvp-row[data-line-type="change-addition"] { background: color-mix(in oklab, var(--diff-added) 14%, transparent); box-shadow: inset 2px 0 0 var(--diff-added); }
+.dvp-row[data-line-type="change-deletion"] { background: color-mix(in oklab, var(--diff-removed) 14%, transparent); box-shadow: inset 2px 0 0 var(--diff-removed); }
+.dvp-row[data-line-type="buffer"] { background: repeating-linear-gradient(135deg, transparent 0 4px, var(--state-hover) 4px 5px); }

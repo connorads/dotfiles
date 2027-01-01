@@ -3,7 +3,9 @@ import { isAbsolute } from 'node:path';
 import { homedir } from 'node:os';
 import { experimental_defineHostEntry } from '@get-bb/plugin-sdk';
 import { hostContract } from './contracts.ts';
-import { fingerprint, load, loadFile, resolveRepo } from './src/git.ts';
+import { fingerprint, load, loadFile } from './src/git.ts';
+import { resolveRepo } from './src/repo.ts';
+import { startTurn } from './src/turn.ts';
 
 async function reviewRoot(root: string, exact = false): Promise<string> {
   if (!exact) return root;
@@ -19,8 +21,9 @@ async function reviewRoot(root: string, exact = false): Promise<string> {
 export default experimental_defineHostEntry({
   contract: hostContract,
   handlers: {
-    load: async ({ root, exact, scope }) => load(await reviewRoot(root, exact), homedir(), scope),
-    file: async ({ root, exact, ...input }) => loadFile(await reviewRoot(root, exact), homedir(), input),
-    fingerprint: async ({ root, exact }) => fingerprint(await reviewRoot(root, exact), homedir()),
+    load: async ({ root, exact, scope, turn }) => load(await reviewRoot(root, exact), homedir(), scope, turn),
+    file: async ({ root, exact, threadId, ...input }) => loadFile(await reviewRoot(root, exact), homedir(), input, threadId),
+    fingerprint: async ({ root, exact, scope, turn }) => fingerprint(await reviewRoot(root, exact), homedir(), scope, turn),
+    startTurn: ({ root, ...turn }) => startTurn(root, homedir(), turn),
   },
 });

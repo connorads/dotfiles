@@ -1,74 +1,40 @@
 // Host-side git I/O. Runs in the host worker on the checkout's own machine.
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { access, lstat } from 'node:fs/promises';
-import { basename, isAbsolute, join } from 'node:path';
-import type { Body, Commit, FileDiff, LoadResult, Scope, Spec } from '../contracts.ts';
+import { lstat } from 'node:fs/promises';
+import { isAbsolute, join } from 'node:path';
+import type { Body, Commit, FileDiff, LoadResult, Scope, Spec, TurnRef, View } from '../contracts.ts';
 import { isLockfile, compareFiles, planLoad } from './files.ts';
-import { gitEnv } from './git-env.ts';
 import { parsePatch, type ParsedFile } from './patch.ts';
+import { git, mapLimited, resolveRepo, type Repo } from './repo.ts';
 import {
-  branchNote, commitLimit, commitSpec, defaultBranchCandidates, globalFlags, logArgv, parseLog, patchArgv,
+  branchNote, commitLimit, commitSpec, defaultBranchCandidates, logArgv, parseLog, patchArgv,
   pickDefaultBranch, shortRef, statArgv, unpushedTip, untrackedArgv, untrackedListArgv,
 } from './scope.ts';
 import { joinStats, parseStatusPaths, parseUntracked, type StatEntry } from './stat.ts';
 import { displayLimits, expandedLimits, truncatePatch, type Limits } from './truncate.ts';
-
-export interface Repo {
-  kind: 'repo' | 'dotfiles';
-  name: string;
-  /** Directory git runs in: the work tree's top level. */
-  cwd: string;
-  /** Options that select the repository, before the subcommand. */
-  select: string[];
-}
+import { compareNow, readTurn, withRead, withTurn } from './turn.ts';
+import { omittedNote } from './untracked.ts';
 
 /** Files listed per load; past this the scroll stops being readable. */
 const fileLimit = 2_000;
 const untrackedConcurrency = 8;
+const trackedOnly = 'Tracked files only: untracked files under ~ are not scanned.';
 
-export function run(cwd: string, args: string[], okCodes: readonly number[] = [0]): Promise<string> {
-  return new Promise((resolve, reject) => {
-    // GIT_OPTIONAL_LOCKS=0 skips optional index writes; `git diff` ignores it, hence diff.autoRefreshIndex=false in globalFlags.
-    execFile('git', args, {
-      cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 20_000,
-      env: gitEnv({ GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' }),
-    }, (error, stdout, stderr) => {
-      const code = error ? typeof error.code === 'number' ? error.code : -1 : 0;
-      if (okCodes.includes(code)) resolve(stdout);
-      else reject(new Error(stderr.trim() || error?.message || `git ${args[0]} failed`));
-    });
-  });
-}
-const git = (repo: Repo, args: string[], okCodes?: readonly number[]) => run(repo.cwd, [...repo.select, ...globalFlags, ...args], okCodes);
 /** A revision's full sha, or null when it does not resolve. */
 const verify = (repo: Repo, rev: string) =>
   git(repo, ['rev-parse', '--verify', '-q', '--end-of-options', `${rev}^{commit}`], [0, 1, 128]).then(out => out.trim() || null);
 const mergeBase = (repo: Repo, a: string, b: string) => git(repo, ['merge-base', a, b], [0, 1]).then(out => out.trim() || null);
 
-const trimSlash = (path: string) => path.length > 1 ? path.replace(/\/+$/, '') : path;
+interface Comparison { spec: Spec; label: string; commits: Commit[] | null; note: string | null }
+type Resolved = { ok: true } & Comparison | { ok: false; message: string };
+const fail = (message: string) => ({ ok: false as const, message });
 
-/**
- * The checkout's repository, or the bare dotfiles repository when the checkout
- * is the home directory and no repository encloses it (the `lgdf` fallback).
- */
-export async function resolveRepo(root: string, home: string): Promise<Repo | null> {
-  const top = await run(root, ['rev-parse', '--show-toplevel']).then(out => out.trim(), () => null);
-  if (top) return { kind: 'repo', name: basename(top), cwd: top, select: [] };
-  const dotfiles = join(home, 'git', 'dotfiles');
-  if (trimSlash(root) !== trimSlash(home) || !await access(join(dotfiles, 'HEAD')).then(() => true, () => false)) return null;
-  return { kind: 'dotfiles', name: 'dotfiles', cwd: home, select: [`--git-dir=${dotfiles}`, `--work-tree=${home}`] };
-}
-
-type Resolved = { ok: true; spec: Spec; label: string; commits: Commit[] | null; note: string | null } | { ok: false; message: string };
-const fail = (message: string): Resolved => ({ ok: false, message });
-
-async function resolveScope(repo: Repo, scope: Scope, head: string | null, emptyTree: string): Promise<Resolved> {
+async function resolveScope(repo: Repo, scope: Exclude<Scope, { kind: 'turn' }>, head: string | null, emptyTree: string): Promise<Resolved> {
   // The home checkout is all of ~; listing its untracked files would scan every file there.
   const untracked = repo.kind === 'repo';
   if (scope.kind === 'uncommitted') {
     return { ok: true, spec: { from: head ?? emptyTree, to: null, untracked }, label: head ? 'HEAD' : 'empty tree', commits: null,
-      note: untracked ? null : 'Tracked files only: untracked files under ~ are not scanned.' };
+      note: untracked ? null : trackedOnly };
   }
   if (!head) return fail('No commits yet.');
   const [upstream, originHead] = await Promise.all([
@@ -103,16 +69,6 @@ async function resolveScope(repo: Repo, scope: Scope, head: string | null, empty
   if (!branchBase) return fail(`${shortRef(defaultBranch)} shares no history with HEAD.`);
   return { ok: true, spec: { from: branchBase, to: null, untracked }, label: `${shortRef(defaultBranch)}...HEAD + uncommitted`, commits: null,
     note: branchNote({ branchBase, unpushedBase: unpushedBase ?? null, head, defaultBranch }) };
-}
-
-/** Run `task` over `items` with at most `limit` in flight, keeping order. */
-async function mapLimited<T, R>(items: readonly T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = Array.from({ length: items.length });
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) { const index = next++; results[index] = await task(items[index]!); }
-  }));
-  return results;
 }
 
 function bodyOf(parsed: ParsedFile | undefined, limits: Limits): Body {
@@ -161,7 +117,23 @@ async function changedFiles(repo: Repo, spec: Spec): Promise<{ files: FileDiff[]
   return { files, hidden: all.length - entries.length };
 }
 
-export async function load(root: string, home: string, scope: Scope): Promise<LoadResult> {
+const viewOf = async (repo: Repo, comparison: Comparison): Promise<View> => ({ ok: true, ...comparison, ...await changedFiles(repo, comparison.spec) });
+
+/** The turn's start against the current work tree, both as trees, so untracked files compare too. */
+async function turnView(repo: Repo, home: string, turn: TurnRef | null): Promise<View> {
+  if (!turn) return fail('No turn recorded for this thread yet. Recording starts with its next turn.');
+  return withTurn(home, turn.threadId, async start => {
+    // An older start would show earlier turns' edits as this turn's.
+    if (start?.generation !== turn.generation) return fail(turn.recording ? 'Recording the start of this turn. Its changes show once that is done.'
+      : 'The start of the latest turn was not recorded, so its changes are unknown. The next turn is recorded again.');
+    if (start.cwd !== repo.cwd) return fail('The last turn ran in another checkout.');
+    return compareNow(repo, start, (now, both) => viewOf(both, { spec: { from: start.tree, to: now.tree, untracked: false },
+      label: 'start of the last turn', commits: null, note: repo.kind === 'dotfiles' ? trackedOnly : omittedNote(now) }));
+  });
+}
+
+/** `turn` is the thread's latest turn, which the turn scope needs. */
+export async function load(root: string, home: string, scope: Scope, turn: TurnRef | null = null): Promise<LoadResult> {
   const repo = await resolveRepo(root, home);
   if (!repo) return { kind: 'none' };
   const [head, branch, emptyTree] = await Promise.all([
@@ -169,29 +141,29 @@ export async function load(root: string, home: string, scope: Scope): Promise<Lo
     git(repo, ['symbolic-ref', '-q', '--short', 'HEAD'], [0, 1]).then(out => out.trim() || null),
     git(repo, ['hash-object', '-t', 'tree', '/dev/null']).then(out => out.trim()),
   ]);
-  const resolved = await resolveScope(repo, scope, head, emptyTree);
   const base = { kind: repo.kind, name: repo.name, branch };
-  if (!resolved.ok) return { ...base, view: resolved };
-  const { files, hidden } = await changedFiles(repo, resolved.spec);
-  return { ...base, view: { ok: true, spec: resolved.spec, label: resolved.label, commits: resolved.commits, note: resolved.note, files, hidden } };
+  if (scope.kind === 'turn') return { ...base, view: await turnView(repo, home, turn) };
+  const resolved = await resolveScope(repo, scope, head, emptyTree);
+  return { ...base, view: resolved.ok ? await viewOf(repo, resolved) : resolved };
 }
 
 /**
  * A hash that changes when HEAD, the upstream, origin/HEAD, a default-branch
  * candidate, the status or a listed file's size or mtime changes. Status shows the index's blob, not the work tree's,
- * so a second edit to a modified file shows only in its stat data.
+ * so a second edit to a modified file shows only in its stat data. The turn scope adds the latest turn and the recorded one.
  */
-export async function fingerprint(root: string, home: string): Promise<string | null> {
+export async function fingerprint(root: string, home: string, scope?: Scope, turn: TurnRef | null = null): Promise<string | null> {
   const repo = await resolveRepo(root, home);
   if (!repo) return null;
   const untracked = repo.kind === 'repo' ? '--untracked-files=all' : '--untracked-files=no';
-  const [status, refs] = await Promise.all([
+  const [status, refs, start] = await Promise.all([
     git(repo, ['status', '--porcelain=v2', '-z', '--branch', untracked]),
     git(repo, ['for-each-ref', '--format=%(refname) %(objectname) %(symref)', 'refs/remotes/origin/HEAD', ...defaultBranchCandidates]),
+    scope?.kind === 'turn' && turn ? readTurn(home, turn.threadId) : null,
   ]);
   const stats = await mapLimited(parseStatusPaths(status), 32,
     path => lstat(join(repo.cwd, path)).then(info => `${info.size}:${info.mtimeMs}`, () => '-'));
-  return createHash('sha1').update(status).update(refs).update(stats.join('\n')).digest('hex');
+  return createHash('sha1').update(status).update(refs).update(stats.join('\n')).update(scope?.kind === 'turn' ? JSON.stringify([turn, start?.generation]) : '').digest('hex');
 }
 
 function relative(path: string) {
@@ -199,19 +171,34 @@ function relative(path: string) {
   return path;
 }
 
-/** One file's patch, cut only at the expanded limits. */
-export async function loadFile(root: string, home: string, input: { spec: Spec; path: string; oldPath: string | null; untracked: boolean }): Promise<Body> {
+interface FileInput { spec: Spec; path: string; oldPath: string | null; untracked: boolean }
+
+/** One file's patch, cut only at the expanded limits. `threadId` finds the objects of a turn comparison. */
+export async function loadFile(root: string, home: string, input: FileInput, threadId?: string): Promise<Body> {
   const repo = await resolveRepo(root, home);
   if (!repo) throw new Error(`${root} is not a git work tree.`);
+  if (!threadId) return filePatch(repo, input);
+  return withTurn(home, threadId, turn => turn && input.spec.to && turn.tree === input.spec.from
+    ? withRead(repo, turn, input.spec.to, both => filePatch(both, input)) : filePatch(repo, input));
+}
+
+async function filePatch(repo: Repo, { spec, untracked, ...input }: FileInput): Promise<Body> {
   const path = relative(input.path);
-  if (input.untracked) {
+  if (untracked) {
     // Read only a file the listing would show: never an ignored file, nor any file under ~.
-    const listed = repo.kind === 'repo' && input.spec.untracked
+    const listed = repo.kind === 'repo' && spec.untracked
       && parseUntracked(await git(repo, [...untrackedListArgv, '--', path])).some(entry => entry.path === path);
     if (!listed) throw new Error(`Not an untracked file: ${path}`);
     return bodyOf(await untrackedPatch(repo, path), expandedLimits);
   }
   const paths = input.oldPath ? [relative(input.oldPath), path] : [path];
-  const files = parsePatch(await git(repo, patchArgv(input.spec, paths)));
+  const patch = await git(repo, patchArgv(spec, paths)).catch(async cause => {
+    // A later turn or read may have replaced the trees this comparison names.
+    for (const side of [spec.from, spec.to]) {
+      if (side) await git(repo, ['cat-file', '-e', side]).catch(() => { throw new Error('This comparison is out of date. Refresh to load the file.'); });
+    }
+    throw cause;
+  });
+  const files = parsePatch(patch);
   return bodyOf(files.find(file => file.path === path) ?? files[0], expandedLimits);
 }

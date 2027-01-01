@@ -19,3 +19,17 @@ test('ambiguous or malformed review references stay plain text', () => {
     'git-review://user@host_test/work?scope=branch', 'git-review://other/work?scope=branch',
   ]) assert.equal(parseReviewReference(text), null, text);
 });
+
+test('a reference can name the last turn, a file, a line and the text on it', () => {
+  assert.deepEqual(parseReviewReference('git-review://host_test/work?scope=turn')?.scope, { kind: 'turn' });
+  assert.deepEqual(parseReviewReference('git-review://host_test/work?scope=branch&file=src/c++/my%20file.ts&line=42&text=a%20%3D%20b%20%26%20c%3B')?.anchor,
+    { file: 'src/c++/my file.ts', line: 42, text: 'a = b & c;' });
+  assert.deepEqual(parseReviewReference('git-review://host_test/work?file=a.ts&scope=branch')?.anchor, { file: 'a.ts', line: null, text: null });
+});
+
+test('a malformed file, line or text leaves the reference plain', () => {
+  const base = 'git-review://host_test/work?scope=branch';
+  for (const extra of ['&line=4', '&text=x', '&file=', '&file=/etc/hosts', '&file=../x', '&file=a/../../x', '&file=a%0ab', '&file=a&file=b',
+    '&file=a&line=0', '&file=a&line=-1', '&file=a&line=1.5', '&file=a&line=x', '&file=a&line=', '&file=a&line=99999999', '&file=a%GG', `&file=a&text=${'x'.repeat(501)}`])
+    assert.equal(parseReviewReference(base + extra), null, extra);
+});
