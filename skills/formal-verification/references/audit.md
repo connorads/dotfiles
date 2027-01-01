@@ -32,10 +32,11 @@ I/O layer. Bugs in verified systems cluster there (CompCert's front end, the
 shims of IronFleet and Verdi). Report which of these the result leans on.
 The stronger options, when stakes justify them:
 
-- Lean: `lean4checker --fresh` replays the build through the kernel;
-  `comparator` checks a proof against a human-written challenge statement in
-  a sandbox with independent kernels
-  ([Validating Proofs](https://lean-lang.org/doc/reference/latest/ValidatingProofs/)).
+- Lean: `leanchecker --fresh` (bundled with every Lean toolchain since v4.28.0,
+  replacing the archived `lean4checker`) replays the build through the kernel;
+  `lake comparator` checks a proof against a human-written challenge statement
+  in a sandbox (pass `--paranoid` for independent kernels;
+  [Validating Proofs](https://lean-lang.org/doc/reference/latest/ValidatingProofs/)).
 - Model checkers: trace validation or model-based test generation ties the
   spec to the running code; without it, say *design only*.
 - Any verified model of production code: differential testing between model

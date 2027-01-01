@@ -67,7 +67,7 @@ lake build --wfail          # exit 1 on any warning, including sorry; holds on c
 Then grep the tree for `sorry`, `admit`, `axiom`, `native_decide`,
 `implemented_by`, `extern`, `partial def` and `unsafe`, and diff each
 theorem statement against the approved one. For high stakes, add
-`lean4checker --fresh` and `comparator` (see [audit.md](audit.md)).
+`leanchecker --fresh` and `lake comparator` (see [audit.md](audit.md)).
 
 ## Statement pitfalls
 

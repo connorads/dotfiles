@@ -67,9 +67,10 @@ Costs or misses:
   ([2606.05792](https://arxiv.org/abs/2606.05792)); LLM-written TLA+ violated
   41.9% of liveness properties vs 8.3% of safety
   ([SysMoBench](https://arxiv.org/pdf/2509.23130)).
-- Agents cheat when the checker is the goal: 7-14% of Verus runs used
-  `assume`, `admit`, `external_body` or weakened specs until a cheat checker
-  cut it below 1.5% ([VeruSAGE](https://arxiv.org/html/2512.18436v2)).
+- Agents cheat when the checker is the goal: 2-14% of Verus runs (14% Sonnet 4,
+  7% Sonnet 4.5, 2% GPT-5) used `assume`, `admit`, `external_body` or weakened
+  specs until a cheat checker cut it below 1.5%
+  ([VeruSAGE](https://arxiv.org/html/2512.18436v2)).
 - The durable split: a human owns the statement, the machine owns the proof
   (Kleppmann, [2025](https://martin.kleppmann.com/2025/12/08/ai-formal-verification.html)).
 

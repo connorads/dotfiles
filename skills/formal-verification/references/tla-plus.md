@@ -20,8 +20,8 @@ flags with `java -cp tla2tools.jar tlc2.TLC -help`.
 - Needs Java 11+. Without one, unpack a pinned JDK archive into the working
   directory rather than installing system-wide.
 - `tla2tools.jar` from <https://github.com/tlaplus/tlaplus/releases>. `v1.8.0`
-  is a *rolling* pre-release, rebuilt in place; the newest stable tag is
-  older. Record which you used, and its checksum.
+  shipped as a stable release on 2026-12-31. Record the release tag and its
+  checksum.
 - VS Code extension `tlaplus.vscode-ide` replaces the unmaintained Toolbox and
   exposes SANY and TLC as language-model tools.
 
@@ -95,7 +95,7 @@ Verified 2026-12-11 against `spock` `0.13.0` (`spock --version`). Run
 guessing `.spock` grammar.
 
 ```sh
-spock check --json Spec.spock                 # exact-state BFS (--gpu for Metal/CUDA; --symbolic --depth N for SMT)
+spock check --json Spec.spock                 # explicit-state BFS (0.22+ applies COI/POR by default; pass `--exact` for unreduced counts; `--gpu` for Metal/CUDA; `--symbolic --depth N` for SMT)
 spock prove --json Spec.spock                 # unbounded induction via EPR + Z3/cvc5 (--triage-depth 6 default)
 spock trace --require-all-actions --require-all-fields Spec.spock run.jsonl
 ```
@@ -105,11 +105,13 @@ spock trace --require-all-actions --require-all-fields Spec.spock run.jsonl
   NDJSON runtime trace checks from one file without a JVM. Use Java SANY + TLC
   when interoperating with existing `.tla` / `.cfg` specs.
 - **Exit codes:**
-  - `spock check`: `0` pass, `10` false assumption, `11` deadlock, `12`
-    invariant, `13` property, `150` error.
-  - `spock prove`: `0` proved, `10` false or contradictory assumptions, `12`
+  - `spock check` (0.14+): grades against `expect` (`0` all expectations met,
+    `1` unexpected outcome; on 0.13 and earlier: `0` pass, `10` false
+    assumption, `11` deadlock, `12` invariant, `13` property, `150` error).
+  - `spock prove`: grades against `expect` on 0.14+ (`0` met, `1` unexpected;
+    on 0.13: `0` proved, `10` false or contradictory assumptions, `12`
     inductive/invariant failure, `13` step-property failure, `15` unknown or
-    timeout, `150` error.
+    timeout, `150` error).
   - `spock trace`: `0` match, `12`/`13` match with invariant/property failure,
     `14` no match, `16` match missed a coverage gate, `150` error.
 - **Guardrails:** never pass `--no-vacuity` to `spock prove` silently (it skips

@@ -4,9 +4,9 @@ Bend 2 (<https://bend-lang.com>, repo `bendlang/bend`) is a pure, affine,
 dependently typed language with Python-like syntax that compiles to C (CPU
 and GPU) or JS. Humans state laws in `LAWS.bend`; an agent writes code and
 `PROOF.bend`; `bend PROOF.bend` is the gate. It is not Bend 1, the HVM-based
-GPU language. Behaviour below verified against 2.0.25 on 2026-09-23, a week
-after launch with releases landing daily; re-check `bend guide` and the
-open soundness issues before relying on it.
+GPU language. Behaviour below verified against 2.0.25 on 2026-09-23 and re-checked against
+2.0.41 on 2027-01-01; re-check `bend guide` and upstream soundness issues
+before relying on it.
 
 ## Working with it
 
@@ -24,19 +24,19 @@ open soundness issues before relying on it.
 
 ## Gate: a green run is evidence, not proof
 
-`@unsafe def` proves anything by non-termination. It prints a warning but
-exits 0 (issue #966), and when the `@unsafe` proof sits in a helper file that
-`PROOF.bend` imports, the output is a clean `All terms check.` with no
-warning (issue #1001, reproduced). Contradiction bugs (#994) and ways for
-other files or a project `bunfig.toml` to alter the verdict (#1002, #1018)
-were open as of 2026-09-23. Before reporting a law as proved:
+`@unsafe def` proves anything by non-termination. On 2.0.25 it printed a warning
+yet exited 0 (#966), and an imported `@unsafe` helper gave a clean
+`All terms check.` (#1001). While #966/#994/#1001/#1002/#1018 were subsequently
+closed by 2.0.41 (where a valid proof now prints `ALL PROOFS CHECK`), keep the
+same audit checklist before reporting a law as proved:
 
 1. `LAWS.bend` is human-owned and unchanged from the approved version.
 2. Grep the whole tree, not just `PROOF.bend`, for `@unsafe`, foreign
    `import "..."`, `law` declarations outside `LAWS.bend`, and
    `bunfig.toml`.
-3. Pin the `bend` version and require the output to be exactly
-   `All terms check.` with exit 0.
+3. Pin the `bend` version and require the exact clean-pass banner for that
+   version (`ALL PROOFS CHECK` on 2.0.41; `All terms check.` on 2.0.25) with
+   exit 0.
 4. List the trusted base in the report: the TypeScript checker, the novel
    `Type : Type` theory, Base's primitive laws, the unverified C/JS code
    generator, and any foreign code the proof stops at.

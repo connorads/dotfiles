@@ -27,10 +27,10 @@ statements and quiet escape hatches. Every rule below guards one of those.
 
 ## Pick the lightest method that answers the question
 
-Default to property-based tests, fuzzing, fault injection or deterministic
-simulation - the `testing` skill owns those. Reach for formal methods when
-the input or interleaving space is too large to sample and a missed case is
-expensive:
+Default to property-based tests (`testing`), fuzzing (`test-coverage`), or
+fault injection and deterministic simulation (`verification`). Reach for formal
+methods when the input or interleaving space is too large to sample and a
+missed case is expensive:
 
 - concurrent or distributed protocol designs: model check (TLA+ or Spock by
   default)
