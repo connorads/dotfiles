@@ -22,10 +22,10 @@ For prose under my name, including PR descriptions, use `~/git/voice/plugins/voi
 - Use `pnpm <script>` and `pnpm dlx`. Never use `npm` or `npx`. Use `bun` only where already adopted.
 - Scaffold Actions with `mise generate github-action` and use `jdx/mise-action@v4`.
 - Keep package install-script protections on. Ask before allowing any package. See `supply-chain-hardening`.
-- Check the injected host or run `hostname` before applying machine rules. Bind previews and development servers to `127.0.0.1`.
+- Check host before applying machine rules. Bind previews and dev servers to `127.0.0.1`.
 - On a Tailscale host, share interactive previews via `tsp up <port>`. Give the printed HTTPS URL. Run `tsp down <port> --yes` when stopping.
 - Close disposable Playwright sessions with `playwright-cli -s=<name> close`. Use `close-all` only if every session is disposable.
-- Use `cua-driver` only for desktop automation explicitly requested in this conversation. Never use it to bypass a denied path, missing API or disabled connector.
+- Use `cua-driver` only for explicitly requested desktop automation. Never bypass denied paths, missing APIs or disabled connectors.
 - For authorised desktop work, run `cua-driver list-tools` and `cua-driver call --text get_guide '{"topic":"overview"}'`. Prefix live calls with `CUA_OK=1`. Finish with `end_session`. Never stop the shared daemon.
 
 ## Credentials and deletion
@@ -53,7 +53,7 @@ State any real account-ban or legal risk once inline without refusing or blockin
 Sketch types, workflows and ports before substantial implementation. Follow local conventions. Justify changes to conventions and update all uses together.
 Compare alternatives before major or hard-to-reverse decisions. See `design-forking`.
 Use `architecture` for domain boundaries, error design and hard-to-test code. Use `typescript` for TypeScript-specific conventions.
-Before changing an exposed API, CLI, configuration, route, stored format or package, establish compatibility needs with me. Reuse decisions already made.
+Establish compatibility needs before changing exposed APIs, CLIs, configs, routes, stored formats or packages. Reuse prior decisions.
 Never assume there are no external callers. Without compatibility, update callers and remove obsolete paths. Avoid unrequested shims and silent fallbacks.
 If compatibility is required, use expand-migrate-contract with a deletion condition. See `refactoring`. Record the decision in the commit.
 Prefer TDD for behaviour changes. See the failure, make it pass, then refactor. Test public behaviour and avoid mocks by default.
@@ -65,9 +65,9 @@ Report required checks as passed, failed or skipped. Zero matches or a missing p
 Show commit boundaries and checks in implementation plans.
 Use `verification` for ambiguous evidence, local stand-ins and writing per-repo verification skills.
 Keep docs and code consistent. Write standing rules in the present tense. Record history and rationale in commits or ADRs. Supersede changed ADRs.
-In a config file (`.config/mise/config.toml`, `.config/nix/**`) the default home for the why is the commit message. A comment is earned only by a trap: an external fact the line cannot express, which would cause a wrong action if unknown. Restating the setting, naming what the change replaced, or repeating what `AGENTS.md` already says all fail that test. Section banners and file headers are navigation, not comments.
+In config files (`.config/mise/config.toml`, `.config/nix/**`), put rationale in commit messages. Comments earn space only for external traps that would cause wrong actions. Never restate settings, replacements or `AGENTS.md` rules. Section banners are navigation.
 Encode rules in types, linters, tests or hooks where practical. Use `mechanical-enforcement` for selection and `hk` for wiring.
-After any non-trivial research spike that verifies durable external primary sources, capture those URLs via `~/git/kb/skills/kb/scripts/kb-session.py --vault ~/git/kb capture --slug <slug> --url <url>` (or `--stdin`) without waiting to be asked. Never write directly into `~/git/kb/inbox/` from another repo or write raw agent notes straight into `~/git/kb/notes/`.
+After verifying durable external sources in research, capture URLs unprompted via `~/git/kb/skills/kb/scripts/kb-session.py --vault ~/git/kb capture --slug <slug> --url <url>` (or `--stdin`). Never write directly into `~/git/kb/inbox/` or `~/git/kb/notes/`.
 Propose durable skill changes as a diff. Only trivial verified facts may be applied directly. Always propose new skills and trigger changes first.
 
 ## Git
@@ -77,10 +77,12 @@ Propose durable skill changes as a diff. Only trivial verified facts may be appl
 - A pathspec commits the whole working file. A bare commit takes the entire index. Isolate your changes before committing.
 - Commit each coherent, verified change before finishing a turn. Never silently defer commits around sibling dirt. End with an explicit `Uncommitted` note if any edits remain uncommitted.
 - Separate moves from content changes. Amend only unpushed commits after checking `git log @{u}.. --oneline`.
-- Auto-push finished commits on non-deploying personal `connorads/*` repos (`dotfiles`, `voice`, `kb`, `skills-private`, etc.). Hold pushes on auto-deploying `main`/`master` repos (Wrangler, Vercel, Workers Builds), client or shared-org repos, and non-default branches unless asked to push, ship or update an open PR.
+- Auto-push finished commits on non-deploying personal `connorads/*` repos (`dotfiles`, `voice`, `kb`, `skills-private`). Hold pushes on auto-deploying defaults, client or shared-org repos and non-default branches unless asked.
 - On single-owner personal repos, push directly to `main`/`master` when shipping instead of opening a PR.
 - Use `gh` for issues and PRs. Include `Closes #NO` in the commit when fixing a mentioned issue.
 - Pass multiline messages via stdin and a quoted heredoc. Use repeated `-m` if needed. Never embed heredocs in command substitutions.
 - Attach PR evidence with `gh pr create --attach <file>` or `gh pr edit --attach <file>`. Use `gh-attach` for reviews and discussions.
 - Use `gh stack` for dependent PRs. Read `skl preview gh-stack` first. The interactive interface can hang.
+- Split independent bug fixes, destructive rewrites and team-decision DX changes from refactors or optimisations with zero overlap.
+- After review fixes or live CI, reply with the fix SHA, resolve threads and update planned testing lines to facts.
 - Never merge a PR or stack unprompted. Stop at PR open, checks green. An approved plan or a request to ship gives no merge permission. Merge only when explicitly asked in this conversation, using a lone `gh pr merge` or `gh stack merge` command so the approval prompt can confirm it.
