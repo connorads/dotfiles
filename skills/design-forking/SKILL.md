@@ -33,9 +33,7 @@ Assign each candidate a different **axis** of structural difference. Menu (pick 
 - **Buy or adopt** - an existing library, platform feature, or service instead of building.
 - **Analogy** - steal the structure from a *named* adjacent domain (how would a ledger, a compiler, a cache shape this?). Intermediate distance works; a random domain hurts.
 
-**Mechanism ban**: after sketching each candidate, name its central mechanism and forbid it for the next candidate. This is the strongest defence against centroid drift.
-
-For one-way doors, generate candidates in parallel subagents with fresh contexts - none may see the others or your leaning. Inline sequential generation with the mechanism ban is fine for smaller forks.
+**Mechanism ban**: for inline sequential forks, list one-line candidates first, name each candidate's central mechanism, and forbid it for the next candidate before expanding. For parallel one-way-door subagents (whose contexts stay blind to each other), assign each agent a distinct axis and prohibited mechanism from the coordinator up front, and reject and regenerate duplicates on collection.
 
 Fidelity: sketch level - the interface as its callers see it, the failure modes, the migration cost. Step 3 says when to build instead.
 
@@ -81,12 +79,12 @@ The steps above are your scaffolding; the reader gets their fruits, never a narr
 
 ## Worked example (compressed)
 
-Decision: search results and the RSS feed apply visibility rules independently and have drifted before.
+Decision: persist user activity streaks as a materialised column vs derive them on read from event logs.
 
-- Gate: silent divergence, user-facing - one-way door. Fork.
-- Frame: "the two surfaces must apply identical visibility rules", not "where do we put the shared function".
-- Candidates: (a) shared predicate module both call - locus: code seam. Ban "shared function". (b) Differential test seeding fixtures and asserting both surfaces return the same set - locus: test; catches drift in the *queries* too, which (a) cannot. (c) One visibility-filtered view/query both read - locus: data layer. (d) Null: RSS is low-traffic; delete it and serve search-backed links.
-- Converge: (b) wins now (no production change, widest drift coverage); graft (a) behind it later. (d) rejected: RSS has committed subscribers - stated, recorded.
+- Gate: schema contract coupled to writers, backfills, and analytics queries - one-way door (costly to reverse once shipped). Fork.
+- Frame: "every surface reads consistent timezone-aware streak counts under retries and late events", not "which column to add".
+- Candidates: (a) materialised streak table updated in the write transaction - locus: write-side state. Ban "mutable counter". (b) Derived SQL view/query over immutable activity events - locus: read-time computation; zero drift on late events. (c) Async projection consumer with idempotent replay - locus: event-driven read model. (d) Null: show raw active-day count in the last 7 days with no streak state machine.
+- Converge: spike (a) and (b) against real event volume; (b) wins at current scale (no backfill or drift), with (c) ready if read latency outgrows indexes. (d) rejected: product requires consecutive-day streaks - stated, recorded.
 
 ## Anti-patterns
 
@@ -94,7 +92,7 @@ Decision: search results and the RSS feed apply visibility rules independently a
 - Skipping the gate because the task looks simple.
 - Judging while generating, or the generator picking its own winner on a one-way door.
 - Merging a spike because it works. Its silent decisions ship with it unexamined.
-- Reaching for temperature or "be creative" phrasing - weak levers; axes and bans are the strong ones.
+- Relying on temperature, or on "be creative" phrasing alone - temperature barely helps, and explicit divergence cues work on top of structural axes and bans, not instead of them.
 - A null candidate written as a strawman and dismissed unexamined.
 - Narrating the methodology in the answer - jibber-jabber. The reader gets the comparison and the justification, not the ceremony that produced them.
 
