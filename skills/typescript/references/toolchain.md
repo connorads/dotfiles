@@ -9,9 +9,10 @@ typescript 6.0.3, node 24.19.0 and 26.8.1, deno 2.9.5, bun 1.3.14).
 ## What TS 7 is
 
 Go-native compiler, `tsc` only - no `tsserver` binary, editor tooling is LSP-based. Legacy
-`ts.createProgram` is gone; `typescript` 7.1.2 and `tsrs` 7.1.0 both ship the modular JS API
-(`./sync`, `./async`, `./ast`, `./fs`, `./path`, `./proto`, `./wasm`, verified 2026-12-18), which
-replaces TS 7.0's `typescript/unstable/*` path. `@typescript/native-preview` (`tsgo`) is frozen at
+`ts.createProgram` is gone; `typescript` 7.1.2 ships the modular JS API
+(`./sync`, `./async`, `./ast`, `./fs`, `./path`, `./proto`, `./wasm`) while `tsrs` 7.1.0 ships the six
+non-Wasm paths (`./sync` through `./proto`, with WebAssembly in the separate `@tsrs/wasm` package,
+verified 2027-01-01), replacing TS 7.0's `typescript/unstable/*` path. `@typescript/native-preview` (`tsgo`) is frozen at
 `7.0.0-dev.20260707.2`, nightlies publish as `typescript@next`, and both run the same engine.
 
 ### Rust and Bun checkers (`tsrs` and `bun check`)
@@ -48,7 +49,10 @@ normal project command reports it at the original location and fails.
 ## TS 6.0 defaults, and the config tsc will not show you
 
 `strict: true`, `target: es2025`, `types: []` and `noUncheckedSideEffectImports` are **TS 6.0**
-behaviour, identical on 6.0.3 and 7.0.2, so a repo skipping 6 meets all four at once. `types: []`
+behaviour, identical on 6.0.3 and 7.0.2, so a repo skipping 6 meets all four at once. On TS 7.1.2
+and `tsrs` 7.1.0, the default `target` moved to `es2026`, which types APIs such as `Math.sumPrecise`
+and `Iterator.concat` that Node 24 lacks (`Math.sumPrecise` also throws on Node 26.15.1), so pin
+explicit `target` and `lib` to `es2025` on the Node 24 floor. `types: []`
 makes a bare `process.env` a `TS2591` until `types: ["node"]` is spelled;
 `noUncheckedSideEffectImports` makes `import "./x.css"` a `TS2882`. `rootDir` defaults to `./`, so
 a project with `outDir` and no explicit `rootDir` reports `TS5011` (carrying the `aka.ms/ts6` link),
@@ -65,11 +69,14 @@ options, so it cannot reveal what a sparse config resolves to.
 
 ## The lib ceiling
 
-Year libs stop at `es2025`; past that only the `esnext.*` family exists, there is no `es2026`, and
-a wrong value is `TS6046` listing every legal one, printed *after* the source diagnostics, so piping
-through `head` hides it. `lib: ["es2025"]` under-declares node 24: `DisposableStack` and
-`Array.fromAsync` are live in that runtime and absent from the lib, so correct code is rejected,
-while `es2025,esnext.disposable,esnext.array` compiles both and still rejects `Temporal`. A bare
+Year libs stop at `es2025` on TS 6.0/7.0 and at `es2026` on TS 7.1 (verified 2027-01-01 on
+`typescript` 7.1.2 and `tsrs` 7.1.0, which also ship seven `es2026.*` sublibs); a wrong value is
+`TS6046` listing every legal one, printed *after* the source diagnostics, so piping through `head`
+hides it. `es2026` adds `Array.fromAsync`, `Math.sumPrecise`, and `Iterator.concat` while still
+omitting `DisposableStack` and `Temporal`, so it over-declares Node 24. `lib: ["es2025"]`
+under-declares node 24: `DisposableStack` and `Array.fromAsync` are live in that runtime and absent
+from the lib, so correct code is rejected, while `es2025,esnext.disposable,esnext.array` compiles
+both and still rejects `Temporal`. A bare
 `esnext`, and equally `target: esnext` with no `lib` key at all, types `Temporal` into existence
 while node 24's global is `undefined`, giving code that typechecks and throws `ReferenceError`.
 Two sublibs re-open it alone because each carries `/// <reference lib="esnext.temporal" />`:
@@ -102,8 +109,8 @@ materialises that default, so a repo-level assertion is the only catch.
 
 **Floor: node 24.** Node runs `.ts` by stripping types, with no type checking at all - a file the
 project's own tsc rejects prints its wrong answer at exit 0 - and it ignores `tsconfig.json`
-entirely, `paths` included; a directory whose `package.json` names no `"type"` adds a
-`MODULE_TYPELESS_PACKAGE_JSON` warning to every run. A `.ts` script outside the tsconfig `include`
+entirely, `paths` included; a directory whose `package.json` names no `"type"` emits a
+`MODULE_TYPELESS_PACKAGE_JSON` warning when Node reparses ESM syntax. A `.ts` script outside the tsconfig `include`
 is gated by nothing, so give the scripts directory its own tsconfig. Node 26 (Active LTS 2026-10-28)
 ships `Temporal` on by default and has no `--experimental-transform-types` - the flag is
 `bad option`, exit 9 - so under it `erasableSyntaxOnly` is the only thing keeping a script

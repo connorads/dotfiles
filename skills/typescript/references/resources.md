@@ -137,8 +137,8 @@ the pure core, because the purity ban is scoped by path.
 Temporal (the date API, not the durable-execution engine) is typed ahead of the runtime:
 `Temporal.Instant` needs `lib: [..., "esnext.temporal"]` or the namespace is `TS2503:
 Cannot find namespace 'Temporal'`, and with that lib the same code compiles at exit 0
-while `typeof Temporal` is `undefined` on the current runtime floor. The next runtime line ships it
-unflagged and reaches Active LTS on 2026-10-28, the floor for a domain type. The port
-is worth keeping past that date: the current runner bundles fake timers,
-whose shipped code holds zero occurrences of `Temporal`, so `vi.useFakeTimers()` freezes
-`Date.now()` and leaves `Temporal.Now` on the wall clock, silently.
+while `typeof Temporal` is `undefined` on Node 24. Node 26 (Active LTS) ships it
+unflagged as the floor for a domain type (see `toolchain.md`). The `Now` port is
+still worth keeping past that floor: purity, explicit dependencies, and runner-agnostic
+tests beat relying on global fake timers (note that Vitest 5.1+ fake timers now freeze
+`Temporal.Now` as well as `Date.now()`).
