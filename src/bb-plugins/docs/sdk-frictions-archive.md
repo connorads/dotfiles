@@ -35,6 +35,8 @@ Search this file before logging a new friction so resolved or declined patterns 
 | Global instruction loading has no XDG configuration path | Won't request | none | `<dataDir>/AGENTS.md` uses plain `fs.readFileSync`, so symlinking `~/.bb/AGENTS.md` to `~/.config/bb/AGENTS.md` keeps the source file in XDG without upstream changes. |
 | An archived thread was still listed | Stale and unverified | none | Omitted surface and active filters; default CLI and active sidebar exclude archived threads while unfiltered SDK queries include them by design. |
 | Inline visualisations look plain next to T3 Code | Dropped (vague) | none | No concrete visual requirement or target example specified. |
+| `openThreadPanel` always declines in an app overlay | Resolved / won't expand | none | Command-context `openPanel` covers Fork, `openThreadPanel` is retired, and its replacement documents its surface scope; event-driven overlay hook declined as low priority. |
+| Builtin plugins ship source maps without sources | Low impact | none | Desktop 0.52.1 ships 74 maps whose source paths do not resolve inside the bundle; dropped as low impact. |
 
 ## Merged duplicates
 

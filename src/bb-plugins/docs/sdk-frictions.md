@@ -460,19 +460,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: a non-exclusive row accessory slot, for example `app.slots.threadRowAccessory({ id, component })` with `{ thread }` props, placed on the provider icon or before the title.
 - Evidence: `claude-profiles/ui/badges/rows.ts`
 
-### `openThreadPanel` always declines in an app overlay
-
-- Found: 2026-10-23, fork, bb 0.46.1, SDK 0.6.37
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: partial
-- Category: sdk-gap
-- Upstream: none
-- Wanted: open a fork in the focused thread's side panel after a keyboard command.
-- Gap: Overlays still cannot reach the focused thread's panel, because they mount outside the route and get a controller that always declines. The original keyboard-command case is supported through the command context's panel. openThreadPanel is retired, and its replacement documents its surface scope. Event-driven overlays still have no focused-panel hook.
-- Workaround: take `openPanel` from the command, message action or thread menu context. These use the host's focused-thread opener: [app.tsx](../fork/app.tsx). Git Glance events. The app-overlay opener returned false in a live browser test.
-- Ask: back `useBbNavigate().openThreadPanel` with the same focused-thread opener everywhere, or document the overlay limit on the hook.
-- Evidence: isolated bb 0.46.1 server and browser repro, commit `9cca0d22`
-
 ### Workflow worker row accessories
 
 - Found: 2026-10-21, claude-profiles, SDK 0.6.37
@@ -1281,18 +1268,18 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: Document the reload-drain hazard on `updateSettings` or decouple post-update plugin reload from the calling HTTP request lifecycle.
 - Evidence: @thread:thr_gphz9jr2wb, BB `0.52.1` / `main` plugin reload drain path
 
-### Automation automatic pauses need persistent alerts
+### Recurring automation disables and repeated failures need persistent alerts
 
-- Found: 2026-11-06, bundled automations and push-notifications plugins.
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
+- Found: 2026-11-06, bundled automations and push-notifications plugins
+- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (observed)
 - Status: partial
 - Category: app-bug
 - Upstream: none
-- Wanted: notice when repeated failures stop a recurring schedule.
-- Gap: After two quick retries a failing recurring automation waits for its next slot and stays enabled. The KB automation shows this: three failures in a row on 17 and 21 December, then normal scheduled runs. Automations are still disabled when a target thread is unusable or the project is gone, and on main when access is refused. None of those paths emits a dedicated event or notification. A small plugin could bridge the gap, because Automations exposes a changed event and list, and push-notifications accepts sends.
-- Workaround: inspect Automations periodically. An hourly script monitor was tested, then removed because it repeats alerts and depends on the same scheduler.
-- Ask: emit an automation-paused event and retain one unread alert with the task, failure reason and Resume action. Route that event through configured notification channels.
-- Evidence: bundled automations/dist/server.js (recordAutomationFailure), automations/dist/app.js (Paused group), push-notifications/dist/server.js (thread.failed subscription).
+- Wanted: receive a persistent notification when a recurring automation is automatically disabled or keeps failing across scheduled slots.
+- Gap: Repeated failures no longer pause a recurring automation after two quick retries; it waits for its next slot while staying enabled, with no automation-level failure summary. Automations are still disabled silently when a target thread is unusable, the project is missing, or (on `main`) access is refused. None of those transitions emits a dedicated event or pushes a notification.
+- Workaround: inspect Automations periodically.
+- Ask: emit dedicated automation-disabled and repeated-failure events, retain one unread alert with task, failure reason, and action, and route both through configured notification channels.
+- Evidence: bundled `automations/dist/server.js` (`recordAutomationFailure`), `automations/dist/app.js`, `push-notifications/dist/server.js` (`thread.failed` subscription)
 
 ### Automation-origin follow-ups cannot create schedules
 
@@ -1481,5 +1468,3 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ## Unconfirmed signals
 
 <!-- One-line unconfirmed leads only. Never append ### entries here; place structured entries in the matching section above. -->
-
-- Builtin plugins ship source maps without sources. (2026-10-02 Claude transcript)
