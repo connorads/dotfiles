@@ -475,8 +475,8 @@ export default definePluginApp(app => {
     id: 'toggle-board',
     title: 'Toggle swarm board',
     isAvailable: ({ threadId }) => threadId !== null,
-    run: ({ experimental_panel }) => {
-      experimental_panel.toggleTab({ tab: boardTab, title: 'Swarm' });
+    run: ({ panel }) => {
+      panel.toggleTab({ tab: boardTab, title: 'Swarm' });
     },
   });
 });

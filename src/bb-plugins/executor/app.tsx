@@ -2,7 +2,7 @@ import { AppDeck, AppPanel, ToolRepair } from './deck.tsx';
 import type { View } from './src/apps.ts';
 import { useEffect, useRef, useState } from 'react';
 import {
-  definePluginApp, useBbNavigate, useRealtime, useRealtimeConnectionState, useRpc,
+  definePluginApp, experimental_useAppPanel, useRealtime, useRealtimeConnectionState, useRpc,
   type PluginMessageDirectiveProps,
 } from '@get-bb/plugin-sdk/app';
 import { registerThreadHeaderChip } from '@bb-plugins/chip/header';
@@ -77,11 +77,17 @@ function Settings() {
   return <ExecutorSettings />;
 }
 
+const appTab = {
+  id: 'executor-app',
+  context: { kind: 'thread' as const },
+  availability: 'action' as const,
+};
+
 function ExecutorView({ attributes, message }: PluginMessageDirectiveProps) {
   const rpc = useRpc<typeof rpcContract>();
   const client = useRef(rpc);
   client.current = rpc;
-  const navigate = useBbNavigate();
+  const panel = experimental_useAppPanel();
   const id = attributes.id;
   const threadId = message.threadId;
   const [view, setView] = useState<View | null>();
@@ -101,7 +107,7 @@ function ExecutorView({ attributes, message }: PluginMessageDirectiveProps) {
       <AppDeck
         threadId={threadId}
         apps={view.apps}
-        openPanel={() => navigate.openThreadPanel({ actionId: 'executor-app' })}
+        openPanel={() => panel.openTab({ tab: appTab, title: 'MCP App' })}
         request={(appId, request) => rpc.call('appRequest', { ...request, id: appId, threadId })}
       />
     )}
@@ -110,7 +116,7 @@ function ExecutorView({ attributes, message }: PluginMessageDirectiveProps) {
 
 export default definePluginApp(app => {
   app.slots.messageDirective({ id: 'executor-view', component: ExecutorView });
-  app.slots.threadPanelAction({ id: 'executor-app', title: 'MCP App', component: AppPanel, layout: 'flush' });
+  app.slots.experimental_tab({ ...appTab, title: 'MCP App', icon: 'Plug', component: AppPanel, layout: 'flush' });
   app.slots.experimental_appOverlay({ id: 'popover', component: Overlay });
   registerThreadHeaderChip(app, { id: 'chip', title: 'Executor connection', component: ExecutorChip });
   app.slots.settingsSection({ id: 'connections', component: Settings });

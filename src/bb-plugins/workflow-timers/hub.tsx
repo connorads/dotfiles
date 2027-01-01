@@ -175,7 +175,8 @@ function LiveActivity({ composerKey, tree, items, partial, anchor }: {
   const context = useBbContext();
   const origin = composers.find(handle => handle.key === composerKey);
   // A split pane can open the tree for a thread other than the one in view.
-  const thread = !origin ? context.threadId : origin.scope.kind === 'new-thread' ? null : origin.scope.threadId;
+  const thread = !origin ? context.threadId
+    : origin.scope.kind === 'thread' || origin.scope.kind === 'queued-message' ? origin.scope.threadId : null;
   const project = origin?.scope.kind === 'new-thread' ? origin.scope.projectId : thread === context.threadId ? context.projectId
     : items.find(row => row.threadId === thread)?.projectId ?? null;
   // The button label and its action share this draft. A submitting composer would drop the insert.

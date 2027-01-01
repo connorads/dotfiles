@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   experimental_Icon as Icon,
   experimental_copyToClipboard,
-  useBbNavigate,
+  experimental_useAppPanel,
   useRpc,
   type PluginMessageDirectiveProps,
 } from '@get-bb/plugin-sdk/app';
@@ -508,7 +508,7 @@ export function WhatsAppDraftEditor({
 
 export function WhatsAppDraftCard({ attributes, message }: PluginMessageDirectiveProps) {
   setClient(useRpc<typeof rpcContract>());
-  const navigate = useBbNavigate();
+  const panel = experimental_useAppPanel();
   const { drafts } = useWhatsApp();
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -564,7 +564,10 @@ export function WhatsAppDraftCard({ attributes, message }: PluginMessageDirectiv
       draft={draft}
       compact
       onOpenPanel={() => {
-        navigate.openThreadPanel({ actionId: 'drafts' });
+        panel.openTab({
+          tab: { id: 'drafts', context: { kind: 'thread' }, availability: 'action' },
+          title: 'WhatsApp drafts',
+        });
       }}
     />
   );

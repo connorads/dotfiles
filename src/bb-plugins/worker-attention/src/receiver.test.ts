@@ -27,7 +27,7 @@ test('thread changes and reconnection clear only settled notices until the recei
     } } },
   } });
   for (const threadId of pending) {
-    show({ cue: 'Question', threadId, interactionId: 'request-' + threadId, title: 'Choose', open() {} }, sdk);
+    show({ cue: 'Question', threadId, interactionId: 'request-' + threadId, title: 'Choose', open() {} }, sdk as unknown as PluginBrowserBbSdk);
   }
   await setImmediate();
   assert.deepEqual(reads, ['first', 'second']);

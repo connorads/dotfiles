@@ -103,8 +103,10 @@ export default definePluginApp((app) => {
     actions: [{ id: 'whatsapp', component: DraftWhatsApp }],
   });
   app.slots.messageDirective({ id: 'whatsapp-draft', component: WhatsAppDraftCard });
-  app.slots.threadPanelAction({
+  app.slots.experimental_tab({
     id: 'drafts',
+    context: { kind: 'thread' },
+    availability: 'action',
     title: 'WhatsApp drafts',
     icon: 'MessageSquare',
     layout: 'flush',

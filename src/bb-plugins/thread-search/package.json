@@ -30,7 +30,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@get-bb/plugin-sdk": "0.6.271",
+    "@get-bb/plugin-sdk": "catalog:",
     "@testing-library/react": "catalog:",
     "@types/better-sqlite3": "catalog:",
     "@types/node": "catalog:",

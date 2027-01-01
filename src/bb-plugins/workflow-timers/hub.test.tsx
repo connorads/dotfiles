@@ -160,7 +160,7 @@ test('BB composer and overlay slots share activity and append a repair without s
   const app = await loadPluginApp(() => import('./app'));
   const banner = app.composerCustomizations[0]?.banners?.[0];
   if (!banner) throw new Error('Missing composer banner');
-  const composer = { scope: { kind: 'thread' as const, threadId: 'owner' }, text: 'Keep me' };
+  const composer = { scope: { kind: 'thread' as const, threadId: 'owner', projectId: 'atlas', environmentId: null }, text: 'Keep me' };
   const failed = {
     id: 'release', parentId: null, threadId: 'owner', kind: 'workflow', title: 'Release',
     state: 'failed', start: 0, end: 1000, last: null, error: 'Bad output', approvals: 0, questions: 0, requests: 0, runId: null, projectId: null, projectName: null,
@@ -548,7 +548,7 @@ test('the tree marks the thread on screen, but not a call that borrows the threa
 
 test('a submitting composer offers a copy, so the label matches what the button does', async () => {
   const { ActivityHub, Dock } = await import('./hub');
-  const composer = { scope: { kind: 'thread' as const, threadId: 'owner' }, text: 'Keep me', isSubmitting: true };
+  const composer = { scope: { kind: 'thread' as const, threadId: 'owner', projectId: 'atlas', environmentId: null }, text: 'Keep me', isSubmitting: true };
   const overlay = renderSlot({ component: ActivityHub }, {}, {
     composer, sdk: changes().sdk, rpc: { activity: () => ({ items: [{ ...base, state: 'failed', error: 'Bad output' }], partial: false }) },
   });
@@ -564,7 +564,7 @@ test('a submitting composer offers a copy, so the label matches what the button 
 });
 
 /** The window-level hub with one composer, as BB mounts them. */
-async function mount({ activity, lineage = () => [], threadId = 'owner', projectId = 'atlas', scope = { kind: 'thread', threadId } }: {
+async function mount({ activity, lineage = () => [], threadId = 'owner', projectId = 'atlas', scope = { kind: 'thread', threadId, projectId, environmentId: null } }: {
   activity: () => { items: Activity[]; partial: boolean }; lineage?: (threadId: string) => Activity[] | null;
   threadId?: string; projectId?: string; scope?: PluginComposerScope;
 }) {
@@ -690,7 +690,7 @@ test('a split pane repairs into its own thread and project, not those of the thr
   const writer: Activity = { ...base, ...atlas, id: 'thread/writer', threadId: 'writer', kind: 'thread', title: 'Writer' };
   const spelling: Activity = { ...nightly, id: 'spelling', title: 'Spelling', projectId: 'docs', projectName: 'Docs' };
   const app = await mount({
-    threadId: 'owner', projectId: 'docs', scope: { kind: 'thread', threadId: 'writer' },
+    threadId: 'owner', projectId: 'docs', scope: { kind: 'thread', threadId: 'writer', projectId: 'docs', environmentId: null },
     activity: () => ({ items: [writer, nightly, spelling], partial: false }),
   });
   try {
@@ -1088,10 +1088,10 @@ test('a worker keeps its breadcrumb after its run succeeds', async () => {
 });
 
 test('each worker in a split view keeps its own breadcrumb, whichever thread has focus', async () => {
-  const app = await mount({ threadId: 'unrelated', scope: { kind: 'thread', threadId: 'Unit' }, activity: () => ({ items: [], partial: false }), lineage: ancestry });
+  const app = await mount({ threadId: 'unrelated', scope: { kind: 'thread', threadId: 'Unit', projectId: 'atlas', environmentId: null }, activity: () => ({ items: [], partial: false }), lineage: ancestry });
   const { Dock } = await import('./hub');
   const pane = (threadId: string) => renderSlot({ component: Dock }, {}, {
-    composer: { scope: { kind: 'thread', threadId } }, context: { threadId: 'unrelated' }, rpc: { lineage: () => ({ rows: ancestry(threadId) }) },
+    composer: { scope: { kind: 'thread', threadId, projectId: 'atlas', environmentId: null } }, context: { threadId: 'unrelated' }, rpc: { lineage: () => ({ rows: ancestry(threadId) }) },
   });
   const browser = pane('Browser');
   const unrelated = pane('unrelated');

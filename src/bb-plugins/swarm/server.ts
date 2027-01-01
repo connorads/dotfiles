@@ -66,7 +66,7 @@ export default function plugin(bb: BbPluginApi) {
       await bb.sdk.threads.archive({ threadId });
     },
     async observe(threadId) {
-      const [thread] = await bb.sdk.threads.list({ threadIds: [threadId], archived: false });
+      const [thread] = await bb.sdk.threads.list({ threadIds: [threadId], archived: false, limit: 1 });
       if (!thread) return { state: 'gone' };
       if (thread.status === 'error') return { state: 'failed', error: 'The turn failed while the swarm plugin was not running.' };
       if (thread.status !== 'idle') return { state: 'working' };

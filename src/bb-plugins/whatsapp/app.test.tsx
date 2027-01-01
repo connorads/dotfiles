@@ -730,9 +730,11 @@ it('::whatsapp-draft directive card copies text, opens in WhatsApp, and opens si
       openWorkspaceFile: null,
     },
     {
-      openThreadPanel: (options) => {
-        openedPanels.push(options);
-        return true;
+      experimental_panel: {
+        openTab: (options) => {
+          openedPanels.push(options);
+          return true;
+        },
       },
       rpc: {
         listDrafts: () => ({ ok: true, drafts: [draft] }),
@@ -764,7 +766,10 @@ it('::whatsapp-draft directive card copies text, opens in WhatsApp, and opens si
   expect(slot.getByRole('status').textContent).toContain('Opened in WhatsApp');
 
   fireEvent.click(slot.getByRole('button', { name: 'Open side panel' }));
-  expect(openedPanels).toEqual([{ actionId: 'drafts' }]);
+  expect(openedPanels).toEqual([{
+    tab: { id: 'drafts', context: { kind: 'thread' }, availability: 'action' },
+    title: 'WhatsApp drafts',
+  }]);
 });
 
 it('draft side panel saves edits, reports failures as alerts, and resolves revision conflicts with Load latest or Keep mine', async () => {
@@ -1538,7 +1543,6 @@ it('chip, settings, draft panel and directive: report honest loading/error state
             backgroundAgents: 0,
             backgroundCommands: 0,
             planMode: 0,
-            goals: 0,
           },
           indicator: 'none',
           indicatorLabel: null,
@@ -1556,6 +1560,9 @@ it('chip, settings, draft panel and directive: report honest loading/error state
           updatedAt: 1,
           lastReadAt: null,
           latestAttentionAt: 0,
+          parentNotifications: 'auto',
+          experimental_workEnvironmentIds: [],
+          experimental_statusChangedAt: 1,
         },
       ],
       projects: [

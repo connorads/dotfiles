@@ -19,7 +19,7 @@ const executor = {
 } as const;
 const question = {
   ...row, id: 'question', providerId: 'example', providerRequestId: 'prompt', providerThreadId: 'example-thread',
-  payload: { kind: 'user_question' as const, questions: [{ id: 'q', prompt: 'Which file?', allowFreeText: true, multiSelect: false }] },
+  payload: { kind: 'user_question' as const, questions: [{ id: 'q', prompt: 'Which file?', allowFreeText: true, multiSelect: false, required: true }] },
 };
 
 function host(channels: string[] | Error, subscriptions: object[] = []) {

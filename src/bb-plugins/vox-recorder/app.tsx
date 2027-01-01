@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { definePluginApp, experimental_Icon as Icon, useBbNavigate, useRealtime, useRealtimeConnectionState, useRpc } from '@get-bb/plugin-sdk/app';
-import type { PluginThreadHeaderActionProps } from '@get-bb/plugin-sdk';
 import { Chip as VoxChip, ChipValue } from '@bb-plugins/chip';
+import { registerThreadHeaderChip, type ThreadHeaderChipProps } from '@bb-plugins/chip/header';
 import type { Finished, rpcContract } from './contracts.ts';
 import { grabInto, toggleRecording } from './actions.ts';
 import { Library, useNow } from './library.tsx';
@@ -85,7 +85,7 @@ function Notices({ notices, dialog }: { notices: readonly Notice[]; dialog: Dial
 }
 
 /** The pill: hidden while idle; a click opens the library. */
-function Chip({ isCompactViewport }: PluginThreadHeaderActionProps) {
+function Chip({ isCompactViewport }: ThreadHeaderChipProps) {
   const { status, dialog } = useVox();
   // Mounted even while hidden, so the library can open a transcript in this pane.
   const navigate = useBbNavigate();
@@ -103,7 +103,7 @@ function Chip({ isCompactViewport }: PluginThreadHeaderActionProps) {
 
 export default definePluginApp(app => {
   app.slots.experimental_appOverlay({ id: 'vox', component: Overlay });
-  app.slots.experimental_threadHeaderAction({ id: 'pill', title: 'Vox recording', component: Chip });
+  registerThreadHeaderChip(app, { id: 'pill', title: 'Vox recording', component: Chip });
   app.commands.register({ id: 'toggle', title: 'Start or stop recording', defaultShortcut: { key: 'v', alt: true }, run: () => { void toggleRecording(); } });
   app.commands.register({ id: 'record-only', title: 'Start or stop record-only capture', defaultShortcut: { key: 'v', control: true, alt: true, shift: true }, run: () => { void toggleRecording(true); } });
   app.commands.register({ id: 'recordings', title: 'Open recordings', defaultShortcut: { key: 'v', control: true, alt: true }, run: openLibrary });

@@ -70,7 +70,7 @@ test('pages all projects and only reads interactions for flagged threads', async
   const { bb, harness } = createFakePluginHost({ sdk: {
     plugins: { callRpc: () => ({ automations: [] }) },
     threads: {
-      list: ({ offset = 0, limit = 100 } = {}) => [...first, root, worker].slice(offset, offset + limit),
+      list: ({ offset = 0, limit }) => [...first, root, worker].slice(offset, offset + limit),
       events: { list: () => [] },
       interactions: { list: () => [{ status: 'pending', payload: { kind: 'approval' } }] },
     },
