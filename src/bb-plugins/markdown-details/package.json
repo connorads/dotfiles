@@ -9,7 +9,7 @@
   },
   "bb": {
     "name": "Markdown Details",
-    "description": "Notion-style typography, Shift+Click toggle-all and scroll-state persistence for native <details> disclosures in chat Markdown.",
+    "description": "Notion-style typography, Shift+Click toggle-all and scroll-state persistence for native <details> disclosures, plus readable numeric tables, in chat Markdown.",
     "branding": {
       "icon": "ListCollapse"
     },
