@@ -1,7 +1,7 @@
-import type { AppRequest } from './src/embedded/src/apps.ts';
+import type { AppRequest } from '../executor/src/apps.ts';
 import { RunCard, formatBytes, formatElapsed, statusDisplayLabel } from './src/run-card.tsx';
-import { AppPanel } from './src/embedded/deck.tsx';
-import { ApprovalClock } from './src/embedded/approval-clock.tsx';
+import { AppPanel } from '../executor/deck.tsx';
+import { ApprovalClock } from '../executor/approval-clock.tsx';
 import {
   useCallback,
   useEffect,

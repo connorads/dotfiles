@@ -441,8 +441,13 @@ describe('bb-codemode package', () => {
     });
     const isTestSupportImport = (violation: { readonly file: string; readonly specifier: string }) =>
       violation.file.startsWith('src/test-support/') && violation.specifier === '@get-bb/plugin-sdk/testing';
+    // Only the app bundle can import sibling plugins. BB's server bundler rejects them.
+    const isFrontendExecutorImport = (violation: { readonly file: string; readonly specifier: string }) =>
+      ['app.tsx', 'src/run-card.tsx'].includes(violation.file) && /^(?:\.\.\/)+executor\//u.test(violation.specifier);
     expect(scan.files).toContain('server.ts');
-    expect(scan.violations.filter((violation) => !isTestSupportImport(violation))).toEqual([]);
+    expect(
+      scan.violations.filter((violation) => !isTestSupportImport(violation) && !isFrontendExecutorImport(violation)),
+    ).toEqual([]);
     expect(scan.privateDependencies).toEqual([]);
   });
 });

@@ -1,6 +1,6 @@
 import { memo, useId, useState, useEffect, type ReactNode } from 'react';
-import { AppDeck, ToolRepair } from './embedded/deck.tsx';
-import type { AppView, RequestApp } from './embedded/src/apps.ts';
+import { AppDeck, ToolRepair } from '../../executor/deck.tsx';
+import type { AppView, RequestApp } from '../../executor/src/apps.ts';
 import type { Extras, RunView, RunStatus } from '../contracts.ts';
 import '../app.css';
 
