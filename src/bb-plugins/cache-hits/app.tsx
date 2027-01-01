@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { definePluginApp, experimental_Icon as Icon, useRealtime, useRpc } from '@get-bb/plugin-sdk/app';
 import { Chip, ChipDot, ChipValue, type ChipTone } from '@bb-plugins/chip';
-import type { PluginThreadHeaderActionProps } from '@get-bb/plugin-sdk';
+import { registerThreadHeaderChip, type ThreadHeaderChipProps } from '@bb-plugins/chip/header';
 import type { CacheReading, rpcContract } from './contracts.ts';
 import { expiresAt, hitRatio, reportsWrites, type CacheState } from './src/cache.ts';
 import { age, approxTokens, clock, countdown, gap, lifetime, missReason, percent, staleNote, tokens } from './src/format.ts';
@@ -36,7 +36,7 @@ function describe(state: CacheState, view: Warmth, { now, stale, exact }: { now:
 /** Waits before each retry of a failed `thread` call; after the last, the next `cache-changed` loads again. */
 const RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000];
 
-function CacheChip({ threadId, isCompactViewport }: PluginThreadHeaderActionProps) {
+function CacheChip({ threadId, isCompactViewport }: ThreadHeaderChipProps) {
   const rpc = useRpc<typeof rpcContract>();
   const [state, setState] = useState<CacheReading | null>(null);
   const [now, setNow] = useState(Date.now);
@@ -123,5 +123,5 @@ function CacheChip({ threadId, isCompactViewport }: PluginThreadHeaderActionProp
 }
 
 export default definePluginApp(app => {
-  app.slots.experimental_threadHeaderAction({ id: 'cache-hits', title: 'Prompt cache', component: CacheChip });
+  registerThreadHeaderChip(app, { id: 'cache-hits', title: 'Prompt cache', component: CacheChip });
 });

@@ -2,7 +2,7 @@
 import { afterEach, beforeAll, test, expect, vi } from 'vitest';
 import { act, fireEvent } from '@testing-library/react';
 import { loadPluginApp, renderSlot } from '@get-bb/plugin-sdk/testing/app';
-import type { PluginThreadHeaderActionProps } from '@get-bb/plugin-sdk';
+import type { ThreadHeaderChipProps } from '@bb-plugins/chip/header';
 import type { CacheReading, rpcContract } from './contracts.ts';
 import { initialState, observe, bbSample, type CacheState } from './src/cache.ts';
 
@@ -19,11 +19,11 @@ const hour = 3_600_000;
 type Reply = CacheState & Partial<Pick<CacheReading, 'stale' | 'updatedAt'>> | null;
 const reading = (reply: Reply): CacheReading | null => reply && { stale: false, updatedAt: reply.last?.at ?? 0, ...reply };
 
-async function render(read: (input: { threadId: string }) => Reply | Promise<Reply>, overrides: Partial<PluginThreadHeaderActionProps> = {}) {
+async function render(read: (input: { threadId: string }) => Reply | Promise<Reply>, overrides: Partial<ThreadHeaderChipProps> = {}) {
   const app = await loadPluginApp(() => import('./app.tsx'));
   const registration = app.threadHeaderActions[0];
   if (!registration) throw new Error('Missing cache action.');
-  return renderSlot<PluginThreadHeaderActionProps, typeof rpcContract>(registration, { ...props, ...overrides },
+  return renderSlot<ThreadHeaderChipProps, typeof rpcContract>(registration, { ...props, ...overrides },
     { rpc: { thread: input => { const reply = read(input); return reply instanceof Promise ? reply.then(reading) : reading(reply); },
       invalidate: () => { throw new Error('The chip must not invalidate.'); } } });
 }
