@@ -20,6 +20,13 @@
       "skillPath": "skills/blood/SKILL.md",
       "computedHash": "cd5885e50eb0301f891f90029a3097aa83dacf2170a4496bc075197040ee664a"
     },
+    "blood-sound": {
+      "source": "anomalyco/blood-sound",
+      "ref": "v0.2.0",
+      "sourceType": "github",
+      "skillPath": "skills/blood-sound/SKILL.md",
+      "computedHash": "e4a04a1255f9aa3a56ca206bb2cf2cf09ba65a64c4e36db97b4372aa2f2c3371"
+    },
     "caveman": {
       "source": "JuliusBrussee/caveman",
       "ref": "v5.1.0",
