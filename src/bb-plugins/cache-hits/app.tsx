@@ -3,12 +3,12 @@ import { definePluginApp, experimental_Icon as Icon, useRealtime, useRpc } from 
 import { Chip, ChipDot, ChipValue, type ChipTone } from '@bb-plugins/chip';
 import type { PluginThreadHeaderActionProps } from '@get-bb/plugin-sdk';
 import type { rpcContract } from './contracts.ts';
-import { expiresAt, hitRatio, type CacheState } from './src/cache.ts';
+import { expiresAt, hitRatio, reportsWrites, type CacheState } from './src/cache.ts';
 import { clock, countdown, gap, lifetime, missReason, percent, staleNote, tokens } from './src/format.ts';
-import { CachePopover, reportsWrites, warmth } from './popover.tsx';
+import { CachePopover, coldStartLabel, warmth, type Warmth } from './popover.tsx';
 import './app.css';
 
-function describe(state: CacheState, now: number, stale: number | null, exact: boolean) {
+function describe(state: CacheState, view: Warmth, { now, stale, exact }: { now: number; stale: number | null; exact: boolean }) {
   const lines: string[] = [];
   if (stale !== null) lines.push(staleNote(stale));
   const expiry = expiresAt(state);
@@ -21,7 +21,8 @@ function describe(state: CacheState, now: number, stale: number | null, exact: b
     const breakdown = reportsWrites(state)
       ? `read ${tokens(state.last.read)}, wrote ${tokens(state.last.write)} of ${tokens(state.last.prompt)}`
       : `read ${tokens(state.last.read)} of ${tokens(state.last.prompt)}`;
-    lines.push(`Last request: ${percent(hitRatio(state.last.read, state.last.prompt) ?? 0)} cached (${breakdown})`);
+    if (view.coldStart) return [...lines, `${coldStartLabel} (${breakdown})`].join('\n');
+    lines.push(`Last request: ${percent(view.ratio)} cached (${breakdown})`);
   }
   const thread = hitRatio(state.read, state.prompt);
   if (thread !== null) lines.push(`Thread: ${percent(thread)} cached`);
@@ -37,12 +38,10 @@ function CacheChip({ threadId, isCompactViewport }: PluginThreadHeaderActionProp
   const rpc = useRpc<typeof rpcContract>();
   const [state, setState] = useState<CacheState | null>(null);
   const [now, setNow] = useState(Date.now);
-  const [open, setOpen] = useState(false);
+  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   // When the newest call failed: the time of the last reply shown, so the chip and popover say how old their figures are.
   const [stale, setStale] = useState<number | null>(null);
   const updated = useRef(0);
-  // The clicked button, so focus and placement follow the chip in this pane even when a split shows the same thread.
-  const chip = useRef<HTMLButtonElement | null>(null);
   // Calls are numbered. A reply sets state only when its call is newer than the one on screen, so a slow
   // reply never overwrites a newer one, yet still lands when a newer call failed. A thread switch or unmount
   // moves both counters past every call made so far, so replies for the old thread are dropped. A failed call
@@ -71,7 +70,7 @@ function CacheChip({ threadId, isCompactViewport }: PluginThreadHeaderActionProp
     void attempt(0);
   }, [rpc, threadId]);
   useEffect(() => {
-    setState(null); setOpen(false); setStale(null); load();
+    setState(null); setTrigger(null); setStale(null); load();
     return () => { clearTimeout(retry.current); shown.current = ++latest.current; };
   }, [load]);
   useRealtime('cache-changed', (payload: unknown) => {
@@ -89,29 +88,31 @@ function CacheChip({ threadId, isCompactViewport }: PluginThreadHeaderActionProp
   const view = state && warmth(state, now);
   if (!state || !view) {
     // A chip hidden by compaction must not reopen its popover when the next request brings it back.
-    if (open) setOpen(false);
+    if (trigger) setTrigger(null);
     return null;
   }
-  const summary = describe(state, now, stale, true);
-  const accessibleSummary = describe(state, now, stale, false);
+  const summary = describe(state, view, { now, stale, exact: true });
+  const accessibleSummary = describe(state, view, { now, stale, exact: false });
   // Codex reports no lifetime, so its value is the hit rate; Claude's is the time left, never above the lifetime.
-  const value = view.left === null ? percent(view.ratio) : view.left <= 0 ? 'cold' : countdown(Math.min(expiry! - now, state.ttlMs!));
+  const value = expiry === null || state.ttlMs === null ? view.coldStart ? 'cold start' : percent(view.ratio)
+    : expiry <= now ? 'cold' : countdown(Math.min(expiry - now, state.ttlMs));
   // Keep the figure visible in collapsed headers when time is nearly out or hit rate is critical; cold keeps a neutral chip with its hollow ring.
-  const chipTone: ChipTone | undefined = view.level === 'danger' && (view.left === null || view.left > 0) ? 'danger'
-    : view.level === 'warn' ? 'warn'
-    : undefined;
+  const { level, left } = view;
+  const neutral = level === 'neutral';
+  const chipTone: ChipTone | undefined = left === 0 || neutral || level === 'ok' ? undefined : level;
+  const label = neutral ? `Prompt cache ${accessibleSummary}` : `Prompt cache ${value}. ${accessibleSummary}`;
   return <>
-    <Chip className="cache-hits" icon={<Icon name="cache-hits/timer" />} tone={chipTone} expanded={open} aria-label={`Prompt cache ${value}. ${accessibleSummary}`} title={summary}
+    <Chip className="cache-hits" icon={<Icon name="cache-hits/timer" />} tone={chipTone} expanded={trigger !== null} aria-label={label} title={summary}
       data-stale={stale !== null || undefined}
       onClick={event => {
-        chip.current = event.currentTarget; setOpen(!open);
+        setTrigger(trigger ? null : event.currentTarget);
         // Retries stop after the last delay; opening the popover on stale figures tries once more.
-        if (!open && stale !== null) load();
+        if (!trigger && stale !== null) load();
       }}>
       {(!isCompactViewport || chipTone === 'danger') && <ChipValue>{value}</ChipValue>}
-      <ChipDot tone={view.level} className={view.left !== null && view.left <= 0 ? 'ch-cold' : undefined} />
+      <ChipDot tone={neutral ? 'ok' : level} className={neutral ? 'ch-neutral' : left === 0 ? 'ch-cold' : undefined} />
     </Chip>
-    {open && <CachePopover state={state} now={now} view={view} stale={stale} trigger={() => chip.current} onClose={() => setOpen(false)} />}
+    {trigger && <CachePopover state={state} now={now} view={view} stale={stale} trigger={() => trigger} onClose={() => setTrigger(null)} />}
   </>;
 }
 

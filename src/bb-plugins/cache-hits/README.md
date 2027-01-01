@@ -4,11 +4,16 @@ Show each thread's prompt-cache state in the thread header.
 
 ## Use
 
+On the first recorded request, zero cache reads show as `cold start · 0% cached` on hover and in the popover.
+With a known lifetime, the countdown and warnings start immediately. Otherwise the first zero read shows a muted dot.
+Claude Code and Codex support caching. Other providers need evidence of cache reads or writes before the chip appears.
+A provider without cache telemetry leaves the header clear.
+
 The header chip counts down to cache expiry in whole minutes, with seconds in
 the last two, then shows `cold`. Without a lifetime, as on Codex, it shows the
 share of the last request read from cache. The dot follows time left (green over
 50%, yellow over 20%, then red). Without a lifetime, as on Codex, it follows the
-hit rate (green 80%+, yellow 50%+, then red). When time is nearly out (20% or
+hit rate (green over 80%, yellow over 50%, then red). When time is nearly out (20% or
 less while warm) or a no-lifetime hit rate drops to 50% or below, the chip uses
 the danger tone so its value stays visible in narrow headers and compact
 viewports; cold threads keep a neutral chip with a hollow ring.
@@ -30,6 +35,8 @@ Click the chip for the detail popover:
   a request's cached share, tokens and miss cause; an outline marks any selected
   bar other than the latest, and it stays on that request as new ones arrive. A
   gap and vertical mark before a bar mark compaction.
+- The chart shows the current hit streak in requests, the longest stable prefix in turns and miss counts by likely cause.
+  These figures cover the requests shown. Unexplained misses include the idle gap in the detail.
 - The four most recent misses with their cause.
 
 Threads keep history from the first request after installation.
@@ -74,6 +81,12 @@ mid-prefix. Without it, about 70% of Codex misses came within a minute of the
 previous request and lost a median 6% of the prefix. Compaction and context
 clears reset the baseline.
 
+A hit reads cached tokens without triggering the miss rule. A zero read, miss or compaction breaks the streak.
+The longest stable span includes the request that built the prefix and subsequent hits.
+This estimates reuse from token counts. It cannot verify identical prompt text.
+Turns come from BB event scopes or Claude Code user message IDs. Tool results do not start a turn.
+If the chart includes requests without turn IDs, the span uses requests instead.
+
 Each miss gets the likeliest cause, most certain first:
 
 | Cause | Signal |
@@ -83,7 +96,7 @@ Each miss gets the likeliest cause, most certain first:
 | account switched | the `invalidate` RPC, or a `credential_org` transcript attachment |
 | tools, skills or MCP changed | `deferred_tools_delta`, `mcp_instructions_delta` or `skill_listing` attachments |
 | prompt prefix changed | a `thinking_drop` attachment with reason `prefix_mismatch`, Claude Code's own detection |
-| after N idle | nothing else explains it |
+| unexplained, after N idle | nothing else explains it |
 
 Expiry outranks the transcript signals because a resumed session re-sends its
 account and tool list whether or not the cache was warm. Over 300 real

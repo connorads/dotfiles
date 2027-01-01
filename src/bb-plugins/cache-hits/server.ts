@@ -1,13 +1,13 @@
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
 import { z } from 'zod';
 import { hostContract, rpcContract } from './contracts.ts';
-import { bbSample, cacheStateSchema, initialState, observe } from './src/cache.ts';
+import { bbSample, cacheStateSchema, hasCacheEvidence, initialState, observe, reportsCache } from './src/cache.ts';
 export { rpcContract } from './contracts.ts';
 
 const savedSchema = z.object({
   sequence: z.number(),
   // Claude Code only: the transcript session, bytes read so far and the last request folded.
-  sessionId: z.string().nullable(), offset: z.number(), lastId: z.string().nullable(),
+  sessionId: z.string().nullable(), turnId: z.string().optional(), offset: z.number(), lastId: z.string().nullable(),
   state: cacheStateSchema,
 });
 type Saved = z.infer<typeof savedSchema>;
@@ -26,7 +26,8 @@ export default function plugin(bb: BbPluginApi) {
         ...(sequence ? { afterSeq: String(sequence) } : {}) });
       for (const event of events) {
         state = observe(state, event.type === 'thread/tokenUsage/updated'
-          ? { kind: 'usage', sample: bbSample(providerId, event.data.tokenUsage.last, event.createdAt) }
+          ? { kind: 'usage', turnId: event.scope.kind === 'turn' ? event.scope.turnId : undefined,
+              sample: bbSample(providerId, event.data.tokenUsage.last, event.createdAt) }
           : { kind: 'reset' });
         sequence = Math.max(sequence, event.seq);
       }
@@ -46,16 +47,18 @@ export default function plugin(bb: BbPluginApi) {
     if (entry && typeof entry.value !== 'string') throw new Error('CLAUDE_CONFIG_DIR is masked, so the transcript cannot be found.');
     const configDir = typeof entry?.value === 'string' && entry.value ? entry.value : null;
     const sessionId = identity.data.providerThreadId;
-    let { offset, lastId, state } = saved;
-    if (sessionId !== saved.sessionId) { offset = 0; lastId = null; state = observe(state, { kind: 'reset' }); }
+    let { offset, lastId, turnId, state } = saved;
+    if (sessionId !== saved.sessionId) { offset = 0; lastId = null; turnId = undefined; state = observe(state, { kind: 'reset' }); }
     const { hostId } = await bb.sdk.environments.get({ environmentId });
     const result = await host.call('transcript', { configDir, sessionId, offset }, { hostId, timeoutMs: 30000 });
     for (const item of result.items) {
-      if (item.kind === 'usage' && item.id === lastId) continue;
-      state = observe(state, item);
-      if (item.kind === 'usage') lastId = item.id;
+      if (item.kind === 'turn') { turnId = item.id; continue; }
+      if (item.kind !== 'usage') { state = observe(state, item); continue; }
+      if (item.id === lastId) continue;
+      lastId = item.id;
+      state = observe(state, { ...item, turnId });
     }
-    return { ...saved, sessionId, offset: result.offset, lastId, state };
+    return { ...saved, sessionId, turnId, offset: result.offset, lastId, state };
   }
 
   async function sync(threadId: string) {
@@ -94,7 +97,12 @@ export default function plugin(bb: BbPluginApi) {
   bb.events.on('thread.idle', ({ thread }) => schedule(thread.id));
   bb.events.on('thread.deleted', ({ thread }) => bb.storage.kv.delete(key(thread.id)));
   bb.rpc.register(rpcContract, {
-    thread: async input => savedSchema.safeParse(await bb.storage.kv.get(key(input.threadId))).data?.state ?? null,
+    thread: async ({ threadId }) => {
+      const state = savedSchema.safeParse(await bb.storage.kv.get(key(threadId))).data?.state;
+      if (!state?.last) return null;
+      // Only an all-zero cache history needs a provider lookup, including readings saved before this distinction.
+      return hasCacheEvidence(state) || reportsCache((await bb.sdk.threads.get({ threadId })).providerId) ? state : null;
+    },
     invalidate: async input => ({ invalidated: await enqueue(input.threadId, () => invalidate(input.threadId)) }),
   });
 }

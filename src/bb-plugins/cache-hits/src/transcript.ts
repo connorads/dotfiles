@@ -15,13 +15,20 @@ const signals: Record<string, Signal> = {
 };
 const attachment = z.object({ type: z.literal('attachment'), isSidechain: z.boolean().optional(), attachment: z.object({
   type: z.string(), newlyDropped: z.object({ reason: z.string() }).optional() }) });
+const user = z.object({
+  type: z.literal('user'), uuid: z.string(), isSidechain: z.boolean().optional(), isMeta: z.boolean().optional(),
+  message: z.object({ content: z.union([z.string(), z.array(z.object({ type: z.string(), text: z.string().optional() }))]) }),
+});
 const boundary = z.object({ type: z.literal('system'), subtype: z.literal('compact_boundary'), isSidechain: z.boolean().optional() });
+
+const transcriptLine = z.discriminatedUnion('type', [user, boundary, attachment, assistant]);
 
 export const transcriptItemSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('usage'), id: z.string(),
     sample: z.object({ at: z.number(), prompt: z.number(), read: z.number(), write: z.number(), ttlMs: z.number().nullable(),
       model: z.string().nullable() }) }),
   z.object({ kind: z.literal('reset') }),
+  z.object({ kind: z.literal('turn'), id: z.string() }),
   z.object({ kind: z.literal('signal'), signal: z.enum(['tools', 'account', 'prefix']) }),
 ]);
 export type TranscriptItem = z.infer<typeof transcriptItemSchema>;
@@ -38,17 +45,21 @@ export function parseTranscript(chunk: Buffer): { consumed: number; items: Trans
     if (!line) continue;
     let value: unknown;
     try { value = JSON.parse(line); } catch { continue; }
-    const marker = boundary.safeParse(value);
-    if (marker.success && !marker.data.isSidechain) { items.push({ kind: 'reset' }); continue; }
-    const attached = attachment.safeParse(value).data;
-    if (attached && !attached.isSidechain) {
+    const entry = transcriptLine.safeParse(value).data;
+    if (!entry || entry.isSidechain) continue;
+    if (entry.type === 'user') {
+      const content = entry.message.content;
+      const text = typeof content === 'string' ? content : content.find(part => part.type === 'text')?.text;
+      if (!entry.isMeta && text?.trim() && !text.startsWith('<')) items.push({ kind: 'turn', id: entry.uuid });
+      continue;
+    }
+    if (entry.type === 'system') { items.push({ kind: 'reset' }); continue; }
+    if (entry.type === 'attachment') {
       // Claude Code drops thinking blocks with this reason when it sees the cached prefix no longer matches.
-      const signal = attached.attachment.newlyDropped?.reason === 'prefix_mismatch' ? 'prefix' : signals[attached.attachment.type];
+      const signal = entry.attachment.newlyDropped?.reason === 'prefix_mismatch' ? 'prefix' : signals[entry.attachment.type];
       if (signal) items.push({ kind: 'signal', signal });
       continue;
     }
-    const entry = assistant.safeParse(value).data;
-    if (!entry || entry.isSidechain) continue;
     const { usage } = entry.message;
     const read = usage.cache_read_input_tokens ?? 0;
     const write = usage.cache_creation_input_tokens ?? 0;

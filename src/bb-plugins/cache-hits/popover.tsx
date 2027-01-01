@@ -1,35 +1,42 @@
 import { Fragment, memo, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { ChipPopover } from '@bb-plugins/chip';
 import type { DotTone } from '@bb-plugins/chip';
-import { expiresAt, hitRatio, type CacheState, type HistoryEntry } from './src/cache.ts';
-import { clock, gap, lifetime, missReason, percent, staleNote, timeOfDay, tokens, writeMultiplier } from './src/format.ts';
+import { expiresAt, hitRatio, missCauses, prefixStats, reportsWrites, type CacheState, type HistoryEntry } from './src/cache.ts';
+import { causeLabels, clock, gap, lifetime, missReason, percent, staleNote, timeOfDay, tokens, writeMultiplier } from './src/format.ts';
 
 export type Warmth = {
   /** Share of the lifetime left, or null when the provider reports none (Codex, Pi). */
   left: number | null;
   /** Last request hit rate. */
   ratio: number;
-  level: DotTone;
+  coldStart: boolean;
+  level: DotTone | 'neutral';
 };
 
-/** True when the provider reports cache writes (Claude Code, Pi); Codex never does. */
-export const reportsWrites = (state: CacheState) =>
-  state.ttlMs !== null || (state.last?.write ?? 0) > 0 || state.history.some(entry => entry.write > 0);
+export const coldStartLabel = 'cold start · 0% cached';
 
 export function warmth(state: CacheState, now: number): Warmth | null {
-  const ratio = state.last ? hitRatio(state.last.read, state.last.prompt) : null;
+  if (!state.last) return null;
+  const ratio = hitRatio(state.last.read, state.last.prompt);
   if (ratio === null) return null;
   const expiry = expiresAt(state);
   // The dot shows cache warmth when the provider reports a lifetime, otherwise the last hit rate.
   // Clock skew can stamp the last request a few seconds ahead of this machine, so the share is capped at 1.
   const left = expiry === null || state.ttlMs === null ? null : Math.min(1, Math.max(0, (expiry - now) / state.ttlMs));
+  const coldStart = state.last.read === 0 && state.prompt === state.last.prompt && state.history.length <= 1 &&
+    !state.history[0]?.afterReset && state.invalidatedAt === null && left !== 0;
   const [fraction, ok, warn] = left === null ? [ratio, 0.8, 0.5] : [left, 0.5, 0.2];
-  return { left, ratio, level: fraction > ok ? 'ok' : fraction > warn ? 'warn' : 'danger' };
+  const level = left === null && coldStart ? 'neutral' : fraction > ok ? 'ok' : fraction > warn ? 'warn' : 'danger';
+  return { left, ratio, level, coldStart };
 }
 
 function Status({ state, now, view, stale }: { state: CacheState; now: number; view: Warmth; stale: boolean }) {
   const expiry = expiresAt(state);
   const rebuild = state.last?.prompt ?? 0;
+  if (view.coldStart && view.left === null) return <header className="ch-status" data-level="neutral" data-stale={stale || undefined}>
+    <div className="ch-headline"><strong>{coldStartLabel}</strong></div>
+    <p className="ch-note">{tokens(rebuild)} prompt tokens</p>
+  </header>;
   if (view.left === null || expiry === null || state.ttlMs === null) return <header className="ch-status" data-level={view.level} data-stale={stale || undefined}>
     <div className="ch-headline"><strong>{percent(view.ratio)}</strong>
       <span>of the last request came from cache</span></div>
@@ -53,7 +60,7 @@ function Status({ state, now, view, stale }: { state: CacheState; now: number; v
 }
 
 function Meter({ fraction, tone, stale, label, valueText }: {
-  fraction: number; tone: DotTone; stale: boolean; label: string; valueText: string;
+  fraction: number; tone: Warmth['level']; stale: boolean; label: string; valueText: string;
 }) {
   const pct = Math.round(fraction * 100);
   return <span className="bbp-meter ch-meter" data-size="sm" data-tone={tone} data-stale={stale || undefined}
@@ -124,6 +131,19 @@ function entryKeys(history: HistoryEntry[]) {
   });
 }
 
+function PrefixSummary({ history }: { history: HistoryEntry[] }) {
+  const { streak, longest, unit, causes } = prefixStats(history);
+  const breakdown = missCauses.filter(cause => causes[cause])
+    .sort((a, b) => (causes[b] ?? 0) - (causes[a] ?? 0))
+    .map(cause => `${causes[cause]} ${causeLabels[cause]}`);
+  const quantity = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+  return <div className="ch-summary">
+    <span className="ch-chunk">Hit streak <b>{quantity(streak, 'request')}</b></span>
+    {longest > 0 && <>{' · '}Longest stable prefix <b className="ch-chunk">{quantity(longest, unit)}</b></>}
+    {breakdown.length > 0 && <div>Misses · {breakdown.join(' · ')}</div>}
+  </div>;
+}
+
 /** One column per request: cached reads at the base, re-sent miss tokens, new writes, and visible uncached input above. */
 const Chart = memo(function Chart({ history, showWrites }: { history: HistoryEntry[]; showWrites: boolean }) {
   // The chosen request by its time, not its place: at the 48-request cap each new request shifts every index.
@@ -167,6 +187,7 @@ const Chart = memo(function Chart({ history, showWrites }: { history: HistoryEnt
         {legend.filter(([, , shown]) => shown).map(([part, label]) => <span key={part} data-part={part}>{label}</span>)}
       </span>
     </figcaption>
+    <PrefixSummary history={history} />
     <div className="ch-track" style={{ maxWidth: span }}>
       <div className="ch-plot">
         <span className="ch-axis-y" aria-hidden="true">{tokens(max)}</span>
@@ -239,7 +260,9 @@ export function CachePopover({ state, now, view, stale, trigger, onClose }: {
   return <ChipPopover ref={dialog} aria-label="Prompt cache" panelClassName="ch-panel" trigger={trigger} anchor={null} width={380} onClose={onClose}>
     {stale !== null && <p className="ch-stale-note" role="alert">{staleNote(stale)}</p>}
     <Status state={state} now={now} view={view} stale={stale !== null} />
-    <Summary state={state} />
+    {view.coldStart
+      ? view.left !== null && <p className="ch-summary">{coldStartLabel}</p>
+      : <Summary state={state} />}
     <Chart history={state.history} showWrites={showWrites} />
     <Misses history={state.history} />
   </ChipPopover>;

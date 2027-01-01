@@ -36,14 +36,14 @@ export const staleNote = (updated: number) => `Not updated since ${timeOfDay(upd
  */
 export const writeMultiplier = (ttlMs: number) => ttlMs >= 3_600_000 ? 2 : 1.25;
 
-/** Why a request re-sent its prefix, as a short phrase. */
+export const causeLabels: Record<MissCause, string> = {
+  idle: 'unexplained', expired: 'expired', model: 'model switched', account: 'account switched',
+  tools: 'tools, skills or MCP changed', prefix: 'prompt prefix changed',
+};
+
+/** An idle gap gives context without implying the cache expired. */
 export function missReason({ cause, idleMs }: { cause: MissCause; idleMs: number }) {
-  switch (cause) {
-    case 'idle': return `after ${gap(idleMs)} idle`;
-    case 'expired': return `expired after ${gap(idleMs)} idle`;
-    case 'model': return 'model switched';
-    case 'account': return 'account switched';
-    case 'tools': return 'tools, skills or MCP changed';
-    case 'prefix': return 'prompt prefix changed';
-  }
+  const label = causeLabels[cause];
+  if (cause !== 'expired' && cause !== 'idle') return label;
+  return `${label}${cause === 'idle' ? ',' : ''} after ${gap(idleMs)} idle`;
 }

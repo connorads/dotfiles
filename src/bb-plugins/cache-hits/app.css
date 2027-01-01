@@ -1,4 +1,5 @@
 /* Chip anatomy from @bb-plugins/chip; the pop-up shell is its ChipPopover. */
+.bbp-chip-dot.ch-neutral { color: var(--muted-foreground); }
 .ch-cold > i { background: none; box-shadow: inset 0 0 0 1.5px currentColor; }
 /* Figures kept after a failed refresh: a dashed border shows on compact chips too, and the tooltip
    says when they arrived. Critical chips stay red so staleness never downgrades an urgent reading. */
@@ -22,6 +23,7 @@
 .ch-chunk { white-space: nowrap; }
 
 .ch-status { display: grid; gap: 8px; }
+.ch-status[data-level="neutral"] { --ch-tone: var(--foreground); }
 .ch-status[data-level="ok"] { --ch-tone: var(--success-foreground); }
 .ch-status[data-level="warn"] { --ch-tone: var(--warning-text); }
 .ch-status[data-level="danger"] { --ch-tone: var(--destructive-text); }

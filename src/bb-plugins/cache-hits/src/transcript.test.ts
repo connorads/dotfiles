@@ -54,3 +54,16 @@ test('attachments that break the cache prefix become signals', () => {
   assert.deepEqual(parseTranscript(Buffer.from(lines.join('\n') + '\n')).items.map(item => item.kind === 'signal' && item.signal),
     ['tools', 'tools', 'tools', 'account', 'prefix']);
 });
+
+test('Claude user messages mark turns without copying text or counting tool results', () => {
+  const user = (uuid: string, content: unknown, extra: object = {}) => JSON.stringify({ type: 'user', uuid, message: { content }, ...extra });
+  const lines = [
+    user('a', 'Check the sample'),
+    user('b', [{ type: 'tool_result', content: 'Done' }]),
+    user('c', 'Context', { isMeta: true }),
+    user('d', 'Subtask', { isSidechain: true }),
+    user('e', [{ type: 'text', text: 'Next task' }]),
+  ];
+  assert.deepEqual(parseTranscript(Buffer.from(lines.join('\n') + '\n')).items,
+    [{ kind: 'turn', id: 'a' }, { kind: 'turn', id: 'e' }]);
+});

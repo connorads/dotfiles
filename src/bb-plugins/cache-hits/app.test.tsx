@@ -5,7 +5,7 @@ import { loadPluginApp, renderSlot } from '@get-bb/plugin-sdk/testing/app';
 import type { PluginRpcTestHandlers } from '@get-bb/plugin-sdk/testing/app';
 import type { PluginThreadHeaderActionProps } from '@get-bb/plugin-sdk';
 import type { rpcContract } from './contracts.ts';
-import { initialState, type CacheState } from './src/cache.ts';
+import { initialState, observe, bbSample, type CacheState } from './src/cache.ts';
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
@@ -31,7 +31,7 @@ test('Codex: shows the last request hit rate without a countdown, miss count, or
   try {
     const chip = await slot.findByRole('button');
     expect(chip.textContent).toBe('92%');
-    expect(chip.getAttribute('title')).toBe('Last request: 92% cached (read 92k of 100k)\nThread: 95% cached\n2 misses, 140k re-sent; last 90k, after 7m idle');
+    expect(chip.getAttribute('title')).toBe('Last request: 92% cached (read 92k of 100k)\nThread: 95% cached\n2 misses, 140k re-sent; last 90k, unexplained, after 7m idle');
   } finally { slot.lifecycle.unmount(); }
 });
 
@@ -692,4 +692,110 @@ test('cold timer slows from 1 second to 60 seconds once expired for over a minut
     setIntervalSpy.mockRestore();
     slot.lifecycle.unmount();
   }
+});
+
+test('Codex opens on a neutral cold start, then warns on a second zero-read request', async () => {
+  const usage = (at: number) => bbSample('codex', { inputTokens: 8000, cachedInputTokens: 0 }, at);
+  let state = observe(initialState(), { kind: 'usage', sample: usage(1) });
+  const slot = await render(() => state);
+  try {
+    const chip = await slot.findByRole('button');
+    expect(chip.textContent).toBe('cold start');
+    expect(chip.title).toContain('cold start · 0% cached');
+    expect(chip.getAttribute('data-tone')).toBeNull();
+    expect(chip.querySelector('[data-tone="danger"]')).toBeNull();
+    expect(chip.getAttribute('aria-label')?.match(/cold start/g)).toHaveLength(1);
+    expect(chip.querySelector('.bbp-chip-dot.ch-neutral')).not.toBeNull();
+    fireEvent.click(chip);
+    const dialog = await slot.findByRole('dialog');
+    expect(dialog.textContent).toContain('cold start · 0% cached');
+    expect(dialog.textContent).not.toContain('miss');
+    expect(dialog.querySelector('[data-level="danger"]')).toBeNull();
+    state = observe(state, { kind: 'usage', sample: usage(2) });
+    await slot.emitRealtime('cache-changed', props);
+    await slot.findByRole('region', { name: 'Recent misses' });
+    expect(chip.getAttribute('data-tone')).toBe('danger');
+    expect(dialog.textContent).not.toContain('cold start');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('a Claude cold start keeps its write countdown and yields to expiry', async () => {
+  const at = Date.now() - 60_000;
+  const first = (time: number) => observe(initialState(), { kind: 'usage',
+    sample: { at: time, prompt: 8000, read: 0, write: 8000, ttlMs: hour, model: 'sample' } });
+  let state = first(at);
+  const slot = await render(() => state);
+  try {
+    const chip = await slot.findByRole('button');
+    expect(chip.title).toContain('cold start · 0% cached');
+    expect(chip.getAttribute('data-tone')).toBeNull();
+    fireEvent.click(chip);
+    const dialog = await slot.findByRole('dialog');
+    expect(dialog.textContent).toContain('cold start · 0% cached');
+    expect(slot.getByRole('meter').getAttribute('aria-valuenow')).toBe('98');
+    state = first(at - hour);
+    await slot.emitRealtime('cache-changed', props);
+    await slot.findByText('Cold');
+    expect(chip.title).not.toContain('cold start');
+    expect(dialog.textContent).not.toContain('cold start');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('a first Claude write with 10% left keeps its critical countdown visible in a compact header', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const state = observe(initialState(), { kind: 'usage',
+    sample: { at: Date.now() - 270_000, prompt: 8000, read: 0, write: 8000, ttlMs: 300_000, model: 'sample' } });
+  const slot = await render(() => state, { isCompactViewport: true });
+  try {
+    const chip = await slot.findByRole('button');
+    expect(chip.getAttribute('data-tone')).toBe('danger');
+    expect(chip.textContent).toBe('0:30');
+    expect(chip.title).toContain('cold start · 0% cached');
+    fireEvent.click(chip);
+    expect((await slot.findByRole('dialog')).textContent).toContain('cold start · 0% cached');
+    expect(slot.getByRole('meter').getAttribute('data-tone')).toBe('danger');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('one long turn distinguishes the request streak from the stable turn count', async () => {
+  let state = initialState();
+  for (let at = 0; at < 40; at++) {
+    state = observe(state, { kind: 'usage', turnId: 'single',
+      sample: bbSample('codex', { inputTokens: 10000, cachedInputTokens: at ? 9900 : 0 }, at) });
+  }
+  const slot = await render(() => state);
+  try {
+    fireEvent.click(await slot.findByRole('button'));
+    expect((await slot.findByRole('figure')).textContent).toContain('Hit streak 39 requests · Longest stable prefix 1 turn');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('the chart summarises prefix reuse and counts causes beyond the four recent misses', async () => {
+  let state = initialState();
+  for (const [index, read] of [0, 9900, 9800, 0, 0, 0, 0, 0, 9700].entries()) {
+    if (index === 3) state = observe(state, { kind: 'signal', signal: 'tools' });
+    state = observe(state, { kind: 'usage', turnId: String(index),
+      sample: { at: index, read, write: 0, prompt: 10000, model: null, ttlMs: null } });
+  }
+  const slot = await render(() => state);
+  try {
+    fireEvent.click(await slot.findByRole('button'));
+    const chart = await slot.findByRole('figure');
+    expect(chart.textContent).toContain('Hit streak 1 request · Longest stable prefix 3 turns');
+    expect(chart.textContent).toContain('4 unexplained');
+    expect(chart.textContent).toContain('1 tools, skills or MCP changed');
+    const recent = slot.getByRole('region', { name: 'Recent misses' });
+    expect(recent.querySelectorAll('li')).toHaveLength(4);
+    expect(recent.textContent).toContain('unexplained, after 0s idle');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('a single recorded Codex prompt from before history tracking still starts neutrally', async () => {
+  const last = bbSample('codex', { inputTokens: 4096, cachedInputTokens: 0 }, 1);
+  const slot = await render(() => ({ ...initialState(), last, prompt: last.prompt }));
+  try {
+    const chip = await slot.findByRole('button');
+    expect(chip.title).toContain('cold start · 0% cached');
+    expect(chip.getAttribute('data-tone')).toBeNull();
+  } finally { slot.lifecycle.unmount(); }
 });

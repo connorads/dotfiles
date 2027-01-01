@@ -20,11 +20,12 @@ export type Sample = z.infer<typeof sampleSchema>;
 export const HISTORY_LIMIT = 48;
 /** What a transcript says changed between two requests; each change rewrites the cache from that point. */
 export type Signal = 'tools' | 'account' | 'prefix';
-/** `idle` is the fallback: nothing explains the miss, so only the idle gap is shown. */
+/** `idle` is the fallback: the idle gap gives context for an unexplained miss. */
 export const missCauses = ['idle', 'expired', 'model', 'account', 'tools', 'prefix'] as const;
 export type MissCause = typeof missCauses[number];
 const missSchema = z.object({ tokens: z.number(), idleMs: z.number(), cause: z.enum(missCauses).default('idle') });
 const entrySchema = z.object({
+  turnId: z.string().optional(),
   at: z.number(), prompt: z.number(), read: z.number(), write: z.number(),
   miss: missSchema.nullable(),
   // First request after compaction or a context clear: a smaller prompt here is expected, not a miss.
@@ -46,7 +47,7 @@ export const cacheStateSchema = z.object({
 export type CacheState = z.infer<typeof cacheStateSchema>;
 export type Usage = { inputTokens: number; cachedInputTokens: number; cacheReadInputTokens?: number; cacheWriteInputTokens?: number };
 // Anthropic keeps each account's prompt cache separate, so switching account invalidates it.
-export type Observation = { kind: 'usage'; sample: Sample } | { kind: 'reset' } | { kind: 'invalidate'; at: number }
+export type Observation = { kind: 'usage'; sample: Sample; turnId?: string } | { kind: 'reset' } | { kind: 'invalidate'; at: number }
   | { kind: 'signal'; signal: Signal };
 
 export const initialState = (): CacheState =>
@@ -73,7 +74,7 @@ export function observe(state: CacheState, observation: Observation): CacheState
   const miss = previous && missed > NOISE_FLOOR_TOKENS && missed > MISS_SHARE * Math.min(previous.prompt, sample.prompt)
     ? { tokens: missed, idleMs: Math.max(0, sample.at - previous.at), cause: missCause(state, previous, sample) }
     : null;
-  const entry = { at: sample.at, prompt: sample.prompt, read: sample.read, write: sample.write, miss,
+  const entry = { ...(observation.turnId && { turnId: observation.turnId }), at: sample.at, prompt: sample.prompt, read: sample.read, write: sample.write, miss,
     afterReset: !previous && state.history.length > 0 };
   const next = { ...state, last: sample, ttlMs: sample.ttlMs ?? state.ttlMs,
     prompt: state.prompt + sample.prompt, read: state.read + sample.read, invalidatedAt: null, pending: [],
@@ -102,3 +103,38 @@ export function expiresAt(state: CacheState) {
   return state.invalidatedAt === null ? expiry : Math.min(expiry, state.invalidatedAt);
 }
 export const hitRatio = (read: number, prompt: number) => prompt > 0 ? read / prompt : null;
+
+export const reportsWrites = (state: CacheState) =>
+  state.ttlMs !== null || (state.last?.write ?? 0) > 0 || state.history.some(entry => entry.write > 0);
+
+export const hasCacheEvidence = (state: CacheState) => state.read > 0 || reportsWrites(state);
+
+/** These providers report cache usage even when a thread has no hits or writes yet. */
+export const reportsCache = (providerId: string) => providerId === 'codex' || providerId === 'claude-code';
+
+/** A hit reuses tokens without a material miss. The request that built the prefix starts its span. */
+export function prefixStats(history: readonly HistoryEntry[]) {
+  const unit = history.every(entry => entry.turnId) ? 'turn' : 'request';
+  const causes: Partial<Record<MissCause, number>> = {};
+  let streak = 0;
+  let span = 0;
+  let longest = 0;
+  for (const [index, entry] of history.entries()) {
+    if (entry.miss) {
+      const { cause } = entry.miss;
+      causes[cause] = (causes[cause] ?? 0) + 1;
+    }
+    const hit = entry.read > 0 && !entry.miss;
+    if (!hit || entry.afterReset || index === 0) {
+      streak = 0;
+      span = 1;
+    } else if (unit === 'request' || entry.turnId !== history[index - 1]?.turnId) {
+      span++;
+    }
+    if (hit) {
+      streak++;
+      longest = Math.max(longest, span);
+    }
+  }
+  return { streak, longest, unit, causes } as const;
+}

@@ -1,6 +1,8 @@
+import { createFakePluginHost, makeThreadResponse } from '@get-bb/plugin-sdk/testing';
+import plugin, { rpcContract } from '../server.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bbSample, cacheStateSchema, expiresAt, HISTORY_LIMIT, hitRatio, initialState, observe, type CacheState, type Observation } from './cache.ts';
+import { bbSample, hasCacheEvidence, reportsCache, prefixStats, cacheStateSchema, expiresAt, HISTORY_LIMIT, hitRatio, initialState, observe, type CacheState, type Observation } from './cache.ts';
 
 const run = (observations: Observation[]) => observations.reduce<CacheState>(observe, initialState());
 const request = (at: number, prompt: number, read: number, { ttlMs = null, model = null }: { ttlMs?: number | null; model?: string | null } = {}): Observation =>
@@ -109,4 +111,65 @@ test('history marks the first request after compaction', () => {
 test('state stored before history was kept parses with an empty history', () => {
   const stored = { last: null, ttlMs: null, prompt: 1, read: 1, misses: 0, missedTokens: 0, lastMiss: null, invalidatedAt: null };
   assert.deepEqual(cacheStateSchema.parse(stored).history, []);
+});
+
+test('zero cache reads require a provider with known support or evidence of caching', () => {
+  const first = observe(initialState(), { kind: 'usage', sample: bbSample('codex', { inputTokens: 2000, cachedInputTokens: 0 }, 1) });
+  assert.equal(hasCacheEvidence(first), false);
+  assert.equal(reportsCache('codex'), true);
+  assert.equal(reportsCache('claude-code'), true);
+  assert.equal(reportsCache('acp-example'), false);
+  const supported = run([request(1, 2000, 0)]);
+  assert.equal(hasCacheEvidence(supported), true);
+  const pastRead = run([request(1, 2000, 1500), request(2, 2000, 0)]);
+  assert.equal(hasCacheEvidence(pastRead), true);
+});
+
+test('the longest stable prefix spans turns, including its baseline, while the current streak counts hits', () => {
+  const usage = (turnId: string, at: number, read: number): Observation => ({
+    kind: 'usage', turnId, sample: { at, prompt: 10000, read, write: 0, ttlMs: null, model: null },
+  });
+  const state = run([
+    usage('a', 1, 0), usage('a', 2, 9600), usage('b', 3, 9000), usage('c', 4, 7500),
+    { kind: 'signal', signal: 'prefix' }, usage('d', 5, 4000), usage('e', 6, 0), usage('f', 7, 9600),
+  ]);
+  assert.deepEqual(prefixStats(cacheStateSchema.parse(state).history), {
+    streak: 1, longest: 3, unit: 'turn', causes: { prefix: 1, idle: 1 },
+  });
+});
+
+test('a reset or zero-read request breaks a streak even below the miss floor', () => {
+  const state = run([request(1, 500, 300), request(2, 500, 300), { kind: 'reset' },
+    request(3, 500, 200), request(4, 500, 0)]);
+  assert.deepEqual(prefixStats(state.history), { streak: 0, longest: 2, unit: 'request', causes: {} });
+});
+
+test('prefix statistics only count the visible window and never invent a baseline for its first hit', () => {
+  const state = run([request(0, 9000, 0), request(1, 9000, 0),
+    ...Array.from({ length: HISTORY_LIMIT }, (_, at) => request(at + 2, 9000, 8800))]);
+  assert.deepEqual(prefixStats(state.history), { streak: HISTORY_LIMIT, longest: HISTORY_LIMIT, unit: 'request', causes: {} });
+});
+
+test('the BB thread RPC hides unsupported zeroes and keeps turn IDs across event syncs', async () => {
+  const usage = { inputTokens: 8192, cachedInputTokens: 0, outputTokens: 100, reasoningOutputTokens: 0, totalTokens: 8292 };
+  const { bb, harness } = createFakePluginHost({ sdk: { threads: {
+    get: async ({ threadId }) => makeThreadResponse({ id: threadId, providerId: threadId }),
+    events: { list: async ({ threadId, afterSeq }) => [{
+      id: 'sample', type: 'thread/tokenUsage/updated', threadId, seq: afterSeq ? 2 : 1, createdAt: 1,
+      scope: { kind: 'turn', turnId: afterSeq ? 'next' : 'first' },
+      data: { providerThreadId: 'session', tokenUsage: { last: usage, total: usage, modelContextWindow: null } },
+    }] },
+  } } });
+  try {
+    plugin(bb);
+    const sync = async (id: string) => {
+      await harness.behavior.emitThreadEvent('thread.idle', { thread: makeThreadResponse({ id }), lastAssistantText: null });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(harness.inspection.logEntries, []);
+      return rpcContract.thread.output.parse(await harness.behavior.callRpc('thread', { threadId: id }));
+    };
+    assert.equal(await sync('acp-sample'), null);
+    assert.deepEqual((await sync('codex'))?.history.map(entry => entry.turnId), ['first']);
+    assert.deepEqual((await sync('codex'))?.history.map(entry => entry.turnId), ['first', 'next']);
+  } finally { await harness.lifecycle.dispose(); }
 });
