@@ -25,6 +25,7 @@ import { checkCommitAttribution, checkGhAttribution } from "./attribution.ts";
 import { checkAws } from "./aws.ts";
 import { checkBbWorkflowFile } from "./bb-workflow.ts";
 import { checkCua } from "./cua.ts";
+import { checkDebugger } from "./debugger.ts";
 import { checkDestructive, checkWorktreeWipe, gitSubcommand, isCommit } from "./destructive.ts";
 import { accountEmails, checkEmailEgress, inputText, mayHoldAddress } from "./email-egress.ts";
 import { hasCurrentCodexAskRules, matchesCodexPromptPrefix } from "./codex-rules.ts";
@@ -76,6 +77,7 @@ export type PolicyName =
   | "aws_bypass"
   | "whatsapp_bypass"
   | "cua_automation"
+  | "debugger_attach"
   | "self_attribution"
   | "policy_input";
 
@@ -238,6 +240,7 @@ function* unitDecisions(unit: Unit, ctx: Context, priorText: readonly string[]):
   yield checkAws(argv);
   yield checkWhatsapp(argv);
   yield checkCua(argv, env);
+  yield checkDebugger(argv, env);
   yield checkPreferPnpm(argv, env);
   yield checkBbWorkflowFile(argv, env, ctx.secrets.cwd);
   yield checkSupplyChain(argv, segment.words);
