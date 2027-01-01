@@ -1,0 +1,17 @@
+.wa-thread-notice:not([hidden]) {
+  position: fixed; right: 16px; top: calc(60px + env(safe-area-inset-top)); z-index: 1000;
+  display: flex; align-items: stretch; max-width: min(360px, calc(100vw - 32px)); border-radius: 10px;
+  font: 440 13px/1.45 var(--font-sans, system-ui);
+  background: var(--popover, Canvas); color: var(--foreground, CanvasText);
+  border: 1px solid var(--border, #8885); box-shadow: 0 2px 14px #0003;
+}
+.wa-thread-notice button {
+  overflow-wrap: anywhere; min-width: 44px; min-height: 44px; text-align: left; padding: 10px 12px;
+  background: transparent; border: 0; border-radius: 9px; color: inherit; font: inherit;
+}
+.wa-thread-notice button:last-child { text-align: center; font-size: 18px; }
+.wa-thread-notice :is(.wa-more, button:last-child) { color: var(--muted-foreground, inherit); }
+.wa-thread-notice .wa-label { font-weight: 530; }
+.wa-thread-notice[data-cue=Error] .wa-label { color: var(--destructive-text); }
+.wa-thread-notice:is([data-cue=Permission], [data-cue=Question]) .wa-label { color: var(--warning-text); }
+.wa-thread-notice button:focus-visible { outline: 2px solid var(--ring, Highlight); outline-offset: -2px; }
