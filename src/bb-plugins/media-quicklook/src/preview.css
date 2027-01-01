@@ -1,0 +1,42 @@
+/* BB's default palette, and just enough of its layout to stand the views in. */
+.mqp.light { color-scheme: light; --canvas: oklch(100% 0 0); --ink: oklch(32.11% 0 0); --background: var(--canvas); --card: var(--canvas); --popover: var(--canvas); --foreground: var(--ink); --muted-foreground: oklch(44% 0 0); --readback-foreground: oklch(47% 0 0); --subtle-foreground: oklch(50% 0 0); --sidebar: color-mix(in oklch, var(--ink) 2.2%, var(--canvas)); --muted: color-mix(in oklch, var(--ink) 11%, var(--canvas)); --border-seam: color-mix(in oklch, var(--ink) 9.5%, var(--canvas)); --border: color-mix(in oklch, var(--ink) 14%, var(--canvas)); --border-hairline: color-mix(in oklch, var(--ink) 14.7%, var(--canvas)); --input: color-mix(in oklch, var(--ink) 29.5%, var(--canvas)); --surface-recessed: color-mix(in oklab, var(--ink) 6%, transparent); --surface-raised: color-mix(in oklab, var(--ink) 2.5%, transparent); --state-hover: color-mix(in oklab, var(--ink) 5.9%, transparent); --state-active: color-mix(in oklab, var(--ink) 11.8%, transparent); --shadow-color: #3333331a; --timeline-accent: oklch(55% .1 250); --ring: var(--timeline-accent); --destructive: oklch(45% .19 25.8625); --destructive-text: oklch(45% .19 25.8625); --warning: oklch(70% .16 50); --warning-text: oklch(55% .14 50); --success: oklch(70% .15 155); --success-foreground: oklch(46% .14 155); }
+.mqp.dark { color-scheme: dark; --canvas: oklch(19.5% 0 0); --ink: oklch(81% 0 0); --background: var(--canvas); --card: var(--canvas); --popover: var(--canvas); --foreground: var(--ink); --muted-foreground: oklch(78% 0 0); --readback-foreground: oklch(71.5% 0 0); --subtle-foreground: oklch(68% 0 0); --sidebar: color-mix(in oklch, var(--ink) 4.3%, var(--canvas)); --muted: color-mix(in oklch, var(--ink) 16%, var(--canvas)); --border-seam: color-mix(in oklch, var(--ink) 11%, var(--canvas)); --border: color-mix(in oklch, var(--ink) 19.4%, var(--canvas)); --border-hairline: color-mix(in oklch, var(--ink) 21%, var(--canvas)); --input: color-mix(in oklch, var(--ink) 32.6%, var(--canvas)); --surface-recessed: color-mix(in oklab, var(--ink) 6%, transparent); --surface-raised: color-mix(in oklab, var(--ink) 2.5%, transparent); --state-hover: color-mix(in oklab, var(--ink) 13.8%, transparent); --state-active: color-mix(in oklab, var(--ink) 22.5%, transparent); --shadow-color: #0006; --timeline-accent: oklch(72% .09 250); --ring: var(--timeline-accent); --destructive: oklch(56% .19 22.1703); --destructive-text: oklch(65% .16 22); --warning: oklch(75% .16 50); --warning-text: oklch(75% .16 50); --success: oklch(74% .15 155); --success-foreground: oklch(74% .15 155); }
+/* BB declares its tokens on the root, where these read them. Here they sit on the wrapper. */
+.mqp.light {
+  --bbp-rim: color-mix(in oklab, var(--foreground) 14%, transparent); --bbp-catchlight: 0 0 0 0 transparent;
+}
+.mqp {
+  --bbp-shadow-raised: 0 1px 2px 0 var(--shadow-color), 0 2px 4px 0 var(--shadow-color);
+  --bbp-elevation-floating: var(--bbp-catchlight), 0 0 0 .5px var(--bbp-rim), 0 4px 8px 0 var(--shadow-color), 0 8px 16px 0 var(--shadow-color);
+  --font-sans: "Inter Variable", Inter, -apple-system, system-ui, sans-serif; --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  display: grid; grid-template: 44px minmax(0, 1fr) auto / minmax(0, 1fr); box-sizing: border-box; height: 100dvh; overflow: hidden;
+  background: var(--background); color: var(--foreground); font: 400 14px/1.6 var(--font-sans);
+}
+.mqp[data-panel] { grid-template-columns: minmax(0, 1fr) 348px; }
+.mqp-head { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; padding: 0 14px; border-bottom: 1px solid var(--border-seam); }
+.mqp-title { color: var(--muted-foreground); font-size: 13px; }
+.mqp-title > b { color: var(--foreground); font-weight: 600; }
+.mqp-chat { grid-row: 2; overflow-y: auto; }
+.mqp-chat > div { max-width: 734px; margin: 0 auto; padding: 24px 24px 48px; }
+.mqp-turn + .mqp-turn { margin-top: 40px; }
+.mqp-turn p { margin: 0 0 10px; }
+.mqp-turn > .mqp-prompt { width: fit-content; margin: 0 0 16px auto; padding: 8px 12px; border-radius: 12px; background: var(--muted); }
+.mqp-image { display: block; max-width: 100%; max-height: 320px; margin-block: 8px; border-radius: 8px; cursor: zoom-in; }
+.mqp-mermaid { margin-block: 8px 12px; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); }
+.mqp-mermaid > div:first-child { padding: 6px 12px; border-bottom: 1px solid var(--border-seam); color: var(--muted-foreground); font: 400 12px/1.4 var(--font-mono); }
+.mqp-mermaid > [role="img"] { padding: 16px; }
+.mqp-mermaid svg { display: block; margin: 0 auto; }
+.mqp-mermaid > pre { min-height: 180px; margin: 0; padding: 16px; font: 400 12px/1.6 var(--font-mono); }
+.mqp-side { grid-area: 2 / 2 / 4 / 3; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border-seam); background: var(--sidebar); }
+.mqp-side > .mq-panel { flex: 1; }
+.mqp-tab { display: flex; align-items: center; height: 40px; padding: 0 14px; border-bottom: 1px solid var(--border-seam); font-size: 13px; }
+.mqp-tab > b { font-weight: 600; }
+.mqp-composer { grid-row: 3; grid-column: 1; padding: 10px 24px 14px; border-top: 1px solid var(--border-seam); }
+.mqp-composer > div { box-sizing: border-box; max-width: 734px; min-height: 40px; margin: 0 auto; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); }
+.mqp-composer > div:empty::before { content: "Reply to the thread"; color: var(--subtle-foreground); }
+@media (max-width: 960px) {
+  .mqp[data-panel] { grid-template-columns: minmax(0, 1fr); }
+  .mqp-side { position: fixed; inset: 44px 0 0 auto; z-index: 5; width: min(330px, 90vw); box-shadow: var(--bbp-elevation-floating); }
+  .mqp-chat > div { padding-inline: 12px; }
+  .mqp-composer { padding-inline: 12px; }
+}

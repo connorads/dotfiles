@@ -124,6 +124,10 @@ to the repository's BB project.
 [Audio Preview](audio-preview/README.md) previews audio files in BB's file
 panel with waveform scrubbing, playback controls and same-folder take switching.
 
+[Media Quick Look](media-quicklook/README.md) groups per-turn images, clips,
+diagrams and HTML previews into bento grids and a By-Turn Media panel, with a
+zero-restart video lightbox and Space-on-hover Mermaid Quick Look.
+
 [Obsidian](obsidian/README.md) previews `.obsidian/` vault notes inside BB's file
 panel with `[[wikilinks]]`, `![[embeds]]`, callouts, backlinks, an inline local
 graph, a full-page Vault graph panel, and `Alt+O` Quick Switcher. Non-vault Markdown

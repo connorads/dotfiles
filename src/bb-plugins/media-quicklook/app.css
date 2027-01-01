@@ -1,0 +1,198 @@
+/* Media Quick Look. Colours come from BB's tokens, so palettes and dark mode follow the app. */
+:where(:root, .light) {
+  --mq-scrim: rgb(244 244 244 / .96);
+  --mq-diagram: color-mix(in oklch, var(--foreground) 2.5%, var(--background));
+  --mq-badge: rgb(20 20 20 / .78);
+  --mq-surface: var(--popover);
+}
+:where(.dark) {
+  --mq-scrim: rgb(12 12 12 / .95);
+  --mq-diagram: color-mix(in oklch, var(--foreground) 5%, var(--background));
+  --mq-badge: rgb(14 14 14 / .82);
+  --mq-surface: color-mix(in oklch, var(--foreground) 9%, var(--background));
+}
+
+[data-mq-root] :where(button) { font: inherit; color: inherit; text-align: inherit; cursor: pointer; }
+[data-mq-root] :where(button, input, dialog):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.mq-lightbox:focus-visible { outline: none; }
+/* The lightbox shows it, so its place is empty until it flies back. */
+[data-mq-away] { visibility: hidden !important; }
+
+/* Inline grid */
+.mq-bento { display: flex; flex-direction: column; align-items: flex-start; width: 100%; max-width: 740px; margin-block: 4px 10px; }
+.mq-grid { position: relative; width: 100%; }
+.mq-tile {
+  position: absolute; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--border-hairline, var(--border)); border-radius: 8px;
+  background: var(--surface-recessed, var(--muted)); transition: border-color .14s ease, box-shadow .14s ease;
+}
+.mq-tile:is(:focus-visible, [data-linked]) {
+  border-color: color-mix(in oklab, var(--timeline-accent, var(--ring)) 62%, var(--border));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--timeline-accent, var(--ring)) 36%, transparent);
+}
+.mq-tile > :is(img, video, .mq-holder) { display: block; width: 100% !important; height: 100% !important; max-width: none; object-fit: cover; }
+.mq-tile[data-fit="contain"] > :is(img, video, .mq-holder) { object-fit: contain !important; }
+/* The tile takes the press, so focus comes back to it. */
+.mq-tile > video { pointer-events: none; }
+.mq-page { display: grid; place-items: center; width: 100%; height: 100%; background: var(--mq-diagram); color: var(--muted-foreground); font: 600 11px/1 var(--font-mono); }
+.mq-length, .mq-caption {
+  position: absolute; max-width: calc(100% - 16px); padding: 2px 7px; overflow: hidden; border: 1px solid rgb(255 255 255 / .16); border-radius: 5px;
+  background: var(--mq-badge); color: #f5f5f5; font: 500 11px/1.35 var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; text-overflow: ellipsis; pointer-events: none;
+}
+.mq-length { bottom: 8px; left: 8px; }
+.mq-caption { top: 8px; right: 8px; opacity: 0; transform: translateY(-2px); transition: opacity .14s ease, transform .14s ease; }
+.mq-tile:is(:focus-visible, [data-linked]) .mq-caption { opacity: 1; transform: none; }
+.mq-hair { position: absolute; inset: auto 0 0; height: 3px; background: rgb(255 255 255 / .14); opacity: 0; transition: opacity .14s ease; pointer-events: none; }
+.mq-hair > i { display: block; height: 100%; background: var(--timeline-accent, var(--ring)); transform: scaleX(0); transform-origin: 0 0; }
+.mq-tile:is([data-preview="arming"], [data-preview="playing"]) .mq-hair { opacity: 1; }
+.mq-repeats { min-height: 24px; margin-top: 6px; padding: 0; border: 0; background: none; color: var(--timeline-accent, var(--ring)); font: 400 12px/1.3 var(--font-sans); }
+
+/* BB's own diagrams in chat */
+[data-timeline-row-id] [role="img"][aria-label="Mermaid diagram"] { cursor: zoom-in; }
+@media (hover: hover) and (pointer: fine) {
+  [data-timeline-row-id] [role="img"][aria-label="Mermaid diagram"] { position: relative; }
+  [data-timeline-row-id] [role="img"][aria-label="Mermaid diagram"]::after {
+    content: "Space  Quick Look" / ""; position: absolute; right: 8px; bottom: 8px; padding: 3px 7px; border-radius: 5px; background: var(--mq-badge); color: #f5f5f5;
+    font: 500 11px/1.35 var(--font-sans); white-space: pre; opacity: 0; transition: opacity .14s ease; pointer-events: none;
+  }
+  [data-timeline-row-id] [role="img"][aria-label="Mermaid diagram"]:hover::after { opacity: 1; }
+}
+
+/* Side panel. Text, thumbnails and the filter share one inset, and rows reach past it to show their background. */
+.mq-panel { --mq-inset: 14px; --mq-bleed: 6px; display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--foreground); font-family: var(--font-sans); }
+.mq-filters { flex: none; display: flex; gap: 14px; padding: 0 var(--mq-inset); overflow-x: auto; border-bottom: 1px solid var(--border-seam, var(--border)); scrollbar-width: none; }
+.mq-filters > button { position: relative; flex: none; padding: 10px 0; border: 0; background: none; color: var(--muted-foreground); font: 500 12px/1 var(--font-sans); white-space: nowrap; }
+.mq-filters > button:focus-visible { outline-offset: -2px; }
+.mq-filters > button[aria-pressed="true"] { color: var(--foreground); }
+.mq-filters > button[aria-pressed="true"]::after { content: ""; position: absolute; inset: auto 0 0; height: 2px; background: var(--timeline-accent, var(--ring)); }
+.mq-filters span { margin-left: 1px; color: var(--subtle-foreground, var(--muted-foreground)); font-weight: 400; font-variant-numeric: tabular-nums; }
+.mq-search { flex: none; padding: 10px var(--mq-inset) 8px; }
+.mq-search > input {
+  box-sizing: border-box; width: 100%; height: 30px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--surface-recessed, transparent); color: var(--foreground); font: 400 12px/1 var(--font-sans);
+}
+.mq-search > input::placeholder { color: var(--subtle-foreground, var(--muted-foreground)); opacity: 1; }
+.mq-list { flex: 1; min-height: 0; padding: 2px calc(var(--mq-inset) - var(--mq-bleed)) 16px; overflow-y: auto; overscroll-behavior: contain; }
+.mq-turn + .mq-turn { margin-top: 12px; }
+.mq-turn > h3 { margin: 0; color: var(--foreground); font: 600 12px/1.3 var(--font-sans); }
+.mq-turn > h3 > * { display: flex; align-items: center; justify-content: space-between; box-sizing: border-box; width: 100%; min-height: 28px; padding: 0 var(--mq-bleed); border: 0; border-radius: 6px; background: none; }
+.mq-turn > h3 svg { color: var(--subtle-foreground, var(--muted-foreground)); }
+.mq-turn > ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.mq-row {
+  display: grid; grid-template-columns: 56px minmax(0, 1fr); column-gap: 10px; box-sizing: border-box; width: 100%; padding: 4px var(--mq-bleed);
+  border: 0; border-radius: 7px; background: none; transition: background-color .12s ease;
+}
+.mq-row[data-linked] { background: var(--state-hover); }
+.mq-thumb {
+  grid-row: span 2; position: relative; display: grid; place-items: center; box-sizing: border-box; width: 56px; height: 40px; overflow: hidden;
+  border: 1px solid var(--border-hairline, var(--border)); border-radius: 5px; background: var(--mq-diagram); color: var(--muted-foreground);
+}
+.mq-thumb > :is(img, canvas) { display: block; width: 100%; height: 100%; object-fit: cover; }
+.mq-thumb > canvas[hidden] { display: none; }
+/* The page lays out at a desktop width, then shrinks to the 54px inside the border. */
+.mq-thumb > iframe { position: absolute; top: 0; left: 0; width: 480px; height: 338px; border: 0; transform: scale(.1125); transform-origin: 0 0; pointer-events: none; }
+.mq-mini { display: grid; box-sizing: border-box; width: 100%; height: 100%; padding: 3px; }
+.mq-mini > svg { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+/* Lines keep a width the eye can see at this size. Arrowheads would grow with them, and words are only specks. */
+.mq-mini > svg * { vector-effect: non-scaling-stroke; marker: none !important; }
+.mq-mini > svg :is(text, foreignObject) { visibility: hidden; }
+.mq-name, .mq-about { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mq-name { align-self: end; font: 500 12.5px/1.4 var(--font-sans); }
+.mq-about { align-self: start; color: var(--subtle-foreground, var(--muted-foreground)); font: 400 11.5px/1.4 var(--font-sans); font-variant-numeric: tabular-nums; }
+/* Only a file's name is code. */
+.mq-name[data-file] { font: 500 12px/1.45 var(--font-mono); }
+.mq-empty { max-width: 36ch; margin: 24px auto; color: var(--muted-foreground); font: 400 12.5px/1.5 var(--font-sans); text-align: center; }
+.mq-empty > button { padding: 0; border: 0; background: none; color: var(--timeline-accent, var(--ring)); text-decoration: underline; text-underline-offset: 2px; }
+
+/* Lightbox */
+.mq-lightbox {
+  position: fixed; inset: 0; box-sizing: border-box; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; overflow: hidden;
+  border: 0; background: none; color: var(--foreground); font: 400 13px/1.4 var(--font-sans);
+}
+.mq-lightbox::backdrop { background: none; }
+.mq-scrim { position: absolute; inset: 0; background: var(--mq-scrim); backdrop-filter: blur(12px); animation: mq-in .18s ease-out; }
+.mq-top, .mq-dock { animation: mq-in .18s ease-out .06s backwards; }
+.mq-lightbox:not([data-phase="open"]) :is(.mq-scrim, .mq-top, .mq-dock) { opacity: 0; transition: opacity .2s ease-out; pointer-events: none; }
+@keyframes mq-in { from { opacity: 0; } }
+/* Keys act at once. */
+.mq-lightbox[data-via="key"] :is(.mq-scrim, .mq-top, .mq-dock) { animation: none; }
+.mq-viewport {
+  --mq-edge: transparent, #000 12px, #000 calc(100% - 12px), transparent;
+  position: absolute; inset: 44px clamp(8px, 3vw, 36px) 62px; display: grid; place-items: center; overflow: hidden; touch-action: none; user-select: none;
+  mask-image: linear-gradient(to right, var(--mq-edge)), linear-gradient(to bottom, var(--mq-edge)); mask-composite: intersect;
+}
+.mq-lightbox[data-flying] .mq-viewport { overflow: visible; mask-image: none; }
+.mq-lightbox[data-zoomed] .mq-viewport { cursor: grab; }
+.mq-lightbox[data-dragging] .mq-viewport { cursor: grabbing; }
+.mq-flight { grid-area: 1 / 1; transform-origin: 0 0; opacity: 0; }
+.mq-flight[data-ready] { opacity: 1; }
+.mq-zoom { width: 100%; height: 100%; }
+.mq-zoom > :is(img, iframe, .mq-video, .mq-diagram) {
+  display: block; box-sizing: border-box; width: 100%; height: 100%; max-width: none; margin: 0; overflow: hidden; border: 0; border-radius: 8px; box-shadow: 0 0 0 1px var(--border-hairline, var(--border));
+}
+.mq-zoom > iframe { background: var(--background); touch-action: auto; }
+/* A borrowed video keeps the classes it has in chat. React still sends its events to the chat, so the stage takes them. */
+.mq-video > video { display: block !important; pointer-events: none !important; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; margin: 0 !important; border-radius: 0 !important; object-fit: contain !important; background: #0a0a0a; }
+.mq-diagram { background: var(--mq-diagram); }
+.mq-diagram > svg { display: block; }
+/* Off screen rather than hidden: BB draws a diagram only once it is in view. */
+.mq-spare { position: fixed; top: 0; left: 0; width: 800px; opacity: 0; pointer-events: none; }
+.mq-message { grid-area: 1 / 1; max-width: 44ch; color: var(--muted-foreground); text-align: center; }
+.mq-top { position: absolute; top: 10px; left: 16px; right: 16px; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
+.mq-pill, .mq-dock { background: var(--mq-surface); box-shadow: var(--bbp-elevation-floating); }
+.mq-pill { display: flex; align-items: center; gap: 8px; box-sizing: border-box; min-height: 28px; max-width: min(560px, 100%); padding: 0 10px; border-radius: 8px; font: 400 12px/1.3 var(--font-sans); font-variant-numeric: tabular-nums; pointer-events: auto; }
+.mq-pill > b { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.mq-pill > b[data-file] { font-family: var(--font-mono); font-size: 11.5px; }
+.mq-pill > span { flex: none; color: var(--muted-foreground); }
+.mq-notice { padding-block: 5px; color: var(--warning-text, var(--foreground)); }
+.mq-dock {
+  position: absolute; bottom: max(14px, env(safe-area-inset-bottom)); left: 50%; display: flex; align-items: center; gap: 2px; box-sizing: border-box; max-width: calc(100vw - 16px); padding: 3px 4px;
+  border-radius: 9px; color: var(--muted-foreground); font: 500 12px/1 var(--font-sans); font-variant-numeric: tabular-nums; white-space: nowrap; transform: translateX(-50%);
+}
+.mq-dock > button { display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 28px; height: 28px; padding: 0 7px; border: 0; border-radius: 6px; background: none; transition: background-color .12s, color .12s; }
+.mq-dock > button:focus-visible { outline-offset: -2px; }
+.mq-dock > button:disabled { opacity: .4; cursor: default; }
+.mq-dock > .mq-percent { min-width: 54px; color: var(--foreground); }
+.mq-dock > i { flex: none; width: 1px; height: 16px; margin-inline: 2px; background: var(--border); }
+.mq-dock > i:has(+ i) { display: none; }
+.mq-time { flex: none; padding-inline: 6px; }
+/* Seeking is the main task, so the track takes the width the buttons leave. */
+.mq-lightbox[data-kind="video"] .mq-dock { width: min(960px, calc(100vw - 48px)); }
+.mq-seek { --mq-track: color-mix(in oklch, var(--foreground) 32%, var(--background)); flex: 1 1 0; min-width: 60px; height: 20px; margin: 0 6px; background: none; appearance: none; cursor: pointer; }
+.mq-seek::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--timeline-accent, var(--ring)) var(--mq-played), var(--mq-track) 0); }
+.mq-seek::-moz-range-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--timeline-accent, var(--ring)) var(--mq-played), var(--mq-track) 0); }
+.mq-seek::-webkit-slider-thumb { width: 12px; height: 12px; margin-top: -4px; border-radius: 50%; background: var(--timeline-accent, var(--ring)); appearance: none; }
+.mq-seek::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--timeline-accent, var(--ring)); }
+.mq-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* A tap leaves hover behind on a touch screen. Tiles and rows light up through `data-linked`. */
+@media (hover: hover) and (pointer: fine) {
+  .mq-repeats:hover { text-decoration: underline; text-underline-offset: 2px; }
+  .mq-filters > button:hover { color: var(--foreground); }
+  .mq-turn > h3 > button:hover, .mq-dock > button:hover { background: var(--state-hover); color: var(--foreground); }
+}
+@media (hover: none), (pointer: coarse) {
+  .mq-dock > button { min-width: 40px; height: 40px; }
+  .mq-repeats { min-height: 40px; margin-top: 0; }
+  .mq-filters > button { padding-block: 14px; }
+  .mq-turn > h3 > button { min-height: 40px; }
+  .mq-row { padding-block: 6px; }
+  /* 16px stops iOS from zooming the page on focus. */
+  .mq-search > input { height: 40px; font-size: 16px; }
+  .mq-viewport { bottom: 74px; }
+}
+@media (max-width: 540px) {
+  /* The track gets a line of its own above the buttons. */
+  .mq-lightbox[data-kind="video"] .mq-dock { flex-wrap: wrap; justify-content: space-between; width: calc(100vw - 16px); }
+  .mq-lightbox[data-kind="video"] .mq-dock > i { display: none; }
+  .mq-lightbox[data-kind="video"] .mq-viewport { bottom: 104px; }
+  .mq-seek { order: -2; flex-basis: calc(100% - 132px); height: 32px; }
+  .mq-time { order: -1; }
+}
+@media (max-width: 380px) {
+  /* A zoomed clip has both sets of controls, and they fit one line. */
+  .mq-lightbox[data-kind="video"] .mq-dock > button { min-width: 32px; padding: 0; }
+  .mq-lightbox[data-kind="video"] .mq-dock > .mq-percent { min-width: 48px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mq-lightbox *, .mq-tile, .mq-tile *, .mq-row { transition: none !important; animation: none !important; }
+}
