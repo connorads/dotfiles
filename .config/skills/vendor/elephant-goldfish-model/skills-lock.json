@@ -29,7 +29,7 @@
       "source": "google/elephant-goldfish-model",
       "sourceType": "github",
       "skillPath": "skills/egm-lite/SKILL.md",
-      "computedHash": "df58bc38e3f0e49720880ffbfb6f75abf874563e1b3b93dbccdc245fd06ae6cc"
+      "computedHash": "2f3fcf3321b7ad598ee4281f6e3f18ac664663ef67dadc774398dc1f3bf1acbe"
     },
     "egm-resolve": {
       "source": "google/elephant-goldfish-model",
