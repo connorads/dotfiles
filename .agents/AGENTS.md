@@ -75,9 +75,10 @@ Propose durable skill changes as a diff. Only trivial verified facts may be appl
 - Check `git status --short`. Preserve unrelated work, including staged changes. Never stage with `git add -A`, `--all` or `.`.
 - Stage explicit paths. For mixed files use `git hunks list` and `git hunks add <id>`. Inspect the staged diff.
 - A pathspec commits the whole working file. A bare commit takes the entire index. Isolate your changes before committing.
-- Push only when asked. On single-owner personal repos, push directly to `main` when asked to ship instead of opening a PR.
-- Commit each coherent change on the current branch, including main. Separate moves from content changes.
-- Amend only unpushed commits. Check `git log @{u}.. --oneline` first.
+- Commit each coherent, verified change before finishing a turn. Never silently defer commits around sibling dirt. End with an explicit `Uncommitted` note if any edits remain uncommitted.
+- Separate moves from content changes. Amend only unpushed commits after checking `git log @{u}.. --oneline`.
+- Auto-push finished commits on non-deploying personal `connorads/*` repos (`dotfiles`, `voice`, `kb`, `skills-private`, etc.). Hold pushes on auto-deploying `main`/`master` repos (Wrangler, Vercel, Workers Builds), client or shared-org repos, and non-default branches unless asked to push, ship or update an open PR.
+- On single-owner personal repos, push directly to `main`/`master` when shipping instead of opening a PR.
 - Use `gh` for issues and PRs. Include `Closes #NO` in the commit when fixing a mentioned issue.
 - Pass multiline messages via stdin and a quoted heredoc. Use repeated `-m` if needed. Never embed heredocs in command substitutions.
 - Attach PR evidence with `gh pr create --attach <file>` or `gh pr edit --attach <file>`. Use `gh-attach` for reviews and discussions.
