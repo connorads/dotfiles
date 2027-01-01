@@ -35,6 +35,13 @@ Examples:
 - 0 failures in 100 valid trials gives an upper bound near 3%.
 - 0 failures in 10,000 valid trials gives an upper bound near 0.03%.
 
+Compare against the pre-fix baseline rate `p0` under the same exposure: if
+`(1 - p0)^n` is not small, zero observed failures does not distinguish a fix
+from an unchanged intermittent bug (for 95% confidence against `p0`, you need
+roughly `3 / p0` independent trials). Also keep discovery separate from
+confirmation: shopping across windows, metrics, or cohorts invalidates a
+nominal 95% bound unless confirmed on fresh exposure.
+
 This is not the observed rate, which is zero in the sample. It is not a
 guarantee about the next trial. It does not establish why the events stopped.
 The approximation comes from Hanley and Lippman-Hand, "If Nothing Goes Wrong,

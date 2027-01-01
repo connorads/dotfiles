@@ -20,8 +20,9 @@ error. The first report concluded:
 ## Claim and strength
 
 The claim names a unique cause. That needs evidence which the pooler hypothesis
-predicts and the live database-state rivals do not. A symptom match alone can
-make the pooler **possible** or **likely**; it cannot confirm exclusivity.
+predicts and the live database-state rivals do not. A symptom match alone makes
+the pooler **possible**; reaching **likely** needs base rates or a signal that
+favours it over the rivals, and it cannot confirm exclusivity.
 
 ## Evidence-channel audit
 
@@ -56,7 +57,9 @@ which state existed during the earlier 16-second window.
 - **Observed** - read-only error rows existed in the dashboard.
 - **Observed** - about 50 unique event IDs generated roughly 1,000 rows.
 - **Observed** - the handler returned HTTP 200 even on caught write errors.
-- **Observed** - the primary accepted a write after the incident window.
+- **Observed** - a direct connection to the writable primary succeeded after
+  the incident window (no committed write through the affected handler was
+  observed).
 - **Inferred** - a transient connection or database state affected writes.
 - **Assumed** - the pooler, rather than failover or database state, uniquely
   produced that transient condition.
@@ -65,11 +68,13 @@ The assumed final link limits the unique-cause conclusion.
 
 ## Strongest warranted report
 
-> The incident confirms transient read-only write failures. The current
-> evidence does not identify the pooler as the unique cause: dashboard rows are
-> duplicate deliveries, HTTP 200 does not represent write success, and the
-> writable-primary check is later than the failures. Pooler backend state,
-> failover or maintenance, and database read-only protection remain live.
+> The incident confirms read-only error rows during the 16-second window; a
+> transient condition is inferred rather than confirmed until recovery is
+> observed through the affected handler path. The current evidence does not
+> identify the pooler as the unique cause: dashboard rows are duplicate
+> deliveries, HTTP 200 does not represent write success, and the direct-primary
+> connection check landed after the failures. Pooler backend state, failover or
+> maintenance, and database read-only protection remain live.
 
 ## Next safe discriminating observation
 

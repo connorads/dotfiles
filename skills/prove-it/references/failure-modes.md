@@ -9,7 +9,7 @@ the written checks are the mechanism.
 | Rows, requests or charts are counted as independent events | Establish unit, identity, deduplication, retry, aggregation and shared upstreams. Collapse common-mode signals before weighing them. | Measurement validity; common-mode failure |
 | A successful proxy is treated as the target state | Trace what the proxy actually measures. Verify the downstream state or label the bridge inferred. | Construct validity; open-loop execution |
 | A later healthy check rules out an earlier transient state | Align event, intervention and observation windows. Name any assumption that bridges them. | Temporal ambiguity |
-| A check ran cleanly but could not observe the failure | Validate detector coverage with a known-positive where practical. State which failure classes and paths remain invisible. | Negative-control logic; verification gap |
+| A check ran cleanly but could not observe the failure | Validate detector coverage with a known-positive where practical. State which failure classes and paths remain invisible. | Positive-control logic; verification gap |
 | Code, docs or a vendor failure mode match production symptoms | Separate disposition and compatibility from actuality. Observe the live path and compare rivals. | Modal confusion; affirming the consequent |
 | A before-after result becomes a causal claim | Name the compared runs and check build, environment, config, input, starting state, window and detector comparability. | Counterfactual contrast; method of difference |
 | The strongest toggle would harm users | Do not recreate the production failure. Use a sandbox, replay, shadow, canary or historical contrast; otherwise lower claim strength. | Experiment ethics; safety constraint |

@@ -15,9 +15,11 @@ description: >-
 > What result did each live explanation predict, and how should this
 > observation change their relative weight?
 
-Use the full protocol for a key claim: one that drives an action,
-closes an investigation, or will be reported as fact. For a minor claim, ask
-the question above and state the evidential strength.
+Use the full protocol for a consequential claim: one that closes an
+investigation, resolves a contested diagnosis, or would be costly to act on if
+wrong. For a routine direct observation, cite the source and scope inline; keep
+the 7-step scaffolding out of the reply and lead with the warranted claim, its
+strength, and its boundary.
 
 ## The protocol
 
@@ -48,8 +50,10 @@ Each step produces something stated, not merely considered.
    alternatives before declaring a cause. For each possible result, record
    which rivals predict it and which it would weaken. Group signals sharing a
    source or failure path before treating them as additive. If every rival
-   predicts the observation, it corroborates the setting but discriminates
-   nothing.
+   predicts the observation with similar likelihood, it corroborates the
+   setting but discriminates little; when one rival makes it much more expected
+   than another, state why and how strongly the likelihood ratio shifts their
+   odds.
 
 5. **Choose a safe, comparable contrast.** Change one candidate cause while
    keeping build, environment, config, input, starting state, window and
@@ -89,11 +93,13 @@ that relation. Do not compress a multi-factor incident into one tidy culprit.
 - related failures or general correctness are covered.
 
 A sound ABA toggle - fail with the candidate off, pass on, fail off again - is
-strong causal evidence only when the runs are safe and comparable, track the
+strong causal evidence only when the runs are safe and comparable, reset or
+isolate shared state (caches, queues, persisted data) between arms, track the
 same observation and test identity across all three runs, and reproduce the
 target symptom through the same validated detector on both off runs (excluding
 unrelated build, setup, or selector errors that never reach the target
-observation).
+observation). For intermittent failures, repeat each arm and compare failure
+rates against the pre-fix baseline rather than trusting one passing run.
 
 A quiet period supports a recurrence bound only when event identity,
 denominator, independence and detector coverage are valid. Neither alone proves
@@ -127,12 +133,16 @@ alone carries no information; restate the evidence if nothing material changed.
 
 - **diagnosing-bugs** owns reproducing, minimising and navigating the
   investigation. Prove-it owns what the resulting observations license.
+- **verification** runs the real build, drives local stand-ins, and collects
+  independent effects. Prove-it audits contested causal, telemetry, and
+  recurrence claims and hands back to `verification` when a new run is needed.
 - **testing** owns test design and layer choice. Prove-it owns whether the test
   that ran discriminates anything and what a green result warrants.
 - **deciding-under-uncertainty** owns choices and predictions. Prove-it may
   audit empirical premises inside a plan without choosing the plan.
-- **typescript** and formal methods own compile-time, mathematical and logical
-  proof. Prove-it addresses claims about observed systems and evidence.
+- **typescript** and **formal-verification** own compile-time, mathematical
+  and logical proof. Prove-it addresses claims about observed systems and
+  evidence.
 - **design-forking** widens options for a design. Prove-it's rivals are
   explanations to update using evidence, not options to compare on trade-offs.
 
