@@ -117,11 +117,12 @@ reportImportCycles = "error"
 # on (path, kind, start column) and is not count-aware.
 
 # ---------------------------------------------------------------------------
-# ty (Astral) - watch, not a gate
+# ty (Astral) - 1.x shipped, advisory until check coverage matches basedpyright
 # ---------------------------------------------------------------------------
-# 0.0.x, releasing every few days, diagnostics documented as unstable, no baseline mechanism
-# (astral-sh/ty#1074 open), and its gaps are mostly unimplemented checks - in CI output
-# indistinguishable from clean.
+# ty 1.0+ shipped (verified 2027-01-01 on ty 1.4.0) with preview `--baseline` and
+# `--update-baseline` flags (astral-sh/ty#1074 closed). Keep basedpyright as the primary
+# gate until check coverage catches up: ty still misses unused call results, non-exhaustive
+# matches without a default arm, and `# pyright: ignore` discipline.
 #
 # [tool.ty.environment]
 # python-version = "3.12"

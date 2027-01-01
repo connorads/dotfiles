@@ -1,11 +1,12 @@
 # Ruff template for pyproject.toml; adapt target-version / src per project. Docs: https://docs.astral.sh/ruff/
 # The domain purity bans live in references/python-purity.toml and merge into this same `[tool.ruff.lint]` tree; keep
 # them apart, as `banned-api` is one flat global map and two files fighting over it silently drop a boundary ban.
-# Proof: `ruff check --show-settings` prints `linter.rules.enabled` - 413 codes in ruff 0.16.5's stable set, 561 here,
-# with DTZ005/S102/ASYNC110/TID252/PT011 among them; per-file-ignores apply at check time, so PT011 is tests/** only.
+# Proof: `ruff check --show-settings` prints `linter.rules.enabled` - 407 codes in ruff 0.17.7's stable set (down from
+# 413 in 0.16.5 after seven DTZ rules left and F406 joined), with DTZ005/S102/ASYNC110/TID252/PT011 enabled here;
+# per-file-ignores apply at check time, so PT011 is tests/** only.
 
 [tool.ruff]
-required-version = ">=0.16,<0.17"
+required-version = ">=0.17,<0.18"
 target-version = "py312"
 line-length = 100
 # REPLACES the default `[".", "src"]`: naming "src" drops the project root, moving isort and A005 resolution with it.
@@ -58,11 +59,10 @@ extend-select = [
     "PLR0916",  # too-many-boolean-expressions
     "PLR1702",  # too-many-nested-blocks  <- the nesting-depth gate
     "PLW0717",  # too-many-statements-in-try-clause
-    # --- Bought back from the preview default set. ---
-    # `preview = true` swaps the default set, which DROPS eight stable rules silently - no warning, "All checks
-    # passed!", exit 0: DTZ001 DTZ005 DTZ006 DTZ007 DTZ011 DTZ012 DTZ901 and S102. Remove "DTZ" -> only DTZ002/003/004
-    # survive and `datetime.now()` stops erroring; drop "S102" and `exec()` does too. Upstream ruff#27197 (open,
-    # v0.17) wants the same DTZ cut in the stable set.
+    # --- Bought back from the stable and preview default-set cuts. ---
+    # Ruff 0.17 removed seven DTZ rules from the stable default set (closed ruff#27197), so "DTZ" is required with
+    # preview off too; under `preview = true`, `S102` is also dropped silently. Remove "DTZ" -> `datetime.now()` stops
+    # erroring; drop "S102" -> `exec()` stops erroring.
     "DTZ",      # flake8-datetimez: naive datetimes are a bug class, not a style
     "S102",     # exec-builtin
     # --- Security: a NAMED flake8-bandit subset, never the "S" prefix. ---

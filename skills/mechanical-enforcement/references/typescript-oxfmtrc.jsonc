@@ -13,11 +13,11 @@
 // gates fail forever. Excluding Markdown here keeps one owner per file type. YAML and JSON stay
 // with oxfmt, which has no other owner in this catalogue.
 //
-// Traps, all verified on 0.65.0:
+// Traps (verified on 0.65.0; `--ignore-path` re-verified 2027-01-01 on 0.85.0):
 //   - `ignorePatterns` is the only key in the file `--init` writes, and there is no ignore flag
-//     beside `--ignore-path`. That flag REPLACES the default `.gitignore` + `.prettierignore`
-//     pair rather than adding to it: with `--ignore-path other.ignore`, a path excluded by
-//     `.prettierignore` is formatted again.
+//     beside `--ignore-path`. On 0.85.0, `--ignore-path other.ignore` replaces `.prettierignore`
+//     while `.gitignore` still applies (so paths excluded only in `.prettierignore` are formatted
+//     again).
 //   - Patterns are gitignore-shaped, not glob-anchored: `*.md` and `**/*.md` both exclude nested
 //     Markdown. `docs/*.md` excludes one level only.
 //   - `--list-different` and `--check` BOTH exit 1 when something is unformatted. `--check` prints

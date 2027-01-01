@@ -164,7 +164,7 @@ hooks {
                 // Effect repos: `./node_modules/.bin/effect-tsgo tsrs --noEmit -p tsconfig.json`
             }
             // Python typecheck gate. Keep basedpyright as the default blocking check;
-            // add pinned `ty check` only as an advisory gate while ty remains beta.
+            // add pinned `ty check` only as an advisory gate until check coverage matches basedpyright.
             // ["basedpyright"] {
             //     glob = List("*.py", "*.pyi")
             //     check = "uv run basedpyright"

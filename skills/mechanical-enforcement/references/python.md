@@ -136,12 +136,12 @@ exits 1, the exact inverse of basedpyright `recommended`. It does not read
 mismatch, unused expressions or `--verifytypes`, and has no rule-code
 requirement on suppressions, so `# pyrefly: ignore-errors` silences a file.
 
-**ty is a watch**: still 0.0.x with explicitly unstable diagnostics, so any pin
-rots immediately, and on a shared probe corpus it finds 6 diagnostics against
-`recommended`'s 23. An unknown rule name in `[tool.ty.rules]` is a
-`warning[unknown-rule]` and exits 1, so a typo fails loudly; its misses are
-unimplemented checks, indistinguishable from "checked and clean". Re-evaluate at
-1.0.
+**ty 1.x shipped (verified 2027-01-01 on 1.4.0) with preview `--baseline`**,
+but keep basedpyright as the primary gate until check coverage matches: ty still
+misses unused call results, non-exhaustive matches without a default arm, and
+`# pyright: ignore` hygiene. An unknown rule name in `[tool.ty.rules]` is a
+`warning[unknown-rule]` and exits 1, so a typo fails loudly; unimplemented
+checks remain indistinguishable from "checked and clean".
 
 **mypy, for a repo already on it.** `--strict` alone covers little of the above;
 add the opt-in codes:
@@ -253,7 +253,7 @@ coupling cannot launder a boundary. See `references/python-import-linter.toml`.
 - `acyclic_siblings` (2.6) gates cycles at *package* granularity, also on direct edges only, and its removal suggestion is a greedy feedback-arc approximation truncated at five per package, so it is a starting point rather than a minimum set; basedpyright's `reportImportCycles` covers the file-level half.
 - `broken_contract_guidance` (2.14) attaches the fix instructions to the contract itself - the mechanical form of "the *why* lives with the rule".
 - `exhaustive = true` fails when a *direct child* of a container has no declared layer, so it gates one level deep and a `_private.py` beside the layers counts as undeclared; ignores are bare tail names matched against every container, so `utils` exempts `billing.utils` and `shipping.utils` alike. A containerless contract carrying it is a hard config error, refused before checking; the silent no-op is the inverse, `exhaustive_ignores` with no `exhaustive = true`, which skips the check and reports `KEPT`.
-- A misspelled *exact* module name errors loudly while a *wildcard* matching nothing is reported `KEPT`; a wildcard in `ignore_imports` inverts that and is worse, erroring under the default `unmatched_ignore_imports_alerting = "error"` while it matches nothing and then going blind once it matches one edge - which is why the exact edge is the ratchet vehicle.
+- A misspelled *exact* module name errors loudly while a *wildcard* matching nothing is reported `KEPT`; a wildcard in `ignored_imports` (2.18+; `ignore_imports` on <2.18) inverts that and is worse, erroring under the default `unmatched_ignored_imports_alerting = "error"` while it matches nothing and then going blind once it matches one edge - which is why the exact edge is the ratchet vehicle.
 - `lint-imports` takes **no filenames** (exit 2), so a hook step must not be fed staged paths, and `.import_linter_cache` is not concurrency-safe: pass `--cache-dir` or `--no-cache` per parallel step, and gitignore it.
 - `exclude_type_checking_imports` is **global, not per-contract**, so "domain may import infra types but not infra values" needs two config files and two runs.
 
@@ -392,7 +392,7 @@ it. One line per class:
 - **Two negated `per-file-ignores` entries for one rule cancel**, because every file matches one of them; use a single brace glob.
 - **A typo'd negated glob** (`"!srcc/domain/**"`) disables the rule everywhere, and a typo'd `banned-api` key is a no-op: the ban does not exist.
 - **An import-linter wildcard matching nothing** is reported `KEPT`, while a misspelled exact module name errors loudly.
-- **A wildcard `ignore_imports` edge** errors while it matches nothing, then absorbs every future violation once it matches one.
+- **A wildcard `ignored_imports` edge** errors while it matches nothing, then absorbs every future violation once it matches one.
 - **`exhaustive_ignores` with no `exhaustive = true`** skips the exhaustiveness check and reports `KEPT`; the containerless case is loud, a hard config error.
 - **pyrefly with no config** exits 0, and its `warn` severity neither affects the exit code nor prints the warning.
 - **`pyrightconfig.json` outranks `pyproject.toml`** with no message; exit 3 on a config error still prints diagnostics first, so a step grepping for "0 errors" reads it as a pass.

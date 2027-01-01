@@ -132,9 +132,10 @@ Test for non-zero.
 - **`extends` replaces arrays and rebases `include`.** `types`, `lib`, `include` and `exclude` are replaced wholesale, with no union form (`[]` and `null` both drop the base value), and an inherited `include` resolves against the *base* config's directory. Verified 2026-09-03: a child extending `ext/base.json` reports `include: ["ext/../flags/env.ts"]`. A top-level key with a dropped letter in `include` draws no diagnostic at all, so the program silently widens; only keys inside `compilerOptions` are validated.
 - **`--noCheck` and `"noCheck": true` suppress unresolved imports (TS2307) and erasableSyntaxOnly grammar errors (TS1294) as well as type errors.** A deleted module passes. The tsconfig key carries no CLI token, so a command-string grep cannot see it; `tsrs -p <cfg> --showConfig | grep -qi '"noCheck": true'` can.
 
-**Legacy `ts.createProgram` is gone in TS 7.** Both `typescript@7.1.2` and
-`tsrs@7.1.0` ship the modular JS API (`./sync`, `./async`, `./ast`, `./fs`,
-`./path`, `./proto`, `./wasm`, verified 2026-12-18), while tools that still call
+**Legacy `ts.createProgram` is gone in TS 7.** `typescript@7.1.2` ships the
+modular JS API (`./sync`, `./async`, `./ast`, `./fs`, `./path`, `./proto`,
+`./wasm`) and `tsrs@7.1.0` ships the six non-Wasm paths (WebAssembly lives in
+the separate `@tsrs/wasm` package, verified 2027-01-01), while tools that still call
 legacy `ts.createProgram` either fail or bundle their own older TypeScript -
 ts-morph 28 and api-extractor both vendor an older compiler, so they check
 against a different engine from the gate.

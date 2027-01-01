@@ -1,11 +1,11 @@
-# import-linter contracts - drop into pyproject.toml. Floor: import-linter 2.14 (`protected`
-# needs 2.5, `acyclic_siblings` 2.6, `broken_contract_guidance` and `--no-logo` 2.14).
-# Unknown contract keys are dropped without a warning, so on an older version the guidance
-# strings vanish silently.
-# Gate: `lint-imports --config pyproject.toml --no-logo` (the logo is ten ASCII lines that otherwise bury the failures)
+# import-linter contracts - drop into pyproject.toml. Floor: import-linter 2.18 (`protected`
+# needs 2.5, `acyclic_siblings` 2.6, `broken_contract_guidance` and `--no-logo` 2.14, positional
+# config path 2.17, `ignored_imports` / `unmatched_ignored_imports_alerting` 2.18).
+# Gate: `lint-imports pyproject.toml --no-logo` (the logo is ten ASCII lines that otherwise bury the failures;
+# `--config` was deprecated in 2.17 in favour of the positional file argument).
 #   exit 1 on a broken contract AND on a misconfigured one; 0 when all kept.
-#   --config pins the file: discovery reads setup.cfg FIRST, so an `[importlinter]` section
-#     there runs instead - contracts gone, exit 0.
+#   Pinning the config path stops discovery reading setup.cfg FIRST, where an `[importlinter]`
+#     section would run instead - contracts gone, exit 0.
 #   --contract <id>, repeatable, runs one contract; needs an `id` per block.
 #   --cache-dir / --no-cache: `.import_linter_cache` lands in the working directory and is
 #     not concurrency-safe, so give each parallel hook step its own dir or pass --no-cache.
@@ -19,17 +19,13 @@
 # over tach (`references/python.md`); `protected` / `acyclic_siblings` see DIRECT edges
 # only, so one hop launders either.
 #
-# Silent no-ops in this surface; none warns. The first four report KEPT and exit 0; the last
-# drops a setting and leaves the run's default in force:
+# Silent no-ops still observed on import-linter 2.18 (none warns; all report KEPT and exit 0):
 #   - a wildcard module expression matching nothing (an exact INTERNAL name errors
 #     `Module '<name>' does not exist.`)
 #   - an external in `forbidden_modules` nothing imports (in `protected_modules` the same
 #     name errors `"<name>" not present in the graph.`)
-#   - `include_external_packages = "TRUE"`, or any truthy spelling but `true` / `True`,
-#     downgrading the loud external-forbidden refusal to KEPT
 #   - `exhaustive_ignores` without `exhaustive = true`
-#   - `exclude_type_checking_imports` inside a contract (top level only), and
-#     `unmatched_ignore_imports_alerting` at top level (per contract only)
+# Unknown contract keys and misplaced `exclude_type_checking_imports` now fail closed on 2.18.
 # Fail-open classes across the stack: `references/python.md`; boundary philosophy: `references/architecture-boundaries.md`.
 
 [tool.importlinter]
@@ -79,12 +75,12 @@ name = "Domain does not import infrastructure"
 type = "forbidden"
 source_modules = ["myproject.domain"]
 forbidden_modules = ["myproject.infra", "requests", "sqlalchemy"]
-# Repeat on EVERY contract carrying `ignore_imports`; at top level it is ignored. `error`
-# (the default) fails a stale entry with `No matches for ignored import a -> b.`, exit 1.
-unmatched_ignore_imports_alerting = "error"
+# Repeat on EVERY contract carrying `ignored_imports` (renamed from `ignore_imports` in 2.18).
+# `error` (the default) fails a stale entry with `No matches for ignored import a -> b.`, exit 1.
+unmatched_ignored_imports_alerting = "error"
 # EXACT EDGES ONLY: a wildcard (`myproject.domain.* -> myproject.infra`) keeps matching while
 # one edge under it exists, so a brand-new violating module leaves the contract KEPT at exit 0.
-ignore_imports = [
+ignored_imports = [
     # 2026-09: legacy report writer, deleted with the v3 reporting cut-over.
     "myproject.domain.legacy -> myproject.infra.db",
 ]
@@ -119,7 +115,7 @@ ancestors = ["myproject"]  # required; a typo is a hard error, not a pass
 depth = 1                  # generations checked; 0 = children only, default 10
 skip_descendants = ["myproject.legacy"] # also in `ancestors` = parse-time raise
 broken_contract_guidance = "Break the cycle at the edge the output names, or lift the shared type into myproject.domain."
-# Neither key exempts an import from a parent-level cycle - use `ignore_imports`. DIRECT
+# Neither key exempts an import from a parent-level cycle - use `ignored_imports`. DIRECT
 # sibling edges only: a cycle routed outside `ancestors` is invisible, so run it at the parent
 # too - the launder `references/architecture-boundaries.md` records for TS barrels. The named
 # edge set is APPROXIMATE (greedy feedback-arc), truncated at 5 per package. File-level cycles
