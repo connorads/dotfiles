@@ -156,11 +156,12 @@
 .bots-menu-item-danger { color: var(--bots-danger); }
 
 /* Popovers (Executor picker & overflow menu) */
-.bots-popover-panel { padding: 0; overflow: hidden; }
-.bots-popover-head { display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; box-shadow: inset 0 -0.5px 0 var(--bots-hairline); }
+.bots-popover-panel { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.bots-popover-head { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; box-shadow: inset 0 -0.5px 0 var(--bots-hairline); }
 .bots-popover-title { font-size: 12.5px; font-weight: 530; }
 .bots-popover-hint { font-size: 11px; color: var(--muted-foreground); }
 .bots-popover-rows, .bots-menu-list { display: grid; padding: 5px; gap: 1px; }
+.bots-popover-rows { min-height: 0; overflow-y: auto; }
 .bots-popover-row { display: grid; grid-template-columns: 20px 1fr auto; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 4px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--foreground); text-align: left; }
 .bots-popover-row:hover:not(:disabled) { background: var(--bots-hover); }
 .bots-popover-row-main { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
