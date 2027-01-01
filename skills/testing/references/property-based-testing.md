@@ -59,7 +59,7 @@ Observed traps when writing and running Bombadil specs:
 - **Zero-config baselines under-explore.** Default action generators wander static links and skip file inputs or domain workflows. Author a custom spec with domain LTL invariants (`extract`, `always`, `eventually().within(...)`), weighted action generators, fixture uploads (`SetFileInputFiles`), and filtered external/static links.
 - **`noHttpErrorCodes` ignores `fetch()` subrequests (as of Bombadil 0.8.x).** The built-in property monitors top-level document navigations only. Catch API 4xx/5xx failures via DOM error-state extractors or server logs.
 - **Calibrate `noResourceLeak` above pre-GC bursts.** Rapid DOM or canvas churn queues detached nodes and listeners until V8 or Oilpan GC runs. Check whether post-GC troughs drift upward across cycles before treating a short spike as a leak.
-- **Shrinking needs resettable state and serial calibration on async races.** `bombadil browser shrink` replays the trace multiple times, so a persistent local backend mutates across replays and breaks calibration unless reset between runs. For timing-sensitive UI races, shrink serially (`--calibration-runs 2`) rather than in parallel.
+- **Shrinking needs resettable state and calibration on async races.** `bombadil browser shrink` replays the trace multiple times, so a persistent local backend mutates across replays and breaks calibration unless reset between runs. `--calibration-runs` sets how many times the original trace is replayed to measure reproducibility (default 3); check `bombadil browser shrink --help` for concurrency controls on timing-sensitive UI races.
 - **Coverage misses Web Workers (as of Bombadil 0.8.x).** `--coverage-symbols` instruments main-thread scripts only.
 - **Graduate counterexamples and time-box runs.** Convert every confirmed shrunk trace into a deterministic Playwright or Vitest regression test. Run Bombadil time-boxed (`--time-limit`) in a dedicated or nightly job, never as a pre-commit gate.
 
@@ -72,11 +72,12 @@ PBT runs *inside* the unit tier, so it composes with the test-coverage skill's t
 - **Make randomness reproducible in CI.** Log/seed the PRNG so a CI failure can be replayed locally. Avoid generators that depend on wall-clock time or external state, or the test becomes flaky (see flaky-test note in SKILL.md).
 
 ```typescript
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { test } from 'vitest'
 
-test('decode∘encode is identity', () => {
-  fc.assert(
+// fast-check 5 has no default export and fc.assert is async, so always await it.
+test('decode∘encode is identity', async () => {
+  await fc.assert(
     fc.property(fc.string(), (s) => decode(encode(s)) === s),
     { numRuns: process.env.CI ? 1000 : 50 },
   )
