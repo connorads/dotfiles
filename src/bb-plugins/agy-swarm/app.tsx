@@ -986,8 +986,8 @@ export default definePluginApp(app => {
     title: 'Toggle Antigravity swarm board',
     defaultShortcut: { key: 's', mod: true, shift: true },
     isAvailable: ({ threadId }) => threadId !== null,
-    run: ({ experimental_panel }) => {
-      experimental_panel.toggleTab({ tab: swarmTabRef, title: 'Swarm board' });
+    run: ({ panel }) => {
+      panel.toggleTab({ tab: swarmTabRef, title: 'Swarm board' });
     },
   });
 });

@@ -29,9 +29,9 @@ async function render(options: { composer?: Options['composer']; rpc?: Partial<P
   function Surface() {
     const composer = useComposer();
     return <>
-      <button type="button" onClick={() => { void menuItem.run({ composer }); }}>Composer launcher</button>
+      <button type="button" onClick={() => { void menuItem.run({ composer } as never); }}>Composer launcher</button>
       <button type="button" onClick={() => { void command.run({ projectId: composer.scope.kind === 'new-thread' ? composer.scope.projectId : 'proj-old',
-        threadId: composer.scope.kind === 'thread' ? composer.scope.threadId : null, openPanel: () => false }); }}>Palette launcher</button>
+        threadId: composer.scope.kind === 'thread' ? composer.scope.threadId : null } as never); }}>Palette launcher</button>
       <Overlay />
     </>;
   }
@@ -89,7 +89,7 @@ test('palette preserves a projectless new-chat prompt and opens a fresh composer
   await waitFor(() => expect(first.slot.inspection.composer.selection?.projectId).toBe('proj-atlas'));
   expect(first.slot.inspection.composer.text).toBe('Analyse this repository');
   first.slot.lifecycle.unmount();
-  const second = await render({ composer: { scope: { kind: 'thread', threadId: 'thread-old' }, text: 'Existing conversation draft' } });
+  const second = await render({ composer: { scope: { kind: 'thread', threadId: 'thread-old', projectId: 'proj-old', environmentId: null }, text: 'Existing conversation draft' } });
   fireEvent.click(second.slot.getByRole('button', { name: 'Palette launcher' }));
   fireEvent.click(await second.slot.findByRole('option', { name: 'acme/atlas' }));
   fireEvent.click(second.slot.getByRole('button', { name: 'Clone and open' }));

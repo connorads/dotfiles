@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { definePluginApp, useRealtime, useRealtimeConnectionState, useRpc } from '@get-bb/plugin-sdk/app';
+import { registerThreadHeaderChip } from '@bb-plugins/chip/header';
 import type { rpcContract } from './contracts.ts';
 import { CaffeineChip } from './chip.tsx';
 import { CaffeinePopover } from './popover.tsx';
@@ -29,7 +30,7 @@ function Overlay() {
 
 export default definePluginApp(app => {
   app.slots.experimental_appOverlay({ id: 'popover', component: Overlay });
-  app.slots.experimental_threadHeaderAction({ id: 'chip', title: 'Keep awake', component: CaffeineChip });
+  registerThreadHeaderChip(app, { id: 'chip', title: 'Keep awake', component: CaffeineChip });
   // No isAvailable: the shortcut works on the new-thread screen, where no chip is mounted.
   app.commands.register({
     id: 'toggle', title: 'Toggle keep-awake controls', defaultShortcut: { key: 'k', alt: true },

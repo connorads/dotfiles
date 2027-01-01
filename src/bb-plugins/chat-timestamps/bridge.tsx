@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useBbContext, useRealtimeConnectionState, useSdk } from '@get-bb/plugin-sdk/app';
 import { getWanted, onWanted, setTimes, type MessageTime } from './store';
 
-type Page = Awaited<ReturnType<ReturnType<typeof useSdk>['threads']['timeline']>>;
+type Page = Extract<Awaited<ReturnType<ReturnType<typeof useSdk>['threads']['timeline']>>, { rows: unknown }>;
 type Row = Page['rows'][number];
 
 type OrderedTime = MessageTime & { sequence: number };
@@ -38,7 +38,7 @@ export function TimestampBridge() {
       try {
         let cursor: Page['timelinePage']['olderCursor'] = null;
         do {
-          const page = await sdk.threads.timeline({
+          const page: Page = await sdk.threads.timeline({
             threadId: activeThreadId, signal: controller.signal,
             deferContent: 'true', includeNestedRows: 'true', segmentLimit: '5',
             ...(cursor ? { beforeAnchorId: cursor.anchorId, beforeAnchorSeq: String(cursor.anchorSeq) } : {}),

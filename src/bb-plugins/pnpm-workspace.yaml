@@ -3,7 +3,7 @@ packages:
 minimumReleaseAge: 5760
 allowBuilds: {}
 catalog:
-  '@get-bb/plugin-sdk': 0.6.37
+  '@get-bb/plugin-sdk': 0.6.343
   '@testing-library/react': 16.3.2
   '@types/better-sqlite3': 7.6.13
   '@types/node': 22.15.30

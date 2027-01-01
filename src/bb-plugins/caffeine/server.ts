@@ -53,7 +53,7 @@ export default function plugin(bb: BbPluginApi) {
       // Only this Mac: threads on remote hosts keep their own machines awake.
       const [running, rows] = await Promise.all([
         bb.sdk.threads.listRunning({ signal }),
-        bb.sdk.threads.list({ hostId: resolved.hostId, archived: false, includeHidden: true, signal }),
+        bb.sdk.threads.list({ hostId: resolved.hostId, archived: false, includeHidden: true, limit: 200, signal }),
       ]);
       return busyCount(running, rows, resolved.hostId);
     },
