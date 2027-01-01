@@ -49,8 +49,11 @@ export function createWorkflowActivityTracker(
   const seedConcurrency = Math.max(1, options.seedConcurrency ?? DEFAULT_SEED_CONCURRENCY);
 
   const active = new Set<string>();
+  /** Origins whose last check failed. Polling retries them even with no known active run. */
+  const unresolved = new Set<string>();
   const inFlight = new Map<string, Promise<void>>();
-  const queued = new Set<string>();
+  /** The one check that follows the one in flight, shared by everyone who asked meanwhile. */
+  const queued = new Map<string, Promise<void>>();
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let disposed = false;
   let lastPublishedKey = '';
@@ -60,7 +63,7 @@ export function createWorkflowActivityTracker(
   }
 
   function syncPollTimer() {
-    if (disposed || active.size === 0) {
+    if (disposed || active.size + unresolved.size === 0) {
       if (pollTimer !== null) {
         clearInterval(pollTimer);
         pollTimer = null;
@@ -69,8 +72,7 @@ export function createWorkflowActivityTracker(
     }
     if (pollTimer === null) {
       pollTimer = setInterval(() => {
-        if (disposed) return;
-        for (const threadId of active) {
+        for (const threadId of new Set([...active, ...unresolved])) {
           void checkThread(threadId);
         }
       }, pollIntervalMs);
@@ -86,40 +88,34 @@ export function createWorkflowActivityTracker(
     port.publishActiveThreads(ids);
   }
 
-  function applyResult(threadId: string, isActive: boolean, suppressPublish: boolean) {
-    if (disposed) return;
-    if (isActive) {
-      active.add(threadId);
-    } else {
-      active.delete(threadId);
-    }
-    syncPollTimer();
-    if (!suppressPublish) publishIfChanged();
-  }
-
   async function runSingleCheck(threadId: string, suppressPublish: boolean): Promise<void> {
     try {
       const isActive = await port.hasActiveRuns(threadId);
-      applyResult(threadId, isActive, suppressPublish);
+      if (disposed) return;
+      unresolved.delete(threadId);
+      if (isActive) active.add(threadId);
+      else active.delete(threadId);
     } catch {
       // Keep last known state across transient RPC failures; the next event or poll retries.
+      unresolved.add(threadId);
     }
+    syncPollTimer();
+    if (!suppressPublish) publishIfChanged();
   }
 
   function checkThread(threadId: string, suppressPublish = false): Promise<void> {
     if (disposed || !threadId) return Promise.resolve();
     const existing = inFlight.get(threadId);
     if (existing) {
-      queued.add(threadId);
-      return existing.then(() => {
-        if (disposed || !queued.has(threadId)) return;
+      // The check in flight may already hold an older answer, so this caller waits for the next one.
+      const next = queued.get(threadId) ?? existing.then(() => {
         queued.delete(threadId);
-        return checkThread(threadId, suppressPublish);
+        return checkThread(threadId);
       });
+      queued.set(threadId, next);
+      return next;
     }
-    const task = runSingleCheck(threadId, suppressPublish).finally(() => {
-      if (inFlight.get(threadId) === task) inFlight.delete(threadId);
-    });
+    const task = runSingleCheck(threadId, suppressPublish).finally(() => { inFlight.delete(threadId); });
     inFlight.set(threadId, task);
     return task;
   }
@@ -153,11 +149,7 @@ export function createWorkflowActivityTracker(
   function dispose() {
     if (disposed) return;
     disposed = true;
-    queued.clear();
-    if (pollTimer !== null) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
+    syncPollTimer();
   }
 
   return {

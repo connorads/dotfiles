@@ -8,11 +8,13 @@ export const activeWorkflowThreadsSchema = z.object({
   threadIds: z.array(z.string()),
 });
 
-export type ActiveWorkflowThreadsPayload = z.infer<typeof activeWorkflowThreadsSchema>;
-
 export const rpcContract = defineRpcContract({
   activity: {
-    input: z.object({ threadId: z.string().nullable() }),
+    input: z.object({
+      threadId: z.string().nullable(),
+      /** Skips the shared snapshot. */
+      force: z.boolean().optional(),
+    }),
     output: z.object({ items: z.array(activitySchema), partial: z.boolean() }),
   },
   activeWorkflowThreads: {

@@ -1,7 +1,7 @@
 import { Fragment, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
-  buildTree, failureDraft, flags, hasFlag, needsAttention, scopes, visibleRows,
-  type Flag, type Row, type Scope,
+  buildTree, failureDraft, flags, hasFlag, hereRoots, needsAttention, repairPlan, scopes, visibleRows, waitingOn,
+  type Draft, type Flag, type RepairPlan, type Row, type Scope,
 } from './activity';
 import { Elapsed, Glyph, plural, Status, useNews } from './capsule';
 
@@ -10,16 +10,17 @@ interface TreeProps {
   partial?: boolean;
   /** The thread on screen behind the tree. Its row is marked. */
   thread?: string | null;
-  /** Whether a repair prompt can reach the composer that opened the tree. Otherwise it is copied. */
-  canStage?: boolean;
+  /** The project on screen. Rows from any other project carry its name. */
+  project?: string | null;
+  /** The composer that opened the tree, if it can take text. */
+  draft?: Draft | null;
   close: () => void;
   go: (id: string) => void;
-  fix: (text: string) => Promise<'staged' | 'copied' | 'failed'>;
+  fix: (text: string, plan: RepairPlan) => Promise<'staged' | 'copied' | 'failed'>;
 }
 
 const none: ReadonlySet<string> = new Set();
 const urgency = (row: Row) => flags.findIndex(flag => hasFlag(row, flag));
-const waiting = (row: Row) => row.approvals + row.questions > 0;
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const silentFor = (row: Row) => row.silence === null ? null : Math.floor(row.silence / 60_000) + 'm';
 
@@ -49,9 +50,29 @@ function Rollup({ rows }: { rows: readonly Row[] }) {
   </span>;
 }
 
+const requests = [
+  { flag: 'approval', action: 'Review approval' }, { flag: 'question', action: 'Answer question' }, { flag: 'request', action: 'Open request' },
+] as const;
 function requestLabel(row: Row, only: Flag | null) {
-  if (row.approvals && row.questions && only !== 'approval' && only !== 'question') return 'Review requests';
-  return row.questions && (only === 'question' || !row.approvals) ? 'Answer question' : 'Review approval';
+  const pending = requests.filter(({ flag }) => hasFlag(row, flag));
+  const match = pending.find(({ flag }) => flag === only) ?? (pending.length === 1 ? pending[0] : undefined);
+  return match?.action ?? 'Review requests';
+}
+
+/** The button and its caption say where a repair prompt goes before it is pressed. */
+function repairText(plan: RepairPlan, row: Row): { action: string; caption: ReactNode } {
+  if (plan.kind === 'stage') {
+    return plan.into === 'thread' ? { action: 'Fix in this thread', caption: 'Adds a prompt to this draft. Nothing is sent.' }
+      : { action: 'Fix in new thread', caption: 'Adds a prompt to your new thread. Nothing is sent.' };
+  }
+  const caption = plan.reason === 'composer' ? 'Copies a repair prompt to the clipboard.'
+    : row.projectName ? <>Copies the prompt. Failed in <strong>{row.projectName}</strong>.</> : 'Copies the prompt. It may belong to another project.';
+  return { action: 'Copy repair prompt', caption };
+}
+
+/** A branch shown on its own starts at the first level. */
+function raise(row: Row, by = row.depth - 1): Row {
+  return by ? { ...row, depth: row.depth - by, children: row.children.map(child => raise(child, by)) } : row;
 }
 
 /** The row whose thread opens. A call without its own thread borrows the workflow's. */
@@ -80,6 +101,7 @@ function facts(row: Row, parent: Row | undefined): [string, ReactNode][] {
   const workers = below(row).filter(child => child.kind === 'worker');
   const list: [string, ReactNode][] = [];
   if (parent) list.push(['Part of', parent.title]);
+  if (row.projectName) list.push(['Project', row.projectName]);
   if (workers.length) list.push(['Workers', workers.filter(child => child.status === 'running').length + ' of ' + workers.length + ' running']);
   if (row.start !== null) list.push(['Started', clock(row.start)]);
   if (row.start !== null && (row.end !== null || row.state === 'running')) {
@@ -102,13 +124,13 @@ function positions(rows: readonly Row[], flat: boolean) {
   return placed.map(({ group, place }) => ({ place, size: sizes.get(group) }));
 }
 
-export function OrchestrationTree({ tree, partial, thread, canStage = true, go, close, fix }: TreeProps) {
+export function OrchestrationTree({ tree, partial, thread = null, project = null, draft = null, go, close, fix }: TreeProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const expander = useRef<HTMLButtonElement>(null);
   const returning = useRef<'list' | 'search' | null>(null);
-  const [scope, setScope] = useState<Scope>('All');
+  const [chosen, setScope] = useState<Scope>('All');
   const [only, setOnly] = useState<Flag | null>(null);
   const [query, setQuery] = useState('');
   const [selected, select] = useState<string | null>();
@@ -116,19 +138,24 @@ export function OrchestrationTree({ tree, partial, thread, canStage = true, go, 
   const [expanded, expand] = useState(false);
   const [pinned, pin] = useState<{ row: string; request: string } | null>(null);
   const [feedback, report] = useState('');
+  /** Counts copies and selections. A copy reports only if neither has happened since. */
+  const attempt = useRef(0);
   const news = useNews(tree.counts);
   const uid = useId();
   const filter = query.trim().toLowerCase();
+  const tabs = scopes.filter(value => thread || value !== 'This thread');
+  const scope = tabs.includes(chosen) ? chosen : 'All';
   const flat = scope === 'Attention' || Boolean(filter);
   const all = visibleRows(tree, 'All', none);
   const byId = new Map(all.map(row => [row.id, row]));
   const parentOf = (row: Row) => row.parentId === null ? undefined : byId.get(row.parentId);
-  const rows = visibleRows(tree, scope, flat ? none : folded).filter(row => (!only || hasFlag(row, only)) &&
-    (!filter || (filter === 'question' && row.questions > 0) || (filter === 'failed' && row.state === 'failed') ||
+  const shown = scope === 'This thread' ? { roots: hereRoots(tree, thread).map(row => raise(row)) } : tree;
+  const rows = visibleRows(shown, scope, flat ? none : folded).filter(row => (!only || hasFlag(row, only)) &&
+    (!filter || (filter === 'question' && row.questions > 0) || (filter === 'request' && row.requests > 0) || (filter === 'failed' && row.state === 'failed') ||
       (row.title + ' ' + row.kind + ' ' + row.status).toLowerCase().includes(filter)));
   const places = positions(rows, flat);
   // Start on the branch waiting for a decision. A typed filter starts on its first match.
-  const initial = filter ? 0 : Math.max(0, rows.findIndex(row => row.counts.approvals + row.counts.questions > 0));
+  const initial = filter ? 0 : Math.max(0, rows.findIndex(row => waitingOn(row.counts) > 0));
   const index = selected === undefined ? initial : rows.findIndex(row => row.id === selected);
   const current = rows[index];
   const active = current && uid + index;
@@ -140,7 +167,7 @@ export function OrchestrationTree({ tree, partial, thread, canStage = true, go, 
   const shownStatus = (row: Row) => only && hasFlag(row, only) ? only : row.status;
   const alerts = current ? below(current, 'Attention').sort((a, b) => urgency(a) - urgency(b)) : [];
   // Keep the first request while it waits, so a newer one cannot take over a button about to be pressed.
-  const pending = current ? [current, ...alerts].filter(row => waiting(row) && row.threadId) : [];
+  const pending = current ? [current, ...alerts].filter(row => waitingOn(row) && row.threadId) : [];
   const request = pending.find(row => pinned?.row === current?.id && pinned?.request === row.id) ?? pending.at(0);
   useLayoutEffect(() => {
     pin(current && request ? { row: current.id, request: request.id } : null);
@@ -154,7 +181,7 @@ export function OrchestrationTree({ tree, partial, thread, canStage = true, go, 
     const next = new Set(folded);
     for (let parent = parentOf(target); parent; parent = parentOf(parent)) next.delete(parent.id);
     fold(next);
-    chooseScope('All');
+    chooseScope(scope === 'This thread' ? scope : 'All');
     select(target.id);
   }
 
@@ -174,8 +201,11 @@ export function OrchestrationTree({ tree, partial, thread, canStage = true, go, 
   }, []);
   useLayoutEffect(() => {
     if (active) document.getElementById(active)?.scrollIntoView?.({ block: 'nearest' });
-    report('');
   }, [active, current?.id]);
+  useLayoutEffect(() => {
+    attempt.current++;
+    report('');
+  }, [current?.id]);
   useLayoutEffect(() => {
     if (returning.current) (returning.current === 'list' ? list : search).current?.focus();
     returning.current = null;
@@ -213,14 +243,19 @@ export function OrchestrationTree({ tree, partial, thread, canStage = true, go, 
     if (row?.threadId) { close(); go(row.threadId); }
   }
 
-  async function repair() {
+  async function prepare() {
     if (current?.state !== 'failed') return;
-    const result = await fix(failureDraft(current));
+    const plan = repairPlan(current, draft);
+    const own = ++attempt.current;
+    const result = await fix(failureDraft(current), plan);
     if (result === 'staged') close();
-    else report(result === 'copied' ? 'Repair prompt copied' : 'Copy failed. Select the output to copy it manually.');
+    else if (own === attempt.current) report(result === 'copied' ? 'Repair prompt copied' + (plan.kind === 'copy' && plan.reason === 'project' && current.projectName
+      ? '. Paste it into a thread in ' + current.projectName + '.' : '') : 'Copy failed. Select the output to copy it manually.');
   }
 
   function keyboard(event: KeyboardEvent<HTMLDialogElement>) {
+    // BB must not act behind a modal. Browser defaults such as copy and select all still run.
+    event.stopPropagation();
     if (event.ctrlKey || event.metaKey || event.altKey || event.nativeEvent.isComposing) return;
     const key = event.key;
     const { target } = event;
@@ -230,20 +265,20 @@ export function OrchestrationTree({ tree, partial, thread, canStage = true, go, 
     const roving = target === list.current || target === dialog.current || target === search.current;
     if (!['Escape', '[', ']', '!', '/', 'f', 'r', 'j', 'k'].includes(key) && !(roving &&
       ['Enter', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key))) return;
-    event.stopPropagation();
     event.preventDefault();
     if (key === 'Escape') close();
     else if (key === '[' || key === ']') {
       const step = key === ']' ? 1 : -1;
-      chooseScope(scopes[(scopes.indexOf(scope) + step + scopes.length) % scopes.length]);
+      chooseScope(tabs[(tabs.indexOf(scope) + step + tabs.length) % tabs.length]);
     } else if (key === '!') chooseScope(scope === 'Attention' ? 'All' : 'Attention');
     else if (key === '/') enter('search');
     else if (rows.length) act(key, target === search.current);
   }
 
   function act(key: string, searching: boolean) {
-    if (key === 'Enter') { open(current); return; }
-    if (key === 'f') { void repair(); return; }
+    // A waiting worker comes first, as it does in the actions.
+    if (key === 'Enter') { open(current && request ? request : current); return; }
+    if (key === 'f') { void prepare(); return; }
     enter('list');
     // Leaving the search lands on the match it already selected.
     if (searching && current) return;
@@ -256,7 +291,7 @@ export function OrchestrationTree({ tree, partial, thread, canStage = true, go, 
     const shut = folded.has(current.id);
     if (key === 'ArrowLeft') {
       if (current.children.length && !shut) toggle(current.id);
-      else if (current.parentId) select(current.parentId);
+      else if (current.depth > 1) select(current.parentId);
     }
     if (key === 'ArrowRight' && current.children.length) {
       if (shut) toggle(current.id);
@@ -264,19 +299,20 @@ export function OrchestrationTree({ tree, partial, thread, canStage = true, go, 
     }
   }
 
+  const repair = current?.state === 'failed' ? repairText(repairPlan(current, draft), current) : null;
   const removed = !current && rows.length > 0;
   const notice = feedback || (partial && 'Some activity is unavailable. Retrying\u2026') ||
     (removed && 'Activity changed. Select a row to continue.');
   const matches = rows.length ? rows.length + (rows.length === 1 ? ' match' : ' matches') + '. First: ' + rows[0].title
     : 'No matching activity';
 
-  return <dialog className="wt-dialog" ref={dialog} tabIndex={-1} aria-label="Orchestration tree"
+  return <dialog className="wt-dialog" ref={dialog} tabIndex={-1} aria-modal="true" aria-label="Orchestration tree"
     onKeyDown={keyboard} onCancel={close} onClick={event => {
       if (event.target === dialog.current) close();
     }}>
     <div className="wt-head">
       <div className="wt-scopes" role="group" aria-label="Show">
-        {scopes.map(value => <button type="button" key={value} aria-pressed={scope === value}
+        {tabs.map(value => <button type="button" key={value} aria-pressed={scope === value}
           onClick={() => chooseScope(value)}>{value}{value === 'Attention' && attention > 0 && <> <span>{attention}</span></>}</button>)}
       </div>
       <div className="wt-filter">
@@ -303,6 +339,8 @@ export function OrchestrationTree({ tree, partial, thread, canStage = true, go, 
           const status = shownStatus(row);
           const buried = collapsed ? below(row, 'Attention') : [];
           const parent = parentOf(row);
+          const away = !parent && row.projectId !== project ? row.projectName : null;
+          const path = flat && parent ? parent.title : away;
           const here = Boolean(thread) && row.threadId === thread && destination(row, parent) === row;
           return <div key={row.id} id={uid + i} className="wt-row" role="treeitem" aria-level={level}
             aria-posinset={places[i].place} aria-setsize={places[i].size}
@@ -315,7 +353,7 @@ export function OrchestrationTree({ tree, partial, thread, canStage = true, go, 
             <span className="wt-dot" data-status={status} />
             <span className="wt-name">
               <span className="wt-title" title={row.title}>{row.title}</span>
-              {flat && parent && <span className="wt-path"> {parent.title}</span>}
+              {path && <span className="wt-path"> {path}</span>}
               {here && <span className="wt-here"> current</span>}
             </span>
             <span className="wt-state">
@@ -325,7 +363,7 @@ export function OrchestrationTree({ tree, partial, thread, canStage = true, go, 
             <span className="wt-time"><RowTime row={row} /></span>
           </div>;
         })}
-        {!rows.length && <p className="wt-empty">{filter ? 'No matching activity' : 'Nothing here right now'}</p>}
+        {!rows.length && <p className="wt-empty">{filter ? 'No matching activity' : scope === 'This thread' ? 'Nothing running in this thread' : 'Nothing here right now'}</p>}
       </div>
       {current ? <section className="wt-inspector" aria-label="Selected activity">
         <div className="wt-summary">
@@ -338,9 +376,10 @@ export function OrchestrationTree({ tree, partial, thread, canStage = true, go, 
         <button type="button" className="wt-expander" ref={expander} aria-expanded={expanded} aria-controls={uid + 'detail'}
           onClick={() => expand(!expanded)}>Details<Glyph name="chevron" /></button>
         <div className="wt-detail" id={uid + 'detail'} key={current.id}>
-          {waiting(current) && <p>{[
+          {waitingOn(current) > 0 && <p>{[
             current.approvals && plural(current.approvals, 'approval'),
             current.questions && plural(current.questions, 'question'),
+            current.requests && plural(current.requests, 'request'),
           ].filter(Boolean).join(' and ')} waiting for you</p>}
           {current.state === 'failed' && <Output text={current.error || 'No failure output available.'} />}
           {alerts.length > 0 && <>
@@ -361,13 +400,12 @@ export function OrchestrationTree({ tree, partial, thread, canStage = true, go, 
         </div>
         {(request || current.threadId || current.state === 'failed') && <div className="wt-actions">
           {request && request !== current && <p id={uid + 'target'}>Waiting in <strong>{request.title}</strong></p>}
-          {!request && current.state === 'failed' && <p id={uid + 'target'}>{canStage
-            ? 'Adds a repair prompt to your draft. Nothing is sent.' : 'Copies a repair prompt to the clipboard.'}</p>}
+          {!request && repair && <p id={uid + 'target'}>{repair.caption}</p>}
           {request && <button type="button" key={request.id} title={request.title}
             aria-describedby={request === current ? undefined : uid + 'target'}
             onClick={() => open(request)}>{requestLabel(request, only)}</button>}
-          {current.state === 'failed' && <button type="button" aria-describedby={request ? undefined : uid + 'target'}
-            onClick={() => void repair()}>{canStage ? 'Fix in thread' : 'Copy repair prompt'}</button>}
+          {repair && <button type="button" aria-describedby={request ? undefined : uid + 'target'}
+            onClick={() => void prepare()}>{repair.action}</button>}
           {current.threadId && request !== current && <button type="button" onClick={() => open(current)}>{openLabel(current, parentOf(current))}</button>}
         </div>}
       </section> : <div className="wt-inspector" />}
@@ -379,8 +417,8 @@ export function OrchestrationTree({ tree, partial, thread, canStage = true, go, 
     <footer id={uid + 'keys'}>
       <span><kbd>j</kbd><kbd>k</kbd> move</span>
       {!flat && <span><kbd>←</kbd><kbd>→</kbd> fold</span>}
-      {current?.threadId && <span><kbd>↵</kbd> open</span>}
-      {current?.state === 'failed' ? <span><kbd>f</kbd> fix</span> : alerts.length > 0 && <span><kbd>r</kbd> reveal</span>}
+      {(request ?? current)?.threadId && <span><kbd>↵</kbd> {request ? requestLabel(request, only).toLowerCase() : 'open'}</span>}
+      {repair ? <span><kbd>f</kbd> {repair.action.startsWith('Copy') ? 'copy fix' : 'fix'}</span> : alerts.length > 0 && <span><kbd>r</kbd> reveal</span>}
       <span><kbd>esc</kbd> close</span>
     </footer>
   </dialog>;

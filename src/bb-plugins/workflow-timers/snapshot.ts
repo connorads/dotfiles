@@ -13,8 +13,11 @@ export const runsSchema = z.object({ runs: z.array(run) });
 export const viewSchema = z.object({ run: run.nullable() });
 export type Run = z.infer<typeof run>;
 
+/** Projects are filled in once the threads are known. */
+const blank = { last: null, approvals: 0, questions: 0, requests: 0, runId: null, projectId: null, projectName: null };
+
 export function runRows(owner: string, value: Run): Activity[] {
-  const base = { last: null, approvals: 0, questions: 0 };
+  const base = { ...blank, runId: value.id };
   const root: Activity = {
     ...base, id: value.id, kind: 'workflow', parentId: null, threadId: owner, title: value.name,
     state: value.status, start: value.startedAt, end: value.finishedAt, error: value.error,
@@ -29,36 +32,62 @@ export function runRows(owner: string, value: Run): Activity[] {
 
 export const failureWindow = 60 * 60_000;
 
-export const automationSchema = z.object({
-  automations: z.array(z.object({
-    automation: z.object({
-      id: z.string(), projectId: z.string().optional(), enabled: z.boolean().optional(), name: z.string(), lastRunStatus: z.string().nullish(),
-      lastRunThreadId: z.string().nullish(), lastRunAt: z.number().nullish(), lastError: z.string().nullish(),
-    }),
-  })),
-});
+export const isRecent = (row: Pick<Activity, 'start' | 'end'>) => (row.end ?? row.start ?? 0) >= Date.now() - failureWindow;
 
-export function automationFailures(result: z.infer<typeof automationSchema>): Activity[] {
-  const cutoff = Date.now() - failureWindow;
-  return result.automations.flatMap(({ automation: item }) => {
-    if (item.lastRunStatus !== 'failed' || !item.enabled || item.lastRunAt == null || item.lastRunAt < cutoff) return [];
-    return [{
-      id: 'automation/' + item.id, parentId: null, threadId: item.lastRunThreadId ?? null,
-      kind: 'automation', title: item.name, state: 'failed', start: item.lastRunAt, end: null, last: null,
-      error: item.lastError ? diagnostic(item.lastError) : null, approvals: 0, questions: 0,
-    }];
-  });
-}
+const automation = z.object({
+  id: z.string(), projectId: z.string().optional(), enabled: z.boolean().optional(), name: z.string(), lastRunStatus: z.string().nullish(),
+  lastRunAt: z.number().nullish(), lastError: z.string().nullish(), updatedAt: z.number().nullish(),
+  trigger: z.object({ triggerType: z.string() }).nullish(),
+});
+export const automationSchema = z.object({
+  automations: z.array(z.object({ automation, project: z.object({ id: z.string(), name: z.string() }).nullish() })),
+});
+type Automation = z.infer<typeof automation>;
 
 export const automationRunsSchema = z.object({
   runs: z.array(z.object({
-    status: z.string(), startedAt: z.number(), finishedAt: z.number().nullable(), output: z.string().nullable(),
+    id: z.string(), threadId: z.string().nullable(), status: z.string(), startedAt: z.number(), finishedAt: z.number().nullable(),
+    error: z.string().nullable(), output: z.string().nullable(),
   })),
 });
+type AutomationRun = z.infer<typeof automationRunsSchema>['runs'][number];
+
+/** A failed automation before its run has been read. `version` changes with every run and edit. */
+export interface AutomationFailure { source: Automation; version: string; row: Activity }
+
+/**
+ * Automations whose latest run failed and may still be recent. BB disables a one-off when it claims the run, so those count while disabled.
+ * A manual run changes `updatedAt` but can leave `lastRunAt` and `lastRunThreadId` describing an earlier run.
+ * The summary therefore gives no start, run or thread, and its ID never matches the row of a known run.
+ */
+export function automationFailures(result: z.infer<typeof automationSchema>): AutomationFailure[] {
+  const cutoff = Date.now() - failureWindow;
+  return result.automations.flatMap(({ automation: source, project }) => {
+    if (source.lastRunStatus !== 'failed' || !(source.enabled || source.trigger?.triggerType === 'once')) return [];
+    const latest = Math.max(source.lastRunAt ?? 0, source.updatedAt ?? 0);
+    if (latest < cutoff) return [];
+    const version = [source.lastRunAt, source.updatedAt].join();
+    return [{ source, version, row: {
+      ...blank, id: 'automation/' + source.id + '/unverified/' + version, parentId: null, threadId: null,
+      kind: 'automation', title: source.name, state: 'failed', start: null, end: latest,
+      error: source.lastError ? diagnostic(source.lastError) : null,
+      projectId: source.projectId ?? project?.id ?? null, projectName: project?.name ?? null,
+    } }];
+  });
+}
+
+/** The failed run behind a summary. Each run has its own row, so a later failure never takes over a selected one. */
+export function withRun({ source, row }: AutomationFailure, run: AutomationRun): Activity {
+  return {
+    ...row, id: 'automation/' + source.id + '/' + run.startedAt, runId: run.id, threadId: run.threadId,
+    start: run.startedAt, end: run.finishedAt, error: diagnostic([run.error, run.output].filter(Boolean).join('\n')) || null,
+  };
+}
 
 export interface Thread {
   hasPendingInteraction: boolean;
   id: string;
+  projectId?: string;
   status: string;
   visibility: string;
   originPluginId: string | null;
@@ -87,12 +116,12 @@ export function mergeThreads(workflows: Activity[], threads: readonly Thread[]) 
   function include(thread: Thread, parent: string | null, kind: Activity['kind']) {
     const id = 'thread/' + thread.id;
     const row: Activity = {
-      id, parentId: parent, threadId: thread.id, kind,
+      ...blank, id, parentId: parent, threadId: thread.id, kind,
       title: thread.title ?? thread.titleFallback ?? thread.id,
       state: thread.status === 'idle' ? 'idle' : thread.status === 'error' ? 'failed' :
         thread.status === 'pending' ? 'queued' : 'running',
       start: thread.status === 'pending' ? null : thread.createdAt,
-      end: null, last: null, error: null, approvals: 0, questions: 0,
+      end: null, error: null,
     };
     anchors.set(thread.id, row);
     children.push(row);

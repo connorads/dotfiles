@@ -64,7 +64,7 @@
 
 /* Status marks. Borders draw the dots because forced colours drop backgrounds.
    A solid red mark is a finished failure. A stalled worker is still alive, so it keeps an open ring and a neutral fill. */
-:is(.wt-lane, .wt-dialog) :is([data-status=approval], [data-status=question]) { color: var(--wt-warn); }
+:is(.wt-lane, .wt-dialog) :is([data-status=approval], [data-status=question], [data-status=request]) { color: var(--wt-warn); }
 :is(.wt-lane, .wt-dialog) :is([data-status=failed], [data-status=stalled]) { color: var(--wt-error); }
 .wt-dialog [data-status=quiet] { color: var(--wt-muted); }
 :is(.wt-lane, .wt-dialog) [data-status=stalled] { --wt-tint: color-mix(in oklab, var(--wt-fg) 8%, var(--wt-bg)); }
@@ -86,25 +86,33 @@
   }
 }
 
-/* Activity capsule. The button is the touch target and the surface is the visible pill. */
+/* Activity capsule. The button is the touch target and the surface is the visible pill.
+   The lane renders only around a pill, so an idle composer keeps its space. */
 .wt-lane { display: flex; align-items: center; height: 34px; min-width: 0; container: wt-lane / inline-size; }
 .wt-lane .wt-capsule { display: flex; align-items: center; max-width: 100%; min-height: 30px; padding: 0; border-radius: 9px; }
-.wt-lane .wt-capsule[hidden] { display: none; }
 .wt-surface {
   display: flex; align-items: stretch; gap: 1px; box-sizing: border-box; height: 30px; min-width: 0; padding: 3px;
   overflow: hidden; border-radius: 9px; font-size: 12px; white-space: nowrap;
   background: var(--wt-bg); box-shadow: var(--bbp-elevation-raised, 0 0 0 .5px var(--wt-line), 0 1px 3px #0002);
 }
 .wt-part { display: flex; flex: none; align-items: center; gap: 5px; padding: 0 8px; border-radius: 6px; }
-/* Long counts shorten the worker label first, never an alert or the chevron. */
-.wt-part[data-status=running] { flex: 0 1 auto; min-width: 0; }
-.wt-part[data-status=running] .wt-label { overflow: hidden; text-overflow: ellipsis; }
+/* Long counts shorten the worker label first, then the word elsewhere. What needs the user, the stale marker and the chevron stay whole. */
+.wt-part:is([data-status=running], .wt-also, .wt-place) { flex: 0 1 auto; min-width: 0; }
+.wt-part[data-status=running] { flex-shrink: 99; }
+.wt-part:is([data-status=running], .wt-also, .wt-place) .wt-label { overflow: hidden; text-overflow: ellipsis; }
 .wt-part strong { font-weight: 600; }
 .wt-label { font-weight: 440; color: var(--wt-muted); }
 .wt-part .wt-dot { margin-right: 1px; }
 .wt-part[data-alert] { background: var(--wt-tint); }
 .wt-part[data-alert] .wt-label { color: inherit; font-weight: 530; }
 .wt-part[data-alert] + .wt-part { margin-inline-start: 2px; }
+/* Says where the counts beside it are. It leans on the last count, so the two read as one phrase. */
+.wt-place { padding-inline-start: 0; margin-inline-start: -2px; }
+.wt-part[data-alert] + .wt-place { padding-inline-start: 4px; margin-inline-start: 0; }
+.wt-stale .wt-label { padding-inline-start: 8px; border-inline-start: 1px solid var(--wt-line); }
+.wt-stale { padding-inline: 0 4px; color: var(--wt-muted); }
+.wt-stale .wt-glyph { display: none; }
+.wt-outage .wt-part + .wt-part { padding-inline-start: 2px; }
 .wt-expand { display: flex; flex: none; align-items: center; padding: 0 6px; color: var(--wt-muted); }
 @container wt-lane (max-width: 560px) {
   .wt-part { padding-inline: 7px; gap: 4px; }
@@ -113,15 +121,21 @@
 @container wt-lane (max-width: 440px) {
   .wt-part { padding-inline: 6px; }
   .wt-surface:has([data-status=question]):has([data-status=approval]):has([data-status=failed], [data-status=stalled]) > [data-status=running] { display: none; }
+  /* Beside two alerts the stale marker shrinks to its clock. It never leaves, because the counts would then pass as current. */
+  .wt-surface:has([data-alert] ~ [data-alert]) > .wt-stale .wt-label { display: none; }
+  .wt-surface:has([data-alert] ~ [data-alert]) > .wt-stale .wt-glyph { display: block; }
+  /* Four kinds of alert fill the lane. Pending decisions and other threads outrank failures here, and the tree lists them all. */
+  .wt-surface:has([data-alert] ~ [data-alert] ~ [data-alert] ~ [data-alert]) > :is([data-status=failed], [data-status=stalled]):not(.wt-also) { display: none; }
 }
 @container wt-lane (max-width: 350px) {
-  .wt-surface:has([data-alert]) > .wt-part:not([data-alert]) { display: none; }
+  .wt-surface:has([data-alert]) > .wt-part:not([data-alert], .wt-place, .wt-stale) { display: none; }
+  .wt-surface:has([data-status=approval]):has([data-status=question]) > [data-status=request]:not(.wt-also) { display: none; }
   .wt-part { padding-inline: 5px; }
   .wt-expand { padding-inline: 3px; }
 }
-/* Below this width two kinds of pending decision outrank failures and stalls, which the tree still lists. */
+/* Below this width two kinds of pending decision outrank failures and stalls here, which the tree still lists. */
 @container wt-lane (max-width: 315px) {
-  .wt-surface:has([data-status=approval]):has([data-status=question]) > :is([data-status=failed], [data-status=stalled]) { display: none; }
+  .wt-surface:has([data-status=approval]):has([data-status=question]) > :is([data-status=failed], [data-status=stalled]):not(.wt-also) { display: none; }
 }
 
 .wt-crumbs { display: flex; align-items: center; gap: 5px; min-width: 0; white-space: nowrap; color: var(--wt-muted); }
@@ -312,6 +326,13 @@
   .wt-chips { flex: 1; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
   .wt-chips button { flex: none; }
 }
+/* Four tabs and the close button share one line. The narrowest phones scroll the tabs. */
+@container wt-tree (max-width: 400px) {
+  .wt-head { padding-inline: 6px 4px; }
+  .wt-scopes { flex: 1 1 0; min-width: 0; overflow: auto hidden; scrollbar-width: none; }
+  .wt-dialog .wt-scopes button { flex: none; margin-bottom: 0; padding-inline: 6px; }
+  .wt-filter { box-sizing: border-box; padding-inline: 4px 6px; }
+}
 @media (max-width: 720px) {
   .wt-dialog { --wt-max: calc(100dvh - 16px); width: calc(100vw - 16px); height: var(--wt-max); }
 }
@@ -344,11 +365,13 @@
     .wt-inspector { grid-template: 'summary actions expander' auto 'detail detail detail' minmax(0, 1fr) / minmax(0, 1fr) auto auto; }
     .wt-summary { padding-block: 5px 7px; }
     .wt-body .wt-actions, .wt-body[data-expanded=true] .wt-actions { padding: 4px; border: 0; }
-    /* The name of the waiting worker stays beside its button. Other hints give way. */
+    /* The waiting worker or the repair destination stays beside its button, on up to three short lines. */
     .wt-actions { flex-wrap: nowrap; }
-    .wt-actions p { flex: 0 1 auto; max-width: 24cqi; line-height: 1.25; }
-    .wt-actions p:not(:has(strong)) { display: none; }
-    .wt-actions strong { display: block; overflow: hidden; text-overflow: ellipsis; }
+    .wt-actions p {
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+      flex: 0 1 auto; max-width: 26cqi; font-size: 11.5px; line-height: 1.25; white-space: normal;
+    }
+    .wt-actions strong { overflow-wrap: anywhere; }
   }
 }
 

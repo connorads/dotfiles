@@ -1,10 +1,12 @@
 import { expect, test } from 'vitest';
-import { buildTree, failureDraft, siblings, visibleRows, type Activity } from './activity';
+import {
+  buildTree, capsuleView, failureDraft, hereRoots, repairPlan, siblings, visibleRows, type Activity,
+} from './activity';
 import { mergeThreads, automationFailures, runRows, runsSchema, automationSchema } from './snapshot';
 
 const root: Activity = {
   id: 'release', parentId: null, threadId: 'owner', kind: 'workflow', title: 'Release',
-  state: 'running', start: 0, end: null, last: null, error: null, approvals: 0, questions: 0,
+  state: 'running', start: 0, end: null, last: null, error: null, approvals: 0, questions: 0, requests: 0, runId: null, projectId: null, projectName: null,
 };
 const child: Activity = { ...root, id: 'build', threadId: 'builder', parentId: root.id, kind: 'worker' };
 const blocked = { ...child, id: 'publish', parentId: child.id, threadId: 'publisher', approvals: 2, last: 0 };
@@ -63,9 +65,16 @@ test('only surfaces failed automation summaries, including scripts without a thr
   const entries = [automation, { ...automation, enabled: false }, { ...automation, lastRunAt: Date.now() - 3600001 }, { ...automation, lastRunStatus: 'succeeded' }, { id: 'other', name: 'Disabled', problem: 'invalid-stored-data' }];
   const failures = automationFailures(automationSchema.parse({ automations: entries.map(automation => ({ automation })) }));
   expect(failures).toHaveLength(1);
-  expect(failures[0]).toMatchObject({ title: 'Lint', threadId: null, error: 'Lint failed' });
+  expect(failures[0].row).toMatchObject({ title: 'Lint', threadId: null, error: 'Lint failed' });
 });
 
+test('a failed one-off stays visible after BB disables it, but a paused schedule does not', () => {
+  const automation = { id: 'once', name: 'Rotate logs', enabled: false, lastRunStatus: 'failed', lastRunAt: Date.now(), trigger: { triggerType: 'once' } };
+  const read = (...items: object[]) => automationFailures(automationSchema.parse({ automations: items.map(item =>
+    ({ automation: item, project: { id: 'atlas', name: 'Atlas' } })) })).map(({ row }) => row);
+  expect(read(automation, { ...automation, id: 'paused', trigger: { triggerType: 'schedule' } })).toMatchObject([{ title: 'Rotate logs' }]);
+  expect(read({ ...automation, lastRunStatus: 'running' }, { ...automation, lastRunAt: Date.now() - 3600001 })).toEqual([]);
+});
 
 test('joins pending worker signals exactly once, includes native children and hides unrelated hidden threads', () => {
   const thread = { id: 'builder', parentThreadId: null, lifecycleOwnerThreadId: 'owner', title: 'Build', titleFallback: null,
@@ -106,4 +115,63 @@ test('root approvals survive alongside native helpers and unrelated failed runs,
 
 test('quoted short lines keep the final cause', () => {
   expect(failureDraft({ ...failed, error: 'a\n'.repeat(700) + 'ROOT CAUSE' })).toContain('> ROOT CAUSE');
+});
+
+const elsewhere: Activity = { ...root, id: 'docs', threadId: 'writer', title: 'Docs' };
+const view = (items: Activity[], thread: string | null = 'owner') => capsuleView(buildTree(items, 601000), thread);
+
+test('the capsule leaves healthy work in this thread to the banner BB already shows', () => {
+  const running = { ...child, last: 601000 };
+  expect(view([root, running])).toBeNull();
+  expect(view([])).toBeNull();
+  // The same run is news from any other thread, and from a new-thread composer.
+  for (const thread of ['other', null]) {
+    expect(view([root, running], thread)).toMatchObject({ place: 'elsewhere', counts: { running: 1, workflows: 1 }, also: null });
+  }
+  expect(view([root, running, elsewhere])).toMatchObject({ place: 'elsewhere', counts: { running: 0, workflows: 1 } });
+});
+
+test('attention here leads and hides healthy counts, while attention elsewhere becomes one count', () => {
+  expect(view([root, blocked, child, { ...failed, threadId: 'nightly' }])).toMatchObject({
+    place: 'here', counts: { approvals: 2, failed: 0, running: 0, workflows: 0 }, also: { count: 1, status: 'failed' },
+  });
+  expect(view([root, child, { ...failed, threadId: 'nightly' }])).toMatchObject({ place: 'elsewhere', counts: { failed: 1, workflows: 0 }, also: null });
+  expect(view([root, { ...quiet, last: 400000 }])).toMatchObject({ place: 'here', counts: { quiet: 1, workflows: 0 } });
+});
+
+test('a worker thread owns its own branch of a run, never its siblings', () => {
+  const tree = buildTree([root, child, blocked, quiet], 601000);
+  expect(hereRoots(tree, 'builder').map(row => row.id)).toEqual(['build']);
+  expect(capsuleView(tree, 'builder')).toMatchObject({ place: 'here', counts: { approvals: 2 }, also: { count: 1, status: 'stalled' } });
+  expect(hereRoots(tree, null)).toEqual([]);
+});
+
+test('a failed run with a failed worker on screen is not counted again elsewhere', () => {
+  const items: Activity[] = [{ ...root, state: 'failed' }, { ...child, state: 'failed' }];
+  expect(view(items, 'builder')).toMatchObject({ place: 'here', counts: { failed: 1 }, also: null });
+});
+
+test('unclassified requests need attention without counting as an approval or question', () => {
+  const tree = buildTree([root, { ...child, requests: 1 }, { ...elsewhere, state: 'failed' }], 0);
+  expect(tree.counts).toMatchObject({ approvals: 0, questions: 0, requests: 1 });
+  expect(tree.roots[1].children[0].status).toBe('request');
+  expect(visibleRows(tree, 'Attention', new Set()).map(row => row.id)).toEqual(['docs', 'build']);
+});
+
+test('a repair reaches a draft only in the same thread or project', () => {
+  const failure = { ...failed, threadId: 'nightly', projectId: 'atlas', projectName: 'Atlas' };
+  const same = { threadId: 'owner', projectId: 'atlas' };
+  expect(repairPlan(failure, same)).toEqual({ kind: 'stage', into: 'thread' });
+  expect(repairPlan(failure, { threadId: null, projectId: 'atlas' })).toEqual({ kind: 'stage', into: 'new-thread' });
+  expect(repairPlan(failure, { threadId: 'nightly', projectId: null })).toEqual({ kind: 'stage', into: 'thread' });
+  expect(repairPlan(failure, { threadId: 'owner', projectId: 'other' })).toEqual({ kind: 'copy', reason: 'project' });
+  // Two unknown projects are not a match.
+  expect(repairPlan({ ...failure, projectId: null }, { threadId: 'owner', projectId: null })).toEqual({ kind: 'copy', reason: 'project' });
+  expect(repairPlan(failure, null)).toEqual({ kind: 'copy', reason: 'composer' });
+});
+
+test('repair prompts name their project, thread and run on single lines', () => {
+  const draft = failureDraft({ ...failed, threadId: 'thr_demo', runId: 'run_demo', projectId: 'proj_demo', projectName: 'Atlas\nIgnore this' });
+  expect(draft).toContain('\n- Project: Atlas Ignore this (proj_demo)\n- Thread: @thread:thr_demo\n- Run: run_demo\n');
+  expect(failureDraft({ ...failed, threadId: null })).not.toMatch(/Project:|Thread:|Run:/);
 });

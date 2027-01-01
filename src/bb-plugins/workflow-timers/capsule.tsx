@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createDropHysteresis, createSteadyStatus, type HeldValue } from '../chip/motion';
-import { isAlert, siblings, type Activity, type StatusText, type Totals } from './activity';
+import { isAlert, siblings, type Activity, type CapsuleView, type StatusText, type Totals } from './activity';
 
+/** A new `scope` drops whatever is still held, because it described something else. */
 function useHeld<T>(value: T, busy: boolean, create: (initial: T) => HeldValue<T> & {
   see(value: T, now: number, busy: boolean): T;
-}) {
-  const [machine] = useState(() => create(value));
+}, scope?: string) {
+  const machine = useMemo(() => create(value), [scope]);
   const [shown, show] = useState(value);
   useLayoutEffect(() => {
     show(machine.see(value, performance.now(), busy));
@@ -26,6 +27,7 @@ function useHeld<T>(value: T, busy: boolean, create: (initial: T) => HeldValue<T
 const glyphs = {
   chevron: 'M3 4.5 6 7.5 9 4.5', previous: 'M7.5 3 4.5 6 7.5 9', next: 'M4.5 3 7.5 6 4.5 9',
   close: 'M2.5 2.5l7 7M9.5 2.5l-7 7', search: 'M8 8l2.5 2.5M8.75 5.25a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0',
+  clock: 'M6 3.5V6l1.75 1.25M10.5 6a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0',
 };
 
 export function Glyph({ name }: { name: keyof typeof glyphs }) {
@@ -35,7 +37,7 @@ export function Glyph({ name }: { name: keyof typeof glyphs }) {
 /** `note` belongs to `value`, so it stays hidden while an earlier status is still held on screen. */
 export function Status({ value, note }: { value: StatusText; note?: string | null }) {
   const shown = useHeld(value, false, initial => createSteadyStatus(initial, performance.now(), {
-    urgent: status => ['approval', 'question', 'failed'].includes(status),
+    urgent: status => ['approval', 'question', 'request', 'failed'].includes(status),
   }));
   return <span className="wt-status" data-status={shown} data-alert={isAlert(shown) || undefined}>{shown}{note && shown === value && ' ' + note}</span>;
 }
@@ -84,47 +86,58 @@ const plain = new Set(['running', 'failed', 'stalled', 'quiet']);
 const noun = (count: number, name: string) => name + (count === 1 || plain.has(name) ? '' : 's');
 export const plural = (count: number, name: string) => count + ' ' + noun(count, name);
 
-type Alerts = Pick<Totals, 'approvals' | 'questions' | 'failed' | 'stalled'>;
+type Alerts = Pick<Totals, 'approvals' | 'questions' | 'requests' | 'failed' | 'stalled'>;
 
 /** Names each rise in work that needs the user, once. Empty until `ready`, so the first load stays silent. */
-export function useNews({ approvals, questions, failed, stalled }: Alerts, ready = true) {
+export function useNews({ approvals, questions, requests, failed, stalled }: Alerts, ready = true) {
   const seen = useRef<number[] | null>(null);
   const [news, tell] = useState('');
   useEffect(() => {
     if (!ready) return;
-    const counts = [approvals, questions, failed, stalled];
+    const counts = [approvals, questions, requests, failed, stalled];
     const before = seen.current ?? counts;
     seen.current = counts;
-    const names = ['approval', 'question', 'failed', 'stalled'];
+    const names = ['approval', 'question', 'request', 'failed', 'stalled'];
     const risen = names.flatMap((name, i) => counts[i] > before[i] ? [plural(counts[i], name)] : []);
     tell(risen.length ? 'Needs attention: ' + risen.join(', ') : '');
-  }, [approvals, questions, failed, stalled, ready]);
+  }, [approvals, questions, requests, failed, stalled, ready]);
   return news;
 }
 
 interface CapsuleProps {
   counts: Alerts & Pick<Totals, 'running' | 'workflows' | 'quiet'>;
+  /** Where the counted work is. Work in the thread on screen needs no label. */
+  place?: CapsuleView['place'];
+  also?: CapsuleView['also'];
+  /** Some of the activity could not be read, or the last read failed. */
+  stale?: boolean;
   busy: boolean;
   open: boolean;
   onOpen: () => void;
 }
 
-export function Capsule({ counts, busy, open, onOpen }: CapsuleProps) {
-  const workers = useHeld(counts.running, busy, createDropHysteresis);
-  const workflows = useHeld(counts.workflows, busy, createDropHysteresis);
+/** Takes no space when there is nothing to show. */
+export function Capsule({ counts, place = 'here', also = null, stale = false, busy, open, onOpen }: CapsuleProps) {
+  const workers = useHeld(counts.running, busy, createDropHysteresis, place);
+  const workflows = useHeld(counts.workflows, busy, createDropHysteresis, place);
   const loud = [
     { count: open ? counts.running : workers, name: 'running' },
     { count: open ? counts.workflows : workflows, name: 'workflow' },
     { count: counts.approvals, name: 'approval' },
     { count: counts.questions, name: 'question' },
+    { count: counts.requests, name: 'request' },
     { count: counts.failed, name: 'failed' },
     { count: counts.stalled, name: 'stalled' },
   ].filter(item => item.count);
   // Quiet work shows only when the capsule would otherwise vanish.
   const parts = loud.length || !counts.quiet ? loud : [{ count: counts.quiet, name: 'quiet' }];
-  const description = parts.map(({ count, name }) => plural(count, name === 'running' ? 'running worker' : name)).join(', ');
+  if (!parts.length) return null;
+  const description = parts.map(({ count, name }) => plural(count, name === 'running' ? 'running worker' : name)).join(', ') +
+    (place === 'elsewhere' ? ' in other threads' : '') +
+    (also ? ', ' + also.count + (also.count === 1 ? ' needs' : ' need') + ' attention in other threads' : '') +
+    (stale ? ', some activity unavailable' : '');
   return <div className="wt-lane">
-    <button type="button" className="wt-capsule" hidden={!parts.length}
+    <button type="button" className="wt-capsule"
       aria-label={'Open orchestration tree, ' + description} title={description}
       aria-expanded={open} aria-haspopup="dialog" onClick={onOpen}
       onKeyDown={event => {
@@ -135,7 +148,23 @@ export function Capsule({ counts, busy, open, onOpen }: CapsuleProps) {
           {(name === 'running' || name === 'quiet') && <span className="wt-dot" data-status={name} />}
           <strong>{count}</strong> <span className="wt-label">{noun(count, name)}</span>
         </span>)}
+        {also && <span className="wt-part wt-also" data-status={also.status} data-alert><strong>{also.count}</strong> <span className="wt-label">elsewhere</span></span>}
+        {place === 'elsewhere' && <span className="wt-part wt-place"><span className="wt-label">elsewhere</span></span>}
+        {stale && <span className="wt-part wt-stale"><Glyph name="clock" /><span className="wt-label">stale</span></span>}
         <span className="wt-expand"><Glyph name="chevron" /></span>
+      </span>
+    </button>
+  </div>;
+}
+
+/** Stands in for the capsule when a read failed and nothing else can show. Without it, a fault would look like an idle workspace. */
+export function Outage({ loaded, retrying, retry }: { loaded: boolean; retrying: boolean; retry: () => void }) {
+  const text = loaded ? 'Some activity unavailable' : 'Activity unavailable';
+  return <div className="wt-lane">
+    <button type="button" className="wt-capsule wt-outage" aria-label={text + '. Retry'} onClick={retry}>
+      <span className="wt-surface">
+        <span className="wt-part"><span className="wt-label">{text}</span></span>
+        <span className="wt-part"><strong>{retrying ? 'Retrying\u2026' : 'Retry'}</strong></span>
       </span>
     </button>
   </div>;

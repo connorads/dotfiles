@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import type { PluginComposerScope } from '@get-bb/plugin-sdk/app';
 import { renderSlot } from '@get-bb/plugin-sdk/testing/app';
 import { afterEach, expect, test, vi } from 'vitest';
 import { buildTree, type Activity } from './activity';
+import { rpcContract } from './contracts';
 import { OrchestrationTree } from './tree';
 import { ActivityPreview } from './preview';
 import { Breadcrumbs, Capsule, Status, Elapsed, duration, useNews } from './capsule';
@@ -13,6 +15,22 @@ const key = (key: string) => act(() => {
 const click = (element: HTMLElement) => act(() => element.click());
 const selected = () => document.querySelector('[aria-selected=true]')?.textContent;
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+/** Stands in for BB's thread change feed. */
+function changes() {
+  const listeners = new Set<(event: never) => void>();
+  return {
+    listeners,
+    sdk: { subscribe: ({ callback }: { callback: (event: never) => void }) => {
+      listeners.add(callback);
+      return () => { listeners.delete(callback); };
+    } },
+    emit: (...kinds: string[]) => act(async () => {
+      // SAFETY: the fake sends the same fields BB does. Each subscriber narrows by event name.
+      for (const listener of listeners) listener({ type: 'changed', entity: 'thread', id: 'owner', changes: kinds } as never);
+    }),
+  };
+}
 
 test('preview uses the actual modal, keyboard scopes, folds, child navigation and focus return', async () => {
   const view = renderSlot({ component: ActivityPreview }, { initialOpen: false });
@@ -42,7 +60,7 @@ test('preview uses the actual modal, keyboard scopes, folds, child navigation an
     key('!');
     expect(view.getAllByRole('treeitem')).toHaveLength(3);
     click(view.getByRole('treeitem', { name: /failed/i }));
-    await act(async () => { view.getByRole('button', { name: 'Fix in thread' }).click(); });
+    await act(async () => { view.getByRole('button', { name: 'Fix in this thread' }).click(); });
     expect(view.container.querySelector('textarea')?.value).toContain('diagnostic');
     click(trigger);
     key('Escape');
@@ -59,7 +77,7 @@ test('preview uses the actual modal, keyboard scopes, folds, child navigation an
 
 test('count drops wait for busy and idle deadlines, new work cancels the drop, alerts are immediate', () => {
   vi.useFakeTimers();
-  const render = (running: number, busy = true) => <Capsule counts={{ running, workflows: 1, approvals: running, failed: 0, questions: 0, stalled: 0, quiet: 0 }} busy={busy} open={false} onOpen={() => {}} />;
+  const render = (running: number, busy = true) => <Capsule counts={{ running, workflows: 1, approvals: running, failed: 0, questions: 0, requests: 0, stalled: 0, quiet: 0 }} busy={busy} open={false} onOpen={() => {}} />;
   const view = renderSlot({ component: Capsule }, render(4).props);
   try {
     const change = (n: number, busy = true) => view.rerender(render(n, busy));
@@ -77,6 +95,21 @@ test('count drops wait for busy and idle deadlines, new work cancels the drop, a
     change(0, false);
     advance(350);
     expect(view.container.textContent).not.toContain('running');
+  } finally { view.unmount(); }
+});
+
+test('counts held for other threads never pass as work in this one', () => {
+  vi.useFakeTimers();
+  const none = { running: 0, workflows: 0, approvals: 0, failed: 0, questions: 0, requests: 0, stalled: 0, quiet: 0 };
+  const props = { busy: true, open: false, onOpen: () => {} };
+  const view = renderSlot({ component: Capsule }, { ...props, place: 'elsewhere' as const, counts: { ...none, running: 4, workflows: 2 } });
+  try {
+    const capsule = view.getByRole('button');
+    expect(capsule.textContent).toContain('4 running');
+    view.rerender(<Capsule {...props} place="here" counts={{ ...none, questions: 1 }} />);
+    expect(capsule.textContent).toBe('1 question');
+    // The same button stays, so focus can return to it when the tree closes.
+    expect(view.getByRole('button')).toBe(capsule);
   } finally { view.unmount(); }
 });
 
@@ -124,9 +157,9 @@ test('BB composer and overlay slots share activity and append a repair without s
   const composer = { scope: { kind: 'thread' as const, threadId: 'owner' }, text: 'Keep me' };
   const failed = {
     id: 'release', parentId: null, threadId: 'owner', kind: 'workflow', title: 'Release',
-    state: 'failed', start: 0, end: 1000, last: null, error: 'Bad output', approvals: 0, questions: 0,
+    state: 'failed', start: 0, end: 1000, last: null, error: 'Bad output', approvals: 0, questions: 0, requests: 0, runId: null, projectId: null, projectName: null,
   };
-  const overlay = renderSlot(app.appOverlays[0], {}, { composer, rpc: {
+  const overlay = renderSlot(app.appOverlays[0], {}, { composer, sdk: changes().sdk, rpc: {
     activeWorkflowThreads: () => ({ threadIds: [] }),
     activity: () => ({ items: [failed], partial: false }),
   } });
@@ -134,7 +167,7 @@ test('BB composer and overlay slots share activity and append a repair without s
   try {
     const trigger = await dock.findByRole('button', { name: /1 failed/ });
     click(trigger);
-    await act(async () => { overlay.getByRole('button', { name: 'Fix in thread' }).click(); });
+    await act(async () => { overlay.getByRole('button', { name: 'Fix in this thread' }).click(); });
     expect(overlay.composer.text).toMatch(/^Keep me\n\nInvestigate.*[\s\S]*Bad output/);
     expect(overlay.composer.submits).toHaveLength(0);
     expect(overlay.queryByRole('dialog')).toBeNull();
@@ -148,10 +181,10 @@ test('repair copies with feedback when the originating composer closes', async (
   const { ActivityHub, openTree } = await import('./hub');
   const failure = {
     id: 'check', parentId: null, threadId: null, kind: 'automation', title: 'Link check',
-    state: 'failed', start: 0, end: 1000, last: null, error: 'Broken link', approvals: 0, questions: 0,
+    state: 'failed', start: 0, end: 1000, last: null, error: 'Broken link', approvals: 0, questions: 0, requests: 0, runId: null, projectId: null, projectName: null,
   };
   const view = renderSlot({ component: ActivityHub }, {}, {
-    rpc: { activity: () => ({ items: [failure], partial: false }) },
+    sdk: changes().sdk, rpc: { activity: () => ({ items: [failure], partial: false }) },
     experimental_copyToClipboard: async () => true,
   });
   try {
@@ -199,7 +232,7 @@ test('attention lists every flagged worker once, using the same terms as the fil
 test('a pending approval leads the actions and opens the waiting worker, not the selected workflow', () => {
   const release: Activity = {
     id: 'release', parentId: null, threadId: 'owner', kind: 'workflow', title: 'Release',
-    state: 'running', start: 0, end: null, last: null, error: null, approvals: 0, questions: 0,
+    state: 'running', start: 0, end: null, last: null, error: null, approvals: 0, questions: 0, requests: 0, runId: null, projectId: null, projectName: null,
   };
   const worker: Activity = { ...release, id: 'publish', parentId: 'release', threadId: 'publisher', kind: 'worker', title: 'Publish', approvals: 1 };
   const go = vi.fn();
@@ -218,7 +251,7 @@ test('a pending approval leads the actions and opens the waiting worker, not the
 test('refresh never redirects Enter or fix after a row disappears, including the initial selection', () => {
   const failure: Activity = {
     id: 'first', parentId: null, threadId: 'owner', kind: 'workflow', title: 'Release',
-    state: 'failed', start: 0, end: 1000, last: null, error: 'Bad output', approvals: 0, questions: 0,
+    state: 'failed', start: 0, end: 1000, last: null, error: 'Bad output', approvals: 0, questions: 0, requests: 0, runId: null, projectId: null, projectName: null,
   };
   const second = { ...failure, id: 'second', title: 'Review' };
   const go = vi.fn();
@@ -248,10 +281,10 @@ test('closed idle hub slows down, opening refreshes immediately and new approval
   let reads = 0;
   const approval: Activity = {
     id: 'review', threadId: 'review', parentId: null, kind: 'thread', title: 'Review', state: 'running',
-    approvals: 1, questions: 0, start: 0, end: null, error: null, last: null,
+    approvals: 1, questions: 0, requests: 0, runId: null, projectId: null, projectName: null, start: 0, end: null, error: null, last: null,
   };
   const view = renderSlot({ component: ActivityHub }, {}, {
-    rpc: { activity: () => ({ items: ++reads >= 4 ? [approval] : [], partial: false }) },
+    sdk: changes().sdk, rpc: { activity: () => ({ items: ++reads >= 4 ? [approval] : [], partial: false }) },
   });
   const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   try {
@@ -271,7 +304,7 @@ test('closed idle hub slows down, opening refreshes immediately and new approval
 
 const base: Activity = {
   id: 'release', parentId: null, threadId: 'owner', kind: 'workflow', title: 'Release',
-  state: 'running', start: 0, end: null, last: null, error: null, approvals: 0, questions: 0,
+  state: 'running', start: 0, end: null, last: null, error: null, approvals: 0, questions: 0, requests: 0, runId: null, projectId: null, projectName: null,
 };
 const worker = (id: string, change: Partial<Activity> = {}): Activity =>
   ({ ...base, id, parentId: 'release', threadId: id, kind: 'worker', title: id, ...change });
@@ -364,7 +397,7 @@ test('arrows leave a focused action alone, and rows report their place among sib
 });
 
 test('the capsule stays for stalled work and for quiet work with nothing else to show', () => {
-  const none = { running: 0, workflows: 0, approvals: 0, failed: 0, questions: 0, stalled: 0, quiet: 0 };
+  const none = { running: 0, workflows: 0, approvals: 0, failed: 0, questions: 0, requests: 0, stalled: 0, quiet: 0 };
   const render = (counts: Partial<typeof none>) => <Capsule counts={{ ...none, ...counts }} busy={false} open={false} onOpen={() => {}} />;
   const view = renderSlot({ component: Capsule }, render({ stalled: 1, quiet: 2 }).props);
   try {
@@ -377,7 +410,7 @@ test('the capsule stays for stalled work and for quiet work with nothing else to
 });
 
 test('news names each rise in waiting work once and stays silent for the first load', () => {
-  const counts = { approvals: 1, questions: 0, failed: 0, stalled: 0 };
+  const counts = { approvals: 1, questions: 0, requests: 0, failed: 0, stalled: 0 };
   function News({ ready, ...alerts }: typeof counts & { ready: boolean }) { return <p>{useNews(alerts, ready)}</p>; }
   const view = renderSlot({ component: News }, { ...counts, approvals: 0, ready: false });
   try {
@@ -431,7 +464,7 @@ test('failure output keeps a short status together and copies unchanged', () => 
 });
 
 test('the capsule names each count and marks only running work with a dot', () => {
-  const counts = { running: 8, workflows: 2, approvals: 1, questions: 0, failed: 1, stalled: 1, quiet: 1 };
+  const counts = { running: 8, workflows: 2, approvals: 1, questions: 0, requests: 0, failed: 1, stalled: 1, quiet: 1 };
   const view = renderSlot({ component: Capsule }, { counts, busy: true, open: false, onOpen: () => {} });
   try {
     expect(view.getByRole('button', { name: 'Open orchestration tree, 8 running workers, 2 workflows, 1 approval, 1 failed, 1 stalled' })).toBeTruthy();
@@ -511,15 +544,243 @@ test('a submitting composer offers a copy, so the label matches what the button 
   const { ActivityHub, Dock } = await import('./hub');
   const composer = { scope: { kind: 'thread' as const, threadId: 'owner' }, text: 'Keep me', isSubmitting: true };
   const overlay = renderSlot({ component: ActivityHub }, {}, {
-    composer, rpc: { activity: () => ({ items: [{ ...base, state: 'failed', error: 'Bad output' }], partial: false }) },
+    composer, sdk: changes().sdk, rpc: { activity: () => ({ items: [{ ...base, state: 'failed', error: 'Bad output' }], partial: false }) },
   });
   const dock = renderSlot({ component: Dock }, {}, { composer });
   try {
     click(await dock.findByRole('button', { name: /1 failed/ }));
-    expect(overlay.queryByRole('button', { name: 'Fix in thread' })).toBeNull();
+    expect(overlay.queryByRole('button', { name: /^Fix in/ })).toBeNull();
     await act(async () => { overlay.getByRole('button', { name: 'Copy repair prompt' }).click(); });
     // The clipboard belongs to the window, so the log sits on the slot rendered last.
     expect(dock.experimental_clipboardWrites[0].text).toContain('Bad output');
     expect(overlay.composer.text).toBe('Keep me');
   } finally { dock.unmount(); overlay.unmount(); }
+});
+
+/** The window-level hub with one composer, as BB mounts them. */
+async function mount({ activity, threadId = 'owner', projectId = 'atlas', scope = { kind: 'thread', threadId } }: {
+  activity: () => { items: Activity[]; partial: boolean }; threadId?: string; projectId?: string; scope?: PluginComposerScope;
+}) {
+  const { ActivityHub, Dock } = await import('./hub');
+  const feed = changes();
+  const options = { composer: { scope, text: 'Keep me' }, context: { threadId: scope.kind === 'new-thread' ? null : threadId, projectId } };
+  /** One entry per read: whether it asked to skip the shared snapshot. */
+  const reads: boolean[] = [];
+  const dock = renderSlot({ component: Dock }, {}, options);
+  const hub = renderSlot({ component: ActivityHub }, {}, {
+    ...options, sdk: feed.sdk, rpc: { activity: (input: unknown) => {
+      reads.push(rpcContract.activity.input.parse(input).force === true);
+      return activity();
+    } },
+  });
+  await act(async () => {});
+  return { dock, hub, feed, reads, unmount: () => { dock.unmount(); hub.unmount(); } };
+}
+
+test('a prompt answered on another client leaves at once, and streamed output never triggers a read', async () => {
+  let items = [{ ...base, approvals: 1 }];
+  const app = await mount({ activity: () => ({ items, partial: false }) });
+  try {
+    expect(app.dock.getByRole('button').textContent).toBe('1 approval');
+    await app.feed.emit('events-appended', 'read-state-changed');
+    expect(app.reads).toEqual([false]);
+    items = [{ ...base }];
+    await app.feed.emit('interactions-changed');
+    expect(app.reads).toEqual([false, true]);
+    expect(app.dock.queryByRole('button')).toBeNull();
+  } finally { app.unmount(); }
+  expect(app.feed.listeners.size).toBe(0);
+});
+
+test('a first read that fails offers a retry, and a confirmed empty workspace takes no space', async () => {
+  let online = false;
+  const app = await mount({ activity: () => {
+    if (!online) throw new Error('Offline');
+    return { items: [], partial: false };
+  } });
+  try {
+    const retry = app.dock.getByRole('button', { name: 'Activity unavailable. Retry' });
+    online = true;
+    await act(async () => { retry.click(); });
+    expect(app.reads.at(-1)).toBe(true);
+    expect(app.dock.container.querySelector('.wt-lane')).toBeNull();
+  } finally { app.unmount(); }
+});
+
+test('partial activity is marked, whether or not anything else shows', async () => {
+  let items: Activity[] = [];
+  const app = await mount({ activity: () => ({ items, partial: true }) });
+  try {
+    expect(app.dock.getByRole('button', { name: 'Some activity unavailable. Retry' })).toBeTruthy();
+    items = [{ ...base, state: 'failed' }];
+    await app.feed.emit('status-changed');
+    expect(app.dock.getByRole('button', { name: 'Open orchestration tree, 1 failed, some activity unavailable' })).toBeTruthy();
+  } finally { app.unmount(); }
+});
+
+test('healthy work shows only from another thread, and says so', async () => {
+  const items = [base, worker('Build')];
+  const here = await mount({ activity: () => ({ items, partial: false }) });
+  try {
+    expect(here.dock.queryByRole('button')).toBeNull();
+  } finally { here.unmount(); }
+  const other = await mount({ threadId: 'other', activity: () => ({ items, partial: false }) });
+  try {
+    const capsule = other.dock.getByRole('button', { name: 'Open orchestration tree, 1 running worker, 1 workflow in other threads' });
+    const parts = Array.from(capsule.querySelectorAll('.wt-part')).map(part => part.textContent);
+    expect(parts).toEqual(['1 running', '1 workflow', 'elsewhere']);
+  } finally { other.unmount(); }
+});
+
+const atlas = { projectId: 'atlas', projectName: 'Atlas' };
+const nightly: Activity = { ...base, ...atlas, id: 'nightly', threadId: 'nightly', kind: 'automation', title: 'Link check', state: 'failed', error: 'Broken link' };
+
+test('a failure in the same project joins the draft, and the prompt says where it came from', async () => {
+  const app = await mount({ activity: () => ({ items: [nightly], partial: false }) });
+  try {
+    click(app.dock.getByRole('button'));
+    await act(async () => { app.hub.getByRole('button', { name: 'Fix in this thread' }).click(); });
+    expect(app.hub.composer.text).toMatch(/^Keep me\n\nInvestigate[\s\S]*Project: Atlas \(atlas\)\n- Thread: @thread:nightly/);
+  } finally { app.unmount(); }
+});
+
+test('a failure in another project is copied, never added to the open draft', async () => {
+  const app = await mount({ projectId: 'docs', activity: () => ({ items: [nightly], partial: false }) });
+  try {
+    click(app.dock.getByRole('button'));
+    expect(app.hub.queryByRole('button', { name: /^Fix in/ })).toBeNull();
+    expect(app.hub.getByText(/Failed in/).textContent).toBe('Copies the prompt. Failed in Atlas.');
+    await act(async () => { app.hub.getByRole('button', { name: 'Copy repair prompt' }).click(); });
+    expect(app.hub.composer.text).toBe('Keep me');
+    expect(app.hub.experimental_clipboardWrites[0].text).toContain('Broken link');
+    expect(app.hub.getByText('Repair prompt copied. Paste it into a thread in Atlas.')).toBeTruthy();
+  } finally { app.unmount(); }
+});
+
+test('a repair follows the project picked in the new-thread composer', async () => {
+  const app = await mount({ scope: { kind: 'new-thread', projectId: 'atlas' }, activity: () => ({ items: [nightly], partial: false }) });
+  const pick = async (projectId: string) => {
+    await app.dock.setComposerScope({ kind: 'new-thread', projectId });
+    await app.hub.setComposerScope({ kind: 'new-thread', projectId });
+  };
+  try {
+    click(app.dock.getByRole('button'));
+    expect(app.hub.getByRole('button', { name: 'Fix in new thread' })).toBeTruthy();
+    await pick('docs');
+    expect(app.hub.queryByRole('button', { name: /^Fix in/ })).toBeNull();
+    await act(async () => { app.hub.getByRole('button', { name: 'Copy repair prompt' }).click(); });
+    expect(app.hub.composer.text).toBe('Keep me');
+    await pick('atlas');
+    await act(async () => { app.hub.getByRole('button', { name: 'Fix in new thread' }).click(); });
+    expect(app.hub.composer.text).toMatch(/^Keep me\n\nInvestigate/);
+  } finally { app.unmount(); }
+});
+
+test('a split pane repairs into its own thread and project, not those of the thread in view', async () => {
+  const writer: Activity = { ...base, ...atlas, id: 'thread/writer', threadId: 'writer', kind: 'thread', title: 'Writer' };
+  const spelling: Activity = { ...nightly, id: 'spelling', title: 'Spelling', projectId: 'docs', projectName: 'Docs' };
+  const app = await mount({
+    threadId: 'owner', projectId: 'docs', scope: { kind: 'thread', threadId: 'writer' },
+    activity: () => ({ items: [writer, nightly, spelling], partial: false }),
+  });
+  try {
+    click(app.dock.getByRole('button'));
+    click(app.hub.getByRole('treeitem', { name: /Spelling/ }));
+    expect(app.hub.queryByRole('button', { name: /^Fix in/ })).toBeNull();
+    expect(app.hub.getByRole('button', { name: 'Copy repair prompt' })).toBeTruthy();
+    click(app.hub.getByRole('treeitem', { name: /Link check/ }));
+    await act(async () => { app.hub.getByRole('button', { name: 'Fix in this thread' }).click(); });
+    expect(app.hub.composer.text).toMatch(/^Keep me\n\nInvestigate[\s\S]*Link check/);
+  } finally { app.unmount(); }
+});
+
+test('copy feedback belongs to the selected row and its latest attempt', async () => {
+  const copies: ((result: 'copied' | 'failed') => void)[] = [];
+  const view = renderSlot({ component: OrchestrationTree }, {
+    tree: buildTree([{ ...nightly, title: 'Atlas' }, { ...nightly, id: 'beta', title: 'Beta' }], 0), go: vi.fn(), close: vi.fn(),
+    fix: () => new Promise<'copied' | 'failed'>(resolve => { copies.push(resolve); }),
+  });
+  const notice = () => view.getByRole('status').textContent;
+  const copy = () => click(view.getByRole('button', { name: 'Copy repair prompt' }));
+  const settle = (attempt: number, result: 'copied' | 'failed') => act(async () => { copies[attempt](result); });
+  try {
+    copy();
+    click(view.getByRole('treeitem', { name: /Beta/ }));
+    await settle(0, 'copied');
+    expect(notice()).toBe('');
+    copy();
+    copy();
+    await settle(2, 'copied');
+    await settle(1, 'failed');
+    expect(notice()).toBe('Repair prompt copied');
+  } finally { view.unmount(); }
+});
+
+test('This thread lists one branch from its own root, and appears only when a thread is open', () => {
+  const props = { tree: buildTree([base, worker('Build'), worker('Lint', { parentId: 'Build' }), nightly], 0), go: vi.fn(), fix: vi.fn(), close: vi.fn() };
+  const view = renderSlot({ component: OrchestrationTree }, { ...props, thread: 'Build' });
+  try {
+    click(view.getByRole('button', { name: 'This thread' }));
+    expect(view.getAllByRole('treeitem').map(row => [row.querySelector('.wt-title')?.textContent, row.getAttribute('aria-level')]))
+      .toEqual([['Build', '1'], ['Lint', '2']]);
+    key('ArrowLeft');
+    key('ArrowLeft');
+    expect(selected()).toContain('Build');
+    key('ArrowRight');
+    view.rerender(<OrchestrationTree {...props} />);
+    expect(view.queryByRole('button', { name: 'This thread' })).toBeNull();
+    expect(view.getAllByRole('treeitem')).toHaveLength(4);
+  } finally { view.unmount(); }
+});
+
+test('rows from another project carry its name', () => {
+  const view = renderSlot({ component: OrchestrationTree }, {
+    tree: buildTree([base, nightly], 0), project: 'docs', go: vi.fn(), fix: vi.fn(), close: vi.fn(),
+  });
+  try {
+    expect(Array.from(document.querySelectorAll('.wt-path')).map(path => path.textContent?.trim())).toEqual(['Atlas']);
+    view.rerender(<OrchestrationTree tree={buildTree([base, nightly], 0)} project="atlas" go={vi.fn()} fix={vi.fn()} close={vi.fn()} />);
+    expect(document.querySelector('.wt-path')).toBeNull();
+  } finally { view.unmount(); }
+});
+
+test('Enter on a branch opens its waiting worker, the same one the first button names', () => {
+  const { view, go } = renderTree([base, worker('Build'), worker('Publish', { approvals: 1 })]);
+  try {
+    expect(selected()).toContain('Release');
+    key('Enter');
+    expect(go).toHaveBeenLastCalledWith('Publish');
+    key('j');
+    key('Enter');
+    expect(go).toHaveBeenLastCalledWith('Build');
+  } finally { view.unmount(); }
+});
+
+test('an unclassified request is never called an approval or a question', () => {
+  const { view } = renderTree([base, worker('Deploy', { requests: 1 })]);
+  try {
+    expect(view.getByRole('button', { name: 'Open request' })).toBeTruthy();
+    expect(view.container.textContent).not.toMatch(/approval|question/i);
+  } finally { view.unmount(); }
+});
+
+test('the modal keeps every key from BB and leaves browser editing alone', () => {
+  const behind = vi.fn();
+  document.addEventListener('keydown', behind);
+  const { view } = renderTree([base]);
+  const press = (init: KeyboardEventInit) => {
+    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+    act(() => { document.activeElement?.dispatchEvent(event); });
+    return event;
+  };
+  try {
+    expect(view.getByRole('dialog').getAttribute('aria-modal')).toBe('true');
+    press({ key: 'k', metaKey: true });
+    press({ key: 'b', ctrlKey: true });
+    press({ key: 'x', altKey: true });
+    press({ key: 'n' });
+    key('/');
+    for (const letter of ['a', 'c', 'v']) expect(press({ key: letter, metaKey: true }).defaultPrevented).toBe(false);
+    expect(behind).not.toHaveBeenCalled();
+  } finally { view.unmount(); document.removeEventListener('keydown', behind); }
 });

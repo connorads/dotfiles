@@ -146,6 +146,47 @@ test('preserves active state across transient RPC failures and clears on recover
   tracker.dispose();
 });
 
+test('every caller during a check waits for the one replacement that starts after it', async () => {
+  const probes: ((active: boolean) => void)[] = [];
+  const fake = createFakePort();
+  const tracker = createWorkflowActivityTracker(
+    { ...fake.port, hasActiveRuns: () => new Promise(resolve => { probes.push(resolve); }) },
+    { pollIntervalMs: 60_000 },
+  );
+  const settled: string[] = [];
+  const check = (name: string) => tracker.checkThread('thr_origin').then(() => { settled.push(name); });
+  const all = [check('first'), check('second'), check('third')];
+  probes[0]!(true);
+  await vi.waitFor(() => expect(probes).toHaveLength(2));
+  expect(settled).toEqual(['first']);
+  probes[1]!(false);
+  await Promise.all(all);
+  expect(probes).toHaveLength(2);
+  expect(tracker.listActiveThreadIds()).toEqual([]);
+  tracker.dispose();
+});
+
+test('retries a failed check for an origin with no known active runs, then stops polling', async () => {
+  vi.useFakeTimers();
+  const fake = createFakePort({ thr_origin: true });
+  fake.setFailIds(['thr_origin']);
+  const tracker = createWorkflowActivityTracker(fake.port, { pollIntervalMs: 5_000 });
+  await tracker.checkThread('thr_origin');
+  expect(tracker.listActiveThreadIds()).toEqual([]);
+
+  fake.setFailIds([]);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(tracker.listActiveThreadIds()).toEqual(['thr_origin']);
+
+  fake.active.set('thr_origin', false);
+  await vi.advanceTimersByTimeAsync(5_000);
+  const checks = fake.checked.length;
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(fake.checked).toHaveLength(checks);
+  expect(vi.getTimerCount()).toBe(0);
+  tracker.dispose();
+});
+
 test('seeds active workflow threads on startup with deduplication', async () => {
   const fake = createFakePort({ thr_1: true, thr_2: false, thr_3: true });
   fake.setCandidates(['thr_3', 'thr_1', 'thr_2', 'thr_1']);

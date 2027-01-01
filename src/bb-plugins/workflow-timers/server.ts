@@ -10,7 +10,8 @@ import { ACTIVE_WORKFLOW_THREADS_CHANNEL, rpcContract } from './contracts';
 const INITIAL_THREAD_SCAN_LIMIT = 40;
 
 export default function plugin(bb: BbPluginApi) {
-  const activity = activitySource(bb.sdk);
+  const publishChange = () => bb.realtime.publish('activity-changed', {});
+  const activity = activitySource(bb.sdk, publishChange);
   const tracker = createWorkflowActivityTracker({
     hasActiveRuns: activity.check,
     async listInitialCandidateThreadIds() {
@@ -42,26 +43,29 @@ export default function plugin(bb: BbPluginApi) {
   });
 
   bb.rpc.register(rpcContract, {
-    activity: ({ threadId }) => activity.read(threadId),
+    activity: ({ threadId, force }) => activity.read(threadId, { force }),
     activeWorkflowThreads: () => ({ threadIds: tracker.listActiveThreadIds() }),
   });
 
   const handleThread = (thread: ActivityEventThread) => {
     const originId = originThreadIdFromEvent(thread);
-    if (originId) void tracker.checkThread(originId);
+    return originId ? tracker.checkThread(originId) : Promise.resolve();
   };
-
-  bb.events.on('interaction.pending', () => {
+  const announce = () => {
     activity.invalidate();
-    bb.realtime.publish('activity-changed', {});
-  });
-  bb.events.on('thread.created', ({ thread }) => handleThread(thread));
-  bb.events.on('thread.active', ({ thread }) => handleThread(thread));
-  bb.events.on('thread.idle', ({ thread }) => handleThread(thread));
-  bb.events.on('thread.failed', ({ thread }) => handleThread(thread));
-  bb.events.on('thread.archived', ({ thread }) => handleThread(thread));
-  bb.events.on('thread.deleted', ({ thread }) => handleThread(thread));
-  bb.events.on('experimental_thread.events', ({ thread }) => handleThread(thread));
+    publishChange();
+  };
+  // The run view has to catch up first, or the finished worker would return as running.
+  const handleEnd = (thread: ActivityEventThread) => { void handleThread(thread).then(announce); };
+
+  bb.events.on('interaction.pending', announce);
+  bb.events.on('thread.created', ({ thread }) => { void handleThread(thread); });
+  bb.events.on('thread.active', ({ thread }) => { void handleThread(thread); });
+  bb.events.on('thread.idle', ({ thread }) => handleEnd(thread));
+  bb.events.on('thread.failed', ({ thread }) => handleEnd(thread));
+  bb.events.on('thread.archived', ({ thread }) => handleEnd(thread));
+  bb.events.on('thread.deleted', ({ thread }) => handleEnd(thread));
+  bb.events.on('experimental_thread.events', ({ thread }) => { void handleThread(thread); });
 
   bb.background.service('workflow-activity', {
     async start(signal) {
