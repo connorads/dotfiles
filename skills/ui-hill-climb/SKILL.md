@@ -61,7 +61,9 @@ before you write it.
 
 Before round 1 polish, run a subtraction pass using `ui-design` under Subtract
 before styling. Delete redundant chrome, healthy-state copy and repeated facts
-first so later rounds do not polish clutter.
+first so later rounds do not polish clutter. Pair subtraction with a concrete
+visual reference or design-system bar so reviewers do not strip surfaces down to
+unpolished wireframes.
 
 Exercise interrupted journeys as well as happy paths. The worst defects in
 these runs appeared only here:
@@ -123,6 +125,9 @@ before you record a timing. Treat every first result as suspect.
   to 395 and 506 lines this way.
 - Never weaken a test to pass. When a test pins behaviour you changed on
   purpose, update it and say so in the report.
+- When the harness uses fake or synthetic data, run one host-fit pass against
+  real payloads, events and schemas before calling the UI done. Visual polish
+  passes hide misclassified states, stale caches and wrong action targets.
 - Never push, deploy or merge. The user decides that after the report.
 
 ## Decisions without a human
