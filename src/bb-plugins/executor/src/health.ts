@@ -294,7 +294,7 @@ function parseUnavailable(entry: unknown): { app: string; slug?: string; problem
   if (!isRecord(entry)) return null;
   const rawApp = stringOf(entry["app"]);
   const slug = stringOf(entry["slug"]) ?? stringOf(entry["id"]) ?? namespaceSlug(stringOf(entry["path"]));
-  // Prefer human display `name`/`label` over opaque IDs like `app_f88e8ec7-...`.
+  // Prefer human display `name`/`label` over opaque IDs like `app_11111111-...`.
   const app = stringOf(entry["name"])
     ?? stringOf(entry["label"])
     ?? (rawApp && !isOpaqueId(rawApp) ? rawApp : undefined)

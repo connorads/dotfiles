@@ -73,7 +73,7 @@ test("parses skills({}) apps, prefers display name over opaque app_ UUIDs, and m
       ],
       unavailableApps: [
         {
-          app: "app_f88e8ec7-b610-4f2c-91dd-e6c1b4bfd0ff",
+          app: "app_44444444-4444-4444-4444-444444444444",
           name: "Executor",
           reason: "AppEvaluationFailed (HTTP 502): Could not reach northwind.example.com to load skills. Recovery: Try again. Reference: abc.",
         },
@@ -122,7 +122,7 @@ const reconnect = {
   },
   retryable: false,
   phase: "discover",
-  reference: "f55c0713b6fb99283bed3b97f9712f96",
+  reference: "00000000000000000000000000000000",
 };
 
 test("describes a JSON reconnect error by its fix and keeps the whole error as details", () => {
@@ -169,7 +169,7 @@ test("offers no details when the reason already says everything", () => {
 
 test("keeps a problem's details when inventories merge", () => {
   const raw = JSON.stringify(reconnect);
-  const unavailableApps = [{ app: "app_18a21e6c-a8a0-4605-80cc-7921084b74eb", name: "Agent Mail", reason: raw }];
+  const unavailableApps = [{ app: "app_33333333-3333-3333-3333-333333333333", name: "Agent Mail", reason: raw }];
   const listed = parseSearchInventory({ content: [], structuredContent: { namespaces: [{ path: "tools.agent-mail", app: "Agent Mail" }], unavailableApps: [] } });
   const broken = parseSkillsInventory({ content: [], structuredContent: { skills: [], unavailableApps } });
   assert.deepEqual(mergeInventories(listed, broken)?.apps, [
