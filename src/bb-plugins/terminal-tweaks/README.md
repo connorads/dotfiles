@@ -11,6 +11,46 @@ Kitty-like behaviour for BB's built-in terminal.
 
 BB's native copy-on-select preference controls selection copying.
 
+## Command marks
+
+With OSC 133 shell integration, a green dot marks success and a red bar marks failure.
+Marks stay on the first prompt line, including for commands with continuation prompts.
+Hover over a mark for the exit code.
+
+Elapsed time requires BB's replay callback, available in the BB 0.52.1 desktop renderer.
+BB 0.51.0 and 0.52.0 show exit codes alone.
+The timer covers execution from C to D only when BB identifies both events as live.
+
+```mermaid
+flowchart LR
+  A[Prompt A] --> B[Command B] --> C[Output C] --> D[Exit D]
+  A --> C
+```
+
+The shell must emit A, C and D with an exit code. B is optional.
+The plugin keeps up to 2,000 marks in normal scrollback and ignores alternate screens.
+
+## Paste review
+
+Keyboard, context menu and browser pastes drop trailing line breaks.
+Multiple lines, tabs, control characters and bracketed paste terminators open a preview.
+Tabs keep their exact indentation and can trigger shell completion.
+Other control characters become visible text.
+Choose **Paste text** to send the preview or **Cancel** to discard it.
+Some shells run pasted lines immediately.
+
+## Touch keys
+
+On coarse pointers, terminal panels up to 900 CSS pixels wide get a scrollable row of 44-pixel keys.
+Swipe for Esc, Tab, Ctrl, ^C, arrows, slash and minus. BB's Enter and More controls remain available.
+Only Ctrl focuses the terminal. The other keys work with the soft keyboard hidden.
+
+- Tap Ctrl once for the next key.
+- Tap Ctrl twice within 350 ms to lock it. The locked key has an underline.
+- Tap again to unlock. Leaving the terminal or hiding the row also clears Ctrl.
+
+## Host integration
+
 BB exposes no setting or SDK hook for the terminal options changed here.
 A content script finds each `.xterm` element and reads the Terminal instance
 from a ref in the owning React component's fiber. It then

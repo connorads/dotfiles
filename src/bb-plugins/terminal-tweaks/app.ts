@@ -1,34 +1,34 @@
 import { definePluginApp, experimental_copyToClipboard } from '@get-bb/plugin-sdk/app';
-import { findTerminal, tweak } from './xterm.ts';
+import { guardPastes } from './guard.ts';
+import { trackMarks } from './marks.ts';
+import { reviewPaste } from './review.ts';
+import { mountTouchKeys } from './touch.ts';
+import { supportsTweaks, tweak, watchTerminals } from './xterm.ts';
+import './app.css';
 
 const writeClipboard = (text: string) => { void experimental_copyToClipboard({ text }); };
+
+function supportsPaste(term: object): term is { paste(text: string): void } {
+  return 'paste' in term && typeof term.paste === 'function';
+}
 
 export default definePluginApp(app => {
   app.contentScripts.register({
     id: 'kitty-like-terminal',
     mount({ signal }) {
-      const tweaked = new Map<HTMLElement, () => void>();
-
-      const scan = () => {
-        for (const [element, restore] of tweaked) {
-          if (!element.isConnected) { restore(); tweaked.delete(element); }
-        }
-        for (const element of document.querySelectorAll<HTMLElement>('.xterm')) {
-          if (tweaked.has(element)) continue;
-          const term = findTerminal(element);
-          if (term) tweaked.set(element, tweak(term, writeClipboard));
-        }
-      };
-
-      const observer = new MutationObserver(scan);
-      observer.observe(document.body, { childList: true, subtree: true });
-      scan();
-
-      const clear = () => {
-        observer.disconnect();
-        for (const restore of tweaked.values()) restore();
-        tweaked.clear();
-      };
+      const clear = watchTerminals((element, { term, replaying }) => {
+        if (!supportsTweaks(term)) return () => {};
+        const restore = tweak(term, writeClipboard);
+        const unguard = supportsPaste(term) ? guardPastes(term, element, reviewPaste) : null;
+        const removeMarks = trackMarks(term, element, replaying);
+        const removeKeys = mountTouchKeys(element, term);
+        return () => {
+          removeKeys();
+          removeMarks();
+          unguard?.();
+          restore();
+        };
+      });
       signal.addEventListener('abort', clear, { once: true });
       return clear;
     },

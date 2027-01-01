@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findTerminal, parseOsc52, tweak, type XTerm } from './xterm.ts';
+import { terminalContext, parseOsc52, tweak, type XTerm } from './xterm.ts';
 
 const hooks = (...states: unknown[]) =>
   states.reduceRight<unknown>((next, memoizedState) => ({ memoizedState, next }), null);
@@ -15,25 +15,27 @@ function fakeTerminal() {
   return { term: term as unknown as XTerm, osc };
 }
 
-test('findTerminal reads the terminal from a ref in an ancestor component', () => {
+test('an ancestor terminal ref without a replay callback leaves timing unknown', () => {
   const xterm = {} as HTMLElement;
   const term = { element: xterm };
   const component = { memoizedState: hooks(false, { current: null }, { current: term }), return: null };
   const hostFiber = { memoizedState: null, return: component };
   Object.assign(xterm, { parentElement: { '__reactFiber$abc': hostFiber } });
-  assert.equal(findTerminal(xterm), term);
+  const context = terminalContext(xterm);
+  assert.equal(context?.term, term);
+  assert.equal(context?.replaying, null);
 });
 
-test('findTerminal ignores refs that hold another terminal', () => {
+test('terminalContext ignores refs that hold another terminal', () => {
   const xterm = {} as HTMLElement;
   const component = { memoizedState: hooks({ current: { element: {} } }), return: null };
   Object.assign(xterm, { parentElement: { '__reactFiber$abc': { memoizedState: null, return: component } } });
-  assert.equal(findTerminal(xterm), null);
+  assert.equal(terminalContext(xterm), null);
 });
 
-test('findTerminal returns null outside React', () => {
+test('terminalContext returns null outside React', () => {
   const xterm = { parentElement: {} } as unknown as HTMLElement;
-  assert.equal(findTerminal(xterm), null);
+  assert.equal(terminalContext(xterm), null);
 });
 
 test('parseOsc52 decodes UTF-8 clipboard writes', () => {
@@ -63,4 +65,20 @@ test('tweak copies OSC 52 writes until restored', () => {
   assert.deepEqual(copied, ['from nvim']);
   restore();
   assert.equal(osc.has(52), false);
+});
+
+test('matches session metadata only on the owning terminal component', () => {
+  const element = {} as HTMLElement;
+  const term = { element };
+  const host = { memoizedState: hooks({ current: { isDrawingOldOutput: () => true } }), return: null };
+  const owner = {
+    memoizedProps: { session: { threadId: 'source' } },
+    memoizedState: hooks({ current: term }), return: host,
+  };
+  Object.assign(element, { parentElement: { '__reactFiber$abc': {
+    memoizedProps: { session: { threadId: 'other' } }, memoizedState: null, return: owner,
+  } } });
+  const context = terminalContext(element);
+  assert.equal(context?.threadId, 'source');
+  assert.equal(context?.replaying?.(), true);
 });

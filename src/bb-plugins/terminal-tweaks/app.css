@@ -1,0 +1,80 @@
+/* The host observes this container for fit changes. Reserve space outside the first cell. */
+:has(> .xterm.bb-terminal-gutter) {
+  width: calc(100% - 10px);
+  margin-left: 10px;
+  overflow: visible;
+}
+.bb-terminal-dot {
+  cursor: help;
+  transform: translateX(-9px);
+  color: var(--ansi-2, currentColor);
+}
+.bb-terminal-dot[data-status="error"] { color: var(--ansi-1, currentColor); }
+.bb-terminal-dot::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.bb-terminal-dot[data-status="error"]::after {
+  width: 4px;
+  height: 10px;
+  border-radius: 1px;
+}
+
+.bb-terminal-keys {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  user-select: none;
+}
+.bb-terminal-keys:last-child {
+  flex: none;
+  padding: 4px;
+  border-top: 1px solid var(--border);
+}
+[data-terminal-mobile-controls] > div:has(> .bb-terminal-keys) > :not(.bb-terminal-keys, [aria-label="Enter"], [aria-label="More terminal keys"]) {
+  display: none;
+}
+[data-terminal-mobile-controls] > div:has(> .bb-terminal-keys) > button,
+.bb-terminal-keys button {
+  flex: none;
+  min-width: 44px;
+  height: 44px;
+}
+.bb-terminal-keys button {
+  position: relative;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--background);
+  color: var(--foreground);
+  font: 500 14px/1 var(--font-mono, monospace);
+  cursor: pointer;
+}
+.bb-terminal-keys button:active, .bb-terminal-keys [data-latch="once"] { background: var(--muted); }
+.bb-terminal-keys [data-latch="once"] { border-color: var(--foreground); }
+.bb-terminal-keys [data-latch="locked"] { background: var(--foreground); color: var(--background); }
+.bb-terminal-keys [data-latch="locked"]::after {
+  content: "";
+  position: absolute;
+  bottom: 6px;
+  left: 40%;
+  width: 20%;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.bb-terminal-keys button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.bb-terminal-keys button:disabled { opacity: .5; }
