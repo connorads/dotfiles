@@ -248,3 +248,19 @@ EOF
   [ "$status" -eq 0 ]
   [ "$(wc -l <"$RUNNER_LOG" | tr -d ' ')" -eq 1 ]
 }
+
+@test "a hung suite is stopped at the limit and fails the gate" {
+  mkdir -p "$HOME/src/skl/node_modules"
+  printf '{"scripts":{"test":"t"}}' >"$HOME/src/skl/package.json"
+  touch "$HOME/src/skl/bun.lock"
+  write_stub bun <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = --version ] && exit 0
+exec sleep 30
+EOF
+
+  TS_TESTS_SUITE_SECONDS=1 run bash "$SCRIPT" src/skl/a.ts
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"src/skl exceeded its 1s limit"* ]]
+}

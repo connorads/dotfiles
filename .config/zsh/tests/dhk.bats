@@ -98,3 +98,11 @@ EOF
   [ "$status" -eq 0 ]
   grep -Fxq "args=check" "$TEST_LOG"
 }
+
+@test "dhk fix refuses to run without a path" {
+  run "$FUNCTIONS_DIR/dhk" fix -S oxlint
+
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"dhk fix needs paths"* ]]
+  [ ! -s "$TEST_LOG" ]
+}

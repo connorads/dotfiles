@@ -32,7 +32,31 @@ _dotfiles_refresh_clean_filtered() {
   printf '%s\n' "${index_lines[@]}" | _dotfiles_git update-index --index-info 2>/dev/null
 }
 
+# Every session shares one index, so commits take turns. The lock belongs to the
+# open file, so the kernel frees it if the holder is killed.
+_dotfiles_commit() {
+  local lock="$HOME/git/dotfiles/commit-queue.lock"
+  local -a probe queue
+  if [[ -x /usr/bin/lockf ]]; then
+    probe=(/usr/bin/lockf -s -k -t 0 "$lock" true)
+    queue=(/usr/bin/lockf -k -t 600 "$lock")
+  elif (($+commands[flock])); then
+    probe=(flock -w 0 "$lock" true)
+    queue=(flock -w 600 "$lock")
+  else
+    print -u2 "dotfiles: no lockf or flock, so this commit is not queued"
+  fi
+  if ((${#probe})) && ! "${probe[@]}"; then
+    print -u2 "dotfiles: waiting for another dotfiles commit to finish"
+  fi
+  "${queue[@]}" git --git-dir="$HOME/git/dotfiles" --work-tree="$HOME" "$@"
+}
+
 case ${1:-} in
+commit)
+  _dotfiles_commit "$@"
+  return
+  ;;
 status | diff | stash)
   _dotfiles_refresh_clean_filtered
   ;;

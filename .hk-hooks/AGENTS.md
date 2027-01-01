@@ -15,6 +15,13 @@ the same version. The pin decides which builtins exist; the
 binary decides what understands them, and a mismatch makes builtin steps fail
 with `no command for test` rather than saying so. `pin-audit` FLAGs a mismatch.
 
+The hook checks and never fixes, and it never stashes, because other sessions'
+unstaged edits share this work-tree. When a formatter or linter fails, run
+`dhk fix <paths>`, stage the result and commit again. The hook stops after 180
+seconds. `dotfiles commit` waits for any commit already running, so never wrap it
+in `timeout`. Rationale:
+[docs/adr/0029](../docs/adr/0029-commit-hook-checks-edited-files-without-a-stash.md).
+
 There is no `.local` exclude. It would hide 128 tracked entries - 6 first-party
 scripts on PATH plus the 122 `zfn-link` shims - from every gate, and the
 untracked mise/pnpm trees under `.local/share` and `.local/state` are out of
@@ -149,14 +156,10 @@ glob-scoped so only staged-project changes pay the cost. The shared
 `node_modules` is absent (fresh/offline machines); `mise run ts-checks`
 installs deps and runs typecheck + tests across all of them.
 
-bb-plugins packages import each other (`@bb-plugins/chip` through
-`workspace:*`) and share one pnpm catalog that pins the SDK, so a staged file
-there can break a package it does not touch. `~/.hk-hooks/bb-plugins-scope.sh`
-maps staged files to their own packages plus every workspace dependant,
-transitively. A staged `pnpm-workspace.yaml`, `pnpm-lock.yaml` or
-root `package.json` selects every package. A package is a top-level dir with a
-`package.json`, so `spikes/` stays out. Both `ts-typecheck-bb-plugins` and
-`ts-tests-scoped` use it.
+`ts-typecheck-bb-plugins` and `ts-tests-scoped` check only the bb-plugins packages
+with staged files. Plugins that import them, and lockfile or catalog changes,
+select nothing. [src/bb-plugins/AGENTS.md](../src/bb-plugins/AGENTS.md) lists the
+checks to run by hand after a shared change.
 
 OpenCode and the pi `agent-guard` extension load the `src/agent-guard` policy
 core in-process. A staged core file therefore also typechecks
@@ -211,7 +214,9 @@ project is covered the day it exists; a per-project list leaves any project
 missing from it ungated. Latency is affordable because the gate assumes
 `node_modules` is present - the slow half of `mise run ts-checks` is its
 frozen-lockfile installs, not the tests. Missing `jq`, runner or `node_modules`
-warns and exits 0, same never-brick posture as `ts-typecheck.sh`;
+warns and exits 0, same never-brick posture as `ts-typecheck.sh`. Suites run three at
+a time, or `TS_TESTS_JOBS`. Each stops
+after 120 seconds, or `TS_TESTS_SUITE_SECONDS`, and fails the gate;
 `bash ~/.hk-hooks/ts-tests.sh --all` (what `ts-checks` calls) is the full run,
 and `~/.config/zsh/tests/ts-tests.bats` pins the gate's own contract. The
 discovery roots are spelled in both `hk.pkl`'s glob and the script; the
@@ -246,8 +251,10 @@ The `bats-scoped` step (pre-commit) gates the zsh bats suite
 the suites the staged files touch - a staged `*.bats` runs itself, a staged
 script under `.config/zsh/functions/**` or a `src/{caffeine,memwatch,vox}` lib runs the
 suite named after it plus any suite that names it. The exact
-`.config/zsh/functions/nix/up` path selects only `up.bats`; add genuine
-dependants to that route when they appear. `bats` absent warns and exits
+`.config/zsh/functions/nix/up`, `.config/zsh/functions/git/dotfiles` and
+`.config/zsh/functions/dhk` paths each select only the suite named after them;
+add genuine dependants to those routes when they appear. Suites run four at a time when
+`rush` is installed. `bats` absent warns and exits
 0, same never-brick posture as `ts-typecheck.sh`. CI is PR-only and
 commits land through the hook, so without this gate nothing runs the suite. Conventions and the meaning of the
 `integration` tag: [.config/zsh/tests/AGENTS.md](../.config/zsh/tests/AGENTS.md).

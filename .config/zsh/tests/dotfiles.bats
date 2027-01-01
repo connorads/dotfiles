@@ -45,6 +45,11 @@ EOF
   dfgit commit -qm init
 }
 
+# Opens the gate for a queue test that failed early, so its hooks exit.
+teardown() {
+  touch "$HOME/gate"
+}
+
 @test "status batches clean-only churn across all controlled settings" {
   jq '.model = "opus"' "$HOME/.claude/settings.json" >"$HOME/.claude/settings.tmp"
   mv "$HOME/.claude/settings.tmp" "$HOME/.claude/settings.json"
@@ -137,4 +142,49 @@ EOF
 
   run dfgit diff --cached -- .pi/agent/settings.json
   [[ "$output" == *'"theme": "light"'* ]]
+}
+
+# wait_for FILE PATTERN - poll until FILE holds PATTERN, failing after ~10s.
+wait_for() {
+  local i
+  for ((i = 0; i < 200; i++)); do
+    grep -q -- "$2" "$1" 2>/dev/null && return 0
+    sleep 0.05
+  done
+  echo "never saw '$2' in $1" >&2
+  return 1
+}
+
+@test "overlapping commits queue instead of running their hooks together" {
+  mkdir -p "$HOME/hooks"
+  cat >"$HOME/hooks/pre-commit" <<'EOF'
+#!/bin/sh
+echo start >>"$HOME/hook.log"
+while [ -d "$HOME" ] && [ ! -f "$HOME/gate" ]; do sleep 0.05; done
+echo end >>"$HOME/hook.log"
+EOF
+  chmod +x "$HOME/hooks/pre-commit"
+  dfgit config core.hooksPath "$HOME/hooks"
+
+  "$DOTFILES" commit --allow-empty -qm first 3>&- &
+  local first=$!
+  wait_for "$HOME/hook.log" start
+  "$DOTFILES" commit --allow-empty -qm second 2>"$HOME/second.err" 3>&- &
+  local second=$!
+  wait_for "$HOME/second.err" "waiting for another dotfiles commit"
+  [ "$(cat "$HOME/hook.log")" = "start" ]
+
+  touch "$HOME/gate"
+  wait "$first"
+  wait "$second"
+  [ "$(tr '\n' ' ' <"$HOME/hook.log")" = "start end start end " ]
+  [ "$(dfgit log --format=%s -2 | tr '\n' ' ')" = "second first " ]
+}
+
+@test "a queued commit keeps stdin, quoting and git's exit status" {
+  printf 'subject with  spaces\n\nbody\n' | "$DOTFILES" commit --allow-empty -qF -
+  [ "$(dfgit log -1 --format=%B)" = $'subject with  spaces\n\nbody' ]
+
+  run "$DOTFILES" commit -m "nothing staged"
+  [ "$status" -eq 1 ]
 }

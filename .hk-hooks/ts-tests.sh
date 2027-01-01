@@ -11,7 +11,6 @@
 # .pi/agent/extensions/agent-guard ungated is exactly what this avoids.
 set -euo pipefail
 
-here=$(cd "$(dirname "$0")" && pwd)
 cd "$HOME"
 
 # The dhk and pre-commit wrappers export GIT_DIR/GIT_WORK_TREE for the bare-repo
@@ -87,12 +86,8 @@ if [ "${1:-}" = "--all" ]; then
 	projects=$(find $roots_present -name package.json -not -path '*/node_modules/*' |
 		sed 's#/package\.json$##' | sort -u)
 else
-	# bb-plugins packages import each other through `workspace:` ranges and
-	# share one catalog, so a staged file there also tests the packages it can
-	# break, not only the nearest package.json.
 	projects=$({
 		for f in "$@"; do project_of "$f"; done
-		bash "$here/bb-plugins-scope.sh" "$@"
 		# OpenCode and pi load the agent-guard core in-process.
 		for f in "$@"; do
 			if [[ ${f#"$HOME"/} == src/agent-guard/src/* ]]; then
@@ -102,7 +97,29 @@ else
 	} | sort -u)
 fi
 
-fail=0
+# A suite that stops making progress would otherwise hold the commit queue.
+export limit=${TS_TESTS_SUITE_SECONDS:-120}
+export bounded=""
+if runs timeout 5 true; then
+	bounded="timeout -k 5 $limit"
+else
+	echo "ts-tests: timeout absent; suites run without a time limit" >&2
+fi
+
+# Output is held until the suite ends, so parallel suites do not interleave.
+run_suite() {
+	local runner=$1 project=$2 out status=0
+	# shellcheck disable=SC2086  # bounded is a command prefix, or empty
+	out=$(cd "$project" && $bounded "$runner" run test 2>&1) || status=$?
+	printf 'ts-tests: %s run test (%s)\n%s\n' "$runner" "$project" "$out"
+	if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
+		echo "ts-tests: $project exceeded its ${limit}s limit and was stopped"
+	fi
+	[ "$status" -eq 0 ]
+}
+export -f run_suite
+
+suites=()
 for project in $projects; do
 	[ -f "$project/package.json" ] || continue
 
@@ -127,10 +144,12 @@ for project in $projects; do
 		continue
 	fi
 
-	echo "ts-tests: $runner run test ($project)"
-	# Failures accumulate rather than exiting early, so one broken project
-	# cannot mask another.
-	(cd "$project" && "$runner" run test) || fail=1
+	suites+=("$runner" "$project")
 done
 
-exit $fail
+if [ ${#suites[@]} -eq 0 ]; then exit 0; fi
+
+# xargs runs every suite even after one fails, so one broken project cannot mask
+# another.
+printf '%s\n' "${suites[@]}" |
+	xargs -n2 -P"${TS_TESTS_JOBS:-3}" bash -c 'run_suite "$1" "$2"' _ || exit 1

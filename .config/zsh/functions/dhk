@@ -6,10 +6,10 @@ setopt localtraps
 # The dotfiles pin, not the first hk on PATH: a project's mise env can put its
 # own hk version there, and hk.pkl's `amends` needs the pinned one.
 local hk_bin=""
-if (( $+commands[mise] )); then
+if (($+commands[mise])); then
   hk_bin="$(mise -C "$HOME" which hk 2>/dev/null)"
 fi
-if [[ -z "$hk_bin" ]] && (( $+commands[hk] )); then
+if [[ -z "$hk_bin" ]] && (($+commands[hk])); then
   hk_bin="${commands[hk]}"
 fi
 
@@ -19,6 +19,18 @@ if [[ -z "$hk_bin" ]]; then
 fi
 
 cd "$HOME" || return 1
+
+# hk fix without paths rewrites every edited file, including other sessions'.
+if [[ ${1:-} == fix ]]; then
+  local arg scoped=""
+  for arg in "${@:2}"; do
+    [[ $arg == (-a|--all|-h|--help) || -e $arg ]] && scoped=1
+  done
+  if [[ -z $scoped ]]; then
+    print -u2 "dhk fix needs paths relative to ~, for example: dhk fix .zshrc"
+    return 2
+  fi
+fi
 
 # `hk test` runs each step's tests {} block, and a test's `before` runs bare
 # `git` - Builtins.actionlint's is literally `git init`. GIT_DIR beats cwd
