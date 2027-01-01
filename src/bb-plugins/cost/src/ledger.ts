@@ -30,7 +30,13 @@ export const migrations = [
   // Read every file again to fill turns, and map every thread again to fill parents.
   `DELETE FROM files`,
   `UPDATE threads SET mapped_at = 0`,
+  `CREATE INDEX threads_parent ON threads(parent_id)`,
 ];
+
+/** Workflow workers can have a lifecycle owner without a direct parent. */
+export function spendParent(thread: { parentThreadId?: string | null; lifecycleOwnerThreadId?: string | null }) {
+  return thread.parentThreadId ?? thread.lifecycleOwnerThreadId ?? null;
+}
 
 export interface FileCursor { size: number; offset: number; context: FileContext }
 export interface ThreadInfo { threadId: string; title: string; projectId: string | null; provider: string; parentId: string | null }
@@ -48,6 +54,15 @@ const sums = `r.provider AS provider, r.model AS model, r.speed AS speed,
   sum(r.input) AS input, sum(r.cache_read) AS cacheRead, sum(r.cache_write_5m) AS cacheWrite5m,
   sum(r.cache_write_1h) AS cacheWrite1h, sum(r.output) AS output, sum(r.web_searches) AS webSearches, max(r.at) AS lastAt`;
 const priceKeys = 'r.provider, r.model, r.speed, over200k, over272k';
+
+// UNION stops cycles. CROSS JOIN keeps SQLite on the small tree first, even for a leaf with no requests.
+export const descendantSql = `WITH RECURSIVE tree(id) AS (
+    SELECT @threadId UNION SELECT t.thread_id FROM threads t JOIN tree ON t.parent_id = tree.id
+  )
+  SELECT NULL AS day, NULL AS threadId, NULL AS cwd, ${sums} FROM tree
+  CROSS JOIN sessions s ON s.thread_id = tree.id
+  CROSS JOIN requests r ON r.session_id = s.session_id
+  WHERE tree.id <> @threadId GROUP BY ${priceKeys}`;
 
 export class Ledger {
   private readonly db: Database;
@@ -103,9 +118,10 @@ export class Ledger {
     });
   }
 
-  mappedAt(): Map<string, number> {
-    const rows = this.db.prepare('SELECT thread_id AS threadId, mapped_at AS at FROM threads').all() as { threadId: string; at: number }[];
-    return new Map(rows.map(row => [row.threadId, row.at]));
+  mappings() {
+    const rows = this.db.prepare('SELECT thread_id AS threadId, mapped_at AS at, parent_id AS parentId FROM threads').all() as
+      { threadId: string; at: number; parentId: string | null }[];
+    return new Map(rows.map(row => [row.threadId, row]));
   }
 
   forgetThread(threadId: string) {
@@ -118,6 +134,10 @@ export class Ledger {
   threadRows(threadId: string): UsageRow[] {
     return this.db.prepare(`SELECT NULL AS day, NULL AS threadId, NULL AS cwd, ${sums} FROM requests r
       JOIN sessions s ON s.session_id = r.session_id WHERE s.thread_id = @threadId GROUP BY ${priceKeys}`).all({ threadId }) as UsageRow[];
+  }
+
+  descendantRows(threadId: string): UsageRow[] {
+    return this.db.prepare(descendantSql).all({ threadId }) as UsageRow[];
   }
 
   /** Rows per local day and thread since `from`. Requests outside any BB thread group by working directory instead. */

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import { act, fireEvent, waitFor, within } from '@testing-library/react';
 import { loadPluginApp, renderSlot, type PluginRpcTestHandlers } from '@get-bb/plugin-sdk/testing/app';
 import type { PluginNavPanelProps, PluginThreadHeaderActionProps } from '@get-bb/plugin-sdk';
@@ -977,5 +977,116 @@ test('projects table paginates past 25 rows and models table prints non-zero spl
 
     fireEvent.click(slot.getByRole('tab', { name: 'Models' }));
     expect(slot.container.querySelector('.cost-mix-values')?.textContent).toBe('Cache read $6.00 · Input $2.50 · Output $4.00');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+async function costChip(read: Handlers['thread']) {
+  const app = await loadPluginApp(() => import('./app.tsx'));
+  const action = app.threadHeaderActions[0];
+  if (!action) throw new Error('Missing cost action');
+  return renderSlot<PluginThreadHeaderActionProps, typeof rpcContract>(action,
+    { threadId: 'thread-sample', projectId: 'project-sample', isCompactViewport: false },
+    { rpc: { thread: read, summary: unused, insights: unused, series: unused, progress: unused } });
+}
+
+const own = { ...emptyCost(), usd: 1.25, requests: 2, models: [], pricesAt: null, title: null,
+  parts: { ...emptyCost().parts, input: 1.25 } };
+const children = { ...emptyCost(), usd: 0.004, requests: 1, parts: { ...emptyCost().parts, output: 0.004 }, models: [] };
+const openUsage = { method: 'toPluginPanel', path: 'usage', options: { subPath: 'thread/thread-sample' } };
+
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
+});
+
+test.each([own, null])('losing the split closes the breakdown until the next click (%#)', async fallback => {
+  const parent = { ...own, subThreads: children };
+  let view: ThreadView | null = parent;
+  const slot = await costChip(() => view);
+  try {
+    fireEvent.click(await slot.findByRole('button'));
+    await slot.findByRole('dialog');
+    view = fallback;
+    await slot.emitRealtime('usage-changed', {});
+    await waitFor(() => expect(slot.queryByRole('dialog')).toBeNull());
+    view = parent;
+    await slot.emitRealtime('usage-changed', {});
+    await waitFor(() => expect(slot.getByRole('button', { name: /Thread cost/ }).getAttribute('aria-expanded')).toBe('false'));
+    expect(slot.queryByRole('dialog')).toBeNull();
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('focused Usage explains worker spend without a zero headline and follows the selected measure', async () => {
+  const subThreads = { ...children, usd: 2.5, parts: { ...children.parts, output: 2.5 }, tokens: { ...children.tokens, output: 5000 } };
+  let view: ThreadView = { ...own, ...emptyCost(), subThreads, title: 'Build sample' };
+  const app = await loadPluginApp(() => import('./app.tsx'));
+  const slot = renderSlot<PluginNavPanelProps, typeof rpcContract>(app.navPanels[0]!, { subPath: 'thread/thread-sample' } as PluginNavPanelProps, {
+    rpc: { summary: ({ days }) => summary(days), progress: () => idle, insights: () => ({ points: [] }), thread: () => view,
+      series: () => ({ requests: 0, growth: null, tokenGrowth: null, points: [] }) },
+  });
+  try {
+    await slot.findByText('Build sample');
+    const card = slot.container.querySelector('.cost-focus');
+    expect(card?.textContent).toContain('No requests in this thread');
+    expect(card?.textContent).not.toContain('$0.00');
+    expect(card?.textContent).toContain('+ $2.50 in sub-threads');
+    act(() => setUnit('tokens'));
+    expect(card?.textContent).toContain('+ 5.0k tokens in sub-threads');
+    act(() => setUnit('cost'));
+    view = { ...own, subThreads: { ...subThreads, unpricedTokens: 700 } };
+    await slot.emitRealtime('usage-changed', {});
+    await waitFor(() => expect(card?.textContent).toContain('+ $2.50 in sub-threads · 700 unpriced tokens'));
+    expect(card?.querySelector('strong')?.textContent).toBe('$1.25');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('the chip totals spend and shares the sub-cent split between hover, accessible name and popover', async () => {
+  const slot = await costChip(() => ({ ...own, subThreads: children }));
+  try {
+    const chip = await slot.findByRole('button');
+    const split = '$1.25 this thread · <$0.01 sub-threads';
+    expect(chip.title).toContain('$1.25 at API prices · 3 requests\n' + split);
+    expect(chip.title).not.toContain('$0.00');
+    expect(chip.getAttribute('aria-label')).toContain(split);
+    fireEvent.click(chip);
+    const dialog = await slot.findByRole('dialog', { name: 'Thread cost' });
+    expect(dialog.textContent).toContain(split);
+    expect(dialog.textContent).toContain('$1.25 at API prices');
+    expect(dialog.textContent).not.toContain('$0.00');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Open Usage' }));
+    expect(slot.inspection.navigateCalls).toEqual([openUsage]);
+    expect(slot.queryByRole('dialog')).toBeNull();
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('a parent without requests shows its workers’ spend without a zero share', async () => {
+  const slot = await costChip(() => ({ ...own, ...emptyCost(), subThreads: { ...children, usd: 2.5, parts: { ...children.parts, output: 2.5 } } }));
+  try {
+    const chip = await slot.findByRole('button');
+    expect(chip.textContent).toBe('$2.50');
+    expect(chip.title).toContain('$2.50 sub-threads');
+    expect(chip.title).not.toContain('$0.00');
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('threads without descendant spend still open Usage directly and omit empty categories', async () => {
+  const slot = await costChip(() => own);
+  try {
+    const chip = await slot.findByRole('button');
+    expect(chip.title).not.toContain('sub-threads');
+    expect(chip.title).not.toContain('$0.00');
+    fireEvent.click(chip);
+    expect(slot.inspection.navigateCalls).toEqual([openUsage]);
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('the total includes both shares and hover flags unpriced tokens without treating them as free', async () => {
+  const subThreads = { ...children, usd: 2, parts: { ...children.parts, output: 2 }, unpricedTokens: 700 };
+  const slot = await costChip(() => ({ ...own, subThreads }));
+  try {
+    const chip = await slot.findByRole('button');
+    expect(chip.textContent).toBe('$3.25');
+    expect(chip.title).toContain('$1.25 this thread · $2.00 sub-threads');
+    expect(chip.title).toContain('700 tokens without a list price');
   } finally { slot.lifecycle.unmount(); }
 });

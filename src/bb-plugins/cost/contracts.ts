@@ -25,7 +25,7 @@ export const hostContract = defineRpcContract({
   },
 });
 
-export interface ThreadView extends ThreadCost { pricesAt: number | null; title: string | null }
+export interface ThreadView extends ThreadCost { subThreads?: ThreadCost; pricesAt: number | null; title: string | null }
 export interface ThreadMeta { title: string; projectName: string | null; provider: string }
 export interface Plan { name: string; usd: number }
 export interface SummaryView extends Summary {

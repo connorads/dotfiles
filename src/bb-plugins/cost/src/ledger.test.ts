@@ -1,16 +1,19 @@
+import { createFakePluginHost, makeThreadResponse } from '@get-bb/plugin-sdk/testing';
+import plugin, { rpcContract } from '../server.ts';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { Ledger, migrations } from './ledger.ts';
+import { descendantSql, Ledger, migrations, spendParent } from './ledger.ts';
 import { parseLiteLlm } from './prices.ts';
 import type { UsageRecord } from './records.ts';
 import { groupProjects, summarise, sumTokens, threadCost, topThreads, type ThreadLine } from './report.ts';
 
-function ledger() {
+function database() {
   const db = new DatabaseSync(':memory:');
   for (const statement of migrations) db.exec(statement);
-  return new Ledger(db);
+  return db;
 }
+const ledger = () => new Ledger(database());
 const record = (key: string, extra: Partial<UsageRecord> = {}): UsageRecord => ({
   key, provider: 'claude-code', sessionId: 'sess-1', at: new Date(2026, 10, 3, 12).getTime(), model: 'claude-opus-5-5',
   input: 1000, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 1000, reasoning: 0, speed: 'standard', webSearches: 0, ...extra,
@@ -92,4 +95,82 @@ test('thread lengths count requests, turns and the largest prompt', () => {
   assert.deepEqual(store.lengths(0).get('thr_1'), { requests: 2, turns: 2, peakContext: 151_000 });
   assert.deepEqual([...store.parents()], [['thr_1', 'thr_0']]);
   assert.equal(store.threadRequests('thr_1').length, 2);
+});
+
+test('descendant spend looks up requests by session without scanning the ledger', () => {
+  const db = database();
+  try {
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${descendantSql}`).all({ threadId: 'leaf' })
+      .map(row => row.detail).join('\n');
+    assert.doesNotMatch(plan, /SCAN r\b/);
+    assert.match(plan, /SEARCH r USING INDEX requests_session/);
+    assert.match(plan, /SEARCH t USING INDEX threads_parent/);
+  } finally { db.close(); }
+});
+
+test('sub-thread spend includes nested workers through an empty parent and excludes peers, ancestors and CLI requests', () => {
+  const store = ledger();
+  const map = (threadId: string, parentId: string | null, lifecycleOwnerThreadId: string | null = null) =>
+    store.mapThread({ threadId, title: 'Build', projectId: null, provider: 'claude-code',
+      parentId: spendParent({ parentThreadId: parentId, lifecycleOwnerThreadId }) }, [threadId], 1);
+  map('root', null);
+  map('focus', 'root');
+  map('peer', 'root');
+  map('worker', null, 'focus');
+  map('nested', 'worker', 'root');
+  map('helper', 'focus');
+  const records = ['root', 'peer', 'nested', 'helper', 'cli'].map(sessionId => record(sessionId, { sessionId }));
+  store.ingest('host', '/usage.jsonl', { cursor, records });
+  assert.equal(store.threadRows('focus').length, 0);
+  const spend = threadCost(store.descendantRows('focus'), cards);
+  assert.equal(spend.requests, 2);
+  assert.ok(Math.abs(spend.usd - 0.048) < 1e-12);
+  assert.equal(threadCost(store.descendantRows('worker'), cards).requests, 1);
+  assert.deepEqual(store.descendantRows('helper'), []);
+  map('root', 'worker');
+  assert.equal(threadCost(store.descendantRows('root'), cards).requests, 3);
+});
+
+test('workers going idle together share a scan and each contributes to the origin chip', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { bb, harness } = createFakePluginHost({
+    sdk: {
+      environments: { get: async () => ({
+        id: 'env', hostId: 'host', projectId: 'project', hostLifecycle: 'active', status: 'ready',
+        lifecycle: { phase: 'active', retireAt: null, teardown: null }, managed: false, name: null, path: null,
+        isGitRepo: false, isWorktree: false, baseBranch: null, branchName: null, defaultBranch: null, mergeBaseBranch: null,
+        environmentProviderId: null, environmentProviderInstanceKey: null, environmentProviderSelection: null,
+        workspaceProvisionType: null, createdAt: 1, updatedAt: 1,
+      }) },
+      threads: { events: { list: async ({ threadId }) => [{
+        id: threadId, type: 'thread/identity', threadId, scope: { kind: 'thread' }, seq: 1, createdAt: 1,
+        data: { providerThreadId: threadId },
+      }] } },
+    },
+    experimental_callHostRpc: () => ({ files: [] }),
+  });
+  const db = new DatabaseSync(':memory:');
+  // SAFETY: the plugin uses only Ledger's Database subset, also exercised above with node:sqlite.
+  bb.storage.database = () => db as unknown as ReturnType<typeof bb.storage.database>;
+  bb.storage.migrate = (_, statements) => { for (const statement of statements) db.exec(statement); };
+  try {
+    plugin(bb);
+    const read = async (threadId: string) => rpcContract.thread.output.parse(await harness.behavior.callRpc('thread', { threadId }));
+    assert.equal(await read('origin'), null);
+    const store = new Ledger(db);
+    store.savePrices(1, cards);
+    const ids = ['first', 'second'];
+    store.ingest('host', '/sample.jsonl', { cursor, records: ids.map(id => record(id, { sessionId: id })) });
+    for (const id of ids) {
+      const thread = makeThreadResponse({ id, environmentId: 'env', providerId: 'codex', lifecycleOwnerThreadId: 'origin' });
+      await harness.behavior.emitThreadEvent('thread.idle', { thread, lastAssistantText: null });
+    }
+    t.mock.timers.tick(3000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(harness.inspection.logEntries, []);
+    assert.equal(harness.inspection.experimental_hostRpcCalls.length, 1);
+    assert.equal((await read('origin'))?.subThreads?.requests, 2);
+    assert.equal((await read('first'))?.requests, 1);
+    assert.equal(harness.inspection.realtimeSignals.at(-1)?.channel, 'usage-changed');
+  } finally { db.close(); await harness.lifecycle.dispose(); }
 });

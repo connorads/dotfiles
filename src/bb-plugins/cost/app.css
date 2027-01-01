@@ -232,6 +232,7 @@ button.cost-title:focus-visible { outline: 2px solid var(--ring); outline-offset
 /* The title names the thread the chip opened, so it wraps in full and the total moves below it when both do not fit. */
 .cost-focus-head .cost-title { font-size: var(--text-base, 15px); font-weight: 600; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
 .cost-focus-model { color: var(--subtle-foreground); font-size: var(--text-xs, 12px); white-space: nowrap; }
+.cost-focus-amount { display: grid; gap: 2px; margin-left: auto; text-align: right; }
 .cost-focus-head strong { font-size: 22px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .cost-focus-models { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: var(--text-xs, 12px); }
 .cost-focus-models li { display: grid; grid-template-columns: minmax(0, 1fr) auto 80px; gap: 12px; align-items: baseline; }
@@ -368,3 +369,17 @@ button.cost-title:focus-visible { outline: 2px solid var(--ring); outline-offset
   .cost-focus-head .cost-title { display: inline-flex; align-items: center; min-height: 44px; }
   .cost-dot-hit { r: 22px; }
 }
+
+.cost-thread-summary { display: grid; gap: 8px; padding: 14px; color: var(--popover-foreground); }
+.cost-thread-total, .cost-thread-summary dl > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.cost-thread-total strong { font-weight: 600; font-size: var(--text-base, 15px); }
+.cost-thread-total span, .cost-thread-summary > span, .cost-thread-summary dt { color: var(--muted-foreground); }
+.cost-thread-summary dl { display: grid; gap: 4px; margin: 2px 0; padding-top: 10px; border-top: 1px solid var(--border); }
+.cost-thread-summary dd { margin: 0; font-weight: 500; }
+.cost-thread-summary button {
+  min-height: 32px; border: 1px solid var(--border); border-radius: 7px; background: transparent;
+  color: inherit; font: inherit; font-weight: 500; cursor: pointer;
+}
+.cost-thread-summary button:hover { background: var(--state-hover); }
+.cost-thread-summary button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+@media (pointer: coarse) { .cost-thread-summary button { min-height: 44px; } }

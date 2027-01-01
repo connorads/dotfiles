@@ -5,8 +5,11 @@ Subscription plans do not bill these amounts. The figures show usage in API term
 
 ## Use
 
-- The thread header chip shows the thread's estimate. Hover over it for the split by token type and model.
-  Click it to open the Usage page at that thread. A failed refresh keeps the last estimate on the chip.
+- The thread header chip totals API-price estimates for this thread and its sub-threads.
+  Hover for the split by thread, token type and model. Amounts below one cent read `<$0.01`.
+  With sub-thread spend, click for the breakdown and choose **Open Usage** for the thread's own requests.
+  The thread card shows sub-thread cost or tokens separately, even when the parent has no requests.
+  Otherwise, click to open Usage directly. A failed refresh keeps the last estimate on the chip.
 - The **Usage** page in the navigation rail shows the last 7, 30 or 90 days. Pick the period and measure (**Cost** or **Tokens**) in the page header.
   - **Cost** shows the API-price total, daily average across recorded history days, request count, token total and this month (with the plan multiple when plans are configured). When nothing in the period is priced, the hero reads `no price` and omits daily and plan figures. An unpriced warning appears only when unpriced tokens are above zero and names every unpriced model inline.
   - **Tokens** switches every view to total tokens (input, cache read, cache write and output), including unpriced models. The summary shows daily average, requests, prompt cache share with non-cached tokens, and monthly totals.
@@ -64,6 +67,8 @@ Provider logs are the source, not BB events: each log line names its model, and 
 - Turns are messages that start work. Claude Code turns are user lines with text, not tool results, command echoes or meta lines.
   Codex turns are `task_started` events with no parent turn. Antigravity turns are `USER_INPUT` lines with `USER_EXPLICIT` source. OpenCode, Pi, omp, Gemini CLI and Hermes turns are user messages. Grok turns follow `turns[]`.
 - Peak context is the largest prompt any request sent: uncached input plus cache reads and writes.
+- Sub-thread spend follows parent links through all descendants, including hidden workers.
+  A worker without a parent counts towards its lifecycle owner. Fork sources alone do not count.
 - Sessions map to threads through each thread's `thread/identity` events. Claude Code config directories come from threads' resolved environments and the `claudeConfigDirs` setting.
 
 ## Pricing

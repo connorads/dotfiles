@@ -1,6 +1,6 @@
 import { cliCommand, defineCli, type BbPluginApi } from '@get-bb/plugin-sdk';
 import { hostContract, rpcContract, type Plan, type Progress, type SummaryView } from './contracts.ts';
-import { Ledger, migrations, type Database, type FileCursor } from './src/ledger.ts';
+import { Ledger, migrations, spendParent, type Database, type FileCursor } from './src/ledger.ts';
 import { parseLiteLlm, priceSourceUrl } from './src/prices.ts';
 import { groupProjects, localDay, summarise, sumTokens, threadCost, topThreads, type ProjectRef } from './src/report.ts';
 import { downsample, foldThreads, growth, requestPrices, requestTokens, rootOf, type InsightPoint } from './src/insights.ts';
@@ -43,11 +43,11 @@ export default function plugin(bb: BbPluginApi) {
 
   /** Link a thread's provider sessions to it, and learn the Claude config directory its host uses. */
   async function mapThread(thread: { id: string; title: string | null; titleFallback?: string | null; projectId: string | null;
-    providerId: string; parentThreadId?: string | null; environmentHostId?: string | null }) {
+    providerId: string; parentThreadId?: string | null; lifecycleOwnerThreadId?: string | null; environmentHostId?: string | null }) {
     const identities = await bb.sdk.threads.events.list({ threadId: thread.id, types: ['thread/identity'], order: 'asc', limit: '100' });
     const sessions = [...new Set(identities.flatMap(event => event.type === 'thread/identity' ? [event.data.providerThreadId] : []))];
     store().mapThread({ threadId: thread.id, title: thread.title ?? thread.titleFallback ?? 'Untitled thread', projectId: thread.projectId,
-      provider: thread.providerId, parentId: thread.parentThreadId ?? null }, sessions, Date.now());
+      provider: thread.providerId, parentId: spendParent(thread) }, sessions, Date.now());
     if (thread.providerId !== 'claude-code' || !thread.environmentHostId) return;
     const [resolved] = await bb.sdk.threads.events.list({ threadId: thread.id, types: ['provider.env-resolved'], order: 'desc', limit: '1' });
     const entry = resolved?.type === 'provider.env-resolved' ? resolved.data.entries.find(value => value.name === 'CLAUDE_CONFIG_DIR') : undefined;
@@ -57,11 +57,13 @@ export default function plugin(bb: BbPluginApi) {
   }
 
   async function mapThreads(signal?: AbortSignal) {
-    const mapped = store().mappedAt();
+    const mapped = store().mappings();
     for (const archived of [false, true]) for (let offset = 0; ; offset += 100) {
       const page = await bb.sdk.threads.list({ archived, includeHidden: true, limit: 100, offset, signal });
       for (const thread of page) {
-        if ((mapped.get(thread.id) ?? 0) >= thread.updatedAt) continue;
+        // Repair workers mapped before lifecycle owners counted as parents.
+        const previous = mapped.get(thread.id);
+        if (previous && previous.at >= thread.updatedAt && previous.parentId === spendParent(thread)) continue;
         await mapThread(thread).catch(error => bb.log.warn(`Cost: mapping ${thread.id} failed: ${message(error)}`));
       }
       if (page.length < 100) break;
@@ -132,10 +134,10 @@ export default function plugin(bb: BbPluginApi) {
     return next;
   }
   /** Changes since the last scan. A host never scanned starts from the past day; older history needs a backfill. */
-  const refresh = (hostId: string) => enqueue(hostId, async () => {
+  const refresh = (hostId: string, reason: 'scan' | 'idle' = 'scan') => enqueue(hostId, async () => {
     const listedAt = await bb.storage.kv.get<number>(`listedAt:${hostId}`);
     // A minute of overlap: a file written during the last listing is listed again.
-    if (await scanHost(hostId, (listedAt ?? Date.now() - day) - 60_000)) bb.realtime.publish('usage-changed', {});
+    if (await scanHost(hostId, (listedAt ?? Date.now() - day) - 60_000) || reason === 'idle') bb.realtime.publish('usage-changed', {});
   });
 
   let backfill: AbortController | null = null;
@@ -172,20 +174,34 @@ export default function plugin(bb: BbPluginApi) {
     return at;
   }
 
-  // Live: after each turn, read what the thread's host wrote. Debounced, since idle events can arrive in bursts.
-  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  // Workers often finish together. Debounce the host scan, keeping every distinct thread to map.
+  type IdleThread = Parameters<typeof mapThread>[0];
+  const pending = new Map<string, { timer: ReturnType<typeof setTimeout>; threads: Map<string, IdleThread> }>();
   bb.events.on('thread.idle', ({ thread }) => {
     const { environmentId } = thread;
     if (!environmentId) return;
-    clearTimeout(timers.get(environmentId));
-    timers.set(environmentId, setTimeout(() => {
-      timers.delete(environmentId);
-      bb.sdk.environments.get({ environmentId })
-        .then(async ({ hostId }) => { await mapThread({ ...thread, environmentHostId: hostId }); await refresh(hostId); })
-        .catch(error => bb.log.warn(`Cost: refresh after ${thread.id} failed: ${message(error)}`));
-    }, 3000));
+    const batch = pending.get(environmentId);
+    clearTimeout(batch?.timer);
+    const threads = batch?.threads ?? new Map<string, IdleThread>();
+    threads.set(thread.id, thread);
+    const timer = setTimeout(async () => {
+      pending.delete(environmentId);
+      try {
+        const { hostId } = await bb.sdk.environments.get({ environmentId });
+        for (const worker of threads.values()) {
+          await mapThread({ ...worker, environmentHostId: hostId })
+            .catch(error => bb.log.warn(`Cost: mapping ${worker.id} failed: ${message(error)}`));
+        }
+        // A previous scan may already have read the workers' requests before we knew their parent.
+        await refresh(hostId, 'idle');
+      } catch (error) { bb.log.warn(`Cost: refresh after ${thread.id} failed: ${message(error)}`); }
+    }, 3000);
+    pending.set(environmentId, { timer, threads });
   });
-  bb.events.on('thread.deleted', ({ thread }) => store().forgetThread(thread.id));
+  bb.events.on('thread.deleted', ({ thread }) => {
+    if (thread.environmentId) pending.get(thread.environmentId)?.threads.delete(thread.id);
+    store().forgetThread(thread.id);
+  });
   bb.background.schedule('scan', '*/15 * * * *', async () => {
     await mapThreads();
     for (const hostId of await activeHosts()) await refresh(hostId).catch(error => bb.log.warn(`Cost: scan of ${hostId} failed: ${message(error)}`));
@@ -197,7 +213,7 @@ export default function plugin(bb: BbPluginApi) {
       if (!signal.aborted) await mapThreads(signal).catch(error => bb.log.warn(`Cost: mapping failed: ${message(error)}`));
       await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
       backfill?.abort();
-      for (const timer of timers.values()) clearTimeout(timer);
+      for (const { timer } of pending.values()) clearTimeout(timer);
     },
   });
 
@@ -247,10 +263,14 @@ export default function plugin(bb: BbPluginApi) {
 
   bb.rpc.register(rpcContract, {
     thread: async ({ threadId }) => {
-      const rows = store().threadRows(threadId);
-      if (!rows.length) return null;
-      const prices = store().prices();
-      return { ...threadCost(rows, prices?.cards ?? {}), pricesAt: prices?.fetchedAt ?? null, title: store().threads([threadId]).get(threadId)?.title ?? null };
+      const db = store();
+      const rows = db.threadRows(threadId);
+      const descendants = db.descendantRows(threadId);
+      if (!rows.length && !descendants.length) return null;
+      const prices = db.prices();
+      const cards = prices?.cards ?? {};
+      return { ...threadCost(rows, cards), ...(descendants.length && { subThreads: threadCost(descendants, cards) }),
+        pricesAt: prices?.fetchedAt ?? null, title: db.threads([threadId]).get(threadId)?.title ?? null };
     },
     summary: ({ days, group }) => summary(days, group),
     insights: async ({ days, group }) => {

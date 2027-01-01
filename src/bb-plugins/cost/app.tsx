@@ -1,43 +1,45 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { definePluginApp, experimental_Icon as Icon, useBbNavigate, useRealtime, useRpc } from '@get-bb/plugin-sdk/app';
-import { Chip, ChipValue } from '@bb-plugins/chip';
+import { Chip, ChipPopover, ChipValue } from '@bb-plugins/chip';
 import type { PluginThreadHeaderActionProps } from '@get-bb/plugin-sdk';
 import type { rpcContract, ThreadView } from './contracts.ts';
-import { count, shortModel, usd } from './src/format.ts';
+import { describeThread, threadSpend, ThreadCostSummary } from './thread-summary.tsx';
 import { PeriodSwitch, UsagePage } from './page.tsx';
 import './app.css';
-
-/** A thread whose only models are missing from the price file has no estimate, not a $0 one. */
-const unpriced = (view: ThreadView) => view.usd === 0 && view.unpricedTokens > 0;
-
-export function describeThread(view: ThreadView): string {
-  const { parts } = view;
-  return [
-    `${unpriced(view) ? 'No list price' : `${usd(view.usd)} at API prices`} · ${count(view.requests)} ${view.requests === 1 ? 'request' : 'requests'}`,
-    `Cache read ${usd(parts.cacheRead)} · cache write ${usd(parts.cacheWrite)} · input ${usd(parts.input)} · output ${usd(parts.output)}`,
-    ...view.models.slice(0, 4).map(model => `${shortModel(model.model)}: ${model.priced ? usd(model.usd) : 'no list price'}`),
-    'Click for the breakdown',
-  ].join('\n');
-}
+export { describeThread };
 
 function CostChip({ threadId, isCompactViewport }: PluginThreadHeaderActionProps) {
   const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
   const [view, setView] = useState<ThreadView | null>(null);
   const latest = useRef(0);
+  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   // Only the newest reply lands, and a failed refresh keeps the last estimate rather than hiding the chip.
   const load = useCallback(() => {
     const request = ++latest.current;
     rpc.call('thread', { threadId }).then(value => { if (request === latest.current) setView(value); }, () => {});
   }, [rpc, threadId]);
-  useEffect(() => { setView(null); load(); }, [load]);
+  useEffect(() => { setView(null); setTrigger(null); load(); }, [load]);
   useRealtime('usage-changed', load);
-  if (!view) return null;
-  const summary = describeThread(view);
-  return <Chip className="cost-chip" icon={<Icon name="cost/coins" />} aria-label={`Thread cost. ${summary}`} title={summary}
-    onClick={() => navigate.toPluginPanel('usage', { subPath: `thread/${threadId}` })}>
-    {!isCompactViewport && <ChipValue>{unpriced(view) ? 'no price' : usd(view.usd)}</ChipValue>}
-  </Chip>;
+  const spend = view && threadSpend(view);
+  if (trigger && !spend?.split) setTrigger(null);
+  if (!view || !spend) return null;
+  const { amount, split } = spend;
+  const summary = describeThread(view, spend);
+  const openUsage = () => {
+    setTrigger(null);
+    navigate.toPluginPanel('usage', { subPath: `thread/${threadId}` });
+  };
+  return <>
+    <Chip className="cost-chip" icon={<Icon name="cost/coins" />} aria-label={`Thread cost. ${summary}`} title={summary}
+      expanded={split ? trigger !== null : undefined}
+      onClick={event => split ? setTrigger(trigger ? null : event.currentTarget) : openUsage()}>
+      {!isCompactViewport && <ChipValue>{amount}</ChipValue>}
+    </Chip>
+    {split && trigger && <ChipPopover aria-label="Thread cost" trigger={() => trigger} anchor={null} width={330} onClose={() => setTrigger(null)}>
+      <ThreadCostSummary spend={spend} onOpenUsage={openUsage} />
+    </ChipPopover>}
+  </>;
 }
 
 export default definePluginApp(app => {

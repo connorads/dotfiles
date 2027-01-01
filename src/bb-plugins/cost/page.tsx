@@ -5,6 +5,7 @@ import type { PluginNavPanelProps } from '@get-bb/plugin-sdk';
 import type { Progress, rpcContract, SeriesView, SummaryView, ThreadView } from './contracts.ts';
 import { DailyChart, moveRoving } from './chart.tsx';
 import { Insights } from './insights-view.tsx';
+import { subThreadUsage } from './thread-summary.tsx';
 import { Retry } from './retry.tsx';
 import { localDay, sumTokens, type Cost, type ModelCost, type ProjectLine, type ThreadLine, type Unit } from './src/report.ts';
 import { ago, count, dateLabel, dayLabel, folder, percent, providerName, shortModel, tokens, usd } from './src/format.ts';
@@ -426,6 +427,7 @@ function FocusedThread({ threadId, unit }: { threadId: string; unit: Unit }) {
     () => view ? [...view.models].sort((a, b) => amountOf(b, unit) - amountOf(a, unit) || b.requests - a.requests) : [],
     [view, unit]);
   const singleModel = models.length === 1 ? models[0]! : null;
+  const sub = view?.subThreads;
   const unpricedHeadline = view ? unit === 'cost' && view.usd === 0 && view.unpricedTokens > 0 : false;
   return <section className="cost-card cost-focus cost-reveal" style={{ '--i': 0 } as React.CSSProperties} data-retry-home>
     <header>
@@ -447,7 +449,10 @@ function FocusedThread({ threadId, unit }: { threadId: string; unit: Unit }) {
             {unit === 'cost' && !singleModel.priced && !unpricedHeadline && ' · no price'}
           </span>}
         </div>
-        <strong><Amount cost={view} unit={unit} /></strong>
+        <div className="cost-focus-amount">
+          {view.requests ? <strong><Amount cost={view} unit={unit} /></strong> : <span>No requests in this thread</span>}
+          {sub && <span className="cost-muted cost-fig">{subThreadUsage(sub, unit)}</span>}
+        </div>
       </div>
       <Mix cost={view} unit={unit} labelled />
       <Growth series={series} unit={unit} showCount={models.length > 1} />
