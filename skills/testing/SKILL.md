@@ -322,8 +322,9 @@ incidental structure.
 
 A test with no assertion only proves "it did not throw". Make each test's
 assertions name the behaviour they protect. As a cheap guard, flag
-assertion-free tests in lint/CI (e.g. ESLint `jest/expect-expect`, or AST/grep
-checks for test functions lacking `assert`/`expect`/`require`). Assertion
+assertion-free tests in lint/CI (e.g. oxlint `vitest/expect-expect` or Biome
+`suspicious.useExpect` per `mechanical-enforcement` → `references/typescript-testing.md`,
+or AST/grep checks for test functions lacking `assert`/`expect`/`require`). Assertion
 *count* is a weak, gameable proxy - the rigorous measure of "do my assertions
 actually catch bugs" is **mutation testing**, owned by the test-coverage skill.
 
@@ -432,3 +433,6 @@ time/network coupling (see Core Rules).
   fixture amortisation, removing time-coupling).
 - For coverage reports, thresholds, exclusions, **mutation testing**, fuzzing,
   and CI/hook enforcement of test quality, use the **test-coverage** skill.
+- For running the real built artefact, local wire stand-ins, and verifying that
+  a change actually works end to end, use the **verification** skill; for
+  auditing contested causal, telemetry, or recurrence claims, use **prove-it**.
