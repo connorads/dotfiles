@@ -24,6 +24,7 @@
     "build": "bb plugin build"
   },
   "dependencies": {
+    "@bb-plugins/chip": "workspace:*",
     "zod": "catalog:"
   },
   "devDependencies": {

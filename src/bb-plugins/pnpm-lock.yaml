@@ -787,6 +787,9 @@ importers:
 
   context-inspector:
     dependencies:
+      '@bb-plugins/chip':
+        specifier: workspace:*
+        version: link:../chip
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -1763,6 +1766,9 @@ importers:
 
   workflow-timers:
     dependencies:
+      '@bb-plugins/chip':
+        specifier: workspace:*
+        version: link:../chip
       zod:
         specifier: 'catalog:'
         version: 4.6.7
