@@ -542,9 +542,22 @@ export class ExecutorService {
     await Promise.allSettled(targets.map((c) => this.check(c.id, options)));
   }
 
+  // Approval modes share the registered tool list, but only the selected connection can grant app access.
+  async toolsFor(threadId: string, projectId: string | null) {
+    const connection = this.#connectionForThread(threadId, projectId);
+    const tools = this.#client(connection).cachedTools ?? await this.#withAuthRetry(connection, client => client.listTools());
+    return { connection, tools };
+  }
+
+  async readApp(threadId: string, projectId: string | null, connectionId: string, uri: string) {
+    const connection = this.#connectionForThread(threadId, projectId);
+    if (connection.id !== connectionId) throw new UserFacingError("Executor connection changed.");
+    return this.#withAuthRetry(connection, client => client.readResource(uri));
+  }
+
   async call(
     threadId: string,
-    tool: { name: string; mode: ApprovalMode },
+    tool: { name: string; mode: ApprovalMode; connectionId: string },
     args: Record<string, unknown>,
     {
       signal,
@@ -553,6 +566,7 @@ export class ExecutorService {
     }: { signal: AbortSignal; projectId?: string | null; onInteraction?: InteractionPromptHandler },
   ): Promise<CallToolResult> {
     const connection = this.#connectionForThread(threadId, projectId);
+    if (connection.id !== tool.connectionId) throw new UserFacingError("Executor connection changed.");
     if (approvalMode(connection.url) !== tool.mode) {
       throw new UserFacingError("The Executor approval mode changed. Use the tools for the selected connection in a new turn.");
     }

@@ -10,6 +10,41 @@ apps it allows, the account each app runs as, and which tools. This plugin
 passes Executor's own MCP tools through with an `executor_` prefix
 (`executor_search`, `executor_execute`, ...).
 
+## Repairs and MCP Apps
+
+Executor uses the selected tool schema to repair unambiguous input shapes before calling the tool.
+A successful repair adds a short `<tool-repair>` note. Expand **Tool repair** to compare the inputs.
+Direct calls return a `::executor-view{id="<id>"}` directive for the agent to include on its own line.
+Code Mode shows these details inside its run card.
+
+Executor advertises support for `text/html;profile=mcp-app`.
+The tool definition declares its `ui://` resource through `_meta.ui.resourceUri`.
+If absent, Executor checks the result and its content blocks.
+Executor reads embedded HTML or requests it from the original connection.
+Views last up to 30 minutes in memory. A deck holds up to eight views.
+
+1. Step through views with the arrows or press `[` and `]` on the deck controls.
+2. Select **Hide** to collapse the deck or **Show** to reopen it.
+3. Save drafts first if the deck warns that switching panels reloads the app.
+4. Select **Pop out** to open the thread panel.
+5. Select **Return** or press Escape in the panel to restore the inline view and keyboard focus.
+
+Each app runs inside two scripts-only sandboxes with opaque origins.
+The outer frame blocks external navigation and connects to BB over a private message channel.
+Both frames follow BB's light or dark colour scheme. Apps receive the same theme in `hostContext`.
+Apps can compile components locally. They must include scripts and styles inline.
+External script loads and fetch requests are blocked.
+
+After initialisation, the host sends the repaired arguments followed by the tool result.
+Apps can read their own resource. Follow-up calls require the original connection and fresh one-off consent in BB.
+Other tools must share the resource URI and explicitly allow app access.
+App-only tools stay hidden from the model. Executor's normal approval checks still apply.
+
+The approval bar tracks the actual deadline and shows the time left.
+Without a deadline it shows the time waited against a 20-minute reference.
+The time turns red in the final fifth of the wait, up to two minutes. Screen readers hear one warning then.
+Ordinary Executor requests wait up to 15 minutes. App follow-up consent waits up to one minute.
+
 ## Use
 
 1. In Executor, open **Connect**, create or pick a scoped connection, and copy
@@ -117,7 +152,8 @@ internally:
   an inline card above the composer with the connection, app, tool, linked
   account, message and bounded arguments. Choose **`1` Allow once**, **`2` This
   thread**, **`3` Always this tool**, **`4` Always all `<app>`**, or **`Esc`
-  Deny** (with an optional steering note).
+  Deny**. The pencil beside **Deny** adds an optional steering note.
+  Narrow cards set the two **Always** answers apart between dividers and use 44px targets.
 - **Approval keys:** The card ignores held keys, keys typed in the composer or
   any other field, and keys pressed while a dialog, menu or list is open. When
   several cards are open, only the one that holds focus answers.
@@ -170,3 +206,11 @@ pnpm test        # core: fake Executor with OAuth and MCP over the real SDK; ui:
 pnpm typecheck
 pnpm build
 ```
+
+## Component preview
+
+Mount the named `CodeModePreview` export from [preview.tsx](preview.tsx) without props.
+It uses the production run card and approval controls with synthetic data.
+The standalone Code Mode bundle embeds the shared UI and input checks under `src/embedded`.
+The Executor tests check that both copies match.
+The preview gives the popped-out app its own column on wide screens and stacks it on narrow ones.

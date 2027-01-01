@@ -1,5 +1,10 @@
-import { useEffect, useRef } from 'react';
-import { definePluginApp, useRealtime, useRealtimeConnectionState, useRpc } from '@get-bb/plugin-sdk/app';
+import { AppDeck, AppPanel, ToolRepair } from './deck.tsx';
+import type { View } from './src/apps.ts';
+import { useEffect, useRef, useState } from 'react';
+import {
+  definePluginApp, useBbNavigate, useRealtime, useRealtimeConnectionState, useRpc,
+  type PluginMessageDirectiveProps,
+} from '@get-bb/plugin-sdk/app';
 import { registerThreadHeaderChip } from '@bb-plugins/chip/header';
 import { ApprovalCard } from './approval-card.tsx';
 import { STATE_CHANGED, THREAD_CHANGED, type rpcContract } from './contracts.ts';
@@ -72,7 +77,40 @@ function Settings() {
   return <ExecutorSettings />;
 }
 
+function ExecutorView({ attributes, message }: PluginMessageDirectiveProps) {
+  const rpc = useRpc<typeof rpcContract>();
+  const client = useRef(rpc);
+  client.current = rpc;
+  const navigate = useBbNavigate();
+  const id = attributes.id;
+  const threadId = message.threadId;
+  const [view, setView] = useState<View | null>();
+  useEffect(() => {
+    let live = true;
+    setView(undefined);
+    void client.current.call('view', { id, threadId }).then(
+      value => { if (live) setView(value); },
+      () => { if (live) setView(null); },
+    );
+    return () => { live = false; };
+  }, [id, threadId]);
+  if (!view) return <span role="status">{view === null ? 'Executor view expired.' : 'Loading Executor view…'}</span>;
+  return <>
+    {view.repair && <ToolRepair repair={view.repair} />}
+    {view.apps.length > 0 && (
+      <AppDeck
+        threadId={threadId}
+        apps={view.apps}
+        openPanel={() => navigate.openThreadPanel({ actionId: 'executor-app' })}
+        request={(appId, request) => rpc.call('appRequest', { ...request, id: appId, threadId })}
+      />
+    )}
+  </>;
+}
+
 export default definePluginApp(app => {
+  app.slots.messageDirective({ id: 'executor-view', component: ExecutorView });
+  app.slots.threadPanelAction({ id: 'executor-app', title: 'MCP App', component: AppPanel, layout: 'flush' });
   app.slots.experimental_appOverlay({ id: 'popover', component: Overlay });
   registerThreadHeaderChip(app, { id: 'chip', title: 'Executor connection', component: ExecutorChip });
   app.slots.settingsSection({ id: 'connections', component: Settings });

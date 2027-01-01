@@ -31,6 +31,7 @@ export class ExecutorConnection {
   readonly #token: () => Promise<string>;
   readonly #fetch: FetchLike | undefined;
   #client: Promise<Client> | undefined;
+  #tools: Tool[] | undefined;
 
   /** `token` is asked before each request, so a refreshed token is used at once. */
   constructor(url: URL, token: () => Promise<string>, options: { fetch?: FetchLike } = {}) {
@@ -39,17 +40,27 @@ export class ExecutorConnection {
     this.#fetch = options.fetch;
   }
 
+  get cachedTools() {
+    return this.#tools;
+  }
+
   async listTools(): Promise<Tool[]> {
     try {
       const client = await this.#connected();
       const { tools } = await client.listTools(undefined, { timeout: LIST_TIMEOUT_MS });
+      this.#tools = tools;
       return tools;
     } catch (error) {
       if (error instanceof UnauthorizedError || (error instanceof SdkError && error.code !== "REQUEST_TIMEOUT")) {
-        this.#drop();
+        void this.close();
       }
       throw error;
     }
+  }
+
+  async readResource(uri: string) {
+    const client = await this.#connected();
+    return client.readResource({ uri }, { timeout: LIST_TIMEOUT_MS });
   }
 
   async instructions(): Promise<string | undefined> {
@@ -67,14 +78,14 @@ export class ExecutorConnection {
     } catch (error) {
       if (signal.aborted) throw new CallCancelledError();
       if (error instanceof UnauthorizedError) {
-        this.#drop();
+        void this.close();
         throw error;
       }
       if (error instanceof SdkHttpError && error.status === 404) {
-        this.#drop();
+        void this.close();
         return await this.#call(name, args, signal, timeoutMs);
       }
-      if (error instanceof SdkError && error.code !== "REQUEST_TIMEOUT") this.#drop();
+      if (error instanceof SdkError && error.code !== "REQUEST_TIMEOUT") void this.close();
       throw error;
     }
   }
@@ -82,6 +93,7 @@ export class ExecutorConnection {
   async close(): Promise<void> {
     const client = this.#client;
     this.#client = undefined;
+    this.#tools = undefined;
     await client?.then((c) => c.close(), () => undefined);
   }
 
@@ -105,20 +117,19 @@ export class ExecutorConnection {
   async #connect(): Promise<Client> {
     const client = new Client(
       { name: "bb-plugin-executor", version: "0.1.0" },
-      { versionNegotiation: { mode: "auto" }, capabilities: {} },
+      {
+        versionNegotiation: { mode: "auto" },
+        capabilities: {
+          extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } },
+        },
+      },
     );
-    client.onclose = () => this.#drop();
+    client.onclose = () => void this.close();
     const transport = new StreamableHTTPClientTransport(this.#url, {
       authProvider: { token: this.#token },
       ...(this.#fetch ? { fetch: this.#fetch } : {}),
     });
     await client.connect(transport, { timeout: CONNECT_TIMEOUT_MS });
     return client;
-  }
-
-  #drop(): void {
-    const client = this.#client;
-    this.#client = undefined;
-    void client?.then((c) => c.close(), () => undefined);
   }
 }

@@ -1,3 +1,7 @@
+import { z } from "zod";
+import { coaching, repairToolInput, record } from "./src/repair.ts";
+import { Views, allowsApp, modelVisible } from "./src/views.ts";
+import { htmlResource } from "./src/apps.ts";
 import type { BbPluginApi, ExperimentalPluginRpcHandlerContext } from "@get-bb/plugin-sdk";
 import { rpcContract, STATE_CHANGED, THREAD_CHANGED, threadChoice } from "./contracts.ts";
 import {
@@ -5,7 +9,7 @@ import {
   type InteractionMeta, type ParsedPendingInteraction,
 } from "./src/approval.ts";
 import { CallCancelledError } from "./src/connection.ts";
-import { ownerOf, type ApprovalMode } from "./src/connections.ts";
+import { approvalMode, ownerOf, type ApprovalMode } from "./src/connections.ts";
 import { CredentialStore, vaultSettingSchema } from "./src/credentials.ts";
 import { resolveCallbackTarget, type FetchLike } from "./src/oauth.ts";
 import { ScriptCalls, toInteractionDecision, toScriptDone } from "./src/script-calls.ts";
@@ -87,9 +91,35 @@ async function load(bb: BbPluginApi, options: Options) {
     return service.close();
   });
 
+  const views = new Views();
+  const controller = new AbortController();
+  bb.onDispose(() => controller.abort());
+  for (const event of ["thread.deleted", "thread.archived"] as const) {
+    bb.events.on(event, ({ thread }) => {
+      views.clearThread(thread.id);
+      void service.clearThreadGrants(thread.id);
+    });
+  }
+
+  const invoke: Invoke = async (threadId, tool, raw, options) => {
+    const projectId = options.projectId ?? null;
+    const { connection, tools } = await service.toolsFor(threadId, projectId);
+    const definition = tools.find(t => t.name === tool.name);
+    if (definition && !modelVisible(definition)) throw new UserFacingError("This tool is only available to MCP Apps.");
+    const repair = repairToolInput(definition?.inputSchema ?? {}, raw ?? {});
+    if (!record(repair.after)) throw new UserFacingError("Executor expects an argument object.");
+    const origin = { threadId, projectId, connectionId: connection.id, ...tool };
+    const result = await service.call(threadId, origin, repair.after, options);
+    const receipt = views.capture(origin, tools, result, repair);
+    const uris = new Set(receipt?.view.apps.map(app => app.uri));
+    const visible = uris.size
+      ? { ...result, content: result.content.filter(part => part.type !== "resource" || !uris.has(part.resource.uri)) }
+      : result;
+    return { result: visible, repair, receipt };
+  };
   const toolNames = {
-    model: registerTools(bb, service, service.tools.model, "model"),
-    browser: registerTools(bb, service, service.tools.browser, "browser"),
+    model: registerTools(bb, invoke, service.tools.model, "model"),
+    browser: registerTools(bb, invoke, service.tools.browser, "browser"),
   };
   toolsAtLoad = JSON.stringify(service.tools);
   const instructions = {
@@ -109,8 +139,6 @@ async function load(bb: BbPluginApi, options: Options) {
     }
     return { action: "proceed" };
   });
-  bb.events.on("thread.archived", ({ thread }) => { void service.clearThreadGrants(thread.id); });
-  bb.events.on("thread.deleted", ({ thread }) => { void service.clearThreadGrants(thread.id); });
 
   bb.agents.configure((ctx) => {
     const mode = service.modeFor(ctx.thread.id, ctx.project?.id ?? null);
@@ -118,6 +146,49 @@ async function load(bb: BbPluginApi, options: Options) {
   });
 
   bb.rpc.register(rpcContract, {
+    view: async ({ id, threadId }) => views.get(id, threadId)?.view ?? null,
+    appRequest: async request => {
+      const { id, threadId } = request;
+      const row = views.get(id, threadId);
+      const app = row?.view.apps[0];
+      if (!row || !app) throw new UserFacingError("App unavailable. Run the tool again.");
+      const { projectId, connectionId, mode } = row;
+      const owner = service.resolveFor(threadId, projectId);
+      if (owner.kind !== "connection" || owner.connection.id !== connectionId || approvalMode(owner.connection.url) !== mode)
+        throw new UserFacingError("Executor connection changed.");
+      if (request.method === "resources/read") {
+        if (request.params.uri !== app.uri) throw new UserFacingError("Resource outside this app.");
+        const resource = row.resource ?? htmlResource(await service.readApp(threadId, projectId, connectionId, app.uri), app.uri);
+        if (!resource) throw new UserFacingError("App HTML unavailable.");
+        return { contents: [resource] };
+      }
+      const { name } = request.params;
+      if (mode !== "model" || !app.tools.includes(name)) throw new UserFacingError("Tool outside this app.");
+      const { tools } = await service.toolsFor(threadId, projectId);
+      const definition = tools.find(tool => tool.name === name);
+      if (!definition || !allowsApp(definition, row.name, app.uri)) throw new UserFacingError("Tool outside this app.");
+      const args = repairToolInput(definition.inputSchema, request.params.arguments ?? {}).after;
+      if (!record(args) || JSON.stringify(args).length > 32_768) throw new UserFacingError("Invalid app arguments.");
+
+      // Clients include the CLI. Require a real BB decision even for a tool Executor would auto-allow.
+      const signal = controller.signal;
+      const consent = await bb.ui.requestInput({
+        threadId, rendererId: "executor-approval", title: `Allow MCP App to call ${name}?`, timeoutMs: 60_000,
+        payload: {
+          kind: "approval", onceOnly: true, connectionId, connectionName: owner.connection.name,
+          appName: app.name, appId: app.uri, tool: name, arguments: z.record(z.string(), z.json()).parse(args),
+        },
+      }, { signal });
+      if (consent.outcome !== "submitted" || approvalResponseSchema.safeParse(consent.value).data?.action !== "allow-once")
+        throw new UserFacingError("App request declined.");
+      if (!views.get(id, threadId)) throw new UserFacingError("App unavailable. Run the tool again.");
+      const result = await service.call(threadId, { name, mode, connectionId }, args, {
+        projectId, signal,
+        onInteraction: (pending, meta) => promptForInteraction(bb, { threadId, pending, meta, signal }),
+      });
+      if (JSON.stringify(result).length > 512_000) throw new UserFacingError("App result exceeds the display budget.");
+      return z.json().parse(result);
+    },
     state: async () => {
       let projects: Array<{ id: string; name: string }> = [];
       try {
@@ -128,13 +199,13 @@ async function load(bb: BbPluginApi, options: Options) {
       return service.state(projects);
     },
     add: async ({ name, url }) => service.add(name, url),
-    remove: async ({ id }) => (await service.remove(id), null),
+    remove: async ({ id }) => (await service.remove(id), views.clearConnection(id), null),
     setDefault: async (input) => (await service.setDefault("choice" in input ? input.choice : input.id), null),
     setProjectChoice: async ({ projectId, choice }) => (await service.setProjectChoice(projectId, choice), null),
     signIn: async ({ id, method, browserOrigin }) => (await service.signIn(id, method, browserOrigin), null),
     completeBrowserSignIn: async ({ id, callbackUrl }) => service.completeBrowserSignInFromInput(id, callbackUrl),
     cancelSignIn: async ({ id }) => (service.cancelSignIn(id), null),
-    signOut: async ({ id }) => (await service.signOut(id), null),
+    signOut: async ({ id }) => (await service.signOut(id), views.clearConnection(id), null),
     check: async ({ id, force }) => (await service.check(id, { force }), null),
     checkAll: async ({ force }) => (await service.checkAll({ force }), null),
     threadChoice: async ({ threadId }) => service.choiceFor(threadId),
@@ -154,7 +225,9 @@ async function load(bb: BbPluginApi, options: Options) {
           return { status: "done", ok: false, error: "Script calls need an Executor connection that approves in BB. This thread uses browser approval." };
         }
         try {
-          return toScriptDone(await service.call(threadId, { name: toolName, mode: "model" }, args, { signal, projectId, onInteraction }));
+          const {result,receipt} = await invoke(threadId, { name: toolName, mode: "model" }, args, { signal, projectId, onInteraction });
+          const done = toScriptDone(result);
+          return done.ok && receipt ? {...done,view:receipt.view} : done;
         } catch (error) {
           if (error instanceof CallCancelledError || error instanceof UserFacingError) return { status: "done", ok: false, error: error.message };
           return { status: "done", ok: false, error: `Executor ${toolName} failed: ${describe(error)}` };
@@ -182,9 +255,20 @@ async function load(bb: BbPluginApi, options: Options) {
   bb.log.info(`loaded with ${toolNames.model.length + toolNames.browser.length} Executor tools`);
 }
 
-function registerTools(bb: BbPluginApi, service: ExecutorService, cache: ToolCache | undefined, mode: ApprovalMode): string[] {
+type Invoke = (
+  threadId: string,
+  tool: { name: string; mode: ApprovalMode },
+  raw: unknown,
+  options: Parameters<ExecutorService["call"]>[3],
+) => Promise<{
+  result: Awaited<ReturnType<ExecutorService["call"]>>;
+  repair: ReturnType<typeof repairToolInput>;
+  receipt: ReturnType<Views["capture"]>;
+}>;
+
+function registerTools(bb: BbPluginApi, invoke: Invoke, cache: ToolCache | undefined, mode: ApprovalMode): string[] {
   if (!cache) return [];
-  const { bindings, skipped } = bindTools(cache.tools, mode);
+  const { bindings, skipped } = bindTools(cache.tools.filter(modelVisible), mode);
   if (skipped.length > 0) bb.log.warn(`skipped tools whose BB names collide: ${skipped.join(", ")}`);
   for (const { bbName, upstream } of bindings) {
     bb.agents.registerTool({
@@ -194,7 +278,7 @@ function registerTools(bb: BbPluginApi, service: ExecutorService, cache: ToolCac
       presentation: { label: { pending: `Running Executor ${upstream.name}`, completed: `Ran Executor ${upstream.name}` } },
       async execute(params, ctx) {
         try {
-          return toBbResult(await service.call(ctx.threadId, { name: upstream.name, mode }, asArguments(params), {
+          const {result, repair, receipt} = await invoke(ctx.threadId, { name: upstream.name, mode }, params, {
             signal: ctx.signal,
             projectId: ctx.projectId ?? null,
             ...(mode === "model"
@@ -203,7 +287,13 @@ function registerTools(bb: BbPluginApi, service: ExecutorService, cache: ToolCac
                     promptForInteraction(bb, { threadId: ctx.threadId, pending, meta, signal: ctx.signal }),
                 }
               : {}),
-          }));
+          });
+          const output = toBbResult(result);
+          if (receipt) {
+            if (repair.rulesApplied.length) output.content.unshift({type:"text",text:coaching(repair)});
+            output.content.push({type:"text",text:'Show this result on its own line: ::executor-view{id="' + receipt.id + '"}'});
+          }
+          return output;
         } catch (error) {
           if (error instanceof CallCancelledError || error instanceof UserFacingError) return errorResult(error.message);
           return errorResult(`Executor ${upstream.name} failed: ${describe(error)}`);
@@ -274,8 +364,4 @@ function callbackPage(result: { ok: true; name: string } | { ok: false; message:
     ? `<h1>Signing in to ${escape(result.name)}</h1><p>You can close this tab or switch back to BB.</p>`
     : `<h1>Sign-in did not finish</h1><p>${escape(result.message)}</p>`;
   return `<!doctype html><meta charset="utf-8"><title>Executor sign-in</title><style>body{font:15px system-ui;margin:15vh auto;max-width:28rem;padding:0 1rem}</style>${body}`;
-}
-
-function asArguments(params: unknown): Record<string, unknown> {
-  return params && typeof params === "object" && !Array.isArray(params) ? (params as Record<string, unknown>) : {};
 }

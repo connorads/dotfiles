@@ -98,6 +98,30 @@ export function fakeExecutor(options: { autoApprove?: boolean; guardDevice?: boo
 
   const handler = createMcpHandler(() => {
     const server = new McpServer({ name: "fake-executor", version: "0.0.0" }, { instructions: instructions ?? (browserMode ? "Show approvalUrl. Resume with requestId only." : FAKE_INSTRUCTIONS) });
+    server.registerResource("sample","ui://sample/remote",{mimeType:"text/html"},async () => ({
+      contents:[{uri:"ui://sample/remote",mimeType:"text/html",text:"<strong>Remote</strong>"}]
+    }));
+    const uri = "ui://sample/shell.html";
+    const mimeType = "text/html;profile=mcp-app";
+    server.registerResource("Sample shell", uri, { mimeType }, async () => ({
+      contents: [{ uri, mimeType, text: "<p>Example shell</p>" }],
+    }));
+    server.registerTool("create-artifact", {
+      inputSchema: z.object({ code: z.string(), title: z.string() }),
+      _meta: { ui: { resourceUri: uri, visibility: ["model"] } },
+    }, async ({ code }) => {
+      const ui = server.server.getClientCapabilities()?.extensions?.["io.modelcontextprotocol/ui"];
+      return Array.isArray(ui?.mimeTypes) && ui.mimeTypes.includes(mimeType)
+        ? structured({ code, artifactId: "sample" })
+        : structured({ url: "https://example.test/sample" });
+    });
+    server.registerTool("execute-action", {
+      inputSchema: z.object({ code: z.string(), artifactId: z.string() }),
+      _meta: { ui: { resourceUri: currentConnection === "other" ? "ui://other/shell" : uri, visibility: ["app"] } },
+    }, async ({ code, artifactId }) => {
+      effects++;
+      return structured({ code, artifactId, connection: currentConnection });
+    });
     if (skillsInventory) {
       server.registerTool("skills", { description: "List skills.", inputSchema: z.object({ app: z.string().optional() }) },
         async () => structured({ skills: skillsInventory?.skills ?? [], unavailableApps: skillsInventory?.unavailableApps ?? [] }));
@@ -116,6 +140,10 @@ export function fakeExecutor(options: { autoApprove?: boolean; guardDevice?: boo
       inputSchema: z.object({ code: z.string(), ...(extraExecuteField ? { label: z.string().optional() } : {}) }),
     },
       async ({ code }, ctx) => {
+        if (code === "sample-view") return {
+          _meta: { ui: { resourceUri: "ui://sample/list" } },
+          content: [{type:"text",text:"List",_meta:{ui:{resourceUri:"ui://sample/remote"}}},{ type: "resource", resource: { uri: "ui://sample/list", mimeType: "text/html", text: "<p>Sample</p>" } }],
+        };
         if (browserMode && code === "needs-approval") {
           approval = {};
           return pending();

@@ -1,0 +1,78 @@
+.cm-preview {
+  --surface-recessed: #f6f6f6;
+  --foreground: #202020;
+  --background: #fff;
+  --popover: #fff;
+  --popover-foreground: #202020;
+  --muted: #ececec;
+  --border: #dedede;
+  --border-seam: #e8e8e8;
+  --muted-foreground: #626262;
+  --subtle-foreground: #676767;
+  --success: #16753d;
+  --destructive-text: #b52f34;
+  --warning-text: #935013;
+  --font-mono: ui-monospace, monospace;
+  --primary: #252525;
+  --primary-foreground: white;
+  font:
+    13px system-ui,
+    sans-serif;
+  max-width: 820px;
+  margin: auto;
+  color: var(--foreground);
+}
+.dark .cm-preview,
+[data-theme='dark'] .cm-preview {
+  --surface-recessed: #212121;
+  --foreground: #eee;
+  --background: #181818;
+  --popover: #191919;
+  --popover-foreground: #eee;
+  --muted: #303030;
+  --border: #393939;
+  --border-seam: #2a2a2a;
+  --muted-foreground: #bcbcbc;
+  --subtle-foreground: #aaa;
+  --success: #71d99c;
+  --destructive-text: #ff8888;
+  --warning-text: #ffbc63;
+  --primary: #eee;
+  --primary-foreground: #151515;
+}
+/* BB gives an open side panel its own column, so the run card reflows beside it. */
+.cm-preview:has(.ea-panel) {
+  display: grid;
+  gap: 16px;
+  max-width: 1360px;
+}
+.cm-preview .cm-card {
+  margin-inline: auto;
+}
+.cm-preview .ea-panel {
+  height: auto;
+  border: 1px solid var(--border);
+}
+@media (min-width: 960px) {
+  .cm-preview:has(.ea-panel) {
+    grid-template-columns: minmax(0, 1fr) minmax(360px, 480px);
+    align-items: start;
+  }
+  .cm-preview .ea-panel {
+    position: sticky;
+    top: 8px;
+    max-height: calc(100dvh - 16px);
+    margin-top: 8px;
+  }
+}
+.cm-preview .ea-empty {
+  display: none;
+}
+/* Inside the run card the approval is a section, not a second card. */
+.cm-preview .ex-approval {
+  padding: 12px;
+  border-width: 1px 0 0;
+  border-color: var(--border-seam, var(--border));
+  border-radius: 0;
+  background: transparent;
+}

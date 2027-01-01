@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { loadPluginApp, renderSlot } from '@get-bb/plugin-sdk/testing/app';
 import type { StateView } from './contracts.ts';
@@ -1210,7 +1210,7 @@ it('approval card: renders tool arguments and submits keyboard and button choice
     cancel: async () => {},
   } as never, {});
 
-  fireEvent.click(card2.getByRole('button', { name: 'Note…' }));
+  fireEvent.click(card2.getByRole('button', { name: 'Deny with a note' }));
   fireEvent.change(card2.getByPlaceholderText(/Optional note/), { target: { value: 'Save as draft instead' } });
   fireEvent.click(card2.getByRole('button', { name: 'Send denial' }));
   await waitFor(() => expect(denied).toEqual([{ action: 'deny', note: 'Save as draft instead' }]));
@@ -1482,7 +1482,7 @@ it('approval card: of two cards, only the one holding focus answers a key', asyn
 
 it('approval card: Escape in the note closes the note and denies nothing', async () => {
   const { card, sent } = approvalCard('int-note');
-  fireEvent.click(card.getByRole('button', { name: 'Note…' }));
+  fireEvent.click(card.getByRole('button', { name: 'Deny with a note' }));
   fireEvent.keyDown(card.getByPlaceholderText(/Optional note/), { key: 'Escape' });
   await waitFor(() => expect(card.queryByPlaceholderText(/Optional note/)).toBeNull());
   expect(document.activeElement).toBe(card.getByRole('button', { name: /Allow once/ }));
@@ -1499,6 +1499,12 @@ it('approval card: one answer is sent, and a waiting button keeps focus', async 
   expect(sent).toEqual([{ action: 'allow-once' }]);
   expect(allow.getAttribute('aria-disabled')).toBe('true');
   expect(document.activeElement).toBe(allow);
+});
+
+it('approval card: standing grants sit in their own group, apart from the one-off answers', () => {
+  const { card } = approvalCard('int-groups');
+  const group = card.container.querySelector<HTMLElement>('.ex-approval-standing')!;
+  expect(within(group).getAllByRole('button').map(button => button.textContent)).toEqual(['3 Always this tool', '4 Always all GitHub']);
 });
 
 it("approval card: shows Executor's message and names the scope of each Always button", () => {
@@ -1889,4 +1895,167 @@ it('popover: a row action in settings keeps focus on that row, not on the dialog
   await settle();
   expect(document.activeElement?.textContent).toBe('Sign in');
   expect(document.activeElement?.closest('li')?.textContent).toContain('Coding');
+});
+
+it('warns for the actual approval deadline even before the 20m marker', async () => {
+  const { ApprovalCard } = await import('./approval-card.tsx');
+  const { render } = await import('@testing-library/react');
+  const now = Date.now();
+  const card = render(<ApprovalCard interaction={{
+    id:'sample', title:'Allow?',threadId:'sample',createdAt:now-840000,expiresAt:now+60000,
+    payload:{kind:'approval',connectionId:'test',connectionName:'Example',appId:'issues',appName:'Issues',tool:'list',arguments:{}}
+  }} submit={async()=>{}} cancel={async()=>{}} />);
+  expect(card.getByRole('progressbar').getAttribute('max')).toBe('900');
+  expect(card.getByRole('status').textContent).toBe('Expires within 2 minutes');
+  expect(card.getByRole('status').className).toBe('ea-sr-only');
+  expect(card.queryByText(/^Waiting/)).toBeNull();
+  expect(card.getByText(/^(1m 00|0m 59)s left$/)).toBeTruthy();
+});
+
+it('warns once in the last fifth of a one-minute app approval', async () => {
+  const { ApprovalClock } = await import('./approval-clock.tsx');
+  const { render } = await import('@testing-library/react');
+  vi.useFakeTimers();
+  try {
+    const now = Date.now();
+    const card = render(<ApprovalClock createdAt={now} expiresAt={now + 60000}/>);
+    expect(card.getByRole('progressbar').getAttribute('max')).toBe('60');
+    expect(card.getByRole('status').textContent).toBe('');
+    act(() => { vi.advanceTimersByTime(48000); });
+    expect(card.getByRole('status').textContent).toBe('Expires within 12 seconds');
+    act(() => { vi.advanceTimersByTime(11000); });
+    expect(card.getByRole('status').textContent).toBe('Expires within 12 seconds');
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(card.getByRole('progressbar').getAttribute('value')).toBe('60');
+    expect(card.getByRole('status').textContent).toBe('Expired');
+    expect(card.getByRole('status').className).toBe('ea-time');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('keeps the active view while the next settles, hides and returns a live deck', async () => {
+  const { AppDeck, AppPanel, ToolRepair } = await import('./deck.tsx');
+  const { render } = await import('@testing-library/react');
+  const apps=['one','two'].map(name=>({name,id:name,uri:'ui://'+name,input:{},tools:[name],result:{content:[]}}));
+  const card = render(<>
+    <ToolRepair repair={{before:{limit:'2'},after:{limit:2},rulesApplied:['use integer']}}/>
+    <AppDeck threadId="sample" apps={apps} openPanel={()=>true} request={async id=>({contents:[{uri:'ui://'+id,mimeType:'text/html',text:'<b>Ready</b>'}]})}/>
+    <AppPanel threadId="sample"/>
+  </>);
+  fireEvent.click(card.getByText('Before / After'));
+  await waitFor(() => expect(card.container.querySelector('.ea-repair summary b')?.textContent).toBe('Hide'));
+  expect(card.queryByText('Before / After')).toBeNull();
+  expect(card.getByText('Before')).toBeTruthy();
+  fireEvent.click(card.getByText('Tool repair'));
+  await waitFor(() => expect(card.getByText('Before / After')).toBeTruthy());
+  const first=await card.findByTitle('one');
+  expect(first.getAttribute('sandbox')).toBe('allow-scripts');
+  fireEvent.load(first);
+  await waitFor(()=>expect(card.getByText('1 / 2')).toBeTruthy());
+  fireEvent.click(card.getByRole('button',{name:'Next MCP App view'}));
+  const second=await card.findByTitle('two');
+  expect(card.getByText('1 / 2')).toBeTruthy();
+  fireEvent.load(second);
+  await waitFor(()=>expect(card.getByText('2 / 2')).toBeTruthy());
+  fireEvent.click(card.getByText('Hide'));
+  fireEvent.click(card.getByText('Show'));
+  fireEvent.click(card.getByText('Pop out'));
+  expect(card.getByText('two is open in the side panel · 2 / 2')).toBeTruthy();
+  fireEvent.click(within(card.getByRole('region',{name:'MCP Apps'})).getByText('Return'));
+  expect(document.activeElement).toBe(card.getByText('Pop out'));
+  fireEvent.click(card.getByText('Pop out'));
+  const side = card.getByRole('complementary', { name: 'two side panel' });
+  expect(side.querySelector('.ea-bar')?.textContent).toBe('Return');
+  const back = within(side).getByText('Return');
+  expect(document.activeElement).toBe(back);
+  fireEvent.keyDown(back, { key: 'Escape' });
+  expect(document.activeElement).toBe(card.getByText('Pop out'));
+  expect(card.getByRole('button', { name: 'Previous MCP App view' }).getAttribute('aria-keyshortcuts')).toContain('[');
+});
+
+it('loads the preview deck and opens a patch from its file row without a BB runtime', async () => {
+  const { render } = await import('@testing-library/react');
+  const { CodeModePreview } = await import('./preview.tsx');
+  const card = render(<CodeModePreview />);
+  await card.findByRole('region', { name: 'MCP Apps' });
+  expect(card.container.querySelector('.cm-card-head-btn')).toBeTruthy();
+  for (const label of ['Tool repair', 'Before', 'After', 'Warm QuickJS', 'Allow once', '+12', '-3']) {
+    expect(card.container.textContent).toContain(label);
+  }
+  const file = card.getByRole('button', { name: /src\/list\.ts/ });
+  expect(file.getAttribute('aria-expanded')).toBe('false');
+  expect(card.getByRole('button', { name: /src\/list\.test\.ts/ }).textContent).toBe('src/list.test.ts+8');
+  fireEvent.click(file);
+  const patch = await card.findByRole('region', { name: 'src/list.ts patch' });
+  expect(file.getAttribute('aria-controls')).toBe(patch.id);
+  await waitFor(() => expect(patch.textContent).toContain('+ result 11'));
+  fireEvent.click(file);
+  expect(card.queryByRole('region', { name: 'src/list.ts patch' })).toBeNull();
+});
+
+it('MCP App consent offers no standing grants through buttons or shortcuts', async()=>{
+  const { card,sent }=approvalCard('sample-app',{onceOnly:true});
+  expect(card.queryByRole('button',{name:/This thread/})).toBeNull();
+  fireEvent.keyDown(window,{key:'3'});
+  await settle();
+  expect(sent).toEqual([]);
+  fireEvent.click(card.getByRole('button',{name:/Allow once/}));
+  await settle();
+  expect(sent).toEqual([{action:'allow-once'}]);
+});
+
+it('only lets the initialised app call its tool and read its resource', async () => {
+  const { AppDeck } = await import('./deck.tsx');
+  const { render } = await import('@testing-library/react');
+  const uri = 'ui://example/view';
+  const request = vi.fn(async () => ({contents:[{uri,mimeType:'text/html',text:'<b>App</b>'}]}));
+  const card = render(<AppDeck apps={[{id:'sample',name:'create',input:{limit:2},tools:['list'],uri,result:{content:[]}}]} threadId="sample"
+    openPanel={()=>false} request={request}/>);
+  const frame = await card.findByTitle('create');
+  if (!(frame instanceof HTMLIFrameElement) || !frame.contentWindow) throw Error('missing app frame');
+  const source = frame.contentWindow;
+  request.mockClear();
+  const nonce = /parent.postMessage\("([^"]+)"/.exec(frame.srcdoc)?.[1];
+  expect(nonce).toBeTruthy();
+  const { port1, port2 } = new MessageChannel();
+  const postMessage = vi.spyOn(port1, 'postMessage');
+  const connect = (sender: Window, origin: string, data: unknown) =>
+    fireEvent(window, new MessageEvent('message', { source: sender, origin, data, ports: [port1] }));
+  connect(window, 'null', nonce);
+  connect(source, 'https://example.test', nonce);
+  connect(source, 'null', 'wrong');
+  expect(port1.onmessage).toBeNull();
+  connect(source, 'null', nonce);
+  const send = (method: string, params: unknown = {}) => act(() => {
+    const id = method.startsWith('ui/notifications/') ? undefined : 1;
+    port1.onmessage?.(new MessageEvent('message', { data: { jsonrpc: '2.0', id, method, params } }));
+  });
+  send('tools/call', { name: 'list' });
+  send('ui/initialize');
+  send('ui/notifications/initialized');
+  expect(postMessage).toHaveBeenCalledWith({ bbTheme: expect.objectContaining({ scheme: 'light' }) });
+  frame.closest('section')!.dataset.theme = 'dark';
+  await waitFor(() => expect(postMessage).toHaveBeenCalledWith({ bbTheme: expect.objectContaining({ scheme: 'dark' }) }));
+  expect(frame.style.colorScheme).toBe('dark');
+  send('ui/notifications/initialized');
+  expect(postMessage.mock.calls.slice(-2).map(([m]) => m)).toMatchObject([
+    { method: 'ui/notifications/tool-input', params: { arguments: { limit: 2 } } },
+    { method: 'ui/notifications/tool-result', params: { content: [] } },
+  ]);
+  send('ui/open-link');
+  expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ id: 1, error: expect.objectContaining({ code: -32601 }) }));
+  send('tools/call', { name: 2 });
+  expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ id: 1, error: expect.objectContaining({ code: -32602 }) }));
+  send('tools/call',{name:'other'});
+  send('resources/read',{uri:'ui://other/view'});
+  expect(request).not.toHaveBeenCalled();
+  send('tools/call',{name:'list'});
+  await settle();
+  send('resources/read',{uri});
+  await settle();
+  expect(request).toHaveBeenCalledTimes(2);
+  send('ui/notifications/size-changed',{height:900});
+  expect(frame.style.height).toBe('720px');
+  port2.close();
 });

@@ -293,3 +293,22 @@ test("ScriptCalls cancels a call left idle past its TTL", async () => {
   assert.equal(calls.size, 0);
   assert.equal(done(await calls.respond("bb-codemode", paused.callId, { kind: "approve", scope: "once" })).ok, false);
 });
+
+test("script receipts preserve app metadata without exposing HTML to QuickJS and require a human for follow-ups", async () => {
+  const rig = await setup();
+  try {
+    const threadId = "sample";
+    const run = done(await rig.start({code:"sample-view"},threadId));
+    assert.ok(run.ok && run.view?.apps[0]);
+    assert.doesNotMatch(JSON.stringify(run.value), /<p>Sample/);
+    const id = run.view.apps[0].id;
+    const call = () => rig.rpc("appRequest",{threadId,id,method:"tools/call",params:{name:"execute",arguments:{code:"next"}}});
+    const pending = call();
+    for(let i=0;i<100 && !rig.harness.inspection.pendingInteractions.length;i++) await new Promise(resolve=>setImmediate(resolve));
+    const prompt = rig.harness.inspection.pendingInteractions[0];
+    assert.ok(prompt);
+    rig.harness.behavior.submitInteraction(prompt.id,{action:"allow-once"});
+    const result = await pending;
+    assert.match(JSON.stringify(result),/next/);
+  } finally {await rig.harness.lifecycle.dispose();}
+});

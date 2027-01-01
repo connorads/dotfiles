@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createFakePluginHost, makePluginAgentConfigurationContext, makeMessageDispatchHookContext } from "@get-bb/plugin-sdk/testing";
+import type { View } from "./apps.ts";
 import type { StateView } from "../contracts.ts";
 import { createPlugin } from "../server.ts";
 import { connectionUrl, FAKE_INSTRUCTIONS, fakeExecutor } from "./fake-executor.ts";
@@ -115,7 +116,7 @@ test("browser sign-in stores the grant, learns the tools and asks for one reload
   await t.connect("Coding", "c_1");
   assert.equal(t.reloads(), 1);
   await t.reload();
-  assert.deepEqual(await t.tools(), ["executor_search", "executor_execute", "executor_chart", "executor_whoami"]);
+  assert.deepEqual(await t.tools(), ["executor_create-artifact", "executor_search", "executor_execute", "executor_chart", "executor_whoami"]);
   const config = await t.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext());
   assert.match(config.instructions ?? "", new RegExp(FAKE_INSTRUCTIONS));
   await t.harness.lifecycle.dispose();
@@ -479,7 +480,7 @@ test("checkAll verifies auth, discovers apps and accounts, flags unavailableApps
     const id = await t.connect("Cloudflare", "c_cf");
     t.executor.setSearchInventory({
       namespaces: [
-        { path: 'tools["cloudflare-mcp"]', app: "Cloudflare MCP", accounts: "service: acc_1 (Connor (Read only))" },
+        { path: 'tools["cloudflare-mcp"]', app: "Cloudflare MCP", accounts: "service: acc_1 (Alex (Read only))" },
         { path: "tools.notion", app: "Notion", accounts: "oauth: acc_2 (Team)" },
       ],
       unavailableApps: [],
@@ -490,7 +491,7 @@ test("checkAll verifies auth, discovers apps and accounts, flags unavailableApps
     assert.equal(okState?.health.state, "ok");
     assert.equal(okState?.health.toolCount, 100);
     assert.deepEqual(okState?.health.apps, [
-      { app: "Cloudflare MCP", account: "Connor (Read only)", ok: true, reason: null },
+      { app: "Cloudflare MCP", account: "Alex (Read only)", ok: true, reason: null },
       { app: "Notion", account: "Team", ok: true, reason: null },
     ]);
 
@@ -856,4 +857,114 @@ test("pasted callback enforces issuer check, surfaces denial, and treats already
     const missing = await t.rpc<{ ok: boolean; message?: string }>("completeBrowserSignIn", { id: "missing", callbackUrl: racedUrl });
     assert.deepEqual(missing, { ok: false, message: "No such connection." });
   } finally { await t.harness.lifecycle.dispose(); }
+});
+
+test("Executor repairs search before MCP validation and returns a scoped disclosure", async (t) => {
+  const rig = await setup();
+  t.after(() => rig.harness.lifecycle.dispose());
+  await rig.connect("Example","demo");
+  await rig.reload();
+  const result = await rig.harness.behavior.callAgentTool("executor_search",{limit:"3"},{threadId:"demo-thread"});
+  assert.ok(typeof result !== "string" && !result.isError);
+  const text = result.content.map(part => part.type === "text" ? part.text : "").join("\n");
+  assert.match(text,/^<tool-repair>.*limit/);
+  const id = /::executor-view\{id="([^"]+)"/.exec(text)?.[1];
+  assert.ok(id);
+  assert.equal(await rig.rpc("view",{id,threadId:"other"}),null);
+  const view = await rig.rpc<{repair:{after:unknown}}>("view",{id,threadId:"demo-thread"});
+  assert.deepEqual(view.repair.after,{limit:3});
+});
+
+test("MCP App resources stay attached to their issuing connection and cannot resume tools", async (t) => {
+  const rig = await setup();
+  t.after(() => rig.harness.lifecycle.dispose());
+  await rig.connect("Example","sample");
+  await rig.reload();
+  const threadId = "example-thread";
+  const result = await rig.harness.behavior.callAgentTool("executor_execute",{code:"sample-view"},{threadId});
+  assert.ok(typeof result !== "string" && !result.isError);
+  const text = result.content.map(part => part.type === "text" ? part.text : "").join("\n");
+  const id = /::executor-view\{id="([^"]+)"/.exec(text)?.[1];
+  assert.ok(id);
+  const view = await rig.rpc<{apps:{id:string;uri:string}[]}>("view",{id,threadId});
+  assert.equal(view.apps[0]?.uri,"ui://sample/list");
+  const second=view.apps[1];
+  assert.ok(second);
+  assert.deepEqual(await rig.rpc("appRequest",{threadId,id:second.id,method:"resources/read",params:{uri:second.uri}}),
+    {contents:[{uri:"ui://sample/remote",mimeType:"text/html",text:"<strong>Remote</strong>"}]});
+  const request = (method:string, params:unknown) => rig.rpc("appRequest",{id,threadId,method,params});
+  await assert.rejects(request("tools/call",{name:"resume",arguments:{}}));
+  await assert.rejects(request("resources/read",{uri:"ui://other"}));
+  assert.deepEqual(await request("resources/read",{uri:"ui://sample/list"}),{contents:[{uri:"ui://sample/list",mimeType:"text/html",text:"<p>Sample</p>"}]});
+  await rig.rpc("setThreadChoice",{threadId,choice:{kind:"off"}});
+  await assert.rejects(request("resources/read",{uri:"ui://sample/list"}));
+});
+
+test("parameterless tools accept absent or null arguments", async (t) => {
+  const rig = await setup();
+  t.after(() => rig.harness.lifecycle.dispose());
+  await rig.connect("Example", "sample");
+  await rig.reload();
+  for (const args of [null, undefined]) {
+    const result = await rig.harness.behavior.callAgentTool("executor_whoami", args);
+    assert.deepEqual(result, { content: [{ type: "text", text: JSON.stringify({ connection: "sample" }) }] });
+  }
+});
+
+test("MCP Apps negotiate inline delivery and restrict follow-ups to the selected connection's app tools", async (t) => {
+  const rig = await setup();
+  t.after(() => rig.harness.lifecycle.dispose());
+  await rig.connect("Example", "sample");
+  const other = await rig.connect("Other", "other");
+  await rig.reload();
+  const threadId = "sample-thread";
+  const tools = await rig.tools(threadId);
+  assert.ok(tools.includes("executor_create-artifact"));
+  assert.ok(!tools.includes("executor_execute-action"));
+
+  const create = async () => {
+    const input = { code: "function App() { return null }", title: "Sample" };
+    const result = await rig.harness.behavior.callAgentTool("executor_create-artifact", { ...input, title: [input.title] }, { threadId });
+    assert.ok(typeof result !== "string" && !result.isError);
+    const text = result.content.map(part => part.type === "text" ? part.text : "").join("\n");
+    const id = /::executor-view\{id="([^"]+)"/.exec(text)?.[1];
+    assert.ok(id);
+    const view = await rig.rpc<View>("view", { id, threadId });
+    const [app] = view.apps;
+    assert.equal(app.uri, "ui://sample/shell.html");
+    assert.deepEqual(app.input, input);
+    assert.partialDeepStrictEqual(app.result, { structuredContent: { code: input.code, artifactId: "sample" } });
+    return app;
+  };
+
+  const app = await create();
+  assert.deepEqual(app.tools, ["execute-action"]);
+  const { id, uri } = app;
+  assert.deepEqual(await rig.rpc("appRequest", { threadId, id, method: "resources/read", params: { uri } }), {
+    contents: [{ uri, mimeType: "text/html;profile=mcp-app", text: "<p>Example shell</p>" }],
+  });
+
+  const args = { code: "return 3", artifactId: "sample" };
+  const call = (name: string, appId = id) =>
+    rig.rpc("appRequest", { threadId, id: appId, method: "tools/call", params: { name, arguments: args } });
+  await assert.rejects(call("create-artifact"), /outside this app/);
+  await assert.rejects(call("search"), /outside this app/);
+  assert.equal(rig.harness.inspection.pendingInteractions.length, 0);
+  const pending = call("execute-action");
+  const prompt = await waitForInteraction(rig.harness);
+  assert.partialDeepStrictEqual(prompt.payload, { onceOnly: true, tool: "execute-action", arguments: args });
+  assert.equal(rig.executor.effects(), 0);
+  rig.harness.behavior.submitInteraction(prompt.id, { action: "allow-once" });
+  assert.partialDeepStrictEqual(await pending, { structuredContent: { ...args, connection: "sample" } });
+  assert.equal(rig.executor.effects(), 1);
+
+  const repeated = call("execute-action");
+  const next = await waitForInteraction(rig.harness);
+  await rig.rpc("setThreadChoice", { threadId, choice: { kind: "connection", id: other } });
+  rig.harness.behavior.submitInteraction(next.id, { action: "allow-once" });
+  await assert.rejects(repeated, /connection changed/);
+  const second = await create();
+  assert.deepEqual(second.tools, []);
+  await assert.rejects(call("execute-action", second.id), /outside this app/);
+  assert.equal(rig.executor.effects(), 1);
 });

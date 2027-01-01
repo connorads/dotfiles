@@ -216,13 +216,31 @@ pre.ex-approval-arg-v { font: 400 var(--text-xs, 12px)/1.4 var(--font-mono); }
 .ex-approval-field-label { color: var(--muted-foreground); font-size: var(--text-xs, 12px); }
 .ex-approval-checkbox { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ex-approval-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.ex-approval-deny-group { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.ex-approval-actions .ex-button { padding-inline: 8px; }
+/* Wide cards keep every answer on one line. The narrow layout below sets the standing grants apart. */
+.ex-approval-standing { display: contents; }
+.ex-approval-deny-group { display: inline-flex; align-items: center; }
+/* Deny and its note read as one split button. */
+.ex-approval-deny-group:has(.ex-button-note) .ex-button:first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
+.ex-button-note { margin-left: -1px; border-start-start-radius: 0; border-end-start-radius: 0; color: var(--muted-foreground); }
+.ex-button-note:is(:hover, [aria-expanded="true"]) { color: var(--foreground); }
+.ex-button-note[aria-expanded="true"] { background: var(--state-hover); }
 .ex-approval-note { display: flex; gap: 6px; align-items: center; }
 .ex-approval-note .ex-input { flex: 1 1 auto; }
 /* The keycap sits on the button's own ink, so the primary button's inverted fill does not hide it. */
 .ex-button-primary .bbp-kbd { border-color: transparent; background: color-mix(in oklab, var(--background) 18%, transparent); color: inherit; }
 @media (max-width: 640px) {
   .ex-approval-arg { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .ex-approval .bbp-kbd { display: none; }
+  .ex-approval :is(.ex-button, .ex-input, .ex-select) { height: 44px; }
+  .ex-approval-actions { gap: 8px; }
+  .ex-approval-actions .ex-button { flex: 1 1 auto; }
+  .ex-approval-standing {
+    display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: 8px; min-width: 0; margin-block: 8px; padding-block: 16px;
+    border-block: 1px solid var(--border-seam, var(--border));
+  }
+  .ex-approval-deny-group { flex: 1 0 100%; }
+  .ex-approval-actions .ex-button-note { flex: 0 0 44px; }
 }
 
 /* 16 px input text stops mobile browsers zooming into a form. */

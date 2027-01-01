@@ -1,3 +1,4 @@
+import { viewSchema, viewKey, requestSchema } from "./src/apps.ts";
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { approvalPayloadSchema } from "./src/approval.ts";
@@ -118,7 +119,7 @@ export const scriptInteraction = z.object({
 export type ScriptInteraction = z.infer<typeof scriptInteraction>;
 
 export const scriptCallDone = z.union([
-  z.object({ status: z.literal("done"), ok: z.literal(true), value: z.unknown() }),
+  z.object({ status: z.literal("done"), ok: z.literal(true), value: z.unknown(), view: viewSchema.optional() }),
   z.object({ status: z.literal("done"), ok: z.literal(false), error: z.string() }),
 ]);
 export type ScriptCallDone = z.infer<typeof scriptCallDone>;
@@ -145,6 +146,8 @@ export type ScriptCallDecision = z.infer<typeof scriptCallDecision>;
 const id = z.object({ id: z.string() });
 
 export const rpcContract = defineRpcContract({
+  view: { input: viewKey, output: viewSchema.nullable() },
+  appRequest: { input: requestSchema, output: z.json() },
   state: { input: z.null(), output: stateView },
   add: {
     input: z.object({ name: z.string().trim().min(1).max(60), url: z.string().max(2000) }),

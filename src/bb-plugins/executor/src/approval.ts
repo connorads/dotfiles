@@ -30,6 +30,7 @@ const basePayloadFields = {
 export const approvalPayloadSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("approval"),
+    onceOnly: z.boolean().optional(),
     ...basePayloadFields,
     message: z.string().optional(),
     arguments: z.record(z.string(), z.unknown()),

@@ -1,3 +1,4 @@
+import { ApprovalClock } from './approval-clock.tsx';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { PluginPendingInteractionProps } from '@get-bb/plugin-sdk/app';
 import { approvalKeyAction, readApprovalKeyContext, type ApprovalKeyAction } from './src/approval-keys.ts';
@@ -80,6 +81,7 @@ export function ApprovalCard(props: PluginPendingInteractionProps) {
   }, [showNote]);
 
   const isApproval = parsed.success && parsed.data.kind === 'approval';
+  const onceOnly = parsed.success && parsed.data.kind === 'approval' && parsed.data.onceOnly;
 
   useEffect(() => {
     if (!isApproval) return;
@@ -87,7 +89,7 @@ export function ApprovalCard(props: PluginPendingInteractionProps) {
       const card = cardRef.current;
       if (!card || sending.current) return;
       const action = approvalKeyAction(event, readApprovalKeyContext(event.target, card, noteRef.current));
-      if (!action) return;
+      if (!action || (onceOnly && !['deny','allow-once','close-note'].includes(action))) return;
       event.preventDefault();
       if (action === 'close-note') {
         setShowNote(false);
@@ -98,7 +100,7 @@ export function ApprovalCard(props: PluginPendingInteractionProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [decline, isApproval, send]);
+  }, [decline, isApproval, onceOnly, send]);
 
   if (!parsed.success) {
     return <div className="ex-approval" role="region" aria-label={interaction.title}>
@@ -120,6 +122,7 @@ export function ApprovalCard(props: PluginPendingInteractionProps) {
       <span className="ex-muted" aria-hidden="true">/</span>
       <code className="ex-approval-tool">{data.tool}</code>
     </div>
+    <ApprovalClock createdAt={interaction.createdAt} expiresAt={interaction.expiresAt ?? data.expiresAt ?? null}/>
     {data.accounts && data.accounts.length > 0 && <span className="ex-muted">{data.accounts.join(', ')}</span>}
   </div>;
   const failure = error && <p className="ex-error" role="alert">{error}</p>;
@@ -235,11 +238,13 @@ export function ApprovalCard(props: PluginPendingInteractionProps) {
         onClick={() => void send(RESPONSES['allow-once'])}>
         <kbd className="bbp-kbd" aria-hidden="true">1</kbd> Allow once
       </button>
+      {!onceOnly && <>
       <button type="button" className="ex-button" aria-disabled={waiting}
         title={`Allow ${data.appName} / ${data.tool} on ${data.connectionName} in this thread`}
         onClick={() => void send(RESPONSES['allow-thread'])}>
         <kbd className="bbp-kbd" aria-hidden="true">2</kbd> This thread
       </button>
+      <div className="ex-approval-standing">
       <button type="button" className="ex-button" aria-disabled={waiting}
         title={`Always allow ${data.appName} / ${data.tool} on ${data.connectionName}`}
         onClick={() => void send(RESPONSES['always-tool'])}>
@@ -250,17 +255,24 @@ export function ApprovalCard(props: PluginPendingInteractionProps) {
         onClick={() => void send(RESPONSES['always-all'])}>
         <kbd className="bbp-kbd" aria-hidden="true">4</kbd> <span className="ex-button-label">Always all {data.appName}</span>
       </button>
+      </div>
+      </>}
       <div className="ex-approval-deny-group">
-        <button type="button" className="ex-button ex-button-quiet" aria-disabled={waiting} aria-expanded={showNote}
+        <button type="button" className="ex-button" aria-disabled={waiting} onClick={decline}>
+          <kbd className="bbp-kbd" aria-hidden="true">esc</kbd> Deny
+        </button>
+        <button type="button" className="ex-button ex-button-note" aria-disabled={waiting} aria-expanded={showNote}
+          aria-label="Deny with a note" title="Deny with a note"
           onClick={() => {
             if (busy) return;
             setShowNote(prev => {
               if (prev) setNote('');
               return !prev;
             });
-          }}>Note…</button>
-        <button type="button" className="ex-button ex-button-quiet" aria-disabled={waiting} onClick={decline}>
-          <kbd className="bbp-kbd" aria-hidden="true">esc</kbd> Deny
+          }}>
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <path d="M2.5 13.5l.7-3 7.6-7.6 2.3 2.3-7.6 7.6zM9.3 4.4l2.3 2.3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+          </svg>
         </button>
       </div>
     </div>
