@@ -1320,6 +1320,19 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: Pass system instructions via the agent's advertised system-prompt extension when supported (instead of prepending a text block to turn 1), cache ACP `available_commands_update` per provider for the New-thread composer, and honour `disable-slash-command: true` when scanning `nativeSkillRoots`.
 - Evidence: `provider-acp/dist/host.js` (`buildPromptContentBlocks`), live `agy 1.5.15 acp` `initialize` (`_meta.antigravity.systemPrompt.append: true`) and turn-1 transcript inspection.
 
+### Antigravity threads lose all BB instructions after the first session resume
+
+- Found: 2027-01-01, global instructions, BB 0.52.0 (`provider-acp`)
+- Verified: 2027-01-01, BB 0.52.0 (observed)
+- Status: tracked
+- Category: provider
+- Upstream: exact [#7537](https://github.com/get-bb/bb/issues/7537)
+- Wanted: keep BB guide, plugin and `AGENTS.md` instructions in effect for the life of an Antigravity thread.
+- Gap: `provider-acp` sends `_meta.antigravity.systemPrompt.append` on `session/new` only. `session/load` and `session/resume` omit it, then clear `pendingInstructions`. The appended prompt is not part of the conversation history, so nothing restores it. Resumed turns follow Antigravity's own prompt, which requires `file://` links. Rules in the native `~/.gemini/config/AGENTS.md` survive.
+- Workaround: none. Start a new thread to load current instructions.
+- Ask: pass `systemPromptParams` on `session/load` and `session/resume` as well as `session/new`.
+- Evidence: `provider-acp/dist/host.js` in BB 0.51.0 and 0.52.0 (`systemPromptParams`, `pendingInstructions`); @thread:thr_rsip69fm6n, where Antigravity's `executor_metadata` holds the BB instructions for runs 0-2 and none of the 59 runs after the first resume.
+
 ### Embedded HTML sanitizer strips `file://` links inside `<details>` and HTML blocks
 
 - Found: 2026-12-31, installed BB 0.52.0 web and 0.52.1 desktop frontend
