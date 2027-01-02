@@ -35,6 +35,7 @@ import {
 } from './engine.ts';
 import type {
   CaptainBridgeView,
+  ChangeFactsView,
   DecisionView,
   EffectView,
   GoalView,
@@ -115,6 +116,35 @@ export interface ServiceDeps {
 }
 
 const MAX_OUTPUT_PREVIEW = 3500;
+
+function buildChangeFacts(d: Decision, item: WorkItem | null): ChangeFactsView | null {
+  const mergeOpt = d.options.find(o => o.effect?.kind === 'merge_pr');
+  const expectedHeadSha = mergeOpt?.effect?.kind === 'merge_pr' ? (mergeOpt.effect.expectedHeadSha ?? null) : null;
+  const rawPrUrl = d.prUrl ?? item?.prUrl ?? null;
+  if (!item && !rawPrUrl) return null;
+
+  const parsed = rawPrUrl ? parseGitHubPrUrl(rawPrUrl) : null;
+  const itemParsed = item?.prUrl ? parseGitHubPrUrl(item.prUrl) : null;
+  const prMatchesItem = Boolean(item && parsed && itemParsed && parsed.canonicalUrl === itemParsed.canonicalUrl);
+  const prHeadSha = prMatchesItem && item ? item.prHeadSha : null;
+  const shaMatches = expectedHeadSha ? Boolean(prHeadSha && prHeadSha === expectedHeadSha) : true;
+  const exposeObservedPr = prMatchesItem && shaMatches && item !== null;
+
+  return {
+    repo: parsed ? `${parsed.owner}/${parsed.repo}` : null,
+    prNumber: parsed?.number ?? (prMatchesItem && item ? item.prNumber : null),
+    prUrl: parsed?.canonicalUrl ?? rawPrUrl,
+    prDiffUrl: parsed ? `${parsed.canonicalUrl}/files` : null,
+    prState: prMatchesItem && item ? item.prState : 'none',
+    prIsDraft: exposeObservedPr ? item.prIsDraft : false,
+    prChecksStatus: exposeObservedPr ? item.prChecksStatus : 'unknown',
+    prMergeable: exposeObservedPr ? item.prMergeable : 'unknown',
+    prHeadSha,
+    expectedHeadSha,
+    shaMatches,
+    doneWhen: item?.doneWhen ?? null,
+  };
+}
 
 export function createCaptainService(deps: ServiceDeps) {
   const { store, agents, prPoller, now, newId, defaults, log, changed } = deps;
@@ -1968,6 +1998,7 @@ export function createCaptainService(deps: ServiceDeps) {
           prState: item.prState,
           prUrl: item.prUrl,
           prNumber: item.prNumber,
+          prHeadSha: item.prHeadSha,
           prIsDraft: item.prIsDraft,
           prChecksStatus: item.prChecksStatus,
           prMergeable: item.prMergeable,
@@ -1980,6 +2011,7 @@ export function createCaptainService(deps: ServiceDeps) {
         };
       });
 
+    const itemByKey = new Map(rawItems.map(item => [item.key, item]));
     const decisionViews: DecisionView[] = decisions.map(d => ({
       id: d.id,
       revision: d.revision,
@@ -1992,6 +2024,7 @@ export function createCaptainService(deps: ServiceDeps) {
       recommendation: d.recommendation,
       proof: d.proof,
       risks: d.risks,
+      changeFacts: buildChangeFacts(d, d.workKey ? (itemByKey.get(d.workKey) ?? null) : null),
       options: d.options.map(o => ({
         id: o.id,
         label: o.label,

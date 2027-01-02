@@ -1,5 +1,6 @@
 import type {
   CaptainBridgeView,
+  ChangeFactsView,
   DecisionOptionView,
   DecisionView,
   EffectView,
@@ -12,6 +13,7 @@ import type {
 
 export type {
   CaptainBridgeView,
+  ChangeFactsView,
   DecisionOptionView,
   DecisionView,
   EffectView,

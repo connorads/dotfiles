@@ -28,6 +28,7 @@ const workItem = z.object({
   prState: z.enum(['none', 'watching', 'merged', 'closed']),
   prUrl: z.string().nullable(),
   prNumber: z.number().nullable(),
+  prHeadSha: z.string().nullable(),
   prIsDraft: z.boolean(),
   prChecksStatus: z.enum(['unknown', 'pending', 'passing', 'failing']),
   prMergeable: z.enum(['unknown', 'mergeable', 'conflicting']),
@@ -50,6 +51,21 @@ const decisionOption = z.object({
   effectSummary: z.string().nullable(),
 });
 
+const changeFacts = z.object({
+  repo: z.string().nullable(),
+  prNumber: z.number().nullable(),
+  prUrl: z.string().nullable(),
+  prDiffUrl: z.string().nullable(),
+  prState: z.enum(['none', 'watching', 'merged', 'closed']),
+  prIsDraft: z.boolean(),
+  prChecksStatus: z.enum(['unknown', 'pending', 'passing', 'failing']),
+  prMergeable: z.enum(['unknown', 'mergeable', 'conflicting']),
+  prHeadSha: z.string().nullable(),
+  expectedHeadSha: z.string().nullable(),
+  shaMatches: z.boolean(),
+  doneWhen: z.string().nullable(),
+});
+
 const decision = z.object({
   id: z.string(),
   revision: z.number(),
@@ -62,6 +78,7 @@ const decision = z.object({
   recommendation: z.string().nullable(),
   proof: z.string().nullable(),
   risks: z.string().nullable(),
+  changeFacts: changeFacts.nullable(),
   options: z.array(decisionOption),
   answeredOptionId: z.string().nullable(),
   answeredNote: z.string().nullable(),
@@ -152,6 +169,7 @@ const bridge = z.object({
 
 export type ProviderBadge = z.infer<typeof providerBadge>;
 export type WorkItemView = z.infer<typeof workItem>;
+export type ChangeFactsView = z.infer<typeof changeFacts>;
 export type DecisionOptionView = z.infer<typeof decisionOption>;
 export type DecisionView = z.infer<typeof decision>;
 export type RelayedInteractionView = z.infer<typeof relayedInteraction>;

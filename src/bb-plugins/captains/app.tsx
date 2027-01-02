@@ -293,6 +293,94 @@ function PrPill({ item }: { item: WorkItemView }) {
 
 /* ----------------------------- Decision Cards ----------------------------- */
 
+function ChangeFactsStrip({ facts }: { facts: NonNullable<DecisionView['changeFacts']> }) {
+  const showObservedPr = facts.shaMatches && facts.prUrl !== null;
+  const checksTone =
+    facts.prChecksStatus === 'passing'
+      ? 'ok'
+      : facts.prChecksStatus === 'failing'
+        ? 'danger'
+        : facts.prChecksStatus === 'pending'
+          ? 'warn'
+          : undefined;
+  const mergeableTone =
+    facts.prMergeable === 'mergeable'
+      ? 'ok'
+      : facts.prMergeable === 'conflicting'
+        ? 'danger'
+        : undefined;
+  const shaToShow = facts.expectedHeadSha ?? facts.prHeadSha;
+
+  return (
+    <div className="cap-facts" aria-label="Host-observed change facts">
+      {(facts.prUrl || shaToShow) && (
+        <div className="cap-facts-row">
+          <span className="cap-facts-source">Observed</span>
+          {facts.prUrl && (
+            <a
+              href={facts.prUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="cap-facts-link cap-break"
+              title={facts.prUrl}
+            >
+              {facts.repo && facts.prNumber ? `${facts.repo} #${facts.prNumber}` : 'PR'}
+            </a>
+          )}
+          {shaToShow && (
+            <span className="cap-mono" title={`Commit ${shaToShow}`}>
+              @{shaToShow.slice(0, 7)}
+            </span>
+          )}
+          {!facts.shaMatches && (
+            <span className="cap-tag" data-tone="warn">
+              head moved{facts.prHeadSha ? ` (${facts.prHeadSha.slice(0, 7)})` : ''}
+            </span>
+          )}
+          {showObservedPr && facts.prState === 'merged' && (
+            <span className="cap-tag" data-tone="ok">merged</span>
+          )}
+          {showObservedPr && facts.prState === 'closed' && (
+            <span className="cap-tag" data-tone="danger">closed</span>
+          )}
+          {showObservedPr && facts.prState !== 'merged' && facts.prState !== 'closed' && (
+            <>
+              <span className="cap-tag" data-tone={checksTone}>
+                checks {facts.prChecksStatus}
+              </span>
+              {facts.prIsDraft && <span className="cap-tag" data-tone="warn">draft</span>}
+              <span className="cap-tag" data-tone={mergeableTone}>
+                {facts.prMergeable === 'conflicting'
+                  ? 'conflicts'
+                  : facts.prMergeable === 'mergeable'
+                    ? 'mergeable'
+                    : 'mergeability unknown'}
+              </span>
+            </>
+          )}
+          {facts.prDiffUrl && (
+            <a
+              href={facts.prDiffUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="cap-pr-pill"
+              title="Open live PR diff on GitHub"
+            >
+              Live PR diff ↗
+            </a>
+          )}
+        </div>
+      )}
+      {facts.doneWhen && (
+        <div className="cap-facts-done">
+          <span className="cap-facts-source">Done when</span>
+          <span className="cap-break">{facts.doneWhen}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function DecisionCardBody({
   captainId,
   decision,
@@ -362,18 +450,22 @@ function DecisionCardBody({
       },
     );
 
+  const isRuleProposal = decision.options.some(o => o.effectKind === 'apply_rule');
+
   return (
     <div className="cap-decision-body">
       <div className="cap-decision-head">
         <span className="cap-decision-title">{decision.title}</span>
         {decision.workKey && <span className="cap-tag cap-break">{decision.workKey}</span>}
-        {decision.prUrl && (
+        {decision.prUrl && !decision.changeFacts?.prUrl && (
           <a href={decision.prUrl} target="_blank" rel="noreferrer" className="cap-pr-pill" title={decision.prUrl}>
             PR ↗
           </a>
         )}
         {decision.author === 'host' && <span className="cap-tag" data-tone="warn">host</span>}
       </div>
+
+      {decision.changeFacts && <ChangeFactsStrip facts={decision.changeFacts} />}
 
       {decision.recommendation && (
         <p className="cap-decision-rec">
@@ -384,11 +476,11 @@ function DecisionCardBody({
       <p className="cap-decision-summary">{decision.summary}</p>
 
       {(decision.proof || decision.risks) && (
-        <details className="cap-details" open={decision.options.some(o => o.effectKind === 'apply_rule')}>
-          <summary>Proof &amp; risks</summary>
+        <details className="cap-details" open={isRuleProposal}>
+          <summary>{isRuleProposal ? 'Proposed rule & risks' : 'Crew says (proof & risks)'}</summary>
           {decision.proof && (
             <div className="cap-details-block">
-              <div className="cap-details-label">Proof</div>
+              <div className="cap-details-label">{isRuleProposal ? 'Proposed rule' : 'Crew says'}</div>
               <Markdown content={decision.proof} className="cap-markdown" />
             </div>
           )}

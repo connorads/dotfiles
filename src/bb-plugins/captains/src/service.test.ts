@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import type { CaptainId, DecisionId, ThreadId } from './domain.ts';
+import type { CaptainId, DecisionId, ThreadId, WorkKey } from './domain.ts';
 import type { PrPoller, PrSnapshot } from './pr-watcher.ts';
 import { createCaptainService, type AgentsPort, type ObservedThread } from './service.ts';
 import { createStore, migrations, type Sql } from './store.ts';
@@ -45,6 +45,7 @@ function makeHarness() {
     createdAt: number;
   }>>();
   const prSnapshots = new Map<string, PrSnapshot>();
+  let fetchSnapshotCalls = 0;
   let mergeShouldFail: { error: string; unknown?: boolean } | null = null;
   let mergeLeavesOpen = false;
 
@@ -98,6 +99,7 @@ function makeHarness() {
       return 'alice';
     },
     async fetchSnapshot(url) {
+      fetchSnapshotCalls += 1;
       if (onBeforeFetchSnapshot) await onBeforeFetchSnapshot(url);
       return prSnapshots.get(url) ?? null;
     },
@@ -137,6 +139,7 @@ function makeHarness() {
     observed,
     pendingInteractions,
     prSnapshots,
+    getFetchSnapshotCalls: () => fetchSnapshotCalls,
     setOnBeforeSpawn: (fn: (() => Promise<void>) | null) => {
       onBeforeSpawn = fn;
     },
@@ -942,6 +945,117 @@ describe('CaptainService acceptance invariants', () => {
     // 5) Crew instructions include routine-vs-human question routing
     const crewPrompt = h.service.instructionsFor(crewId) ?? '';
     assert.match(crewPrompt, /Question routing/);
+    h.service.dispose();
+  });
+
+  it('populates host-observed Change Facts on Decision Cards with zero GitHub calls and hides stale facts on SHA mismatch', async () => {
+    const h = makeHarness();
+    const capThread = 'thr_cap_19' as ThreadId;
+    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'Facts' });
+    const captainId = prom.data!.captainId as CaptainId;
+
+    await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch',
+      workKey: 'auth',
+      title: 'Fix OAuth callback',
+      doneWhen: 'All OAuth integration tests pass without regression',
+      prompt: 'Fix callback',
+    });
+    const crewId = h.spawned[0]!.id;
+    const prUrl = 'https://github.com/acme/web/pull/909';
+
+    h.service.executeCrewReport(crewId, {
+      outcome: 'pr_opened',
+      summary: 'Opened PR 909',
+      proof: 'Ran unit suite locally: 42/42 passed',
+      prUrl,
+    });
+    h.prSnapshots.set(prUrl, {
+      url: prUrl,
+      owner: 'acme',
+      repo: 'web',
+      number: 909,
+      authorLogin: 'alice',
+      state: 'OPEN',
+      isDraft: true,
+      headSha: 'abc1234deadbeef',
+      mergeable: 'MERGEABLE',
+      checks: 'failing',
+      comments: [],
+    });
+    await h.service.pollPullRequests();
+
+    const dec = await h.service.executeCaptainTool(capThread, {
+      action: 'decide',
+      workKey: 'auth',
+      prUrl,
+      title: 'Merge PR #909?',
+      summary: 'Crew claims tests pass; CI is currently red.',
+      proof: 'Ran unit suite locally: 42/42 passed',
+      options: [
+        {
+          id: 'merge',
+          label: 'Merge PR',
+          follows: 'Merges pinned head commit.',
+          recommended: true,
+          effect: { kind: 'merge_pr', workKey: 'auth', prUrl },
+        },
+        { id: 'wait', label: 'Wait for CI', follows: 'Keep watching PR.', declines: true },
+      ],
+    });
+    assert.equal(dec.ok, true);
+
+    const callsBeforeRender = h.getFetchSnapshotCalls();
+    const view = await h.service.viewForThread(capThread);
+    const byId = await h.service.viewById(captainId, capThread);
+    // Rendering cards makes zero GitHub calls!
+    assert.equal(h.getFetchSnapshotCalls(), callsBeforeRender);
+
+    const card = view?.decisions[0];
+    assert.ok(card?.changeFacts);
+    assert.deepEqual(byId?.decisions[0]?.changeFacts, card.changeFacts);
+    assert.equal(card.proof, 'Ran unit suite locally: 42/42 passed');
+    assert.equal(card.changeFacts.repo, 'acme/web');
+    assert.equal(card.changeFacts.prNumber, 909);
+    assert.equal(card.changeFacts.prDiffUrl, 'https://github.com/acme/web/pull/909/files');
+    assert.equal(card.changeFacts.expectedHeadSha, 'abc1234deadbeef');
+    assert.equal(card.changeFacts.prHeadSha, 'abc1234deadbeef');
+    assert.equal(card.changeFacts.shaMatches, true);
+    assert.equal(card.changeFacts.prChecksStatus, 'failing');
+    assert.equal(card.changeFacts.prIsDraft, true);
+    assert.equal(card.changeFacts.prMergeable, 'mergeable');
+    assert.equal(card.changeFacts.doneWhen, 'All OAuth integration tests pass without regression');
+
+    // Simulate the work item advancing to a newer SHA while the card still pins the older SHA -> shaMatches=false and checks hidden as unknown
+    h.store.updateWorkItem(captainId, 'auth' as WorkKey, {
+      prHeadSha: 'fff9999newhead',
+      prChecksStatus: 'passing',
+      prIsDraft: false,
+      updatedAt: 2_000_000,
+    });
+    const staleView = await h.service.viewForThread(capThread);
+    const staleFacts = staleView?.decisions[0]?.changeFacts;
+    assert.ok(staleFacts);
+    assert.equal(staleFacts.shaMatches, false);
+    assert.equal(staleFacts.expectedHeadSha, 'abc1234deadbeef');
+    assert.equal(staleFacts.prHeadSha, 'fff9999newhead');
+    assert.equal(staleFacts.prChecksStatus, 'unknown');
+    assert.equal(staleFacts.prMergeable, 'unknown');
+    assert.equal(staleFacts.prIsDraft, false);
+
+    // A pure rule-proposal card with no workKey or prUrl has null changeFacts
+    const ruleProp = await h.service.executeCaptainTool(capThread, {
+      action: 'propose_rule',
+      ruleTarget: 'crew',
+      ruleContent: 'Always check CI before reporting ready.',
+      summary: 'Remind crew about CI.',
+    });
+    assert.equal(ruleProp.ok, true);
+    const ruleView = await h.service.viewForThread(capThread);
+    const ruleCard = ruleView?.decisions.find(d => d.id === ruleProp.data?.decisionId);
+    assert.ok(ruleCard);
+    assert.equal(ruleCard.changeFacts, null);
+
     h.service.dispose();
   });
 });
