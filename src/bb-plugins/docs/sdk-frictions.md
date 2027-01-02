@@ -1219,28 +1219,28 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ### Embedded HTML sanitizer strips `file://` links inside `<details>` and HTML blocks
 
 - Found: 2026-12-31, installed BB 0.52.0 web and 0.52.1 desktop frontend
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: open
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (observed)
+- Status: tracked
 - Category: app-bug
-- Upstream: none
+- Upstream: exact [#10859](https://github.com/get-bb/bb/issues/10859)
 - Wanted: Open local file Markdown links written with `file:///abs/path` when they appear inside `<details>...</details>` disclosures or other Markdown blocks containing raw HTML.
-- Gap: Blocks with raw HTML (and non-incremental documents containing `<`) route through `markdown-html` (`rehype-raw` + `rehype-sanitize` `Na`) before `react-markdown`'s `urlTransform`. `Ma.protocols.href` omits `'file'`, and `Na`'s application-URL helper `QY()` explicitly blocks `'file'` via `lde`. `rehype-sanitize` therefore strips `href` from every `file://` anchor, leaving `Ij` to render an unclickable `<span>label</span>` with no recovery possible in the DOM. Raw absolute destinations (``label``) survive sanitisation and are later normalised to `file://`.
-- Workaround: [Global BB instructions](../../../.bb/AGENTS.md) mandate raw absolute destinations (``label``) and explicitly forbid `file://` links in chat replies, overriding provider defaults that emit `file://`.
-- Ask: Allow `'file'` in `Ma.protocols.href` for trusted local-file routing, or run local-file destination normalisation before `rehype-sanitize` so `file://` links survive inside `<details>` and HTML blocks just as raw `/abs/path` links already do.
-- Evidence: Installed BB 0.52.0 `markdown-html-*.js` (`Ma.protocols.href`, `Na`), `index-*.js` (`QY`, `lde`), and BB 0.52.1 desktop `markdown-html-*.js`.
+- Gap: Blocks with raw HTML route through `MarkdownHtml` (`rehype-raw` + `sanitizeMarkdownHtml`) before `react-markdown`'s `urlTransform`. `MARKDOWN_HTML_SCHEMA.protocols.href` omits `"file"`, and `parseApplicationUrl` excludes `"file"` in `BLOCKED_SCHEMES`. `rehype-sanitize` strips `href` from every `file://` anchor so `MarkdownAnchor` renders an unclickable `<span>`.
+- Workaround: [Global BB instructions](../../../.bb/AGENTS.md) mandate raw absolute destinations and forbid `file://` links in chat replies, overriding provider defaults that emit `file://`.
+- Ask: Allow `"file"` in `MARKDOWN_HTML_SCHEMA.protocols.href` beside `EDITOR_FILE_URL_SCHEMES`, relying on `buildLocalAwareUrlTransform` and `defaultUrlTransform` to gate local-file access.
+- Evidence: `apps/app/src/components/ui/markdown-html.tsx` (`MARKDOWN_HTML_SCHEMA.protocols.href`, `sanitizeMarkdownHtml`), `packages/domain/src/application-url.ts` (`BLOCKED_SCHEMES`), [#10859](https://github.com/get-bb/bb/issues/10859).
 
 ### Inline-code file autolinker creates nested anchors inside HTTPS Markdown links
 
 - Found: 2026-12-31, installed BB 0.52.0 web and 0.52.1 desktop frontend
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: open
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (observed)
+- Status: tracked
 - Category: app-bug
-- Upstream: none
+- Upstream: exact [#10860](https://github.com/get-bb/bb/issues/10860)
 - Wanted: Render an HTTPS Markdown link whose label is inline code naming a file (such as `` [`package.json`](https://example.com/repo/blob/main/package.json) ``) as a single external link.
-- Gap: For `local-file` links, `Ij` wraps children through `Fj`, which turns the inner `<code>` child into a React Fragment so `typeof children === 'string'` is false inside `Bj` and inline-code file autolinking is skipped. For external `https://` links, `Ij` skips `Fj`, so `Bj` receives a plain string child without checking whether it is already inside an `<a>`. When that filename exists in the workspace root (`pathsExist === true`), `Vj` emits an invalid nested `<a href="file://...">` inside the outer `<a href="https://...">`. Because the local-file click handler calls `preventDefault()` without `stopPropagation()`, clicking fires both handlers and opens both the local file preview and the external URL.
+- Gap: `MarkdownAnchor` renders raw `{children}` for external links without tracking link-ancestor state. `MarkdownCode` resolves workspace filenames and mounts `MarkdownInlineCodeFileLink`, emitting a nested `<a>` inside the outer external `<a>`. Clicking fires both `openMarkdownLinkTarget` handlers because the inner handler calls `preventDefault()` without `stopPropagation()`.
 - Workaround: [Global BB instructions](../../../.bb/AGENTS.md) instruct agents to use plain link labels without inner backticks.
-- Ask: Track link-ancestor state (for example via React context or mdast ancestry) and skip inline-code file autolinking in `Bj` whenever inside an `<a>`.
-- Evidence: Installed BB 0.52.0 `thread-detail-*.js` (`Ij`, `Fj`, `Bj`, `Mj`, `Vj`) and BB 0.52.1 desktop `thread-detail-*.js`.
+- Ask: Track link-ancestor state (`InsideMarkdownAnchorContext`) from `MarkdownAnchor` and skip `MarkdownInlineCodeFileLink` inside `MarkdownCode` whenever inside an `<a>`.
+- Evidence: `apps/app/src/components/ui/markdown-preview.tsx` (`MarkdownAnchor`, `MarkdownCode`, `MarkdownInlineCodeFileLink`), `apps/app/src/components/ui/markdown-link-target.ts` (`openMarkdownLinkTarget`), [#10860](https://github.com/get-bb/bb/issues/10860).
 
 ## Open: CLI and tooling
 
