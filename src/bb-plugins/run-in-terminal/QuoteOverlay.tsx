@@ -29,7 +29,12 @@ const messages = {
   failed: 'Could not copy the quote. The selection is still available.',
 };
 
-export function QuoteOverlay() {
+export interface QuoteCommandTarget {
+  hasSelection(): boolean;
+  quote(mode: 'formatted' | 'bare'): Promise<void>;
+}
+
+export function QuoteOverlay({ onRegisterQuote }: { onRegisterQuote?: (target: QuoteCommandTarget | null) => void }) {
   const [source, setSource] = useState<Source | null>(null);
   const [toast, setToast] = useState<{ message: string } | null>(null);
   useEffect(() => watchTerminals((element, { term, threadId }) => {
@@ -61,13 +66,17 @@ export function QuoteOverlay() {
   }, [toast]);
 
   return <>
-    {source && createPortal(<QuoteAction source={source} notify={setToast} />, source.element)}
+    {source && createPortal(<QuoteAction source={source} notify={setToast} onRegisterQuote={onRegisterQuote} />, source.element)}
     {toast && <p role="status" className="run-in-terminal-notice">{toast.message}</p>}
   </>;
 }
 
 // Subscribe to composer changes only while a selection is visible.
-function QuoteAction({ source, notify }: { source: Source; notify: (toast: { message: string }) => void }) {
+function QuoteAction({ source, notify, onRegisterQuote }: {
+  source: Source;
+  notify: (toast: { message: string }) => void;
+  onRegisterQuote?: (target: QuoteCommandTarget | null) => void;
+}) {
   const drafts = useComposers();
   async function quote(mode: 'formatted' | 'bare') {
     if (!source.element.isConnected) return;
@@ -81,18 +90,14 @@ function QuoteAction({ source, notify }: { source: Source; notify: (toast: { mes
     notify({ message: messages[result] });
   }
 
-  // xterm consumes keystrokes before they reach BB's global command bindings.
   useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (!event.ctrlKey || !event.shiftKey || event.metaKey || event.code !== 'KeyY' || event.isComposing) return;
-      if (!source.term.getSelection().trim()) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (!event.repeat) void quote(event.altKey ? 'bare' : 'formatted');
-    }
-    source.element.addEventListener('keydown', onKey, true);
-    return () => source.element.removeEventListener('keydown', onKey, true);
-  }, [source, drafts, notify]);
+    const target: QuoteCommandTarget = {
+      hasSelection: () => source.element.isConnected && Boolean(source.term.getSelection().trim()),
+      quote,
+    };
+    onRegisterQuote?.(target);
+    return () => onRegisterQuote?.(null);
+  }, [source, drafts, notify, onRegisterQuote]);
 
   return <QuotePill onQuote={mode => void quote(mode)} />;
 }

@@ -12,7 +12,7 @@ import { cleanCommands, commandsFrom, SHELL_LANGUAGES } from './commands.ts';
 import type { rpcContract } from './contracts.ts';
 import { reviewedPaste } from '../terminal-tweaks/guard.ts';
 import { reviewPaste } from '../terminal-tweaks/review.ts';
-import { QuoteOverlay } from './QuoteOverlay.tsx';
+import { QuoteOverlay, type QuoteCommandTarget } from './QuoteOverlay.tsx';
 import './app.css';
 
 type Notice = { kind: 'pending' } | { kind: 'error'; message: string };
@@ -27,6 +27,8 @@ export default definePluginApp(app => {
   const openers = new Map<string, Set<OpenTerminal>>();
   const busyThreads = new Set<string>();
   let runner: Runner | null = null;
+  let quoteTarget: QuoteCommandTarget | null = null;
+  const registerQuote = (target: QuoteCommandTarget | null) => { quoteTarget = target; };
 
   function NoticeOverlay() {
     const rpc = useRpc<typeof rpcContract>();
@@ -79,7 +81,7 @@ export default definePluginApp(app => {
 
     return (
       <div className="run-in-terminal-notices">
-        <QuoteOverlay />
+        <QuoteOverlay onRegisterQuote={registerQuote} />
         {notice?.kind === 'pending' && (
           <p role="status" className="run-in-terminal-notice run-in-terminal-pending">Pasting into the Commands terminal…</p>
         )}
@@ -190,6 +192,20 @@ export default definePluginApp(app => {
   }
 
   app.slots.experimental_appOverlay({ id: 'notice', component: NoticeOverlay });
+  app.commands.register({
+    id: 'quote-terminal-selection',
+    title: 'Quote terminal selection',
+    defaultShortcut: { key: 'y', control: true, shift: true },
+    isAvailable: () => quoteTarget?.hasSelection() ?? false,
+    run: async () => { await quoteTarget?.quote('formatted'); },
+  });
+  app.commands.register({
+    id: 'quote-terminal-selection-bare',
+    title: 'Quote terminal selection as plain text',
+    defaultShortcut: { key: 'y', control: true, shift: true, alt: true },
+    isAvailable: () => quoteTarget?.hasSelection() ?? false,
+    run: async () => { await quoteTarget?.quote('bare'); },
+  });
   app.slots.experimental_messageMetadata({ id: 'opener', placement: 'actionRow', component: TerminalOpener });
   app.slots.experimental_codeFenceRenderer({
     id: 'shell-fence',

@@ -81,19 +81,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: Retire local workaround and move entry to archive. Retire the stop-delete-retry recipe once the local switch finishes before send. Keep the pending-switch logic and verify delivery. The built-in command cannot guarantee account ordering.
 - Evidence: @thread:thr_k8h8gbmkid, @thread:thr_dys4fhvc4c, @thread:thr_ah4vmi2dy6
 
-### Plugin shortcuts do not fire while a terminal has focus
-
-- Found: 2026-10-14, git-glance, vox, caffeine, BB 0.46.0
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: ready-to-retire
-- Category: app-bug
-- Upstream: exact [#7888](https://github.com/get-bb/bb/pull/7888)
-- Wanted: popover shortcuts such as Alt+K and Alt+G that work anywhere.
-- Gap: Fixed in BB 0.52.1. BB 0.52.1 and main route available app-wide Alt+G and Alt+K bindings through xterm's custom key handler. Shell keys and clipboard handling remain separate.
-- Workaround: a capture listener on the selected terminal works around this in [run-in-terminal](../run-in-terminal/app.tsx); other shortcuts remain blocked. Retirement: Replace run-in-terminal/QuoteOverlay.tsx:82-95 only after registering both Ctrl+Shift+Y variants and preserving selection checks. No extra listener is needed for registered popover commands.
-- Ask: Retire local workaround and move entry to archive. Replace run-in-terminal/QuoteOverlay.tsx:82-95 only after registering both Ctrl+Shift+Y variants and preserving selection checks. No extra listener is needed for registered popover commands.
-- Evidence: @thread:thr_vprg2gtvp7, @thread:thr_iang4iumus
-
 ### Plugin dialogs sit under the native browser panel
 
 - Found: 2026-11-04, claude-profiles, chip, BB 0.48.0, SDK 0.6.49

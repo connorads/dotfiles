@@ -5,7 +5,7 @@ Paste commands from chat into the thread's terminal, or quote terminal output in
 ## Terminal to chat
 
 Select terminal text, then choose a format in the top-right corner.
-The shortcuts apply only while the terminal has focus and text is selected.
+The shortcuts are registered as BB commands and apply while terminal text is selected.
 
 | Format | Button | Shortcut |
 | --- | --- | --- |
