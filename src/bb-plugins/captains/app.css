@@ -1,26 +1,28 @@
 /*
- * Native BB material chrome: neutral greyscale surfaces anchored to BB tokens,
- * colour reserved for semantic state dots/text, 0.5px elevation + dark catchlights,
- * zero nested boxes inside cards, and Chromium-safe floating hover scrollbars.
+ * Native BB 0.52.0 material styling: one raised card surface (var(--surface-recessed)),
+ * 12px type scale with 500/400 weights inside cards, 32px action buttons matching BB
+ * Button size="sm", and zero layout shift across hover, Details, note, arm, and busy.
  */
 
 .cap-panel,
 .cap-needs-banner {
   --cap-working: var(--bb-accent, var(--timeline-accent, oklch(62% 0.14 250)));
-  --cap-warn: var(--warning-text, var(--warning, oklch(72% 0.14 76)));
+  --cap-warn: var(--attention, var(--warning-text, var(--warning, oklch(72% 0.14 76))));
+  --cap-warn-ring: var(--surface-attention, color-mix(in oklab, var(--cap-warn) 18%, transparent));
   --cap-danger: var(--destructive-text, var(--destructive, oklch(64% 0.19 25)));
   --cap-danger-bg: var(--destructive, oklch(56% 0.19 25));
+  --cap-danger-fg: var(--destructive-foreground, #ffffff);
   --cap-ok: var(--success-foreground, var(--success, oklch(64% 0.15 148)));
-  --cap-seam: var(--border-seam, var(--border));
-  --cap-surface: var(--popover, var(--card, var(--background)));
-  --cap-recessed: var(--surface-recessed, color-mix(in oklab, var(--foreground) 3.5%, transparent));
-  --cap-hover: var(--state-hover, color-mix(in oklab, var(--foreground) 5.5%, transparent));
-  --cap-press: color-mix(in oklab, var(--foreground) 9.5%, transparent);
-  --cap-rim: var(--bbp-rim, color-mix(in oklab, var(--foreground) 14%, transparent));
+  --cap-seam: var(--border-hairline, var(--border-seam, var(--border)));
+  --cap-recessed: var(--surface-recessed, color-mix(in oklab, var(--foreground) 4%, var(--background)));
+  --cap-hover: var(--state-hover, color-mix(in oklab, var(--foreground) 6%, transparent));
+  --cap-selected: var(--surface-selected, color-mix(in oklab, var(--foreground) 8%, transparent));
+  --cap-subtle: var(--subtle-foreground, var(--muted-foreground));
+  --cap-input-border: var(--input, var(--border));
   color: var(--foreground);
-  font-size: 13px;
-  font-weight: 440;
-  letter-spacing: -0.004em;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
   text-wrap-style: pretty;
 }
 
@@ -133,10 +135,9 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .cap-mark-ring {
-    animation: none;
-    opacity: 0;
+@keyframes cap-spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 
@@ -146,6 +147,7 @@
 .cap-time {
   color: var(--muted-foreground);
   font-size: 12px;
+  font-weight: 400;
 }
 
 .cap-tabular,
@@ -155,25 +157,17 @@
 
 .cap-mono {
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 400;
   color: var(--muted-foreground);
-}
-
-.cap-meta-label {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--muted-foreground);
-}
-
-.cap-meta-label[data-tone='warn'] {
-  color: var(--cap-warn);
 }
 
 .cap-stat {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: 12px;
+  font-weight: 400;
   color: var(--muted-foreground);
 }
 
@@ -197,33 +191,33 @@
   color: var(--cap-danger);
 }
 
+/* Native BB Button size="sm" anatomy: 32px height, 12px / 500, 12px horizontal padding. */
 .cap-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 11px;
-  border: 1px solid var(--border);
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--cap-input-border);
   border-radius: 6px;
   font-size: 12px;
-  font-weight: 520;
-  background: var(--cap-recessed);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  background: transparent;
   color: var(--foreground);
-  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
 }
 
 .cap-btn:hover:not(:disabled) {
   background: var(--cap-hover);
 }
 
-.cap-btn:active:not(:disabled) {
-  background: var(--cap-press);
-  transform: scale(0.98);
-}
-
 .cap-btn:disabled {
   opacity: 0.45;
+  cursor: default;
 }
 
 .cap-btn[data-variant='primary'] {
@@ -238,22 +232,26 @@
   opacity: 0.9;
 }
 
-.cap-btn[data-variant='primary']:active:not(:disabled) {
-  background: var(--foreground);
-  color: var(--background);
-  opacity: 0.82;
-}
-
 .cap-btn[data-variant='danger'] {
   background: var(--cap-danger-bg);
-  color: #ffffff;
+  color: var(--cap-danger-fg);
   border-color: transparent;
 }
 
 .cap-btn[data-variant='danger']:hover:not(:disabled) {
   background: var(--cap-danger-bg);
-  color: #ffffff;
+  color: var(--cap-danger-fg);
   opacity: 0.9;
+}
+
+.cap-btn[data-variant='ghost'] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--foreground);
+}
+
+.cap-btn[data-variant='ghost']:hover:not(:disabled) {
+  background: var(--cap-hover);
 }
 
 .cap-btn[data-variant='quiet'] {
@@ -273,37 +271,67 @@
 }
 
 .cap-btn-xs {
-  height: 24px;
+  height: 26px;
   padding: 0 8px;
   font-size: 12px;
+  font-weight: 500;
 }
 
-.cap-icon-btn {
+.cap-btn-content {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--muted-foreground);
 }
 
-.cap-icon-btn svg {
-  width: 13px;
-  height: 13px;
+.cap-btn-content[data-busy='true'] .cap-btn-label {
+  visibility: hidden;
+}
+
+.cap-spinner {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: cap-spin 650ms linear infinite;
+}
+
+.cap-icon-btn,
+.cap-fold-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.cap-icon-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.cap-fold-btn {
+  width: 28px;
+  height: 28px;
+}
+
+.cap-icon-btn svg,
+.cap-fold-btn svg {
+  width: 14px;
+  height: 14px;
   flex: none;
 }
 
-.cap-icon-btn:hover:not(:disabled) {
+.cap-icon-btn:hover:not(:disabled),
+.cap-fold-btn:hover:not(:disabled) {
   background: var(--cap-hover);
   color: var(--foreground);
-}
-
-.cap-icon-btn:disabled {
-  opacity: 0.3;
 }
 
 .cap-inline-icon {
@@ -319,11 +347,12 @@
   border: 0;
   padding: 3px 6px;
   margin: -3px -6px;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
   color: var(--muted-foreground);
   font-size: 12px;
   font-weight: 500;
+  cursor: pointer;
 }
 
 .cap-ghost-link:hover {
@@ -335,19 +364,18 @@
 .cap-textarea {
   width: 100%;
   min-width: 0;
-  border: 0;
-  border-radius: 7px;
+  border: 1px solid var(--cap-input-border);
+  border-radius: 6px;
   padding: 6px 9px;
   font: inherit;
-  font-size: 12.5px;
-  background: var(--cap-recessed);
+  font-size: 12px;
+  font-weight: 400;
+  background: var(--background);
   color: var(--foreground);
-  box-shadow: inset 0 0 0 0.5px var(--cap-rim);
 }
 
 .cap-textarea {
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 11.5px;
   line-height: 1.5;
   resize: vertical;
 }
@@ -355,76 +383,86 @@
 .cap-alert {
   margin: 0;
   font-size: 12px;
+  font-weight: 400;
   color: var(--cap-danger);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cap-btn {
-    transition: none;
-  }
-  .cap-btn:active:not(:disabled) {
-    transform: none;
-  }
 }
 
 /* ----------------------------- composer banner ----------------------------- */
 
 .cap-needs-banner {
+  display: flex;
+  flex-direction: column;
   width: 100%;
   max-width: 100%;
   min-width: 0;
   margin-bottom: 8px;
   border-radius: var(--radius, 8px);
   border: 1px solid var(--border);
-  background: var(--cap-surface);
+  background: var(--cap-recessed);
   overflow: hidden;
-}
-
-.cap-needs-scroll {
-  max-height: 360px;
-  overflow-y: auto;
 }
 
 .cap-needs-head {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-  min-height: 32px;
-  padding: 3px 6px 3px 12px;
-  background: var(--cap-recessed);
+  gap: 8px;
+  min-height: 41px;
+  padding: 6px 6px 6px 12px;
   border-bottom: 1px solid var(--cap-seam);
 }
 
-.cap-needs-badge {
-  display: inline-flex;
+.cap-needs-head[data-folded='true'] {
+  border-bottom-color: transparent;
+}
+
+.cap-needs-toggle {
+  display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 520;
-  color: var(--muted-foreground);
+  gap: 8px;
   flex: 1;
   min-width: 0;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--foreground);
+  text-align: left;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cap-needs-label {
+  min-width: 0;
   overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.cap-needs-work {
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+
 .cap-dot-warn {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
   background: var(--cap-warn);
+  box-shadow: 0 0 0 3px var(--cap-warn-ring);
   flex: none;
 }
 
 .cap-pager {
   display: inline-flex;
   align-items: center;
-  gap: 1px;
-  font-size: 11px;
-  color: var(--muted-foreground);
+  gap: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--cap-subtle);
   font-variant-numeric: tabular-nums;
-  margin-inline-end: 2px;
+  white-space: nowrap;
 }
 
 .cap-pager-count {
@@ -433,31 +471,58 @@
 
 /* ----------------------------- decision card ------------------------------ */
 
-.cap-decision-body {
+.cap-decision {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.cap-decision-scroll {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 14px 13px;
+  padding: 10px 12px 2px;
+  max-height: min(32rem, 58dvh);
+  overflow-y: auto;
+}
+
+.cap-panel .cap-decision-scroll {
+  max-height: none;
+  overflow-y: visible;
 }
 
 .cap-decision-head {
   display: flex;
   align-items: baseline;
+  justify-content: space-between;
   gap: 8px;
+}
+
+.cap-decision-title-group {
+  display: inline-flex;
+  align-items: baseline;
   flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
 }
 
 .cap-decision-title {
-  font-size: 13px;
-  font-weight: 560;
-  letter-spacing: -0.01em;
-  line-height: 1.35;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
   color: var(--foreground);
+}
+
+.cap-decision-title:focus {
+  outline: none;
 }
 
 .cap-decision-summary {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 12px;
+  font-weight: 400;
   line-height: 1.5;
   color: var(--muted-foreground);
 }
@@ -471,7 +536,7 @@
 }
 
 .cap-pr-ref {
-  font-weight: 530;
+  font-weight: 500;
   color: var(--foreground);
   text-decoration: none;
 }
@@ -482,16 +547,99 @@
 }
 
 .cap-pr-diff-link {
-  margin-left: auto;
-  font-size: 11.5px;
+  font-size: 12px;
+  font-weight: 400;
   color: var(--muted-foreground);
   text-decoration: none;
+}
+
+@container (min-width: 440px) {
+  .cap-pr-diff-link {
+    margin-left: auto;
+  }
 }
 
 .cap-pr-diff-link:hover {
   color: var(--foreground);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+.cap-radio-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cap-radio-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--foreground);
+  text-align: left;
+  font-size: 12px;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.cap-radio-row:hover {
+  background: var(--cap-hover);
+}
+
+.cap-radio-row[aria-checked='true'] {
+  background: var(--cap-selected);
+}
+
+.cap-radio-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border-radius: 999px;
+  border: 1px solid var(--cap-input-border);
+  flex: none;
+}
+
+.cap-radio-row[aria-checked='true'] .cap-radio-dot {
+  border-color: var(--foreground);
+  background: var(--foreground);
+  color: var(--background);
+}
+
+.cap-radio-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cap-radio-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+.cap-radio-desc {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+
+.cap-radio-kbd {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--cap-subtle);
+  flex: none;
 }
 
 .cap-drawer {
@@ -509,51 +657,77 @@
 }
 
 .cap-drawer-label {
-  font-size: 11px;
-  font-weight: 530;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--muted-foreground);
 }
 
 .cap-drawer-text {
   margin: 0;
   font-size: 12px;
+  font-weight: 400;
   line-height: 1.45;
   color: var(--muted-foreground);
 }
 
-.cap-decision-bar {
+.cap-consequence-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  padding-top: 2px;
+  flex-direction: column;
+  gap: 3px;
 }
 
-.cap-decision-actions {
+.cap-consequence-row {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+
+.cap-consequence-label {
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+.cap-note-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
 
-.cap-decision-aux {
-  display: inline-flex;
+.cap-drawer-foot {
+  display: flex;
   align-items: center;
-  gap: 12px;
-  margin-left: auto;
+  justify-content: flex-end;
 }
 
-.cap-confirm-bar {
+.cap-decision-footer {
+  display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px;
+}
+
+.cap-footer-spacer {
+  flex: 1 1 0;
 }
 
 .cap-confirm-text {
-  flex: 1;
-  min-width: 140px;
+  flex: 1 1 160px;
+  min-width: 0;
   font-size: 12px;
+  font-weight: 400;
   line-height: 1.4;
   color: var(--foreground);
+}
+
+.cap-confirm-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
 }
 
 /* ------------------------------ bridge panel ------------------------------ */
@@ -593,9 +767,8 @@
 }
 
 .cap-panel-title {
-  font-size: 13.5px;
-  font-weight: 530;
-  letter-spacing: -0.01em;
+  font-size: 13px;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -618,14 +791,14 @@
 .cap-tab {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   padding: 6px 8px;
   border: 0;
   border-bottom: 1.5px solid transparent;
   background: transparent;
   color: var(--muted-foreground);
-  font-size: 12.5px;
-  font-weight: 530;
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .cap-tab:hover {
@@ -635,6 +808,12 @@
 .cap-tab[aria-selected='true'] {
   color: var(--foreground);
   border-bottom-color: var(--foreground);
+}
+
+.cap-tab .cap-dot-warn {
+  width: 6px;
+  height: 6px;
+  box-shadow: none;
 }
 
 .cap-toolbar-note,
@@ -662,22 +841,22 @@
   padding: 14px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .cap-scroll::-webkit-scrollbar,
-  .cap-needs-scroll::-webkit-scrollbar {
+  .cap-decision-scroll::-webkit-scrollbar {
     width: 8px;
     height: 8px;
   }
   .cap-scroll::-webkit-scrollbar-track,
-  .cap-needs-scroll::-webkit-scrollbar-track {
+  .cap-decision-scroll::-webkit-scrollbar-track {
     background: transparent;
     margin: 4px 0;
   }
   .cap-scroll::-webkit-scrollbar-thumb,
-  .cap-needs-scroll::-webkit-scrollbar-thumb {
+  .cap-decision-scroll::-webkit-scrollbar-thumb {
     min-height: 28px;
     border: 2px solid transparent;
     border-radius: 999px;
@@ -685,19 +864,8 @@
     background-clip: padding-box;
   }
   .cap-scroll:hover::-webkit-scrollbar-thumb,
-  .cap-needs-scroll:hover::-webkit-scrollbar-thumb {
-    background-color: var(--cap-rim);
-  }
-  @supports not selector(::-webkit-scrollbar) {
-    .cap-scroll,
-    .cap-needs-scroll {
-      scrollbar-width: thin;
-      scrollbar-color: transparent transparent;
-    }
-    .cap-scroll:hover,
-    .cap-needs-scroll:hover {
-      scrollbar-color: var(--cap-rim) transparent;
-    }
+  .cap-decision-scroll:hover::-webkit-scrollbar-thumb {
+    background-color: var(--border);
   }
 }
 
@@ -722,10 +890,9 @@
 
 .cap-section-title {
   margin: 0;
-  font-size: 11.5px;
-  font-weight: 530;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--muted-foreground);
-  letter-spacing: 0.01em;
 }
 
 .cap-card-stack {
@@ -733,7 +900,7 @@
   flex-direction: column;
   border-radius: var(--radius, 8px);
   border: 1px solid var(--border);
-  background: var(--cap-surface);
+  background: var(--cap-recessed);
   overflow: hidden;
 }
 
@@ -745,10 +912,10 @@
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 9px 11px;
-  border-radius: 9px;
+  padding: 9px 12px;
+  border-radius: var(--radius, 8px);
   background: color-mix(in oklab, var(--cap-danger-bg) 10%, transparent);
-  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--cap-danger) 40%, transparent);
+  border: 1px solid color-mix(in oklab, var(--cap-danger) 35%, transparent);
   font-size: 12px;
 }
 
@@ -759,7 +926,7 @@
   flex-wrap: wrap;
   gap: 8px;
   padding: 7px 9px;
-  border-radius: 7px;
+  border-radius: 6px;
   background: color-mix(in oklab, var(--cap-warn) 12%, transparent);
   color: var(--cap-warn);
   font-size: 12px;
@@ -767,7 +934,7 @@
 
 .cap-search {
   max-width: 140px;
-  padding: 3px 8px;
+  padding: 4px 8px;
   font-size: 12px;
 }
 
@@ -780,11 +947,11 @@
 }
 
 .cap-bucket-label {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--muted-foreground);
   padding: 2px 0;
-  cursor: default;
+  cursor: pointer;
 }
 
 .cap-bucket-label[data-tone='warn'] {
@@ -805,7 +972,7 @@
   align-items: flex-start;
   gap: 4px;
   margin: 0 -8px;
-  border-radius: 8px;
+  border-radius: 6px;
 }
 
 .cap-crew-item:hover {
@@ -820,7 +987,7 @@
   min-width: 0;
   padding: 7px 8px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 6px;
   background: transparent;
   text-align: left;
   color: inherit;
@@ -858,7 +1025,7 @@
 }
 
 .cap-crew-title {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -891,7 +1058,7 @@
 }
 
 .cap-quiet {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--cap-warn);
   font-variant-numeric: tabular-nums;
 }
@@ -901,7 +1068,7 @@
   align-items: center;
   gap: 4px;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .cap-runtime-icon {
@@ -910,8 +1077,8 @@
 }
 
 .cap-pr-link {
-  font-size: 11.5px;
-  font-weight: 530;
+  font-size: 12px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   text-decoration: none;
   color: var(--muted-foreground);
@@ -948,7 +1115,7 @@
 }
 
 .cap-inspector-title {
-  font-weight: 530;
+  font-weight: 500;
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -993,9 +1160,9 @@
 
 .cap-inline-disclosure > summary {
   font-size: 12px;
-  font-weight: 530;
+  font-weight: 500;
   color: var(--muted-foreground);
-  cursor: default;
+  cursor: pointer;
 }
 
 .cap-inline-disclosure > summary:hover {
@@ -1018,7 +1185,7 @@
 .cap-status-note {
   margin: 0;
   padding: 7px 9px;
-  border-radius: 7px;
+  border-radius: 6px;
   font-size: 12px;
   background: var(--cap-recessed);
   color: var(--muted-foreground);
@@ -1073,7 +1240,7 @@
 .cap-empty {
   padding: 16px 14px;
   color: var(--muted-foreground);
-  font-size: 12.5px;
+  font-size: 12px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1095,22 +1262,46 @@
 
 .cap-empty-title {
   margin: 0;
-  font-size: 14px;
-  font-weight: 530;
+  font-size: 13px;
+  font-weight: 500;
 }
 
 .cap-markdown {
   font-size: 12px;
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
 
 .cap-markdown code {
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 4px;
   border-radius: 4px;
-  background: var(--cap-recessed);
+  background: var(--background);
   color: var(--foreground);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cap-btn,
+  .cap-spinner,
+  .cap-mark-ring {
+    transition: none;
+    animation: none;
+  }
+  .cap-mark-ring {
+    opacity: 0;
+  }
+}
+
+@media (pointer: coarse) {
+  .cap-btn,
+  .cap-icon-btn,
+  .cap-fold-btn {
+    min-height: 44px;
+  }
+  .cap-icon-btn,
+  .cap-fold-btn {
+    min-width: 44px;
+  }
 }

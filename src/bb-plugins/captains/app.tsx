@@ -47,6 +47,21 @@ function isDestructiveOption(opt: DecisionOptionView): boolean {
   return opt.danger || opt.effectKind === 'merge_pr' || opt.effectKind === 'stop_work';
 }
 
+function decisionRequestLabel(decision: DecisionView): string {
+  if (decision.options.some(o => o.effectKind === 'merge_pr')) return 'Merge';
+  if (decision.options.some(o => o.effectKind === 'apply_rule')) return 'Rule change';
+  if (decision.author === 'host') return 'Action needed';
+  if (/\bblock(?:ed|er)\b/i.test(`${decision.title} ${decision.summary}`)) return 'Blocked';
+  return 'Decision';
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement
+    && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
+  );
+}
+
 /* ---------------------------------- hooks --------------------------------- */
 
 function useBridge(source: Source) {
@@ -133,10 +148,11 @@ function useConfirmAction(timeoutMs = 8_000) {
   return { armedKey, run, cancel };
 }
 
-/** Shared async RPC runner keeping per-button busy keys, feedback notices, and error isolation. */
+/** Shared async RPC runner keeping per-button busy keys, double-submit ref guard, and error isolation. */
 function useAsyncAction() {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ readonly text: string; readonly isError: boolean } | null>(null);
+  const busyRef = useRef(false);
 
   const run = useCallback(
     async (
@@ -144,7 +160,8 @@ function useAsyncAction() {
       fn: () => Promise<{ readonly ok: boolean; readonly text: string }>,
       opts?: { readonly showSuccess?: boolean; readonly onSuccess?: () => void },
     ) => {
-      if (busyKey !== null) return;
+      if (busyRef.current) return;
+      busyRef.current = true;
       setBusyKey(key);
       setFeedback(null);
       try {
@@ -158,10 +175,11 @@ function useAsyncAction() {
       } catch (err) {
         setFeedback({ text: err instanceof Error ? err.message : String(err), isError: true });
       } finally {
+        busyRef.current = false;
         setBusyKey(null);
       }
     },
-    [busyKey],
+    [],
   );
 
   return { busyKey, feedback, setFeedback, run };
@@ -277,7 +295,7 @@ function RuntimeBadge({ item, hideModel }: { item: WorkItemView; hideModel: bool
         />
       )}
       {parts.map((part, i) => (
-        <span key={i} className="cap-runtime-part">{part}</span>
+        <span key={i}>{part}</span>
       ))}
     </span>
   );
@@ -389,6 +407,41 @@ function PrFactsLine({ facts }: { facts: NonNullable<DecisionView['changeFacts']
   );
 }
 
+function ActionButton({
+  label,
+  busy,
+  variant,
+  disabled,
+  title,
+  ariaLabel,
+  onClick,
+}: {
+  label: string;
+  busy: boolean;
+  variant: 'primary' | 'secondary' | 'ghost' | 'danger';
+  disabled: boolean;
+  title?: string;
+  ariaLabel?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="cap-btn"
+      data-variant={variant}
+      disabled={disabled}
+      title={title}
+      aria-label={ariaLabel ?? label}
+      onClick={onClick}
+    >
+      <span className="cap-btn-content" data-busy={busy ? 'true' : undefined}>
+        <span className="cap-btn-label">{label}</span>
+        {busy && <span className="cap-spinner" aria-hidden="true" />}
+      </span>
+    </button>
+  );
+}
+
 function DecisionCardBody({
   captainId,
   decision,
@@ -396,7 +449,7 @@ function DecisionCardBody({
   draft,
   onDraftChange,
   onResolved,
-  allowWithdraw,
+  onFold,
   hideWorkTag,
 }: {
   captainId: string;
@@ -405,7 +458,7 @@ function DecisionCardBody({
   draft?: string;
   onDraftChange?: (next: string) => void;
   onResolved?: () => void;
-  allowWithdraw?: boolean;
+  onFold?: () => void;
   hideWorkTag?: boolean;
 }) {
   const [localNote, setLocalNote] = useState('');
@@ -413,25 +466,41 @@ function DecisionCardBody({
   const setNote = onDraftChange ?? setLocalNote;
 
   const isRuleProposal = decision.options.some(o => o.effectKind === 'apply_rule');
+  const useRadioList = decision.options.length >= 4;
   const [detailsOpen, setDetailsOpen] = useState(isRuleProposal);
-  const [noteOpen, setNoteOpen] = useState(note.length > 0);
+  const [selectedRadioId, setSelectedRadioId] = useState<string>(
+    () => decision.options.find(o => o.recommended)?.id ?? decision.options[0]?.id ?? '',
+  );
+
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const cancelConfirmRef = useRef<HTMLButtonElement>(null);
   const noteInputRef = useRef<HTMLInputElement>(null);
 
   const action = useAsyncAction();
   const confirm = useConfirmAction();
 
+  // Keep radio selection valid when a decision revises.
   useEffect(() => {
-    if (note.length > 0) setNoteOpen(true);
-  }, [note]);
+    if (!decision.options.some(o => o.id === selectedRadioId)) {
+      setSelectedRadioId(decision.options.find(o => o.recommended)?.id ?? decision.options[0]?.id ?? '');
+    }
+  }, [decision.options, selectedRadioId]);
 
-  const hasDetails = Boolean(
-    decision.proof || decision.risks || decision.changeFacts?.doneWhen || decision.recommendation,
-  );
+  // Never hide a non-empty note.
+  const showDetails = detailsOpen || note.length > 0;
+  const hasNoteText = note.trim().length > 0;
 
   const armedOption =
     decision.options.find(o => confirm.armedKey === `${decision.id}:${decision.revision}:${o.id}`) ?? null;
   const withdrawConfirmKey = `${decision.id}:${decision.revision}:withdraw`;
   const armedWithdraw = confirm.armedKey === withdrawConfirmKey;
+  const isConfirming = armedOption !== null || armedWithdraw;
+
+  // Focus the safe Cancel button whenever confirm opens so accidental Space/Enter never fires destructive effects.
+  useEffect(() => {
+    if (isConfirming) cancelConfirmRef.current?.focus();
+  }, [isConfirming]);
+
   const mergeBlocked = Boolean(
     decision.changeFacts
     && (
@@ -451,12 +520,12 @@ function DecisionCardBody({
           decisionId: decision.id,
           expectedRevision: decision.revision,
           optionId,
-          ...(noteOpen && note.trim() ? { note: note.trim() } : {}),
+          ...(hasNoteText ? { note: note.trim() } : {}),
         }),
       {
         onSuccess: () => {
           setNote('');
-          setNoteOpen(false);
+          setDetailsOpen(false);
           onResolved?.();
         },
       },
@@ -469,156 +538,209 @@ function DecisionCardBody({
         rpc.call('withdrawDecision', {
           captainId,
           decisionId: decision.id,
-          ...(noteOpen && note.trim() ? { reason: note.trim() } : {}),
+          ...(hasNoteText ? { reason: note.trim() } : {}),
         }),
       {
         onSuccess: () => {
           setNote('');
-          setNoteOpen(false);
+          setDetailsOpen(false);
           onResolved?.();
         },
       },
     );
 
-  const toggleNote = () => {
-    if (noteOpen) {
-      // Never leave hidden note text queued for silent submission.
-      setNote('');
-      setNoteOpen(false);
-      return;
+  const triggerOption = (opt: DecisionOptionView) => {
+    const confirmKey = `${decision.id}:${decision.revision}:${opt.id}`;
+    if (isDestructiveOption(opt)) {
+      confirm.run(confirmKey, () => executeOption(opt.id));
+    } else {
+      confirm.cancel();
+      void executeOption(opt.id);
     }
-    setNoteOpen(true);
-    requestAnimationFrame(() => noteInputRef.current?.focus());
   };
 
+  const onCardKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Escape') {
+      if (isConfirming) {
+        e.preventDefault();
+        e.stopPropagation();
+        confirm.cancel();
+        titleRef.current?.focus();
+        return;
+      }
+      if (detailsOpen && note.length === 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        setDetailsOpen(false);
+        titleRef.current?.focus();
+        return;
+      }
+      if (onFold && !isEditableTarget(e.target)) {
+        e.preventDefault();
+        e.stopPropagation();
+        onFold();
+      }
+      return;
+    }
+
+    if (isConfirming || isEditableTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (/^[1-9]$/.test(e.key)) {
+      const opt = decision.options[Number(e.key) - 1];
+      if (!opt) return;
+      e.preventDefault();
+      if (useRadioList) setSelectedRadioId(opt.id);
+      else triggerOption(opt);
+    }
+  };
+
+  // Native BB action ordering: decline/non-recommended destructive far left (ghost), neutral outline middle, recommended primary far right.
+  const isPrimary = (opt: DecisionOptionView) => Boolean(opt.recommended && !(opt.effectKind === 'merge_pr' && mergeBlocked));
+  const leftOptions = decision.options.filter(o => !isPrimary(o) && (o.declines || isDestructiveOption(o)));
+  const middleOptions = decision.options.filter(o => !isPrimary(o) && !leftOptions.includes(o));
+  const primaryOptions = decision.options.filter(o => isPrimary(o));
+  const selectedRadioOpt = decision.options.find(o => o.id === selectedRadioId) ?? decision.options[0] ?? null;
+
+  const formatPrimaryLabel = (base: string) => (hasNoteText ? `${base} with note` : base);
+
   return (
-    <div className="cap-decision-body">
-      <div className="cap-decision-head">
-        <span className="cap-decision-title cap-break">{decision.title}</span>
-        {!hideWorkTag && decision.workKey && <span className="cap-meta-label cap-break">{decision.workKey}</span>}
-        {decision.author === 'host' && <span className="cap-meta-label" data-tone="warn">System</span>}
-        {decision.prUrl && !decision.changeFacts?.prUrl && (
-          <a href={decision.prUrl} target="_blank" rel="noreferrer" className="cap-pr-diff-link" title={decision.prUrl}>
-            PR ↗
-          </a>
-        )}
-      </div>
-
-      <p className="cap-decision-summary">{decision.summary}</p>
-
-      {decision.changeFacts?.prUrl && <PrFactsLine facts={decision.changeFacts} />}
-
-      {detailsOpen && hasDetails && (
-        <div className="cap-drawer">
-          {decision.proof && (
-            <div className="cap-drawer-item">
-              <div className="cap-drawer-label">{isRuleProposal ? 'Proposed instructions' : 'Worker report'}</div>
-              <Markdown content={decision.proof} className="cap-markdown" />
-            </div>
-          )}
-          {decision.risks && (
-            <div className="cap-drawer-item">
-              <div className="cap-drawer-label">Risks</div>
-              <Markdown content={decision.risks} className="cap-markdown" />
-            </div>
-          )}
-          {decision.changeFacts?.doneWhen && (
-            <div className="cap-drawer-item">
-              <div className="cap-drawer-label">Goal</div>
-              <p className="cap-drawer-text cap-break">{decision.changeFacts.doneWhen}</p>
-            </div>
-          )}
-          {decision.recommendation && (
-            <div className="cap-drawer-item">
-              <div className="cap-drawer-label">Recommendation</div>
-              <p className="cap-drawer-text cap-break">{decision.recommendation}</p>
-            </div>
-          )}
-        </div>
-      )}
-
-      {noteOpen && (
-        <input
-          ref={noteInputRef}
-          type="text"
-          className="cap-input"
-          value={note}
-          onChange={e => setNote(e.target.value)}
-          placeholder="Add a note for the Captain…"
-          aria-label={`Optional note for ${decision.title}`}
-        />
-      )}
-
-      {armedOption || armedWithdraw ? (
-        <div className="cap-decision-bar cap-confirm-bar" role="group" aria-label="Confirm action">
-          <span className="cap-confirm-text cap-break">
-            {armedOption ? (armedOption.effectSummary ?? armedOption.follows) : `Dismiss "${decision.title}"?`}
-          </span>
-          <div className="cap-decision-actions">
-            <button
-              type="button"
-              className="cap-btn"
-              data-variant="quiet"
-              disabled={action.busyKey !== null}
-              onClick={() => confirm.cancel()}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="cap-btn"
-              data-variant="danger"
-              disabled={action.busyKey !== null}
-              onClick={() => {
-                if (armedOption) {
-                  confirm.cancel();
-                  void executeOption(armedOption.id);
-                } else {
-                  confirm.cancel();
-                  void executeWithdraw();
-                }
-              }}
-            >
-              {action.busyKey !== null
-                ? 'Applying…'
-                : armedOption
-                  ? armedOption.label
-                  : 'Dismiss'}
-            </button>
+    <div className="cap-decision" onKeyDown={onCardKeyDown}>
+      <div className="cap-decision-scroll">
+        <div className="cap-decision-head">
+          <div className="cap-decision-title-group">
+            <h3 ref={titleRef} tabIndex={-1} className="cap-decision-title cap-break">
+              {decision.title}
+            </h3>
+            {!hideWorkTag && decision.workKey && <span className="cap-muted cap-break">· {decision.workKey}</span>}
           </div>
+          <button
+            type="button"
+            className="cap-ghost-link"
+            aria-expanded={showDetails}
+            onClick={() => {
+              if (showDetails && note.length > 0) {
+                noteInputRef.current?.focus();
+                return;
+              }
+              setDetailsOpen(v => !v);
+            }}
+          >
+            <span>Details</span>
+            <Icon name={showDetails ? 'ChevronUp' : 'ChevronDown'} className="cap-inline-icon" aria-hidden />
+          </button>
         </div>
-      ) : (
-        <div className="cap-decision-bar">
-          <div className="cap-decision-actions">
-            {decision.options.map(opt => {
-              const needsConfirm = isDestructiveOption(opt);
-              const confirmKey = `${decision.id}:${decision.revision}:${opt.id}`;
-              const demoteMerge = opt.effectKind === 'merge_pr' && mergeBlocked;
-              const variant = opt.recommended && !demoteMerge ? 'primary' : 'secondary';
+
+        <p className="cap-decision-summary">{decision.summary}</p>
+
+        {decision.changeFacts?.prUrl && <PrFactsLine facts={decision.changeFacts} />}
+
+        {useRadioList && (
+          <div className="cap-radio-list" role="radiogroup" aria-label={decision.title}>
+            {decision.options.map((opt, idx) => {
+              const checked = opt.id === selectedRadioId;
               return (
                 <button
                   key={opt.id}
                   type="button"
-                  className="cap-btn"
-                  data-variant={variant}
-                  disabled={action.busyKey !== null}
-                  title={opt.effectSummary ?? opt.follows}
-                  aria-label={opt.label}
+                  role="radio"
+                  aria-checked={checked}
+                  className="cap-radio-row"
                   onClick={() => {
-                    if (needsConfirm) {
-                      confirm.run(confirmKey, () => executeOption(opt.id));
-                    } else {
-                      confirm.cancel();
-                      void executeOption(opt.id);
-                    }
+                    confirm.cancel();
+                    setSelectedRadioId(opt.id);
                   }}
                 >
-                  {action.busyKey === opt.id ? 'Applying…' : opt.label}
+                  <span className="cap-radio-dot" aria-hidden="true">
+                    {checked && <Icon name="Check" className="cap-inline-icon" aria-hidden />}
+                  </span>
+                  <span className="cap-radio-text">
+                    <span className="cap-radio-label cap-break">{opt.label}</span>
+                    <span className="cap-radio-desc cap-break">{opt.effectSummary ?? opt.follows}</span>
+                  </span>
+                  {idx < 9 && <kbd className="cap-radio-kbd">{idx + 1}</kbd>}
                 </button>
               );
             })}
+          </div>
+        )}
 
-            {allowWithdraw && (
+        {showDetails && (
+          <div className="cap-drawer">
+            {decision.proof && (
+              <div className="cap-drawer-item">
+                <div className="cap-drawer-label">{isRuleProposal ? 'Proposed instructions' : 'Worker report'}</div>
+                <Markdown content={decision.proof} className="cap-markdown" />
+              </div>
+            )}
+            {decision.risks && (
+              <div className="cap-drawer-item">
+                <div className="cap-drawer-label">Risks</div>
+                <Markdown content={decision.risks} className="cap-markdown" />
+              </div>
+            )}
+            {decision.changeFacts?.doneWhen && (
+              <div className="cap-drawer-item">
+                <div className="cap-drawer-label">Goal</div>
+                <p className="cap-drawer-text cap-break">{decision.changeFacts.doneWhen}</p>
+              </div>
+            )}
+            {decision.recommendation && (
+              <div className="cap-drawer-item">
+                <div className="cap-drawer-label">Recommendation</div>
+                <p className="cap-drawer-text cap-break">{decision.recommendation}</p>
+              </div>
+            )}
+            {!useRadioList && decision.options.length > 0 && (
+              <div className="cap-drawer-item">
+                <div className="cap-drawer-label">What each choice does</div>
+                <ul className="cap-consequence-list">
+                  {decision.options.map(opt => (
+                    <li key={opt.id} className="cap-consequence-row cap-break">
+                      <span className="cap-consequence-label">{opt.label}</span> - {opt.effectSummary ?? opt.follows}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {decision.prUrl && !decision.changeFacts?.prUrl && (
+              <div className="cap-drawer-item">
+                <a href={decision.prUrl} target="_blank" rel="noreferrer" className="cap-pr-ref cap-break">
+                  {decision.prUrl}
+                </a>
+              </div>
+            )}
+            <div className="cap-drawer-item">
+              <label className="cap-drawer-label" htmlFor={`note-${decision.id}`}>
+                Note for Captain
+              </label>
+              <div className="cap-note-row">
+                <input
+                  id={`note-${decision.id}`}
+                  ref={noteInputRef}
+                  type="text"
+                  className="cap-input"
+                  value={note}
+                  onChange={e => setNote(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') e.preventDefault();
+                  }}
+                  placeholder="Optional guidance sent with your choice…"
+                />
+                {note.length > 0 && (
+                  <button
+                    type="button"
+                    className="cap-btn cap-btn-xs"
+                    data-variant="quiet"
+                    onClick={() => {
+                      setNote('');
+                      noteInputRef.current?.focus();
+                    }}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="cap-drawer-foot">
               <button
                 type="button"
                 className="cap-btn cap-btn-xs"
@@ -627,36 +749,105 @@ function DecisionCardBody({
                 aria-label={`Dismiss ${decision.title}`}
                 onClick={() => confirm.run(withdrawConfirmKey, executeWithdraw)}
               >
-                {action.busyKey === '__withdraw__' ? 'Dismissing…' : 'Dismiss'}
+                Dismiss request
               </button>
-            )}
+            </div>
           </div>
+        )}
 
-          <div className="cap-decision-aux">
-            {hasDetails && (
+        {action.feedback && <p className="cap-alert" role="alert">{action.feedback.text}</p>}
+      </div>
+
+      <div className="cap-decision-footer">
+        {isConfirming ? (
+          <>
+            <span className="cap-confirm-text cap-break">
+              {armedOption ? (armedOption.effectSummary ?? armedOption.follows) : `Dismiss "${decision.title}"?`}
+            </span>
+            <div className="cap-confirm-actions">
               <button
+                ref={cancelConfirmRef}
                 type="button"
-                className="cap-ghost-link"
-                aria-expanded={detailsOpen}
-                onClick={() => setDetailsOpen(v => !v)}
+                className="cap-btn"
+                data-variant="ghost"
+                disabled={action.busyKey !== null}
+                onClick={() => {
+                  confirm.cancel();
+                  titleRef.current?.focus();
+                }}
               >
-                <span>Details</span>
-                <Icon name={detailsOpen ? 'ChevronUp' : 'ChevronDown'} className="cap-inline-icon" aria-hidden />
+                Cancel
               </button>
+              <ActionButton
+                label={armedOption ? armedOption.label : 'Dismiss'}
+                busy={action.busyKey !== null}
+                variant="danger"
+                disabled={action.busyKey !== null}
+                onClick={() => {
+                  if (armedOption) {
+                    confirm.cancel();
+                    void executeOption(armedOption.id);
+                  } else {
+                    confirm.cancel();
+                    void executeWithdraw();
+                  }
+                }}
+              />
+            </div>
+          </>
+        ) : useRadioList ? (
+          <>
+            <span className="cap-footer-spacer" />
+            {selectedRadioOpt && (
+              <ActionButton
+                label={formatPrimaryLabel('Submit answer')}
+                busy={action.busyKey === selectedRadioOpt.id}
+                variant="primary"
+                disabled={action.busyKey !== null}
+                title={selectedRadioOpt.effectSummary ?? selectedRadioOpt.follows}
+                onClick={() => triggerOption(selectedRadioOpt)}
+              />
             )}
-            <button
-              type="button"
-              className="cap-ghost-link"
-              aria-expanded={noteOpen}
-              onClick={toggleNote}
-            >
-              {noteOpen ? (note.trim() ? 'Clear note' : 'Hide note') : '+ Note'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {action.feedback && <p className="cap-alert" role="alert">{action.feedback.text}</p>}
+          </>
+        ) : (
+          <>
+            {leftOptions.map(opt => (
+              <ActionButton
+                key={opt.id}
+                label={opt.label}
+                busy={action.busyKey === opt.id}
+                variant="ghost"
+                disabled={action.busyKey !== null}
+                title={opt.effectSummary ?? opt.follows}
+                onClick={() => triggerOption(opt)}
+              />
+            ))}
+            <span className="cap-footer-spacer" />
+            {middleOptions.map(opt => (
+              <ActionButton
+                key={opt.id}
+                label={primaryOptions.length === 0 && hasNoteText ? formatPrimaryLabel(opt.label) : opt.label}
+                busy={action.busyKey === opt.id}
+                variant="secondary"
+                disabled={action.busyKey !== null}
+                title={opt.effectSummary ?? opt.follows}
+                onClick={() => triggerOption(opt)}
+              />
+            ))}
+            {primaryOptions.map(opt => (
+              <ActionButton
+                key={opt.id}
+                label={formatPrimaryLabel(opt.label)}
+                busy={action.busyKey === opt.id}
+                variant="primary"
+                disabled={action.busyKey !== null}
+                title={opt.effectSummary ?? opt.follows}
+                onClick={() => triggerOption(opt)}
+              />
+            ))}
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -669,23 +860,26 @@ function CrewPromptLink({
   onOpenThread: (threadId: string) => void;
 }) {
   return (
-    <div className="cap-decision-body">
-      <div className="cap-decision-head">
-        <span className="cap-decision-title cap-break">{interaction.title}</span>
-        <span className="cap-meta-label cap-break">{interaction.workTitle}</span>
-      </div>
-      <div className="cap-decision-bar">
-        <span className="cap-muted">Waiting for your response in the crew thread.</span>
-        <div className="cap-decision-actions">
-          <button
-            type="button"
-            className="cap-btn"
-            data-variant="primary"
-            onClick={() => onOpenThread(interaction.threadId)}
-          >
-            Open thread ↗
-          </button>
+    <div className="cap-decision">
+      <div className="cap-decision-scroll">
+        <div className="cap-decision-head">
+          <div className="cap-decision-title-group">
+            <h3 className="cap-decision-title cap-break">{interaction.title}</h3>
+            <span className="cap-muted cap-break">· {interaction.workTitle}</span>
+          </div>
         </div>
+        <p className="cap-decision-summary">Waiting for your response in the crew thread.</p>
+      </div>
+      <div className="cap-decision-footer">
+        <span className="cap-footer-spacer" />
+        <button
+          type="button"
+          className="cap-btn"
+          data-variant="primary"
+          onClick={() => onOpenThread(interaction.threadId)}
+        >
+          Open thread ↗
+        </button>
       </div>
     </div>
   );
@@ -702,7 +896,6 @@ function ComposerCaptainBanner({
 }) {
   const { bridge, rpc } = useBridge({ threadId });
   const navigate = useBbNavigate();
-  const openBridge = useOpenBridge(bridge?.id ?? null);
   // Spawned child threads surface prompts via BB's native Active child threads card; only link adopted threads here.
   const { items: visibleItems, markResolved } = useActionItems(bridge, { adoptedInteractionsOnly: true });
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -730,15 +923,10 @@ function ComposerCaptainBanner({
 
   const activeTitle = active.kind === 'decision' ? active.decision.title : active.interaction.title;
   const activeWorkKey = active.kind === 'decision' ? active.decision.workKey : active.interaction.workKey;
+  const requestLabel = active.kind === 'decision' ? decisionRequestLabel(active.decision) : 'Crew prompt';
 
   const onBannerKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    const target = e.target;
-    if (
-      target instanceof HTMLElement
-      && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
-    ) {
-      return;
-    }
+    if (isEditableTarget(e.target)) return;
     if (visibleItems.length > 1 && e.key === 'ArrowLeft') {
       e.preventDefault();
       setSelectedKey(visibleItems[(idx - 1 + visibleItems.length) % visibleItems.length]!.key);
@@ -754,7 +942,10 @@ function ComposerCaptainBanner({
     const nextItem = visibleItems[idx + 1] ?? visibleItems[idx - 1] ?? null;
     if (nextItem) {
       setSelectedKey(nextItem.key);
-      requestAnimationFrame(() => bannerRef.current?.focus());
+      requestAnimationFrame(() => {
+        const nextTitle = bannerRef.current?.querySelector<HTMLElement>('.cap-decision-title');
+        (nextTitle ?? bannerRef.current)?.focus();
+      });
     } else {
       setSelectedKey(null);
       requestAnimationFrame(() => onFocusComposer());
@@ -766,18 +957,25 @@ function ComposerCaptainBanner({
       ref={bannerRef}
       tabIndex={-1}
       className="cap-needs-banner"
-      aria-label="Captain needs you"
+      aria-label={requestLabel}
       onKeyDown={onBannerKeyDown}
     >
       <span className="cap-sr-only" aria-live="polite">
-        {visibleItems.length > 1 ? `Request ${idx + 1} of ${visibleItems.length}: ${activeTitle}` : `Request: ${activeTitle}`}
+        {visibleItems.length > 1 ? `${requestLabel} ${idx + 1} of ${visibleItems.length}: ${activeTitle}` : `${requestLabel}: ${activeTitle}`}
       </span>
-      <header className="cap-needs-head">
-        <span className="cap-needs-badge">
+      <header className="cap-needs-head" data-folded={folded ? 'true' : undefined}>
+        <button
+          type="button"
+          className="cap-needs-toggle"
+          aria-expanded={!folded}
+          onClick={() => setFolded(f => !f)}
+        >
           <span className="cap-dot-warn" aria-hidden="true" />
-          <span>Needs you</span>
-          {activeWorkKey && <span className="cap-muted cap-break">· {activeWorkKey}</span>}
-        </span>
+          <span className="cap-needs-label">
+            {requestLabel}
+            {activeWorkKey && <span className="cap-needs-work"> · {activeWorkKey}</span>}
+          </span>
+        </button>
         {visibleItems.length > 1 && (
           <span className="cap-pager">
             <button
@@ -803,41 +1001,31 @@ function ComposerCaptainBanner({
         )}
         <button
           type="button"
-          className="cap-icon-btn"
-          title="Open Captain panel"
-          aria-label="Open Captain panel"
-          onClick={() => openBridge()}
-        >
-          <Icon name="PanelRight" aria-hidden />
-        </button>
-        <button
-          type="button"
-          className="cap-icon-btn"
+          className="cap-fold-btn"
           aria-expanded={!folded}
           title={folded ? 'Expand request' : 'Collapse request'}
           aria-label={folded ? 'Expand request' : 'Collapse request'}
           onClick={() => setFolded(f => !f)}
         >
-          <Icon name={folded ? 'ChevronUp' : 'ChevronDown'} aria-hidden />
+          <Icon name={folded ? 'ChevronDown' : 'ChevronUp'} aria-hidden />
         </button>
       </header>
       {!folded && (
-        <div className="cap-needs-scroll">
-          {active.kind === 'decision' ? (
-            <DecisionCardBody
-              key={active.key}
-              captainId={bridge.id}
-              decision={active.decision}
-              rpc={rpc}
-              draft={drafts[active.key] ?? ''}
-              onDraftChange={v => setDraftFor(active.key, v)}
-              onResolved={handleResolved}
-              hideWorkTag
-            />
-          ) : (
-            <CrewPromptLink interaction={active.interaction} onOpenThread={id => navigate.toThread(id)} />
-          )}
-        </div>
+        active.kind === 'decision' ? (
+          <DecisionCardBody
+            key={active.key}
+            captainId={bridge.id}
+            decision={active.decision}
+            rpc={rpc}
+            draft={drafts[active.key] ?? ''}
+            onDraftChange={v => setDraftFor(active.key, v)}
+            onResolved={handleResolved}
+            onFold={() => setFolded(true)}
+            hideWorkTag
+          />
+        ) : (
+          <CrewPromptLink interaction={active.interaction} onOpenThread={id => navigate.toThread(id)} />
+        )
       )}
     </section>
   );
@@ -1194,7 +1382,7 @@ function NotesPane({
   };
 
   return (
-    <div className="cap-scroll cap-settings-pane">
+    <div className="cap-scroll">
       {feedback && (
         <p className={feedback.isError ? 'cap-alert' : 'cap-status-note'} role={feedback.isError ? 'alert' : 'status'}>
           {feedback.text}
@@ -1604,7 +1792,6 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
                         decision={entry.decision}
                         rpc={rpc}
                         onResolved={() => markResolved(entry.key)}
-                        allowWithdraw
                       />
                     ) : (
                       <CrewPromptLink interaction={entry.interaction} onOpenThread={id => navigate.toThread(id)} />
