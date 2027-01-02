@@ -1134,4 +1134,47 @@ describe('CaptainService acceptance invariants', () => {
     assert.match(h.wakes.at(-1)?.text ?? '', /\[CARD\].*Deploy staging build\?/);
     h.service.dispose();
   });
+
+  it('keeps single ownership on adopt after demote, withdraws effect-only Stop cards on release, and untags crew when a Captain is archived', async () => {
+    const h = makeHarness();
+    const cap1 = 'thr_cap_21a' as ThreadId;
+    const cap2 = 'thr_cap_21b' as ThreadId;
+    const p1 = await h.service.executeCaptainTool(cap1, { action: 'promote', title: 'C1' });
+    const c1 = p1.data!.captainId as CaptainId;
+
+    // 1) Effect-only Stop card (no card-level workKey) is withdrawn when work item is released, never hitting a replacement worker
+    await h.service.executeCaptainTool(cap1, { action: 'dispatch', workKey: 'a', title: 'A1', doneWhen: 'ok', prompt: 'go' });
+    const stopCard = await h.service.executeCaptainTool(cap1, {
+      action: 'decide',
+      title: 'Stop A?',
+      summary: 'Test',
+      options: [{ id: 'stop-a', label: 'Stop', follows: 'Stops A', effect: { kind: 'stop_work', workKey: 'a' } }],
+    });
+    await h.service.executeCaptainTool(cap1, { action: 'release', workKey: 'a' });
+    await h.service.executeCaptainTool(cap1, { action: 'dispatch', workKey: 'a', title: 'A2', doneWhen: 'ok', prompt: 'go' });
+    const staleAns = await h.service.answerDecision({
+      captainId: c1,
+      decisionId: stopCard.data!.decisionId as DecisionId,
+      expectedRevision: 1,
+      optionId: 'stop-a',
+    });
+    assert.equal(staleAns.ok, false);
+    assert.equal(h.stopped.length, 0);
+
+    // 2) Adopting a thread from a demoted Captain detaches the old ledger row so crew_report routes to the new owner
+    const workerA2 = h.spawned[1]!.id;
+    await h.service.demote(c1);
+    await h.service.executeCaptainTool(cap2, { action: 'promote', title: 'C2' });
+    const adopted = await h.service.executeCaptainTool(cap2, { action: 'adopt', threadId: workerA2, workKey: 'adopted-a2' });
+    assert.equal(adopted.ok, true);
+    assert.equal(h.service.roleOf(workerA2).role, 'crew');
+    const rep = h.service.executeCrewReport(workerA2, { outcome: 'done', summary: 'Reported to new Captain' });
+    assert.equal(rep.ok, true);
+
+    // 3) Archiving a Captain demotes it and releases its crew role
+    h.service.onThreadGone(cap2);
+    await Promise.resolve();
+    assert.equal(h.service.roleOf(workerA2).role, 'none');
+    h.service.dispose();
+  });
 });

@@ -253,7 +253,10 @@ export default function plugin(bb: BbPluginApi) {
     },
 
     async stop(threadId) {
-      await bb.sdk.threads.stop({ threadId });
+      const res = await bb.sdk.threads.stop({ threadId });
+      if (res.status === 'stopping') {
+        throw new Error('Thread is still stopping and has not confirmed idle yet.');
+      }
     },
 
     async readOutput(threadId) {
@@ -280,11 +283,14 @@ export default function plugin(bb: BbPluginApi) {
     async findCrewByWorkKey(captainId, workKey) {
       try {
         const list = await bb.sdk.threads.list({ archived: false, limit: 100 });
-        const found = list.find(t => {
-          const meta = 'pluginMetadata' in t && isRecord(t.pluginMetadata) ? t.pluginMetadata : null;
-          return meta?.captainId === captainId && meta?.captainWorkKey === workKey;
+        if (list.length === 0) return null;
+        const { threads } = await bb.sdk.threads.experimental_listPluginMetadata({
+          threadIds: list.map(t => t.id),
         });
-        return found ? found.id : null;
+        const hit = threads.find(
+          t => t.metadata.captainId === captainId && t.metadata.captainWorkKey === workKey,
+        );
+        return hit ? hit.threadId : null;
       } catch {
         return null;
       }

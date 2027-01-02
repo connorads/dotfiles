@@ -675,6 +675,14 @@ export function createCaptainService(deps: ServiceDeps) {
     }
     const info = await agents.getThreadInfo(threadId);
     if (!info) return { ok: false, text: `Thread ${threadId} not found.` };
+    // A demoted Captain keeps its ledger row; detach it so the adopted thread has a single active owner.
+    if (existingOwner) {
+      store.updateWorkItem(existingOwner.captainId, existingOwner.key, {
+        threadId: null,
+        workState: 'dropped',
+        updatedAt: now(),
+      });
+    }
     const obs = await agents.observe(threadId);
     const derivedKey = rawKey ?? `adopted-${threadId.replace(/[^a-z0-9]/gi, '').slice(-10).toLowerCase()}`;
     const parsedKey = parseWorkKey(derivedKey);
@@ -728,9 +736,12 @@ export function createCaptainService(deps: ServiceDeps) {
       prState: item.prState === 'watching' ? 'closed' : item.prState,
       updatedAt: ts,
     });
-    // Withdraw any open decisions tied to the released work item so answering them cannot resurrect it.
+    // Withdraw any open decisions tied to the released work item (by card workKey or any option effect) so answering them cannot hit a replacement worker.
     for (const openDec of store.listOpenDecisions(captain.id)) {
-      if (openDec.workKey === item.key) {
+      const targetsReleased =
+        openDec.workKey === item.key
+        || openDec.options.some(o => o.effect && 'workKey' in o.effect && o.effect.workKey === item.key);
+      if (targetsReleased) {
         store.updateDecision(openDec.id, {
           status: 'withdrawn',
           answeredNote: `Withdrawn automatically when work item \`${item.key}\` was released.`,
@@ -1605,9 +1616,7 @@ export function createCaptainService(deps: ServiceDeps) {
   function onThreadGone(threadId: ThreadId) {
     const captain = store.getCaptainByThread(threadId);
     if (captain && captain.demotedAt === null) {
-      clearTimer(captain.id);
-      store.updateCaptain(captain.id, { demotedAt: now(), wakeDueAt: null, updatedAt: now() });
-      changed(captain.id);
+      void demote(captain.id);
       return;
     }
     const item = store.findWorkItemByThread(threadId);
