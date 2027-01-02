@@ -1177,4 +1177,47 @@ describe('CaptainService acceptance invariants', () => {
     assert.equal(h.service.roleOf(workerA2).role, 'none');
     h.service.dispose();
   });
+
+  it('retries failed PR notices after head move, delivers simultaneous CI and conflict notices, scopes dedupe keys per Captain, and warns after 60 poll misses', async () => {
+    const h = makeHarness();
+    const cap1 = 'thr_cap_22a' as ThreadId;
+    const cap2 = 'thr_cap_22b' as ThreadId;
+    const p1 = await h.service.executeCaptainTool(cap1, { action: 'promote', title: 'PR1' });
+    const c1 = p1.data!.captainId as CaptainId;
+    await h.service.executeCaptainTool(cap2, { action: 'promote', title: 'PR2' });
+
+    await h.service.executeCaptainTool(cap1, { action: 'dispatch', workKey: 'w1', title: 'W1', doneWhen: 'ok', prompt: 'go' });
+    await h.service.executeCaptainTool(cap2, { action: 'dispatch', workKey: 'w2', title: 'W2', doneWhen: 'ok', prompt: 'go' });
+    const prUrl = 'https://github.com/acme/repo/pull/950';
+    h.service.executeCrewReport(h.spawned[0]!.id, { outcome: 'pr_opened', summary: 'PR 950', prUrl });
+    h.service.executeCrewReport(h.spawned[1]!.id, { outcome: 'pr_opened', summary: 'PR 950', prUrl });
+
+    // 1) Two Captains watching the same PR both receive CI failure + simultaneous conflict on the next poll
+    h.prSnapshots.set(prUrl, {
+      url: prUrl, owner: 'acme', repo: 'repo', number: 950, authorLogin: 'alice',
+      state: 'OPEN', isDraft: false, headSha: 'sha_a', mergeable: 'CONFLICTING', checks: 'failing', comments: [],
+    });
+    assert.equal(await h.service.pollPullRequests(), 2);
+    assert.equal(await h.service.pollPullRequests(), 2);
+    assert.equal(h.wakes.filter(w => /merge conflicts/.test(w.text)).length, 2);
+
+    // 2) Head moves from sha_a -> sha_b with failing checks while first wake fails -> retries cleanly on next poll
+    await h.service.executeCaptainTool(cap2, { action: 'release', workKey: 'w2' });
+    h.prSnapshots.set(prUrl, {
+      url: prUrl, owner: 'acme', repo: 'repo', number: 950, authorLogin: 'alice',
+      state: 'OPEN', isDraft: false, headSha: 'sha_b', mergeable: 'MERGEABLE', checks: 'failing', comments: [],
+    });
+    h.setFailNextWake(true);
+    assert.equal(await h.service.pollPullRequests(), 0);
+    assert.equal(await h.service.pollPullRequests(), 1);
+    assert.equal(await h.service.pollPullRequests(), 0);
+
+    // 3) 60 consecutive fetch misses closes watch and enqueues a pr_notice warning
+    h.prSnapshots.delete(prUrl);
+    h.store.updateWorkItem(c1, 'w1' as WorkKey, { prConsecutiveMisses: 59, updatedAt: 2_000_000 });
+    await h.service.pollPullRequests();
+    assert.equal(h.store.getWorkItem(c1, 'w1' as WorkKey)?.prState, 'closed');
+    assert.ok(h.store.listRecentEvents(c1, 5).some(e => e.kind === 'pr_notice' && /60 consecutive polls/.test(e.summary)));
+    h.service.dispose();
+  });
 });

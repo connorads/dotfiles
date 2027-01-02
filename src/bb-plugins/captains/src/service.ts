@@ -1420,16 +1420,7 @@ export function createCaptainService(deps: ServiceDeps) {
           if (opt.effect?.kind !== 'merge_pr') continue;
           const targetItem = store.getWorkItem(captain.id, opt.effect.workKey);
           if (targetItem?.prUrl && !targetItem.prHeadSha) {
-            const snap = await prPoller.fetchSnapshot(targetItem.prUrl).catch(() => null);
-            if (snap) {
-              store.updateWorkItem(captain.id, targetItem.key, {
-                prHeadSha: snap.headSha,
-                prIsDraft: snap.isDraft,
-                prChecksStatus: snap.checks,
-                prMergeable: snap.mergeable === 'MERGEABLE' ? 'mergeable' : snap.mergeable === 'CONFLICTING' ? 'conflicting' : 'unknown',
-                updatedAt: now(),
-              });
-            }
+            await pollPullRequests();
           }
         }
         return upsertDecision(captain, 'captain', {
@@ -1779,6 +1770,7 @@ export function createCaptainService(deps: ServiceDeps) {
     const watching = store.listWatchingPrItems();
     if (watching.length === 0) return 0;
     const viewerLogin = await prPoller.viewerLogin();
+    if (!viewerLogin) return 0;
     let noticesSent = 0;
 
     for (const item of watching.slice(0, 30)) {
@@ -1796,6 +1788,15 @@ export function createCaptainService(deps: ServiceDeps) {
           ...(misses >= 60 ? { prState: 'closed' } : {}),
           updatedAt: ts,
         });
+        if (misses >= 60) {
+          enqueueCaptainEvent({
+            captainId: item.captainId,
+            kind: 'pr_notice',
+            workKey: item.key,
+            urgent: false,
+            summary: `Stopped watching ${item.prUrl}: GitHub could not be read for ${misses} consecutive polls. Check its real state manually.`,
+          });
+        }
         continue;
       }
 
@@ -1823,7 +1824,8 @@ export function createCaptainService(deps: ServiceDeps) {
 
       const evaluation = evaluatePrSnapshot({ item: currentItem, snapshot, viewerLogin, writersWithAccess: writers });
       const notice = evaluation.notice;
-      const alreadySent = notice ? store.hasDedupeKey(notice.dedupeKey) : false;
+      const scopedDedupeKey = notice ? `${item.captainId}:${item.key}:${notice.dedupeKey}` : null;
+      const alreadySent = scopedDedupeKey ? store.hasDedupeKey(scopedDedupeKey) : false;
       const nextReviewRounds =
         notice?.kind === 'maintainer_review' && !alreadySent ? currentItem.reviewRounds + 1 : currentItem.reviewRounds;
       const reviewCapExceeded = notice?.kind === 'maintainer_review' && nextReviewRounds > REVIEW_ROUND_CAP;
@@ -1851,12 +1853,18 @@ export function createCaptainService(deps: ServiceDeps) {
       }
 
       let delivered = false;
-      if (notice && !alreadySent) {
+      if (notice && scopedDedupeKey && !alreadySent) {
         delivered = await deliverPrNotice({ item: currentItem, snapshot, notice, nextReviewRounds, reviewCapExceeded });
         if (delivered) {
-          store.claimDedupeKey(notice.dedupeKey, ts);
+          store.claimDedupeKey(scopedDedupeKey, ts);
           noticesSent += 1;
         }
+      }
+
+      // Re-verify ownership and PR URL after delivery in case the work item switched PRs mid-await.
+      const afterDelivery = store.getWorkItem(item.captainId, item.key);
+      if (!afterDelivery || afterDelivery.workState === 'dropped' || afterDelivery.prUrl !== item.prUrl) {
+        continue;
       }
 
       // Only spend wake caps and commit failing-check/comment cursors when delivery succeeded (or no notice needed).
@@ -1864,7 +1872,7 @@ export function createCaptainService(deps: ServiceDeps) {
       store.updateWorkItem(
         item.captainId,
         item.key,
-        prEvaluationToPatch({ evaluation, currentItem, delivered, deliveryFailed, nextReviewRounds, now: ts }),
+        prEvaluationToPatch({ evaluation, currentItem: afterDelivery, delivered, deliveryFailed, nextReviewRounds, now: ts }),
       );
       changed(item.captainId);
     }

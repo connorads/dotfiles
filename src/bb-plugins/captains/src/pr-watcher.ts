@@ -157,6 +157,8 @@ export function evaluatePrSnapshot(params: {
       const capReached = nextCiWakes >= PR_CI_WAKE_CAP;
       return {
         ...base,
+        // Emit one notice per poll: keep a simultaneous conflict uncommitted so the next poll reports it.
+        nextMergeable: nextMergeable === 'conflicting' ? 'unknown' : nextMergeable,
         nextCiWakes,
         notice: {
           kind: 'ci_failed',
@@ -183,6 +185,8 @@ export function evaluatePrSnapshot(params: {
       const capReached = nextCiWakes >= PR_CI_WAKE_CAP;
       return {
         ...base,
+        // Emit one notice per poll: keep a simultaneous conflict uncommitted so the next poll reports it.
+        nextMergeable: nextMergeable === 'conflicting' ? 'unknown' : nextMergeable,
         nextCiWakes,
         notice: {
           kind: 'merge_conflict',
@@ -257,7 +261,7 @@ export function prEvaluationToPatch(input: {
     prState: evaluation.nextPrState,
     prChecksStatus: deliveryFailed ? currentItem.prChecksStatus : evaluation.nextChecksStatus,
     prMergeable: deliveryFailed ? currentItem.prMergeable : evaluation.nextMergeable,
-    prHeadSha: evaluation.nextHeadSha,
+    prHeadSha: deliveryFailed ? currentItem.prHeadSha : evaluation.nextHeadSha,
     prIsDraft: evaluation.nextIsDraft,
     prCiWakes: delivered ? evaluation.nextCiWakes : currentItem.prCiWakes,
     prReviewWakes: delivered ? evaluation.nextReviewWakes : currentItem.prReviewWakes,
