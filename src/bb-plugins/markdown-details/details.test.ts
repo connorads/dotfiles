@@ -225,26 +225,25 @@ describe('mountMarkdownDetails', () => {
     expect(setSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('isolates nested [data-timeline-row-id] rows and preserves ordinals across in-place stream merge', async () => {
+  it('isolates nested [data-timeline-row-id] rows and restores open state after virtualised remount', async () => {
     const store = createDetailsStateStore();
     mount({ store });
 
-    // Outer row containing a split streaming preview AND a nested timeline row.
     const outer = document.createElement('div');
     outer.setAttribute('data-timeline-row-id', 'outer-row');
-    const settled = document.createElement('div');
-    settled.setAttribute('data-markdown-preview', 'true');
-    settled.innerHTML = `<details id="o0"><summary>Check</summary><p>Settled</p></details>`;
-    const tail = document.createElement('div');
-    tail.setAttribute('data-markdown-preview', 'true');
-    tail.innerHTML = `<details id="o1"><summary>Check</summary><p>Tail</p></details>`;
+    const preview = document.createElement('div');
+    preview.setAttribute('data-markdown-preview', 'true');
+    preview.innerHTML = `
+      <details id="o0"><summary>Check</summary><p>First</p></details>
+      <details id="o1"><summary>Check</summary><p>Second</p></details>
+    `;
     const inner = document.createElement('div');
     inner.setAttribute('data-timeline-row-id', 'inner-row');
     const innerPreview = document.createElement('div');
     innerPreview.setAttribute('data-markdown-preview', 'true');
     innerPreview.innerHTML = `<details id="i0"><summary>Check</summary><p>Nested row</p></details>`;
     inner.appendChild(innerPreview);
-    outer.append(settled, inner, tail);
+    outer.append(preview, inner);
     document.body.appendChild(outer);
 
     simulateUserToggle(outer.querySelector('#o1') as HTMLDetailsElement, true);
@@ -253,23 +252,26 @@ describe('mountMarkdownDetails', () => {
     expect(store.get('outer-row', '1:check')).toBe(true);
     expect(store.get('inner-row', '0:check')).toBe(true);
 
-    // Simulate stream finish in-place: merge tail into settled, remove tail, remount nested row.
-    tail.remove();
-    settled.innerHTML = `
-      <details id="m0"><summary>Check</summary><p>Settled</p></details>
-      <details id="m1"><summary>Check</summary><p>Tail</p></details>
+    // Simulate virtualised eviction and remount of both outer and nested rows.
+    outer.remove();
+    const outer2 = document.createElement('div');
+    outer2.setAttribute('data-timeline-row-id', 'outer-row');
+    outer2.innerHTML = `
+      <div data-markdown-preview="true">
+        <details id="m0"><summary>Check</summary><p>First</p></details>
+        <details id="m1"><summary>Check</summary><p>Second</p></details>
+      </div>
+      <div data-timeline-row-id="inner-row">
+        <div data-markdown-preview="true"><details id="i0-new"><summary>Check</summary><p>Nested row</p></details></div>
+      </div>
     `;
-    inner.remove();
-    const inner2 = document.createElement('div');
-    inner2.setAttribute('data-timeline-row-id', 'inner-row');
-    inner2.innerHTML = `<div data-markdown-preview="true"><details id="i0-new"><summary>Check</summary><p>Nested row</p></details></div>`;
-    outer.appendChild(inner2);
+    document.body.appendChild(outer2);
 
     await new Promise(resolve => setTimeout(resolve, 0));
 
-    expect((settled.querySelector('#m0') as HTMLDetailsElement).open).toBe(false);
-    expect((settled.querySelector('#m1') as HTMLDetailsElement).open).toBe(true);
-    expect((inner2.querySelector('#i0-new') as HTMLDetailsElement).open).toBe(true);
+    expect((outer2.querySelector('#m0') as HTMLDetailsElement).open).toBe(false);
+    expect((outer2.querySelector('#m1') as HTMLDetailsElement).open).toBe(true);
+    expect((outer2.querySelector('#i0-new') as HTMLDetailsElement).open).toBe(true);
   });
 
   it('handles NaN limit, true LRU recency, already-aborted signal, double-mount and clean listener stop', () => {

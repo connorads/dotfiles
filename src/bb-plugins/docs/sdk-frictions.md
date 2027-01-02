@@ -120,19 +120,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: Retire local workaround and move entry to archive. Replace the vendored stub and call the registry hook while ChipPopover is open before retiring manual panel closure. Keep separate native-dialog keyboard modality handling separate.
 - Evidence: [ChipPopover](../chip/popover.tsx), @thread:thr_36kydsm27n
 
-### Incremental Markdown streaming splits inside open `<details>` blocks
-
-- Found: 2026-12-04, markdown-details, BB 0.50.1
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: ready-to-retire
-- Category: app-bug
-- Upstream: related [#8547](https://github.com/get-bb/bb/issues/8547) (fixed by PR #8548)
-- Wanted: Native `<details><summary>` disclosures with GitHub-style blank lines (required by CommonMark for nested Markdown lists and fenced code) stream cleanly without mid-block splits or open-state resets.
-- Gap: Fixed in BB 0.52.1. The specific mid-disclosure split is fixed in 0.52.1. Retire the obsolete two-preview workaround only. Keep independent virtualised remount persistence and separate `<details>` scroll-anchoring.
-- Workaround: [Markdown Details](../markdown-details/details.ts) keys open state monotonically across `[data-timeline-row-id]` (spanning both previews) and restores explicit user toggles on merge and virtualised remount; final settled Markdown heals once streaming finishes. Retirement: Markdown Details still stores user toggles by row, ordinal and summary. Its test simulates the historical settled and tail merge. Retain the shared store for remounts.
-- Ask: Retire local workaround and move entry to archive. Markdown Details still stores user toggles by row, ordinal and summary. Its test simulates the historical settled and tail merge. Retain the shared store for remounts.
-- Evidence: Installed BB 0.50.1 `thread-detail-BHTBAR-8.js` (`incrementalBlocks` splitter) and [Markdown Details](../markdown-details/details.test.ts).
-
 ## Open: SDK gaps
 
 ### No call returns a rendered Mermaid SVG

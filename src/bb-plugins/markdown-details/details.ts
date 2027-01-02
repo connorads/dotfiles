@@ -312,8 +312,8 @@ function ownRowDetails(row: Element): HTMLDetailsElement[] {
 
 /**
  * Resolves a stable key scoped to the nearest `[data-timeline-row-id]` so
- * split settled+streaming previews share one monotonic ordinal sequence while
- * nested timeline rows remain isolated from outer rows.
+ * virtualised row remounts restore user toggles while nested timeline rows
+ * stay isolated from outer rows.
  */
 function resolveDetailsKey(details: HTMLDetailsElement): { rowId: string; itemKey: string } | null {
   if (!details.closest('[data-markdown-preview]')) return null;
