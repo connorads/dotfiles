@@ -42,7 +42,7 @@ import type {
   WorkItemView,
 } from './format.ts';
 import { resolveSharedModel } from './format.ts';
-import { evaluatePrSnapshot, parseGitHubPrUrl, type PrPoller } from './pr-watcher.ts';
+import { evaluatePrSnapshot, parseGitHubPrUrl, prEvaluationToPatch, type PrPoller } from './pr-watcher.ts';
 import { buildCaptainInstructions, buildCrewInstructions, DEFAULT_CAPTAIN_RULES, DEFAULT_CREW_RULES, renderWakeDigest } from './prompts.ts';
 import type { CaptainStore } from './store.ts';
 import type { CaptainToolInput, CrewMemoryToolInput, CrewReportToolInput } from './tool.ts';
@@ -198,8 +198,6 @@ export function createCaptainService(deps: ServiceDeps) {
     }
 
     flushing.add(captainId);
-    const ts = now();
-    store.updateCaptain(captainId, { wakeInFlightSeq: plan.upToSeq, updatedAt: ts });
 
     try {
       // Re-verify failure events before waking so BB auto-retries don't trigger duplicate replacement threads
@@ -233,7 +231,6 @@ export function createCaptainService(deps: ServiceDeps) {
       const latestAfter = store.listEventsAfter(captainId, plan.upToSeq, 1);
       store.updateCaptain(captainId, {
         wakeCursor: plan.upToSeq,
-        wakeInFlightSeq: null,
         wakeDueAt: latestAfter.length > 0 ? now() + captain.settleMs : null,
         updatedAt: now(),
       });
@@ -243,7 +240,6 @@ export function createCaptainService(deps: ServiceDeps) {
     } catch (err) {
       log(`captains: wake delivery failed for ${captainId}: ${String(err)}`);
       store.updateCaptain(captainId, {
-        wakeInFlightSeq: null,
         wakeDueAt: now() + 15_000,
         updatedAt: now(),
       });
@@ -321,7 +317,6 @@ export function createCaptainService(deps: ServiceDeps) {
       settledAt: null,
       wakeCursor: 0,
       wakeDueAt: null,
-      wakeInFlightSeq: null,
       maxCrew: cfg.maxCrew || DEFAULT_MAX_CREW,
       settleMs: cfg.settleMs || DEFAULT_SETTLE_MS,
       maxHoldMs: cfg.maxHoldMs || DEFAULT_MAX_HOLD_MS,
@@ -371,6 +366,62 @@ export function createCaptainService(deps: ServiceDeps) {
 
   /* --------------------------- Crew & Work Ledger --------------------------- */
 
+  function makeWorkItem(
+    overrides: Pick<WorkItem, 'captainId' | 'key' | 'title' | 'doneWhen' | 'isolation' | 'threadState'>
+      & Partial<WorkItem>,
+    ts: number,
+  ): WorkItem {
+    return {
+      brief: '',
+      baseBranch: null,
+      providerId: null,
+      model: null,
+      threadId: null,
+      lastActiveAt: ts,
+      lastError: null,
+      quietNotifiedAt: null,
+      workState: 'open',
+      declaredStanding: null,
+      lastSummary: null,
+      proof: null,
+      reviewRounds: 0,
+      settledAt: null,
+      prState: 'none',
+      prUrl: null,
+      prNumber: null,
+      prIsDraft: false,
+      prHeadSha: null,
+      prChecksStatus: 'unknown',
+      prMergeable: 'unknown',
+      prCiWakes: 0,
+      prReviewWakes: 0,
+      prLastCommentAt: null,
+      prConsecutiveMisses: 0,
+      createdAt: ts,
+      updatedAt: ts,
+      ...overrides,
+    };
+  }
+
+  function finishEffect(input: {
+    readonly effectId: string;
+    readonly state: 'succeeded' | 'failed' | 'unknown';
+    readonly note: string;
+    readonly result?: Record<string, unknown>;
+    readonly error?: string;
+  }): { effectNote: string; effectFailure: string | null } {
+    store.updateEffect(input.effectId, {
+      state: input.state,
+      ...(input.result ? { result: input.result } : {}),
+      ...(input.error ? { error: input.error } : {}),
+      updatedAt: now(),
+    });
+    return {
+      effectNote: input.note,
+      effectFailure: input.state === 'succeeded' ? null : (input.error ?? input.note.trim()),
+    };
+  }
+
   async function dispatchCrew(captain: Captain, input: {
     readonly workKey: string;
     readonly title: string;
@@ -405,41 +456,21 @@ export function createCaptainService(deps: ServiceDeps) {
       };
     }
 
-    const newItem: WorkItem = {
-      captainId: captain.id,
-      key: workKey,
-      title: input.title.trim(),
-      doneWhen: input.doneWhen.trim(),
-      brief: input.prompt.trim(),
-      isolation: input.isolation,
-      baseBranch: input.baseBranch,
-      providerId: input.providerId,
-      model: input.model,
-      threadId: null,
-      threadState: 'spawning',
-      lastActiveAt: ts,
-      lastError: null,
-      quietNotifiedAt: null,
-      workState: 'open',
-      declaredStanding: null,
-      lastSummary: null,
-      proof: null,
-      reviewRounds: 0,
-      settledAt: null,
-      prState: 'none',
-      prUrl: null,
-      prNumber: null,
-      prIsDraft: false,
-      prHeadSha: null,
-      prChecksStatus: 'unknown',
-      prMergeable: 'unknown',
-      prCiWakes: 0,
-      prReviewWakes: 0,
-      prLastCommentAt: null,
-      prConsecutiveMisses: 0,
-      createdAt: ts,
-      updatedAt: ts,
-    };
+    const newItem = makeWorkItem(
+      {
+        captainId: captain.id,
+        key: workKey,
+        title: input.title.trim(),
+        doneWhen: input.doneWhen.trim(),
+        brief: input.prompt.trim(),
+        isolation: input.isolation,
+        baseBranch: input.baseBranch,
+        providerId: input.providerId,
+        model: input.model,
+        threadState: 'spawning',
+      },
+      ts,
+    );
 
     const claim = existing
       ? (() => {
@@ -619,41 +650,21 @@ export function createCaptainService(deps: ServiceDeps) {
     if (!parsedKey.ok) return { ok: false, text: parsedKey.error };
 
     const ts = now();
-    const item: WorkItem = {
-      captainId: captain.id,
-      key: parsedKey.value,
-      title: titleOverride?.trim() || info.title || parsedKey.value,
-      doneWhen: 'Adopted existing thread - review current status and decide next step.',
-      brief: '',
-      isolation: 'adopted',
-      baseBranch: null,
-      providerId: info.providerId,
-      model: null,
-      threadId,
-      threadState: obs.state === 'working' ? 'active' : obs.state === 'failed' ? 'failed' : obs.state === 'gone' ? 'gone' : 'idle',
-      lastActiveAt: ts,
-      lastError: obs.error ?? null,
-      quietNotifiedAt: null,
-      workState: 'open',
-      declaredStanding: null,
-      lastSummary: obs.lastReply ? obs.lastReply.slice(0, 600) : null,
-      proof: null,
-      reviewRounds: 0,
-      settledAt: null,
-      prState: 'none',
-      prUrl: null,
-      prNumber: null,
-      prIsDraft: false,
-      prHeadSha: null,
-      prChecksStatus: 'unknown',
-      prMergeable: 'unknown',
-      prCiWakes: 0,
-      prReviewWakes: 0,
-      prLastCommentAt: null,
-      prConsecutiveMisses: 0,
-      createdAt: ts,
-      updatedAt: ts,
-    };
+    const item = makeWorkItem(
+      {
+        captainId: captain.id,
+        key: parsedKey.value,
+        title: titleOverride?.trim() || info.title || parsedKey.value,
+        doneWhen: 'Adopted existing thread - review current status and decide next step.',
+        isolation: 'adopted',
+        providerId: info.providerId,
+        threadId,
+        threadState: obs.state === 'working' ? 'active' : obs.state === 'failed' ? 'failed' : obs.state === 'gone' ? 'gone' : 'idle',
+        lastError: obs.error ?? null,
+        lastSummary: obs.lastReply ? obs.lastReply.slice(0, 600) : null,
+      },
+      ts,
+    );
 
     const prev = store.getWorkItem(captain.id, parsedKey.value);
     if (prev) {
@@ -920,22 +931,26 @@ export function createCaptainService(deps: ServiceDeps) {
           standing: effect.standing,
           summary: `Human chose "${option.label}"`,
         });
-        if (res.ok) {
-          store.updateEffect(effectId, { state: 'succeeded', result: { standing: effect.standing }, updatedAt: now() });
-          return { effectNote: ` Applied host effect: settled \`${effect.workKey}\` as ${effect.standing}.`, effectFailure: null };
-        }
-        store.updateEffect(effectId, { state: 'failed', error: res.text, updatedAt: now() });
-        return { effectNote: ` Host settle failed: ${res.text}`, effectFailure: res.text };
+        return res.ok
+          ? finishEffect({
+              effectId,
+              state: 'succeeded',
+              result: { standing: effect.standing },
+              note: ` Applied host effect: settled \`${effect.workKey}\` as ${effect.standing}.`,
+            })
+          : finishEffect({ effectId, state: 'failed', error: res.text, note: ` Host settle failed: ${res.text}` });
       }
 
       if (effect.kind === 'stop_work') {
         const res = await stopCrew(captain, effect.workKey);
-        if (res.ok) {
-          store.updateEffect(effectId, { state: 'succeeded', result: { stopped: true }, updatedAt: now() });
-          return { effectNote: ` Applied host effect: stopped \`${effect.workKey}\`.`, effectFailure: null };
-        }
-        store.updateEffect(effectId, { state: 'failed', error: res.text, updatedAt: now() });
-        return { effectNote: ` Host stop failed: ${res.text}`, effectFailure: res.text };
+        return res.ok
+          ? finishEffect({
+              effectId,
+              state: 'succeeded',
+              result: { stopped: true },
+              note: ` Applied host effect: stopped \`${effect.workKey}\`.`,
+            })
+          : finishEffect({ effectId, state: 'failed', error: res.text, note: ` Host stop failed: ${res.text}` });
       }
 
       if (effect.kind === 'apply_rule') {
@@ -943,8 +958,7 @@ export function createCaptainService(deps: ServiceDeps) {
         const expected = effect.expectedRevision;
         if (expected === undefined) {
           const err = 'Missing expected rules revision.';
-          store.updateEffect(effectId, { state: 'failed', error: err, updatedAt: now() });
-          return { effectNote: ` Host rule update failed: ${err}`, effectFailure: err };
+          return finishEffect({ effectId, state: 'failed', error: err, note: ` Host rule update failed: ${err}` });
         }
         const nextCap = effect.target === 'captain' ? effect.content : fresh.rulesCaptain;
         const nextCrew = effect.target === 'crew' ? effect.content : fresh.rulesCrew;
@@ -956,50 +970,46 @@ export function createCaptainService(deps: ServiceDeps) {
           now: now(),
         });
         if (saved.ok) {
-          store.updateEffect(effectId, { state: 'succeeded', result: { target: effect.target, revision: saved.revision }, updatedAt: now() });
-          return {
-            effectNote: ` Applied host effect: updated ${effect.target === 'captain' ? 'CAPTAIN.md' : 'CREW.md'} (rev ${saved.revision}).`,
-            effectFailure: null,
-          };
+          return finishEffect({
+            effectId,
+            state: 'succeeded',
+            result: { target: effect.target, revision: saved.revision },
+            note: ` Applied host effect: updated ${effect.target === 'captain' ? 'CAPTAIN.md' : 'CREW.md'} (rev ${saved.revision}).`,
+          });
         }
         const err = `Rules changed concurrently (current rev ${saved.currentRevision}).`;
-        store.updateEffect(effectId, { state: 'failed', error: err, updatedAt: now() });
-        return { effectNote: ` Host rule update failed: ${err}`, effectFailure: err };
+        return finishEffect({ effectId, state: 'failed', error: err, note: ` Host rule update failed: ${err}` });
       }
 
       const item = store.getWorkItem(captain.id, effect.workKey);
       const effectPr = parseGitHubPrUrl(effect.prUrl)?.canonicalUrl;
       if (!item || item.workState === 'dropped' || !item.prUrl || !effectPr || item.prUrl !== effectPr || (decision.prUrl && decision.prUrl !== effectPr)) {
         const err = `Refused merge: work item \`${effect.workKey}\` PR (${item?.prUrl ?? 'none'}) does not match card/effect PR (${effect.prUrl}).`;
-        store.updateEffect(effectId, { state: 'failed', error: err, updatedAt: now() });
-        return { effectNote: ` Host PR merge refused: ${err}`, effectFailure: err };
+        return finishEffect({ effectId, state: 'failed', error: err, note: ` Host PR merge refused: ${err}` });
       }
       if (!effect.expectedHeadSha) {
         const err = 'Refused merge: decision has no pinned head commit SHA. Ask the Captain to open a fresh merge card.';
-        store.updateEffect(effectId, { state: 'failed', error: err, updatedAt: now() });
-        return { effectNote: ` Host PR merge refused: ${err}`, effectFailure: err };
+        return finishEffect({ effectId, state: 'failed', error: err, note: ` Host PR merge refused: ${err}` });
       }
       if (item.prHeadSha && item.prHeadSha !== effect.expectedHeadSha) {
         const err = `Refused merge: PR head moved from ${effect.expectedHeadSha.slice(0, 7)} to ${item.prHeadSha.slice(0, 7)}. Review the updated card before merging.`;
-        store.updateEffect(effectId, { state: 'failed', error: err, updatedAt: now() });
-        return { effectNote: ` Host PR merge refused: ${err}`, effectFailure: err };
+        return finishEffect({ effectId, state: 'failed', error: err, note: ` Host PR merge refused: ${err}` });
       }
       const merged = await prPoller.mergePullRequest(item.prUrl, effect.expectedHeadSha);
       if (!merged.ok) {
-        const state = merged.unknown ? 'unknown' : 'failed';
-        store.updateEffect(effectId, { state, error: merged.error, updatedAt: now() });
-        return {
-          effectNote: merged.unknown
+        return finishEffect({
+          effectId,
+          state: merged.unknown ? 'unknown' : 'failed',
+          error: merged.error,
+          note: merged.unknown
             ? ` Host PR merge state is UNKNOWN (${merged.error}); verify on GitHub before retrying.`
             : ` Host PR merge failed: ${merged.error}`,
-          effectFailure: merged.error,
-        };
+        });
       }
       const verified = await prPoller.fetchSnapshot(item.prUrl).catch(() => null);
       if (!verified) {
         const err = 'gh pr merge succeeded but follow-up GitHub verification failed; check PR state before retrying.';
-        store.updateEffect(effectId, { state: 'unknown', error: err, updatedAt: now() });
-        return { effectNote: ` ${err}`, effectFailure: err };
+        return finishEffect({ effectId, state: 'unknown', error: err, note: ` ${err}` });
       }
       if (verified.state === 'MERGED') {
         const latestAfterMerge = store.getWorkItem(captain.id, effect.workKey);
@@ -1007,19 +1017,23 @@ export function createCaptainService(deps: ServiceDeps) {
           store.updateWorkItem(captain.id, effect.workKey, { prState: 'merged', prHeadSha: verified.headSha, updatedAt: now() });
         }
         store.closeOpenDecisionsForPr(captain.id, item.prUrl, now());
-        store.updateEffect(effectId, { state: 'succeeded', result: { stdout: merged.stdout, prState: 'MERGED', headSha: verified.headSha }, updatedAt: now() });
-        return { effectNote: ` Host merged PR: ${merged.stdout}`, effectFailure: null };
+        return finishEffect({
+          effectId,
+          state: 'succeeded',
+          result: { stdout: merged.stdout, prState: 'MERGED', headSha: verified.headSha },
+          note: ` Host merged PR: ${merged.stdout}`,
+        });
       }
-      store.updateEffect(effectId, { state: 'succeeded', result: { stdout: merged.stdout, prState: verified.state }, updatedAt: now() });
-      return {
-        effectNote: ` Merge accepted by GitHub (PR is still ${verified.state}, e.g. queued/auto-merge); PR watch remains active.`,
-        effectFailure: null,
-      };
+      return finishEffect({
+        effectId,
+        state: 'succeeded',
+        result: { stdout: merged.stdout, prState: verified.state },
+        note: ` Merge accepted by GitHub (PR is still ${verified.state}, e.g. queued/auto-merge); PR watch remains active.`,
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const failure = `Host effect state is UNKNOWN (${msg}); inspect before retrying.`;
-      store.updateEffect(effectId, { state: 'unknown', error: msg, updatedAt: now() });
-      return { effectNote: ` ${failure}`, effectFailure: failure };
+      return finishEffect({ effectId, state: 'unknown', error: msg, note: ` ${failure}` });
     }
   }
 
@@ -1626,9 +1640,6 @@ export function createCaptainService(deps: ServiceDeps) {
 
     // 2) Reconcile active captains, crew states, and persisted wake deadlines
     for (const captain of store.listActiveCaptains()) {
-      if (captain.wakeInFlightSeq !== null) {
-        store.updateCaptain(captain.id, { wakeInFlightSeq: null, wakeDueAt: ts, updatedAt: ts });
-      }
       for (const item of store.listWorkItems(captain.id)) {
         if (!item.threadId || item.workState === 'dropped') continue;
         const obs = await agents.observe(item.threadId).catch(() => null);
@@ -1805,19 +1816,11 @@ export function createCaptainService(deps: ServiceDeps) {
 
       // Only spend wake caps and commit failing-check/comment cursors when delivery succeeded (or no notice needed).
       const deliveryFailed = Boolean(notice && !alreadySent && !delivered);
-      store.updateWorkItem(item.captainId, item.key, {
-        prState: evaluation.nextPrState,
-        prChecksStatus: deliveryFailed ? currentItem.prChecksStatus : evaluation.nextChecksStatus,
-        prMergeable: deliveryFailed ? currentItem.prMergeable : evaluation.nextMergeable,
-        prHeadSha: evaluation.nextHeadSha,
-        prIsDraft: evaluation.nextIsDraft,
-        prCiWakes: delivered ? evaluation.nextCiWakes : currentItem.prCiWakes,
-        prReviewWakes: delivered ? evaluation.nextReviewWakes : currentItem.prReviewWakes,
-        prLastCommentAt: delivered ? evaluation.nextLastCommentAt : currentItem.prLastCommentAt,
-        prConsecutiveMisses: 0,
-        reviewRounds: delivered ? nextReviewRounds : currentItem.reviewRounds,
-        updatedAt: ts,
-      });
+      store.updateWorkItem(
+        item.captainId,
+        item.key,
+        prEvaluationToPatch({ evaluation, currentItem, delivered, deliveryFailed, nextReviewRounds, now: ts }),
+      );
       changed(item.captainId);
     }
 

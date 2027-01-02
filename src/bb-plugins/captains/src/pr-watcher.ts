@@ -243,6 +243,31 @@ export function evaluatePrSnapshot(params: {
   return { ...base, notice: null };
 }
 
+/** Converts a PR evaluation into a WorkItem patch, committing caps/cursors only on accepted delivery. */
+export function prEvaluationToPatch(input: {
+  readonly evaluation: PrEvaluation;
+  readonly currentItem: WorkItem;
+  readonly delivered: boolean;
+  readonly deliveryFailed: boolean;
+  readonly nextReviewRounds: number;
+  readonly now: number;
+}): Partial<WorkItem> {
+  const { evaluation, currentItem, delivered, deliveryFailed, nextReviewRounds, now } = input;
+  return {
+    prState: evaluation.nextPrState,
+    prChecksStatus: deliveryFailed ? currentItem.prChecksStatus : evaluation.nextChecksStatus,
+    prMergeable: deliveryFailed ? currentItem.prMergeable : evaluation.nextMergeable,
+    prHeadSha: evaluation.nextHeadSha,
+    prIsDraft: evaluation.nextIsDraft,
+    prCiWakes: delivered ? evaluation.nextCiWakes : currentItem.prCiWakes,
+    prReviewWakes: delivered ? evaluation.nextReviewWakes : currentItem.prReviewWakes,
+    prLastCommentAt: delivered ? evaluation.nextLastCommentAt : currentItem.prLastCommentAt,
+    prConsecutiveMisses: 0,
+    reviewRounds: delivered ? nextReviewRounds : currentItem.reviewRounds,
+    updatedAt: now,
+  };
+}
+
 /* ------------------------------ gh CLI adapter ------------------------------ */
 
 export interface PrPoller {

@@ -52,12 +52,11 @@ export interface WakeFlushPlan {
  * Never skips earlier events when an urgent event arrives - everything up to the latest seq delivers in order.
  */
 export function planWakeFlush(
-  captain: Pick<Captain, 'demotedAt' | 'wakeCursor' | 'wakeDueAt' | 'wakeInFlightSeq'>,
+  captain: Pick<Captain, 'demotedAt' | 'wakeCursor' | 'wakeDueAt'>,
   undelivered: readonly CaptainEvent[],
   now: number,
 ): WakeFlushPlan {
   if (captain.demotedAt !== null) return { shouldFlush: false, upToSeq: null, events: [] };
-  if (captain.wakeInFlightSeq !== null) return { shouldFlush: false, upToSeq: null, events: [] };
   const pending = undelivered.filter(e => e.seq > captain.wakeCursor);
   if (pending.length === 0) return { shouldFlush: false, upToSeq: null, events: [] };
   const hasUrgent = pending.some(e => e.urgent);

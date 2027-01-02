@@ -362,7 +362,6 @@ function toCaptain(raw: unknown): Captain {
     settledAt: r.settled_at,
     wakeCursor: r.wake_cursor,
     wakeDueAt: r.wake_due_at,
-    wakeInFlightSeq: r.wake_in_flight_seq,
     maxCrew: r.max_crew,
     settleMs: r.settle_ms,
     maxHoldMs: r.max_hold_ms,
@@ -506,7 +505,7 @@ export interface CaptainStore {
   getCaptain(id: CaptainId): Captain | null;
   getCaptainByThread(threadId: ThreadId): Captain | null;
   listActiveCaptains(): Captain[];
-  updateCaptain(id: CaptainId, patch: Partial<Pick<Captain, 'title' | 'statusLine' | 'settledAt' | 'wakeCursor' | 'wakeDueAt' | 'wakeInFlightSeq' | 'maxCrew' | 'demotedAt' | 'updatedAt'>>): void;
+  updateCaptain(id: CaptainId, patch: Partial<Pick<Captain, 'title' | 'statusLine' | 'settledAt' | 'wakeCursor' | 'wakeDueAt' | 'maxCrew' | 'demotedAt' | 'updatedAt'>>): void;
   updateRulesCas(input: {
     readonly id: CaptainId;
     readonly expectedRevision: number;
@@ -590,7 +589,7 @@ export function createStore(db: Sql): CaptainStore {
           memory, memory_revision, created_at, updated_at, demoted_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
-        c.id, c.threadId, c.title, c.statusLine, c.settledAt, c.wakeCursor, c.wakeDueAt, c.wakeInFlightSeq,
+        c.id, c.threadId, c.title, c.statusLine, c.settledAt, c.wakeCursor, c.wakeDueAt, null,
         c.maxCrew, c.settleMs, c.maxHoldMs, c.rulesCaptain, c.rulesCrew, c.rulesRevision,
         c.memory, c.memoryRevision, c.createdAt, c.updatedAt, c.demotedAt,
       );
@@ -617,11 +616,11 @@ export function createStore(db: Sql): CaptainStore {
       db.prepare(
         `UPDATE captains SET
           title = ?, status_line = ?, settled_at = ?, wake_cursor = ?, wake_due_at = ?,
-          wake_in_flight_seq = ?, max_crew = ?, demoted_at = ?, updated_at = ?
+          max_crew = ?, demoted_at = ?, updated_at = ?
          WHERE id = ?`,
       ).run(
         next.title, next.statusLine, next.settledAt, next.wakeCursor, next.wakeDueAt,
-        next.wakeInFlightSeq, next.maxCrew, next.demotedAt, next.updatedAt, id,
+        next.maxCrew, next.demotedAt, next.updatedAt, id,
       );
     },
 

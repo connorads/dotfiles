@@ -321,7 +321,6 @@ export interface Captain {
   readonly settledAt: number | null;
   readonly wakeCursor: number;
   readonly wakeDueAt: number | null;
-  readonly wakeInFlightSeq: number | null;
   readonly maxCrew: number;
   readonly settleMs: number;
   readonly maxHoldMs: number;

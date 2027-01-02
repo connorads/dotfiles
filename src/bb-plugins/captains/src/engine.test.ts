@@ -36,7 +36,7 @@ describe('wake coalescing and ordering', () => {
       { seq: 1, captainId: capId, kind: 'crew_idle', workKey: 'a' as WorkKey, urgent: false, summary: 'A done', payload: {}, at: 1000 },
       { seq: 2, captainId: capId, kind: 'crew_failed', workKey: 'b' as WorkKey, urgent: true, summary: 'B failed', payload: {}, at: 2000 },
     ];
-    const plan = planWakeFlush({ demotedAt: null, wakeCursor: 0, wakeDueAt: 9999, wakeInFlightSeq: null }, events, 2000);
+    const plan = planWakeFlush({ demotedAt: null, wakeCursor: 0, wakeDueAt: 9999 }, events, 2000);
     assert.equal(plan.shouldFlush, true);
     assert.equal(plan.upToSeq, 2);
     assert.deepEqual(plan.events.map(e => e.seq), [1, 2]);
