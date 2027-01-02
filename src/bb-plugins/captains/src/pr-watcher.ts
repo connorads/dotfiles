@@ -249,7 +249,10 @@ export interface PrPoller {
   viewerLogin(): Promise<string | null>;
   fetchSnapshot(prUrl: string): Promise<PrSnapshot | null>;
   hasWriteAccess(owner: string, repo: string, login: string): Promise<boolean>;
-  mergePullRequest(prUrl: string): Promise<{ ok: true; stdout: string } | { ok: false; error: string }>;
+  mergePullRequest(
+    prUrl: string,
+    expectedHeadSha: string,
+  ): Promise<{ ok: true; stdout: string } | { ok: false; error: string; unknown?: boolean }>;
 }
 
 const GH_TIMEOUT_MS = 15_000;
@@ -375,14 +378,26 @@ export function createGhPrPoller(): PrPoller {
       }
     },
 
-    async mergePullRequest(prUrl) {
+    async mergePullRequest(prUrl, expectedHeadSha) {
       const parsed = parseGitHubPrUrl(prUrl);
       if (!parsed) return { ok: false, error: 'Invalid GitHub pull request URL.' };
+      if (!expectedHeadSha.trim()) return { ok: false, error: 'Missing expected head commit SHA.' };
       try {
-        const stdout = await runGh(['pr', 'merge', parsed.canonicalUrl, '--merge']);
+        const stdout = await runGh([
+          'pr',
+          'merge',
+          parsed.canonicalUrl,
+          '--merge',
+          '--match-head-commit',
+          expectedHeadSha.trim(),
+        ]);
         return { ok: true, stdout: stdout.trim() || `Merged ${parsed.canonicalUrl}` };
       } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+        const msg = err instanceof Error ? err.message : String(err);
+        const killed = typeof err === 'object' && err !== null && 'killed' in err && err.killed === true;
+        const code = typeof err === 'object' && err !== null && 'code' in err ? err.code : null;
+        const isTimeout = killed || code === 'ETIMEDOUT' || /timed?\s*out/i.test(msg);
+        return { ok: false, error: msg, ...(isTimeout ? { unknown: true } : {}) };
       }
     },
   };

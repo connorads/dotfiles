@@ -251,7 +251,7 @@ const decisionEffectSchema = z.discriminatedUnion('kind', [
     workKey: z.string(),
     standing: z.enum(['ready', 'waiting', 'idle', 'resolved']),
   }),
-  z.object({ kind: z.literal('merge_pr'), workKey: z.string(), prUrl: z.string() }),
+  z.object({ kind: z.literal('merge_pr'), workKey: z.string(), prUrl: z.string(), expectedHeadSha: z.string().optional() }),
   z.object({
     kind: z.literal('apply_rule'),
     target: z.enum(['captain', 'crew']),

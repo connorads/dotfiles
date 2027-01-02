@@ -178,7 +178,7 @@ export function projectStanding(
 export type DecisionEffect =
   | { readonly kind: 'reply' }
   | { readonly kind: 'settle_work'; readonly workKey: WorkKey; readonly standing: 'ready' | 'waiting' | 'idle' | 'resolved' }
-  | { readonly kind: 'merge_pr'; readonly workKey: WorkKey; readonly prUrl: string }
+  | { readonly kind: 'merge_pr'; readonly workKey: WorkKey; readonly prUrl: string; readonly expectedHeadSha?: string }
   | { readonly kind: 'apply_rule'; readonly target: 'captain' | 'crew'; readonly content: string; readonly expectedRevision?: number }
   | { readonly kind: 'stop_work'; readonly workKey: WorkKey };
 

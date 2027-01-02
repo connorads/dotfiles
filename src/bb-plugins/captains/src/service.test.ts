@@ -26,7 +26,7 @@ function makeHarness() {
   let seqId = 0;
   const spawned: Array<{ id: ThreadId; workKey: string; isolation: string }> = [];
   const wakes: Array<{ threadId: ThreadId; text: string }> = [];
-  const mergedPrs: string[] = [];
+  const mergedPrs: Array<{ url: string; expectedHeadSha: string }> = [];
   const observed = new Map<string, ObservedThread>();
   const pendingInteractions = new Map<string, Array<{
     interactionId: string;
@@ -40,7 +40,8 @@ function makeHarness() {
     createdAt: number;
   }>>();
   const prSnapshots = new Map<string, PrSnapshot>();
-  let mergeShouldFail: string | null = null;
+  let mergeShouldFail: { error: string; unknown?: boolean } | null = null;
+  let mergeLeavesOpen = false;
 
   const agents: AgentsPort = {
     async getThreadInfo(threadId) {
@@ -90,9 +91,13 @@ function makeHarness() {
     async hasWriteAccess() {
       return true;
     },
-    async mergePullRequest(url) {
-      if (mergeShouldFail) return { ok: false, error: mergeShouldFail };
-      mergedPrs.push(url);
+    async mergePullRequest(url, expectedHeadSha) {
+      if (mergeShouldFail) return { ok: false, error: mergeShouldFail.error, ...(mergeShouldFail.unknown ? { unknown: true } : {}) };
+      mergedPrs.push({ url, expectedHeadSha });
+      const existing = prSnapshots.get(url);
+      if (existing && !mergeLeavesOpen) {
+        prSnapshots.set(url, { ...existing, state: 'MERGED' });
+      }
       return { ok: true, stdout: `Merged ${url}` };
     },
   };
@@ -118,8 +123,11 @@ function makeHarness() {
     observed,
     pendingInteractions,
     prSnapshots,
-    setMergeFailure: (err: string | null) => {
-      mergeShouldFail = err;
+    setMergeFailure: (err: string | null, unknown = false) => {
+      mergeShouldFail = err ? { error: err, unknown } : null;
+    },
+    setMergeLeavesOpen: (leavesOpen: boolean) => {
+      mergeLeavesOpen = leavesOpen;
     },
     advance: (ms: number) => {
       clock += ms;
@@ -240,7 +248,11 @@ describe('CaptainService acceptance invariants', () => {
     assert.equal(settled.ok, true);
     assert.equal(h.store.getWorkItem(captainId, 'ui-fix' as never)?.prState, 'watching');
 
-    // Open a decision card tied to that PR
+    // Open a decision card tied to that PR (snapshot supplies headSha to pin)
+    h.prSnapshots.set(prUrl, {
+      url: prUrl, owner: 'acme', repo: 'repo', number: 99, authorLogin: 'alice',
+      state: 'OPEN', isDraft: false, headSha: 'abc12345', mergeable: 'MERGEABLE', checks: 'passing', comments: [],
+    });
     const dec = await h.service.executeCaptainTool(capThread, {
       action: 'decide',
       workKey: 'ui-fix',
@@ -447,6 +459,10 @@ describe('CaptainService acceptance invariants', () => {
       action: 'dispatch', workKey: 'merge-task', title: 'Merge test', doneWhen: 'merged', prompt: 'work',
     });
     const mergePrUrl = 'https://github.com/acme/repo/pull/42';
+    h.prSnapshots.set(mergePrUrl, {
+      url: mergePrUrl, owner: 'acme', repo: 'repo', number: 42, authorLogin: 'alice',
+      state: 'OPEN', isDraft: false, headSha: 'deadbeef', mergeable: 'MERGEABLE', checks: 'passing', comments: [],
+    });
     h.service.executeCrewReport(h.spawned[0]!.id, { outcome: 'pr_opened', summary: 'PR 42', prUrl: mergePrUrl });
     h.setMergeFailure('Protected branch requires review');
     const mergeDec = await h.service.executeCaptainTool(capThread, {
@@ -633,6 +649,76 @@ describe('CaptainService acceptance invariants', () => {
     assert.equal(crewRes.ok, true);
     assert.equal(h.store.listOpenDecisions(captainId).length, 0);
     assert.equal(h.mergedPrs.length, 0);
+    h.service.dispose();
+  });
+
+  it('pins PR merges to expectedHeadSha across reload, bumps revision on head move, honours queued merges, and marks timeouts unknown', async () => {
+    const h = makeHarness();
+    const capThread = 'thr_cap_14' as ThreadId;
+    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'Pinned' });
+    const captainId = prom.data!.captainId as CaptainId;
+
+    await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch', workKey: 'pin-pr', title: 'Pin PR', doneWhen: 'merged', prompt: 'work',
+    });
+    const prUrl = 'https://github.com/acme/repo/pull/601';
+    h.prSnapshots.set(prUrl, {
+      url: prUrl, owner: 'acme', repo: 'repo', number: 601, authorLogin: 'alice',
+      state: 'OPEN', isDraft: false, headSha: 'sha_v1_1111', mergeable: 'MERGEABLE', checks: 'passing', comments: [],
+    });
+    h.service.executeCrewReport(h.spawned[0]!.id, { outcome: 'pr_opened', summary: 'PR 601', prUrl });
+
+    const decRes = await h.service.executeCaptainTool(capThread, {
+      action: 'decide',
+      workKey: 'pin-pr',
+      prUrl,
+      title: 'Merge PR #601',
+      summary: 'Ready',
+      options: [{ id: 'merge', label: 'Merge', follows: 'Merges PR', effect: { kind: 'merge_pr', workKey: 'pin-pr', prUrl } }],
+    });
+    assert.equal(decRes.ok, true);
+    const decId = decRes.data!.decisionId as DecisionId;
+
+    // Reload from SQLite -> expectedHeadSha MUST be preserved!
+    const reloaded = h.store.getDecision(decId);
+    const opt0 = reloaded?.options[0]?.effect;
+    assert.equal(opt0?.kind === 'merge_pr' ? opt0.expectedHeadSha : null, 'sha_v1_1111');
+
+    // Head moves to sha_v2_2222 on poll -> decision revision bumps 1 -> 2 and rev-1 click is rejected!
+    h.prSnapshots.set(prUrl, {
+      url: prUrl, owner: 'acme', repo: 'repo', number: 601, authorLogin: 'alice',
+      state: 'OPEN', isDraft: false, headSha: 'sha_v2_2222', mergeable: 'MERGEABLE', checks: 'passing', comments: [],
+    });
+    await h.service.pollPullRequests();
+    const afterMove = h.store.getDecision(decId);
+    assert.equal(afterMove?.revision, 2);
+    const staleClick = await h.service.answerDecision({ captainId, decisionId: decId, expectedRevision: 1, optionId: 'merge' });
+    assert.equal(staleClick.ok, false);
+    assert.equal(h.mergedPrs.length, 0);
+
+    // Queued merge (gh exits 0 while GitHub still says OPEN) -> keeps prState: 'watching'!
+    h.setMergeLeavesOpen(true);
+    const queuedClick = await h.service.answerDecision({ captainId, decisionId: decId, expectedRevision: 2, optionId: 'merge' });
+    assert.equal(queuedClick.ok, true);
+    assert.equal(h.mergedPrs[0]?.expectedHeadSha, 'sha_v2_2222');
+    assert.equal(h.store.getWorkItem(captainId, 'pin-pr')?.prState, 'watching');
+
+    // Timeout on merge -> recorded as 'unknown', NOT 'failed'!
+    h.setMergeFailure('Command timed out', true);
+    const dec2 = await h.service.executeCaptainTool(capThread, {
+      action: 'decide',
+      workKey: 'pin-pr',
+      prUrl,
+      title: 'Merge PR #601 retry',
+      summary: 'Retry',
+      options: [{ id: 'merge', label: 'Merge', follows: 'Merges PR', effect: { kind: 'merge_pr', workKey: 'pin-pr', prUrl } }],
+    });
+    const timeoutAns = await h.service.answerDecision({
+      captainId, decisionId: dec2.data!.decisionId as DecisionId, expectedRevision: 1, optionId: 'merge',
+    });
+    assert.equal(timeoutAns.ok, false);
+    const unknownEffects = h.store.listRecentEffects(captainId, 10).filter(e => e.state === 'unknown');
+    assert.equal(unknownEffects.length, 1);
     h.service.dispose();
   });
 });

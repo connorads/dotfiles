@@ -712,7 +712,10 @@ export function createCaptainService(deps: ServiceDeps) {
 
   function describeHostEffect(effect: DecisionOption['effect']): string | null {
     if (!effect || effect.kind === 'reply') return null;
-    if (effect.kind === 'merge_pr') return `Host action: merge ${effect.prUrl} for ${effect.workKey} via gh`;
+    if (effect.kind === 'merge_pr') {
+      const shaTag = effect.expectedHeadSha ? ` at ${effect.expectedHeadSha.slice(0, 7)}` : ' (unpinned SHA - cannot merge)';
+      return `Host action: merge ${effect.prUrl}${shaTag} for ${effect.workKey} via gh`;
+    }
     if (effect.kind === 'stop_work') return `Host action: stop crew thread for ${effect.workKey}`;
     if (effect.kind === 'settle_work') return `Host action: settle ${effect.workKey} as ${effect.standing}`;
     const target = effect.target === 'captain' ? 'CAPTAIN.md' : 'CREW.md';
@@ -759,9 +762,13 @@ export function createCaptainService(deps: ServiceDeps) {
         if (resolvedPrUrl && resolvedPrUrl !== item.prUrl) {
           return { ok: false, error: `Card PR URL (${resolvedPrUrl}) does not match work item \`${eff.workKey}\` PR (${item.prUrl}).` };
         }
+        const pinnedSha = item.prHeadSha ?? eff.expectedHeadSha;
+        if (!pinnedSha) {
+          return { ok: false, error: `Cannot open merge card for \`${eff.workKey}\`: head commit SHA is unknown. Poll PRs or wait for GitHub metadata first.` };
+        }
         resolvedWorkKey = item.key;
         resolvedPrUrl = item.prUrl;
-        normalisedOptions.push({ ...opt, effect: { ...eff, prUrl: item.prUrl } });
+        normalisedOptions.push({ ...opt, effect: { ...eff, prUrl: item.prUrl, expectedHeadSha: pinnedSha } });
         continue;
       }
       if ((eff.kind === 'settle_work' || eff.kind === 'stop_work') && resolvedWorkKey && resolvedWorkKey !== eff.workKey) {
@@ -952,15 +959,44 @@ export function createCaptainService(deps: ServiceDeps) {
         store.updateEffect(effectId, { state: 'failed', error: err, updatedAt: now() });
         return { effectNote: ` Host PR merge refused: ${err}`, effectFailure: err };
       }
-      const merged = await prPoller.mergePullRequest(item.prUrl);
-      if (merged.ok) {
-        store.updateWorkItem(captain.id, effect.workKey, { prState: 'merged', updatedAt: now() });
-        store.closeOpenDecisionsForPr(captain.id, effect.prUrl, now());
-        store.updateEffect(effectId, { state: 'succeeded', result: { stdout: merged.stdout }, updatedAt: now() });
+      if (!effect.expectedHeadSha) {
+        const err = 'Refused merge: decision has no pinned head commit SHA. Ask the Captain to open a fresh merge card.';
+        store.updateEffect(effectId, { state: 'failed', error: err, updatedAt: now() });
+        return { effectNote: ` Host PR merge refused: ${err}`, effectFailure: err };
+      }
+      if (item.prHeadSha && item.prHeadSha !== effect.expectedHeadSha) {
+        const err = `Refused merge: PR head moved from ${effect.expectedHeadSha.slice(0, 7)} to ${item.prHeadSha.slice(0, 7)}. Review the updated card before merging.`;
+        store.updateEffect(effectId, { state: 'failed', error: err, updatedAt: now() });
+        return { effectNote: ` Host PR merge refused: ${err}`, effectFailure: err };
+      }
+      const merged = await prPoller.mergePullRequest(item.prUrl, effect.expectedHeadSha);
+      if (!merged.ok) {
+        const state = merged.unknown ? 'unknown' : 'failed';
+        store.updateEffect(effectId, { state, error: merged.error, updatedAt: now() });
+        return {
+          effectNote: merged.unknown
+            ? ` Host PR merge state is UNKNOWN (${merged.error}); verify on GitHub before retrying.`
+            : ` Host PR merge failed: ${merged.error}`,
+          effectFailure: merged.error,
+        };
+      }
+      const verified = await prPoller.fetchSnapshot(item.prUrl).catch(() => null);
+      if (!verified) {
+        const err = 'gh pr merge succeeded but follow-up GitHub verification failed; check PR state before retrying.';
+        store.updateEffect(effectId, { state: 'unknown', error: err, updatedAt: now() });
+        return { effectNote: ` ${err}`, effectFailure: err };
+      }
+      if (verified.state === 'MERGED') {
+        store.updateWorkItem(captain.id, effect.workKey, { prState: 'merged', prHeadSha: verified.headSha, updatedAt: now() });
+        store.closeOpenDecisionsForPr(captain.id, item.prUrl, now());
+        store.updateEffect(effectId, { state: 'succeeded', result: { stdout: merged.stdout, prState: 'MERGED', headSha: verified.headSha }, updatedAt: now() });
         return { effectNote: ` Host merged PR: ${merged.stdout}`, effectFailure: null };
       }
-      store.updateEffect(effectId, { state: 'failed', error: merged.error, updatedAt: now() });
-      return { effectNote: ` Host PR merge failed: ${merged.error}`, effectFailure: merged.error };
+      store.updateEffect(effectId, { state: 'succeeded', result: { stdout: merged.stdout, prState: verified.state }, updatedAt: now() });
+      return {
+        effectNote: ` Merge accepted by GitHub (PR is still ${verified.state}, e.g. queued/auto-merge); PR watch remains active.`,
+        effectFailure: null,
+      };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const failure = `Host effect state is UNKNOWN (${msg}); inspect before retrying.`;
@@ -1289,6 +1325,23 @@ export function createCaptainService(deps: ServiceDeps) {
       case 'decide': {
         if (!input.title || !input.summary || !input.options?.length) {
           return { ok: false, text: 'decide requires title, summary, and options.' };
+        }
+        // Refresh PR head SHA before opening a merge_pr decision if not yet cached on the work item.
+        for (const opt of input.options) {
+          if (opt.effect?.kind !== 'merge_pr') continue;
+          const targetItem = store.getWorkItem(captain.id, opt.effect.workKey);
+          if (targetItem?.prUrl && !targetItem.prHeadSha) {
+            const snap = await prPoller.fetchSnapshot(targetItem.prUrl).catch(() => null);
+            if (snap) {
+              store.updateWorkItem(captain.id, targetItem.key, {
+                prHeadSha: snap.headSha,
+                prIsDraft: snap.isDraft,
+                prChecksStatus: snap.checks,
+                prMergeable: snap.mergeable === 'MERGEABLE' ? 'mergeable' : snap.mergeable === 'CONFLICTING' ? 'conflicting' : 'unknown',
+                updatedAt: now(),
+              });
+            }
+          }
         }
         return upsertDecision(captain, 'captain', {
           decisionId: input.decisionId,
@@ -1621,6 +1674,24 @@ export function createCaptainService(deps: ServiceDeps) {
 
       if (evaluation.nextPrState === 'merged' || evaluation.nextPrState === 'closed') {
         store.closeOpenDecisionsForPr(item.captainId, snapshot.url, ts);
+      } else if (snapshot.headSha && snapshot.headSha !== currentItem.prHeadSha) {
+        // Head commit moved while a merge card was open: restamp SHA and bump revision so human must confirm again.
+        for (const dec of store.listOpenDecisions(item.captainId)) {
+          const hasMatchingMerge = dec.options.some(
+            o => o.effect?.kind === 'merge_pr' && o.effect.prUrl === snapshot.url && o.effect.expectedHeadSha !== snapshot.headSha,
+          );
+          if (!hasMatchingMerge) continue;
+          const updatedOptions = dec.options.map(o =>
+            o.effect?.kind === 'merge_pr' && o.effect.prUrl === snapshot.url
+              ? { ...o, effect: { ...o.effect, expectedHeadSha: snapshot.headSha } }
+              : o,
+          );
+          store.updateDecision(dec.id, {
+            revision: dec.revision + 1,
+            options: updatedOptions,
+            updatedAt: ts,
+          });
+        }
       }
 
       if (evaluation.notice && store.claimDedupeKey(evaluation.notice.dedupeKey, ts)) {
