@@ -34,6 +34,8 @@ print -r -- "=== disk-janitor $(date -u +%FT%TZ) ==="
 
 local cleanup_rc=0 backup_rc=0
 "$cleanup_bin" --yes || cleanup_rc=$?
+"$cleanup_bin" --dry-run --target agent-temp ||
+  print -r -- "disk-janitor: agent-temp preview failed"
 "$backup_bin" || backup_rc=$?
 
 local failed=0

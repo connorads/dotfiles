@@ -52,6 +52,19 @@ EOF
   [ ! -e "$NOTIFY_LOG" ]
 }
 
+@test "previews agent-temp without deleting, and a failed preview raises no alert" {
+  write_stub fake-cleanup <<'EOF'
+#!/usr/bin/env bash
+echo "cleanup $*" >>"$TEST_LOG"
+[ "$1" != --dry-run ]
+EOF
+  run zsh --no-rcs "$JANITOR"
+  [ "$status" -eq 0 ]
+  grep -Fx "cleanup --dry-run --target agent-temp" "$TEST_LOG"
+  grep -F "agent-temp preview failed" <<<"$output"
+  [ ! -e "$NOTIFY_LOG" ]
+}
+
 @test "notifies when free space stays below threshold after cleanup" {
   # 25 GiB free (< default 40 GiB threshold)
   run env FAKE_AVAIL_KB=$((25 * 1048576)) zsh --no-rcs "$JANITOR"
