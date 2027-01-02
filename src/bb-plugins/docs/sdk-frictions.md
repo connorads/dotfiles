@@ -30,20 +30,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 
 ## Ready to retire
 
-### MCP servers once for every provider, scoped per thread
-
-- Found: 2026-10-17, executor, SDK 0.6.37
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (observed)
-- Status: ready-to-retire
-- Impact: daily
-- Category: sdk-gap
-- Upstream: partial [#4451](https://github.com/get-bb/bb/issues/4451)
-- Scenario: add an MCP server once, and every agent and Claude account in a chosen project or thread gets it.
-- Symptom: Fixed in BB 0.52.1. 0.52.1 bundles MCP connections (bb--mcp-gateway). You add a server once, set access per project or thread, and every agent reaches it through stable search and call tools. In 0.52.1 it sits behind the mcpGateway experiment. On main the experiment has graduated, and it is an ordinary plugin that is off by default. The entry's context claims are also stale, since configure() and tool calls now receive thread and project.
-- Workaround: the executor plugin registers MCP tools and reloads itself when the list is known. Separate entries per scope, each toggled globally. [claude-connectors](../claude-connectors/server.ts) gives every session its tools and checks access per call. Retirement: Keep the Executor and claude-connectors plugins. Executor adds approval cards, grants and its own UI, and connectors use claude.ai accounts. Only the per-scope entries and self-reload for generic MCP servers can retire, after upgrading and enabling the gateway.
-- Ask: Retire local workaround and move entry to archive. Keep the Executor and claude-connectors plugins. Executor adds approval cards, grants and its own UI, and connectors use claude.ai accounts. Only the per-scope entries and self-reload for generic MCP servers can retire, after upgrading and enabling the gateway.
-- Evidence: @thread:thr_gphz9jr2wb, commit `615faf0f`, @thread:thr_bfkcq2ncri
-
 ## Open: SDK gaps
 
 ### Cache-safe mid-thread plugin state deltas
