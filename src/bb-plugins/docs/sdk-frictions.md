@@ -42,19 +42,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: Retire local workaround and move entry to archive. Keep the Executor and claude-connectors plugins. Executor adds approval cards, grants and its own UI, and connectors use claude.ai accounts. Only the per-scope entries and self-reload for generic MCP servers can retire, after upgrading and enabling the gateway.
 - Evidence: @thread:thr_gphz9jr2wb, commit `615faf0f`, @thread:thr_bfkcq2ncri
 
-### Claude fork and side chat ignore the account config dir
-
-- Found: 2026-10-02, claude-profiles, BB 0.46.0
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: ready-to-retire
-- Category: provider
-- Upstream: exact [#6358](https://github.com/get-bb/bb/pull/6358)
-- Wanted: fork or side chat on a thread that runs on a non-default Claude account.
-- Gap: Fixed in BB 0.52.1. BB 0.52.1 and main route side chats through fork. The Claude bridge resolves fork, resume and transcript reads from the session environment. Retire only the fork staging workaround.
-- Workaround: forks work only on Default ([claude-profiles/README.md](../claude-profiles/README.md)). The plugin copies the transcript on switch. See `spikes/session-context/README.md` (ignored research). For forks on a named account, including side chats, the `message.dispatch` hook links the source's account project dir into Default as `~/.claude/projects/+bb-fork-stage-<forkThreadId>` ([fork-stage.ts](../claude-profiles/src/accounts/fork-stage.ts)). The bridge then finds the source and writes the fork into the account. The link goes when the fork has its session or fails, with a five-minute sweep as a backstop. Delete it when a stock bridge forks with the launch env. Rejected: an account-wide shared `projects/` store (cross-account retention sweep, shared memory and listings, lossy migration of 10 diverged sessions), a context-seeded side chat (about half the session context, a second menu item, 400-600 lines) and Default-only use. Spikes: `spikes/side-chat-{staged-fork,shared-store,seeded}/`. Retirement: Local claude-profiles/server.ts:97-130,229,251 still stages, removes and sweeps symlinks. Retire those and the equivalent spike patch 04. Keep profile binding and transcript transfer on switch.
-- Ask: Retire local workaround and move entry to archive. Local claude-profiles/server.ts:97-130,229,251 still stages, removes and sweeps symlinks. Retire those and the equivalent spike patch 04. Keep profile binding and transcript transfer on switch.
-- Evidence: @thread:thr_zzwj5k863r, @thread:thr_fqyne6kvdz, @thread:thr_vdwff57q6d, @thread:thr_rbf6afrp8v, commits `e555e65`, `2c4f4186`
-
 ### Queued limit retry blocks account switching
 
 - Found: 2026-10-18, claude-profiles, BB 0.46.0
