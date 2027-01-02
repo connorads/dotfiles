@@ -774,13 +774,19 @@ export function createCaptainService(deps: ServiceDeps) {
   function describeHostEffect(effect: DecisionOption['effect']): string | null {
     if (!effect || effect.kind === 'reply') return null;
     if (effect.kind === 'merge_pr') {
-      const shaTag = effect.expectedHeadSha ? ` at ${effect.expectedHeadSha.slice(0, 7)}` : ' (unpinned SHA - cannot merge)';
-      return `Host action: merge ${effect.prUrl}${shaTag} for ${effect.workKey} via gh`;
+      const parsed = parseGitHubPrUrl(effect.prUrl);
+      const prLabel = parsed ? `${parsed.owner}/${parsed.repo} #${parsed.number}` : effect.prUrl;
+      const shaTag = effect.expectedHeadSha ? ` at ${effect.expectedHeadSha.slice(0, 7)}` : ' (unpinned commit - cannot merge)';
+      return `Merges ${prLabel}${shaTag}`;
     }
-    if (effect.kind === 'stop_work') return `Host action: stop crew thread for ${effect.workKey}`;
-    if (effect.kind === 'settle_work') return `Host action: settle ${effect.workKey} as ${effect.standing}`;
-    const target = effect.target === 'captain' ? 'CAPTAIN.md' : 'CREW.md';
-    return `Host action: replace ${target}${effect.expectedRevision !== undefined ? ` (requires rev ${effect.expectedRevision})` : ''}`;
+    if (effect.kind === 'stop_work') return `Stops ${effect.workKey} immediately`;
+    if (effect.kind === 'settle_work') {
+      return effect.standing === 'waiting'
+        ? `Pauses ${effect.workKey} for manual handling`
+        : `Marks ${effect.workKey} ${effect.standing}`;
+    }
+    const target = effect.target === 'captain' ? 'Captain instructions' : 'crew instructions';
+    return `Updates ${target}`;
   }
 
   function validateDecisionOptions(

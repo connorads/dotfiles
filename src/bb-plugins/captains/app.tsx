@@ -24,13 +24,11 @@ import { registerThreadHeaderChip } from '@bb-plugins/chip/header';
 import type { rpcContract } from './contracts.ts';
 import {
   age,
-  metricProgressRatio,
   summariseBridge,
   type CaptainBridgeView,
   type DecisionOptionView,
   type DecisionView,
   type EffectView,
-  type GoalView,
   type RelayedInteractionView,
   type WorkItemView,
 } from './src/format.ts';
@@ -48,8 +46,12 @@ type ActionItem =
   | { readonly kind: 'decision'; readonly key: string; readonly decision: DecisionView }
   | { readonly kind: 'interaction'; readonly key: string; readonly interaction: RelayedInteractionView };
 
+function isConsequentialEffect(effectKind: DecisionOptionView['effectKind']): boolean {
+  return effectKind === 'merge_pr' || effectKind === 'stop_work' || effectKind === 'apply_rule';
+}
+
 function isDestructiveOption(opt: DecisionOptionView): boolean {
-  return opt.danger || opt.effectKind === 'merge_pr' || opt.effectKind === 'stop_work' || opt.effectKind === 'apply_rule';
+  return opt.danger || isConsequentialEffect(opt.effectKind);
 }
 
 /* ---------------------------------- hooks --------------------------------- */
@@ -172,7 +174,7 @@ function useAsyncAction() {
   return { busyKey, feedback, setFeedback, run };
 }
 
-/** Phase-locks every active spinner/pulse to the document timeline (interface-taste). */
+/** Phase-locks active status pulses to the document timeline. */
 function usePhaseLock(active: boolean) {
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -186,9 +188,8 @@ function usePhaseLock(active: boolean) {
 }
 
 /**
- * Slot-locked ordering for Needs-You items (T3 Code CaptainRequests pattern):
- * items already visible keep their position while newly arriving items append behind them,
- * so a new interruption never yanks away the card the user is reading.
+ * Slot-locked ordering for Needs-You items: existing items keep their slot while
+ * newly arriving items append behind them so active reading never jumps.
  */
 function useStableActionItems(bridge: CaptainBridgeView | null | undefined): readonly ActionItem[] {
   const orderRef = useRef<string[]>([]);
@@ -266,7 +267,7 @@ function RuntimeBadge({ item, hideModel }: { item: WorkItemView; hideModel: bool
   );
 }
 
-function PrPill({ item }: { item: WorkItemView }) {
+function PrLink({ item }: { item: WorkItemView }) {
   if (!item.prUrl || !item.prNumber) return null;
   const tone =
     item.prState === 'merged'
@@ -281,7 +282,7 @@ function PrPill({ item }: { item: WorkItemView }) {
       href={item.prUrl}
       target="_blank"
       rel="noreferrer"
-      className="cap-pr-pill"
+      className="cap-pr-link"
       data-tone={tone}
       aria-label={`Open PR #${item.prNumber} for ${item.title} (${item.prState}, checks ${item.prChecksStatus})`}
       title={`PR #${item.prNumber} · ${item.prState} · checks: ${item.prChecksStatus}`}
@@ -293,8 +294,10 @@ function PrPill({ item }: { item: WorkItemView }) {
 
 /* ----------------------------- Decision Cards ----------------------------- */
 
-function ChangeFactsStrip({ facts }: { facts: NonNullable<DecisionView['changeFacts']> }) {
-  const showObservedPr = facts.shaMatches && facts.prUrl !== null;
+/** Quiet inline PR facts row rendered only when a PR is attached (zero nested boxes). */
+function PrFactsLine({ facts }: { facts: NonNullable<DecisionView['changeFacts']> }) {
+  if (!facts.prUrl) return null;
+  const sha = facts.expectedHeadSha ?? facts.prHeadSha;
   const checksTone =
     facts.prChecksStatus === 'passing'
       ? 'ok'
@@ -302,80 +305,69 @@ function ChangeFactsStrip({ facts }: { facts: NonNullable<DecisionView['changeFa
         ? 'danger'
         : facts.prChecksStatus === 'pending'
           ? 'warn'
-          : undefined;
-  const mergeableTone =
-    facts.prMergeable === 'mergeable'
-      ? 'ok'
-      : facts.prMergeable === 'conflicting'
-        ? 'danger'
-        : undefined;
-  const shaToShow = facts.expectedHeadSha ?? facts.prHeadSha;
+          : 'muted';
 
   return (
-    <div className="cap-facts" aria-label="Host-observed change facts">
-      {(facts.prUrl || shaToShow) && (
-        <div className="cap-facts-row">
-          <span className="cap-facts-source">Observed</span>
-          {facts.prUrl && (
-            <a
-              href={facts.prUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="cap-facts-link cap-break"
-              title={facts.prUrl}
-            >
-              {facts.repo && facts.prNumber ? `${facts.repo} #${facts.prNumber}` : 'PR'}
-            </a>
-          )}
-          {shaToShow && (
-            <span className="cap-mono" title={`Commit ${shaToShow}`}>
-              @{shaToShow.slice(0, 7)}
-            </span>
-          )}
-          {!facts.shaMatches && (
-            <span className="cap-tag" data-tone="warn">
-              head moved{facts.prHeadSha ? ` (${facts.prHeadSha.slice(0, 7)})` : ''}
-            </span>
-          )}
-          {showObservedPr && facts.prState === 'merged' && (
-            <span className="cap-tag" data-tone="ok">merged</span>
-          )}
-          {showObservedPr && facts.prState === 'closed' && (
-            <span className="cap-tag" data-tone="danger">closed</span>
-          )}
-          {showObservedPr && facts.prState !== 'merged' && facts.prState !== 'closed' && (
-            <>
-              <span className="cap-tag" data-tone={checksTone}>
-                checks {facts.prChecksStatus}
-              </span>
-              {facts.prIsDraft && <span className="cap-tag" data-tone="warn">draft</span>}
-              <span className="cap-tag" data-tone={mergeableTone}>
-                {facts.prMergeable === 'conflicting'
-                  ? 'conflicts'
-                  : facts.prMergeable === 'mergeable'
-                    ? 'mergeable'
-                    : 'mergeability unknown'}
-              </span>
-            </>
-          )}
-          {facts.prDiffUrl && (
-            <a
-              href={facts.prDiffUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="cap-pr-pill"
-              title="Open live PR diff on GitHub"
-            >
-              Live PR diff ↗
-            </a>
-          )}
-        </div>
+    <div className="cap-pr-line" aria-label="Observed pull request status">
+      <a href={facts.prUrl} target="_blank" rel="noreferrer" className="cap-pr-ref cap-break" title={facts.prUrl}>
+        {facts.repo && facts.prNumber ? `${facts.repo} #${facts.prNumber}` : 'Pull request'}
+      </a>
+      {sha && (
+        <span className="cap-mono" title={`Commit ${sha}`}>
+          {sha.slice(0, 7)}
+        </span>
       )}
-      {facts.doneWhen && (
-        <div className="cap-facts-done">
-          <span className="cap-facts-source">Done when</span>
-          <span className="cap-break">{facts.doneWhen}</span>
-        </div>
+      {!facts.shaMatches ? (
+        <span className="cap-stat" data-tone="warn">
+          <i aria-hidden="true" />
+          Head moved{facts.prHeadSha ? ` (${facts.prHeadSha.slice(0, 7)})` : ''}
+        </span>
+      ) : facts.prState === 'merged' ? (
+        <span className="cap-stat" data-tone="ok">
+          <i aria-hidden="true" />
+          Merged
+        </span>
+      ) : facts.prState === 'closed' ? (
+        <span className="cap-stat" data-tone="danger">
+          <i aria-hidden="true" />
+          Closed
+        </span>
+      ) : (
+        <>
+          <span className="cap-stat" data-tone={checksTone}>
+            <i aria-hidden="true" />
+            Checks {facts.prChecksStatus}
+          </span>
+          {facts.prIsDraft && (
+            <span className="cap-stat" data-tone="warn">
+              <i aria-hidden="true" />
+              Draft
+            </span>
+          )}
+          {facts.prMergeable === 'conflicting' && (
+            <span className="cap-stat" data-tone="danger">
+              <i aria-hidden="true" />
+              Conflicts
+            </span>
+          )}
+          {facts.prMergeable === 'mergeable' && !facts.prIsDraft && facts.prChecksStatus === 'passing' && (
+            <span className="cap-stat" data-tone="ok">
+              <i aria-hidden="true" />
+              Mergeable
+            </span>
+          )}
+        </>
+      )}
+      {facts.prDiffUrl && (
+        <a
+          href={facts.prDiffUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="cap-pr-diff-link"
+          title="Open live PR diff on GitHub"
+        >
+          Diff ↗
+        </a>
       )}
     </div>
   );
@@ -389,6 +381,7 @@ function DecisionCardBody({
   onDraftChange,
   onResolved,
   allowWithdraw,
+  hideWorkTag,
 }: {
   captainId: string;
   decision: DecisionView;
@@ -397,22 +390,47 @@ function DecisionCardBody({
   onDraftChange?: (next: string) => void;
   onResolved?: () => void;
   allowWithdraw?: boolean;
+  hideWorkTag?: boolean;
 }) {
   const [localNote, setLocalNote] = useState('');
   const note = draft !== undefined ? draft : localNote;
   const setNote = onDraftChange ?? setLocalNote;
 
+  const isRuleProposal = decision.options.some(o => o.effectKind === 'apply_rule');
+  const [detailsOpen, setDetailsOpen] = useState(isRuleProposal);
+  const [noteOpen, setNoteOpen] = useState(note.length > 0);
+  const noteInputRef = useRef<HTMLInputElement>(null);
+
   const action = useAsyncAction();
   const [hoveredOptionId, setHoveredOptionId] = useState<string | null>(null);
   const confirm = useConfirmAction();
 
-  const recommended = decision.options.find(o => o.recommended) ?? decision.options[0];
-  const activeOption =
-    decision.options.find(o => o.id === hoveredOptionId)
-    ?? decision.options.find(o => confirm.armedKey === `${decision.id}:${decision.revision}:${o.id}`)
-    ?? recommended;
-  const activeFollows = activeOption?.follows ?? null;
-  const activeHostEffect = activeOption?.effectSummary ?? null;
+  useEffect(() => {
+    if (note.length > 0) setNoteOpen(true);
+  }, [note]);
+
+  const hasDetails = Boolean(
+    decision.proof || decision.risks || decision.changeFacts?.doneWhen || decision.recommendation,
+  );
+
+  const armedOption =
+    decision.options.find(o => confirm.armedKey === `${decision.id}:${decision.revision}:${o.id}`) ?? null;
+  const hoveredOption = decision.options.find(o => o.id === hoveredOptionId) ?? null;
+  const mergeBlocked = Boolean(
+    decision.changeFacts
+    && (
+      !decision.changeFacts.shaMatches
+      || decision.changeFacts.prChecksStatus === 'failing'
+      || decision.changeFacts.prIsDraft
+      || decision.changeFacts.prMergeable === 'conflicting'
+    ),
+  );
+
+  // Show consequence footnote on arm or hover of consequential actions (avoid repeating PR/SHA at rest).
+  const safetyOption =
+    armedOption
+    ?? (hoveredOption && isConsequentialEffect(hoveredOption.effectKind) ? hoveredOption : null);
+  const safetyText = safetyOption?.effectSummary ?? (armedOption ? armedOption.follows : null);
 
   const executeOption = (optionId: string) =>
     action.run(
@@ -428,6 +446,7 @@ function DecisionCardBody({
       {
         onSuccess: () => {
           setNote('');
+          setNoteOpen(false);
           onResolved?.();
         },
       },
@@ -445,122 +464,165 @@ function DecisionCardBody({
       {
         onSuccess: () => {
           setNote('');
+          setNoteOpen(false);
           onResolved?.();
         },
       },
     );
 
-  const isRuleProposal = decision.options.some(o => o.effectKind === 'apply_rule');
+  const toggleNote = () => {
+    setNoteOpen(prev => {
+      const next = !prev;
+      if (next) requestAnimationFrame(() => noteInputRef.current?.focus());
+      return next;
+    });
+  };
 
   return (
     <div className="cap-decision-body">
       <div className="cap-decision-head">
-        <span className="cap-decision-title">{decision.title}</span>
-        {decision.workKey && <span className="cap-tag cap-break">{decision.workKey}</span>}
+        <span className="cap-decision-title cap-break">{decision.title}</span>
+        {!hideWorkTag && decision.workKey && <span className="cap-meta-label cap-break">{decision.workKey}</span>}
+        {decision.author === 'host' && <span className="cap-meta-label" data-tone="warn">System</span>}
         {decision.prUrl && !decision.changeFacts?.prUrl && (
-          <a href={decision.prUrl} target="_blank" rel="noreferrer" className="cap-pr-pill" title={decision.prUrl}>
+          <a href={decision.prUrl} target="_blank" rel="noreferrer" className="cap-pr-diff-link" title={decision.prUrl}>
             PR ↗
           </a>
         )}
-        {decision.author === 'host' && <span className="cap-tag" data-tone="warn">host</span>}
       </div>
-
-      {decision.changeFacts && <ChangeFactsStrip facts={decision.changeFacts} />}
-
-      {decision.recommendation && (
-        <p className="cap-decision-rec">
-          <strong>Recommended:</strong> {decision.recommendation}
-        </p>
-      )}
 
       <p className="cap-decision-summary">{decision.summary}</p>
 
-      {(decision.proof || decision.risks) && (
-        <details className="cap-details" open={isRuleProposal}>
-          <summary>{isRuleProposal ? 'Proposed rule & risks' : 'Crew says (proof & risks)'}</summary>
+      {decision.changeFacts?.prUrl && <PrFactsLine facts={decision.changeFacts} />}
+
+      {detailsOpen && hasDetails && (
+        <div className="cap-drawer">
           {decision.proof && (
-            <div className="cap-details-block">
-              <div className="cap-details-label">{isRuleProposal ? 'Proposed rule' : 'Crew says'}</div>
+            <div className="cap-drawer-item">
+              <div className="cap-drawer-label">{isRuleProposal ? 'Proposed instructions' : 'Worker report'}</div>
               <Markdown content={decision.proof} className="cap-markdown" />
             </div>
           )}
           {decision.risks && (
-            <div className="cap-details-block">
-              <div className="cap-details-label">Risks</div>
+            <div className="cap-drawer-item">
+              <div className="cap-drawer-label">Risks</div>
               <Markdown content={decision.risks} className="cap-markdown" />
             </div>
           )}
-        </details>
+          {decision.changeFacts?.doneWhen && (
+            <div className="cap-drawer-item">
+              <div className="cap-drawer-label">Goal</div>
+              <p className="cap-drawer-text cap-break">{decision.changeFacts.doneWhen}</p>
+            </div>
+          )}
+          {decision.recommendation && (
+            <div className="cap-drawer-item">
+              <div className="cap-drawer-label">Recommendation</div>
+              <p className="cap-drawer-text cap-break">{decision.recommendation}</p>
+            </div>
+          )}
+        </div>
       )}
 
-      <div className="cap-decision-actions">
-        {decision.options.map(opt => {
-          const needsConfirm = isDestructiveOption(opt);
-          const confirmKey = `${decision.id}:${decision.revision}:${opt.id}`;
-          const isArmed = confirm.armedKey === confirmKey;
-          return (
-            <button
-              key={opt.id}
-              type="button"
-              className="cap-btn"
-              data-variant={
-                isArmed || opt.danger
-                  ? 'danger'
-                  : opt.recommended
-                    ? 'primary'
-                    : opt.declines
-                      ? 'quiet'
-                      : 'secondary'
-              }
-              disabled={action.busyKey !== null}
-              aria-label={isArmed ? `Confirm ${opt.label}: ${opt.effectSummary ?? opt.follows}` : opt.label}
-              onMouseEnter={() => setHoveredOptionId(opt.id)}
-              onMouseLeave={() => setHoveredOptionId(null)}
-              onFocus={() => setHoveredOptionId(opt.id)}
-              onBlur={() => setHoveredOptionId(null)}
-              onClick={() => {
-                if (needsConfirm) {
-                  confirm.run(confirmKey, () => executeOption(opt.id));
-                } else {
-                  confirm.cancel();
-                  void executeOption(opt.id);
-                }
-              }}
-            >
-              {action.busyKey === opt.id ? 'Applying…' : isArmed ? `Confirm: ${opt.label}` : opt.label}
-            </button>
-          );
-        })}
+      <div className="cap-decision-bar">
+        <div className="cap-decision-actions">
+          {decision.options.map(opt => {
+            const needsConfirm = isDestructiveOption(opt);
+            const confirmKey = `${decision.id}:${decision.revision}:${opt.id}`;
+            const isArmed = confirm.armedKey === confirmKey;
+            const demoteMerge = opt.effectKind === 'merge_pr' && mergeBlocked;
+            // Keep destructive buttons calm at rest; promote to solid red on the confirmation step.
+            const variant = isArmed
+              ? 'danger'
+              : opt.recommended && !demoteMerge
+                ? 'primary'
+                : opt.declines
+                  ? 'quiet'
+                  : 'secondary';
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                className="cap-btn"
+                data-variant={variant}
+                disabled={action.busyKey !== null}
+                title={opt.effectSummary ?? opt.follows}
+                aria-label={isArmed ? `Confirm ${opt.label}: ${opt.effectSummary ?? opt.follows}` : opt.label}
+                onMouseEnter={() => setHoveredOptionId(opt.id)}
+                onMouseLeave={() => setHoveredOptionId(null)}
+                onFocus={() => setHoveredOptionId(opt.id)}
+                onBlur={() => setHoveredOptionId(null)}
+                onClick={() => {
+                  if (needsConfirm) {
+                    confirm.run(confirmKey, () => executeOption(opt.id));
+                  } else {
+                    confirm.cancel();
+                    void executeOption(opt.id);
+                  }
+                }}
+              >
+                {action.busyKey === opt.id ? 'Applying…' : isArmed ? `Confirm: ${opt.label}` : opt.label}
+              </button>
+            );
+          })}
 
-        {allowWithdraw && (
+          {allowWithdraw && (
+            <button
+              type="button"
+              className="cap-btn cap-btn-xs"
+              data-variant={confirm.armedKey === 'withdraw' ? 'danger' : 'quiet'}
+              disabled={action.busyKey !== null}
+              aria-label={`Dismiss ${decision.title}`}
+              onClick={() => confirm.run('withdraw', executeWithdraw)}
+            >
+              {action.busyKey === '__withdraw__'
+                ? 'Dismissing…'
+                : confirm.armedKey === 'withdraw'
+                  ? 'Confirm dismiss'
+                  : 'Dismiss'}
+            </button>
+          )}
+        </div>
+
+        <div className="cap-decision-aux">
+          {hasDetails && (
+            <button
+              type="button"
+              className="cap-ghost-link"
+              aria-expanded={detailsOpen}
+              onClick={() => setDetailsOpen(v => !v)}
+            >
+              {detailsOpen ? 'Details ▴' : 'Details ▾'}
+            </button>
+          )}
           <button
             type="button"
-            className="cap-btn cap-btn-xs"
-            data-variant={confirm.armedKey === 'withdraw' ? 'danger' : 'quiet'}
-            disabled={action.busyKey !== null}
-            aria-label={`Withdraw decision ${decision.title}`}
-            onClick={() => confirm.run('withdraw', executeWithdraw)}
+            className="cap-ghost-link"
+            aria-expanded={noteOpen}
+            onClick={toggleNote}
           >
-            {action.busyKey === '__withdraw__'
-              ? 'Withdrawing…'
-              : confirm.armedKey === 'withdraw'
-                ? 'Confirm withdraw'
-                : 'Withdraw'}
+            {noteOpen ? 'Hide note' : '+ Note'}
           </button>
-        )}
+        </div>
       </div>
 
-      {activeHostEffect && <p className="cap-follows cap-break"><strong>{activeHostEffect}</strong></p>}
-      {activeFollows && <p className="cap-follows">{activeFollows}</p>}
+      {safetyText && (
+        <p className="cap-footnote cap-break" data-tone={armedOption ? 'danger' : undefined}>
+          {safetyText}
+        </p>
+      )}
 
-      <input
-        type="text"
-        className="cap-input cap-note-input"
-        value={note}
-        onChange={e => setNote(e.target.value)}
-        placeholder="Optional note for the Captain…"
-        aria-label={`Optional note for ${decision.title}`}
-      />
+      {noteOpen && (
+        <input
+          ref={noteInputRef}
+          type="text"
+          className="cap-input cap-note-input"
+          value={note}
+          onChange={e => setNote(e.target.value)}
+          placeholder="Add a note for the Captain…"
+          aria-label={`Optional note for ${decision.title}`}
+        />
+      )}
 
       {action.feedback && <p className="cap-alert" role="alert">{action.feedback.text}</p>}
     </div>
@@ -623,10 +685,10 @@ function RelayedInteractionBody({
         <span className="cap-decision-title cap-break">{interaction.title}</span>
         <button
           type="button"
-          className="cap-link-inline"
+          className="cap-ghost-link"
           onClick={() => onOpenThread(interaction.threadId)}
         >
-          {interaction.workTitle}
+          {interaction.workTitle} ↗
         </button>
       </div>
       {interaction.description && (
@@ -651,7 +713,7 @@ function RelayedInteractionBody({
             <button
               type="button"
               className="cap-btn"
-              data-variant="danger"
+              data-variant="secondary"
               disabled={busy}
               onClick={() => void submit({ approve: false })}
             >
@@ -659,12 +721,12 @@ function RelayedInteractionBody({
             </button>
           </>
         ) : (
-          interaction.options.map(opt => (
+          interaction.options.map((opt, index) => (
             <button
               key={opt.id}
               type="button"
               className="cap-btn"
-              data-variant="secondary"
+              data-variant={index === 0 ? 'primary' : 'secondary'}
               disabled={busy}
               title={opt.description ?? opt.label}
               onClick={() => void submit({ optionId: opt.id })}
@@ -681,7 +743,7 @@ function RelayedInteractionBody({
             className="cap-input"
             value={text}
             onChange={e => setText(e.target.value)}
-            placeholder="Reply directly to crew thread…"
+            placeholder="Reply to crew thread…"
             aria-label={`Reply to ${interaction.workTitle}`}
           />
           <button type="submit" className="cap-btn" data-variant="primary" disabled={busy || !text.trim()}>
@@ -708,7 +770,6 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
   const bannerRef = useRef<HTMLElement>(null);
   const confirm = useConfirmAction();
 
-  // Keep selectedKey valid when active item disappears
   const idx = items.length === 0 ? 0 : Math.max(0, items.findIndex(i => i.key === selectedKey));
   const active = items[idx] ?? items[0] ?? null;
 
@@ -724,7 +785,6 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
 
   if (!bridge || bridge.demoted) return null;
 
-  // On a crew thread: show a quiet Worker Bar (T3 Code CaptainWorkerBar pattern)
   if (bridge.viewerRole === 'crew' && bridge.viewerWorkKey) {
     const workKey = bridge.viewerWorkKey;
     const release = () => workerAction.run('release', () => rpc.call('releaseWork', { captainId: bridge.id, workKey }));
@@ -735,12 +795,12 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
           <span className="cap-worker-bar-main">
             <Icon name="Compass" aria-hidden />
             <span className="cap-worker-bar-title">{bridge.title}</span>
-            <span className="cap-muted cap-break">Runs this thread · {workKey}</span>
+            <span className="cap-muted cap-break">· {workKey}</span>
           </span>
           <span className="cap-worker-bar-actions">
             <button
               type="button"
-              className="cap-btn"
+              className="cap-btn cap-btn-xs"
               data-variant={confirm.armedKey === 'release' ? 'danger' : 'quiet'}
               disabled={workerAction.busyKey !== null}
               title="Stop Captain management and PR watch; keeps this thread intact."
@@ -750,11 +810,11 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
             </button>
             <button
               type="button"
-              className="cap-btn"
+              className="cap-btn cap-btn-xs"
               data-variant="quiet"
               onClick={() => navigate.toThread(bridge.threadId)}
             >
-              Open Captain
+              Captain ↗
             </button>
           </span>
         </div>
@@ -763,10 +823,11 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
     );
   }
 
-  // On a Captain thread: ONLY render above composer when an actionable interruption needs the human (zero chrome clutter!)
+  // On a Captain thread: stay invisible until an actionable decision or crew prompt needs input.
   if (bridge.viewerRole !== 'captain' || !active) return null;
 
   const activeTitle = active.kind === 'decision' ? active.decision.title : active.interaction.title;
+  const activeWorkKey = active.kind === 'decision' ? active.decision.workKey : active.interaction.workKey;
 
   const onBannerKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     const target = e.target;
@@ -814,7 +875,8 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
       <header className="cap-needs-head">
         <span className="cap-needs-badge">
           <span className="cap-dot-warn" aria-hidden="true" />
-          Needs you
+          <span>Needs you</span>
+          {activeWorkKey && <span className="cap-muted cap-break">· {activeWorkKey}</span>}
         </span>
         {items.length > 1 && (
           <span className="cap-pager">
@@ -828,7 +890,7 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
               ‹
             </button>
             <span>
-              {idx + 1} of {items.length}
+              {idx + 1}/{items.length}
             </span>
             <button
               type="button"
@@ -842,8 +904,9 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
           </span>
         )}
         <button type="button" className="cap-btn cap-btn-xs" data-variant="quiet" onClick={() => openBridge()}>
-          Bridge
+          Open panel
         </button>
+        <span className="cap-head-sep" aria-hidden="true" />
         <button
           type="button"
           className="cap-icon-btn"
@@ -865,6 +928,7 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
               draft={drafts[active.key] ?? ''}
               onDraftChange={v => setDraftFor(active.key, v)}
               onResolved={handleResolved}
+              hideWorkTag
             />
           ) : (
             <RelayedInteractionBody
@@ -938,33 +1002,41 @@ function CrewRow({
   now: number;
   onSelect: () => void;
 }) {
+  const hasSecondaryMeta = Boolean(
+    (!hideModel && (item.model || item.provider))
+    || item.reasoning
+    || item.account
+    || item.quietMs !== null,
+  );
+
   return (
     <li className="cap-crew-item" data-standing={item.standing}>
       <button type="button" className="cap-crew-row" onClick={onSelect}>
         <StatusMark standing={item.standing} />
         <span className="cap-crew-body">
-          <span className="cap-crew-top">
+          <span className="cap-crew-title-group">
             <span className="cap-crew-title">{item.title}</span>
-          </span>
-          <span className="cap-crew-meta">
-            <span className="cap-mono cap-break">{item.key}</span>
-            {item.isolation === 'worktree' && <span className="cap-muted">· worktree</span>}
-            <RuntimeBadge item={item} hideModel={hideModel} />
-            {item.quietMs !== null && (
-              <span className="cap-quiet">· quiet {Math.round(item.quietMs / 60_000)}m</span>
-            )}
-            <span className="cap-time">{age(item.updatedAt, now)}</span>
+            <span className="cap-mono cap-crew-key">{item.key}</span>
           </span>
           {(item.lastError || item.lastSummary) && (
-            <span className="cap-crew-sub cap-break">{item.lastError ?? item.lastSummary}</span>
+            <span className="cap-crew-sub cap-break" data-tone={item.lastError ? 'danger' : undefined}>
+              {item.lastError ?? item.lastSummary}
+            </span>
+          )}
+          {hasSecondaryMeta && (
+            <span className="cap-crew-meta">
+              <RuntimeBadge item={item} hideModel={hideModel} />
+              {item.quietMs !== null && (
+                <span className="cap-quiet">quiet {Math.round(item.quietMs / 60_000)}m</span>
+              )}
+            </span>
           )}
         </span>
       </button>
-      {item.prUrl && item.prNumber && (
-        <div className="cap-crew-aside">
-          <PrPill item={item} />
-        </div>
-      )}
+      <div className="cap-crew-aside">
+        {item.prUrl && item.prNumber && <PrLink item={item} />}
+        <span className="cap-time">{age(item.updatedAt, now)}</span>
+      </div>
     </li>
   );
 }
@@ -1006,7 +1078,7 @@ function CrewBucket({
     return (
       <details className="cap-bucket" open={defaultOpen}>
         <summary className="cap-bucket-label" data-tone={tone}>
-          {label} · {items.length}
+          {label} <span className="cap-tabular">{items.length}</span>
         </summary>
         {list}
       </details>
@@ -1015,7 +1087,7 @@ function CrewBucket({
   return (
     <div className="cap-bucket">
       <div className="cap-bucket-label" data-tone={tone}>
-        {label} · {items.length}
+        {label} <span className="cap-tabular">{items.length}</span>
       </div>
       {list}
     </div>
@@ -1043,7 +1115,7 @@ function CrewInspector({
   return (
     <div className="cap-inspector">
       <header className="cap-inspector-head">
-        <button type="button" className="cap-btn cap-btn-xs" data-variant="quiet" onClick={onBack}>
+        <button type="button" className="cap-btn cap-btn-xs" data-variant="quiet" data-flush="start" onClick={onBack}>
           ← Crew
         </button>
         <StatusMark standing={item.standing} />
@@ -1051,27 +1123,24 @@ function CrewInspector({
         {item.threadId && (
           <button
             type="button"
-            className="cap-link-inline"
+            className="cap-ghost-link"
             onClick={() => navigate.toThread(item.threadId!)}
           >
-            Open thread ↗
+            Open ↗
           </button>
         )}
       </header>
 
       <div className="cap-inspector-meta">
-        <div>
-          <span className="cap-details-label">Done when</span>
-          <p className="cap-inspector-text cap-break">{item.doneWhen}</p>
-        </div>
+        <p className="cap-inspector-text cap-break">{item.doneWhen}</p>
         {item.proof && (
-          <div>
-            <span className="cap-details-label">Proof</span>
+          <details className="cap-inline-disclosure">
+            <summary>Worker report</summary>
             <Markdown content={item.proof} className="cap-markdown" />
-          </div>
+          </details>
         )}
         <div className="cap-inspector-controls">
-          <PrPill item={item} />
+          <PrLink item={item} />
           {item.workState !== 'settled' && (
             <button
               type="button"
@@ -1085,7 +1154,7 @@ function CrewInspector({
                 )
               }
             >
-              {busy === 'settle' ? 'Saving…' : 'Mark resolved'}
+              {busy === 'settle' ? 'Saving…' : 'Mark done'}
             </button>
           )}
           {item.threadState === 'active' && (
@@ -1111,7 +1180,7 @@ function CrewInspector({
             data-variant={confirm.armedKey === 'release' ? 'danger' : 'quiet'}
             disabled={busy !== null}
             aria-label={`Release ${item.title} back to ordinary threads`}
-            title="Removes this work item from Captain management and stops its PR watch. The thread stays intact."
+            title="Removes this item from Captain management and stops its PR watch. The thread stays intact."
             onClick={() =>
               confirm.run('release', () =>
                 act('release', () => rpc.call('releaseWork', { captainId: bridge.id, workKey: item.key })),
@@ -1129,159 +1198,13 @@ function CrewInspector({
           <ThreadChat threadId={item.threadId} variant="compact" />
         </div>
       ) : (
-        <p className="cap-empty">No live thread attached to this work item.</p>
+        <p className="cap-empty">No live thread attached to this item.</p>
       )}
     </div>
   );
 }
 
-function GoalCard({
-  captainId,
-  goal,
-  rpc,
-  onFeedback,
-}: {
-  captainId: string;
-  goal: GoalView;
-  rpc: ReturnType<typeof useBridge>['rpc'];
-  onFeedback: (msg: string, isError?: boolean) => void;
-}) {
-  const ratio = metricProgressRatio(goal);
-  const [busy, setBusy] = useState(false);
-  const [measureOpen, setMeasureOpen] = useState(false);
-  const [measureVal, setMeasureVal] = useState(goal.currentValue !== null ? String(goal.currentValue) : '');
-
-  const runGoalOp = async (
-    op: 'pause' | 'resume' | 'close' | 'measure',
-    currentValue?: number,
-  ) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const res = await rpc.call('goalAction', {
-        captainId,
-        op,
-        goalKey: goal.key,
-        ...(currentValue !== undefined ? { currentValue } : {}),
-      });
-      onFeedback(res.text, !res.ok);
-      if (res.ok && op === 'measure') setMeasureOpen(false);
-    } catch (err) {
-      onFeedback(err instanceof Error ? err.message : String(err), true);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <li className="cap-goal-card" data-status={goal.status}>
-      <div className="cap-goal-head">
-        <span className="cap-goal-title cap-break">{goal.title}</span>
-        <span className="cap-tag">{goal.status}</span>
-      </div>
-      {goal.kind === 'metric' && (
-        <div className="cap-goal-metric">
-          <span className="cap-tabular">
-            {goal.currentValue ?? '-'} / {goal.targetValue ?? '-'}
-            {goal.unit ?? ''}
-          </span>
-          {ratio !== null && (
-            <div className="cap-progress">
-              <div className="cap-progress-fill" style={{ width: `${Math.round(ratio * 100)}%` }} />
-            </div>
-          )}
-          {goal.guardrailLabel && (
-            <span className="cap-tag" data-tone={goal.guardrailBreached ? 'danger' : 'ok'}>
-              {goal.guardrailLabel}: {goal.guardrailValue ?? '-'}
-            </span>
-          )}
-        </div>
-      )}
-      <p className="cap-muted cap-break">{goal.doneWhen}</p>
-      {goal.constraints && <p className="cap-follows cap-break">Constraints: {goal.constraints}</p>}
-
-      {goal.status !== 'closed' && (
-        <div className="cap-goal-actions">
-          {goal.kind === 'metric' && (
-            <button
-              type="button"
-              className="cap-btn cap-btn-xs"
-              data-variant="quiet"
-              disabled={busy}
-              aria-label={`Record measurement for goal ${goal.title}`}
-              onClick={() => setMeasureOpen(v => !v)}
-            >
-              Measure
-            </button>
-          )}
-          {goal.status === 'active' ? (
-            <button
-              type="button"
-              className="cap-btn cap-btn-xs"
-              data-variant="quiet"
-              disabled={busy}
-              aria-label={`Pause goal ${goal.title}`}
-              onClick={() => void runGoalOp('pause')}
-            >
-              Pause
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="cap-btn cap-btn-xs"
-              data-variant="quiet"
-              disabled={busy}
-              aria-label={`Resume goal ${goal.title}`}
-              onClick={() => void runGoalOp('resume')}
-            >
-              Resume
-            </button>
-          )}
-          <button
-            type="button"
-            className="cap-btn cap-btn-xs"
-            data-variant="quiet"
-            disabled={busy}
-            aria-label={`Close goal ${goal.title}`}
-            onClick={() => void runGoalOp('close')}
-          >
-            Close
-          </button>
-        </div>
-      )}
-
-      {measureOpen && (
-        <form
-          className="cap-inline-form"
-          onSubmit={e => {
-            e.preventDefault();
-            const parsed = Number(measureVal);
-            if (!Number.isFinite(parsed)) {
-              onFeedback('Enter a valid number.', true);
-              return;
-            }
-            void runGoalOp('measure', parsed);
-          }}
-        >
-          <input
-            type="number"
-            step="any"
-            className="cap-input"
-            value={measureVal}
-            onChange={e => setMeasureVal(e.target.value)}
-            placeholder={`Current value${goal.unit ? ` (${goal.unit})` : ''}`}
-            aria-label={`New value for ${goal.title}`}
-          />
-          <button type="submit" className="cap-btn cap-btn-xs" data-variant="primary" disabled={busy}>
-            Save
-          </button>
-        </form>
-      )}
-    </li>
-  );
-}
-
-function RulesAndGoalsPane({
+function NotesPane({
   bridge,
   rpc,
 }: {
@@ -1300,21 +1223,8 @@ function RulesAndGoalsPane({
   const action = useAsyncAction();
   const savingRules = action.busyKey === 'rules';
   const savingMemory = action.busyKey === 'memory';
-  const creatingGoal = action.busyKey === 'goal';
   const feedback = action.feedback;
-  const setFeedback = action.setFeedback;
 
-  // New goal form state
-  const [newGoalOpen, setNewGoalOpen] = useState(false);
-  const [goalKind, setGoalKind] = useState<'outcome' | 'metric'>('outcome');
-  const [goalKey, setGoalKey] = useState('');
-  const [goalTitle, setGoalTitle] = useState('');
-  const [goalDoneWhen, setGoalDoneWhen] = useState('');
-  const [goalBaseline, setGoalBaseline] = useState('');
-  const [goalTarget, setGoalTarget] = useState('');
-  const [goalUnit, setGoalUnit] = useState('');
-
-  // Sync from server ONLY when local draft is clean - never clobber unsaved edits!
   useEffect(() => {
     if (!rulesDirty) {
       setRulesCaptain(bridge.rulesCaptain);
@@ -1358,44 +1268,6 @@ function RulesAndGoalsPane({
       { showSuccess: true, onSuccess: () => setMemoryDirty(false) },
     );
 
-  const createGoal = (e: FormEvent) => {
-    e.preventDefault();
-    const trimmedKey = goalKey.trim() || goalTitle.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 32);
-    if (!trimmedKey || !goalTitle.trim() || !goalDoneWhen.trim()) {
-      setFeedback({ text: 'Goal title and doneWhen are required.', isError: true });
-      return;
-    }
-    const baselineNum = goalBaseline.trim() ? Number(goalBaseline) : undefined;
-    const targetNum = goalTarget.trim() ? Number(goalTarget) : undefined;
-    void action.run(
-      'goal',
-      () =>
-        rpc.call('goalAction', {
-          captainId: bridge.id,
-          op: 'create',
-          goalKey: trimmedKey,
-          goalKind,
-          title: goalTitle.trim(),
-          doneWhen: goalDoneWhen.trim(),
-          ...(goalKind === 'metric' && baselineNum !== undefined && Number.isFinite(baselineNum) ? { baseline: baselineNum } : {}),
-          ...(goalKind === 'metric' && targetNum !== undefined && Number.isFinite(targetNum) ? { targetValue: targetNum } : {}),
-          ...(goalKind === 'metric' && goalUnit.trim() ? { unit: goalUnit.trim() } : {}),
-        }),
-      {
-        showSuccess: true,
-        onSuccess: () => {
-          setGoalKey('');
-          setGoalTitle('');
-          setGoalDoneWhen('');
-          setGoalBaseline('');
-          setGoalTarget('');
-          setGoalUnit('');
-          setNewGoalOpen(false);
-        },
-      },
-    );
-  };
-
   return (
     <div className="cap-scroll cap-settings-pane">
       {feedback && (
@@ -1406,189 +1278,24 @@ function RulesAndGoalsPane({
 
       <section className="cap-section">
         <div className="cap-section-head">
-          <h4 className="cap-section-title">Goals ({bridge.goals.length})</h4>
-          <button
-            type="button"
-            className="cap-btn cap-btn-xs"
-            data-variant="quiet"
-            onClick={() => setNewGoalOpen(v => !v)}
-          >
-            {newGoalOpen ? 'Cancel' : '+ New goal'}
-          </button>
-        </div>
-
-        {newGoalOpen && (
-          <form className="cap-form-card" onSubmit={createGoal}>
-            <div className="cap-form-row">
-              <button
-                type="button"
-                className="cap-btn cap-btn-xs"
-                data-variant={goalKind === 'outcome' ? 'primary' : 'secondary'}
-                onClick={() => setGoalKind('outcome')}
-              >
-                Outcome
-              </button>
-              <button
-                type="button"
-                className="cap-btn cap-btn-xs"
-                data-variant={goalKind === 'metric' ? 'primary' : 'secondary'}
-                onClick={() => setGoalKind('metric')}
-              >
-                Metric
-              </button>
-            </div>
-            <input
-              type="text"
-              className="cap-input"
-              value={goalTitle}
-              onChange={e => setGoalTitle(e.target.value)}
-              placeholder="Goal title (e.g. Raise checkout conversion)"
-              aria-label="Goal title"
-            />
-            <input
-              type="text"
-              className="cap-input"
-              value={goalDoneWhen}
-              onChange={e => setGoalDoneWhen(e.target.value)}
-              placeholder="Done when (acceptance criteria)"
-              aria-label="Goal acceptance criteria"
-            />
-            {goalKind === 'metric' && (
-              <div className="cap-form-row">
-                <input
-                  type="number"
-                  step="any"
-                  className="cap-input"
-                  value={goalBaseline}
-                  onChange={e => setGoalBaseline(e.target.value)}
-                  placeholder="Baseline"
-                  aria-label="Baseline"
-                />
-                <input
-                  type="number"
-                  step="any"
-                  className="cap-input"
-                  value={goalTarget}
-                  onChange={e => setGoalTarget(e.target.value)}
-                  placeholder="Target"
-                  aria-label="Target"
-                />
-                <input
-                  type="text"
-                  className="cap-input"
-                  value={goalUnit}
-                  onChange={e => setGoalUnit(e.target.value)}
-                  placeholder="Unit (%, ms)"
-                  aria-label="Unit"
-                />
-              </div>
-            )}
-            <input
-              type="text"
-              className="cap-input"
-              value={goalKey}
-              onChange={e => setGoalKey(e.target.value)}
-              placeholder="Optional key (auto-generated from title)"
-              aria-label="Goal key"
-            />
-            <button type="submit" className="cap-btn cap-btn-xs" data-variant="primary" disabled={creatingGoal}>
-              {creatingGoal ? 'Creating…' : 'Create goal'}
-            </button>
-          </form>
-        )}
-
-        {bridge.goals.length === 0 ? (
-          <p className="cap-muted">No goals yet. Add one here or ask the Captain in chat.</p>
-        ) : (
-          <ul className="cap-goal-list">
-            {bridge.goals.map(g => (
-              <GoalCard
-                key={g.id}
-                captainId={bridge.id}
-                goal={g}
-                rpc={rpc}
-                onFeedback={(text, isError = false) => setFeedback({ text, isError })}
-              />
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="cap-section">
-        <div className="cap-section-head">
-          <h4 className="cap-section-title">CAPTAIN.md &amp; CREW.md (rev {bridge.rulesRevision})</h4>
-          <button
-            type="button"
-            className="cap-btn cap-btn-xs"
-            data-variant="primary"
-            disabled={savingRules || !rulesDirty}
-            onClick={() => void saveRules()}
-          >
-            {savingRules ? 'Saving…' : 'Save rules'}
-          </button>
-        </div>
-        {rulesStale && (
-          <div className="cap-conflict-bar" role="status">
-            <span>Updated remotely to rev {bridge.rulesRevision}. Your draft is preserved.</span>
+          <h4 className="cap-section-title">
+            Shared notes <span className="cap-tabular">{memory.length}/{bridge.memoryMaxChars}</span>
+          </h4>
+          {memoryDirty && (
             <button
               type="button"
               className="cap-btn cap-btn-xs"
-              data-variant="secondary"
-              onClick={() => {
-                setRulesCaptain(bridge.rulesCaptain);
-                setRulesCrew(bridge.rulesCrew);
-                setRulesBaseRev(bridge.rulesRevision);
-                setRulesDirty(false);
-              }}
+              data-variant="primary"
+              disabled={savingMemory}
+              onClick={() => void saveMemory()}
             >
-              Reload
+              {savingMemory ? 'Saving…' : 'Save'}
             </button>
-          </div>
-        )}
-        <label className="cap-field">
-          <span className="cap-details-label">CAPTAIN.md (Captain only)</span>
-          <textarea
-            className="cap-textarea"
-            rows={6}
-            value={rulesCaptain}
-            onChange={e => {
-              setRulesCaptain(e.target.value);
-              setRulesDirty(true);
-            }}
-          />
-        </label>
-        <label className="cap-field">
-          <span className="cap-details-label">CREW.md (every crew thread)</span>
-          <textarea
-            className="cap-textarea"
-            rows={5}
-            value={rulesCrew}
-            onChange={e => {
-              setRulesCrew(e.target.value);
-              setRulesDirty(true);
-            }}
-          />
-        </label>
-      </section>
-
-      <section className="cap-section">
-        <div className="cap-section-head">
-          <h4 className="cap-section-title">
-            Shared Memory ({memory.length} / {bridge.memoryMaxChars})
-          </h4>
-          <button
-            type="button"
-            className="cap-btn cap-btn-xs"
-            data-variant="secondary"
-            disabled={savingMemory || !memoryDirty}
-            onClick={() => void saveMemory()}
-          >
-            {savingMemory ? 'Saving…' : 'Save memory'}
-          </button>
+          )}
         </div>
         {memoryStale && (
           <div className="cap-conflict-bar" role="status">
-            <span>Memory updated remotely to rev {bridge.memoryRevision}. Your draft is preserved.</span>
+            <span>Updated remotely. Your draft is preserved.</span>
             <button
               type="button"
               className="cap-btn cap-btn-xs"
@@ -1605,29 +1312,94 @@ function RulesAndGoalsPane({
         )}
         <textarea
           className="cap-textarea"
-          rows={6}
+          rows={7}
           value={memory}
           onChange={e => {
             setMemory(e.target.value);
             setMemoryDirty(true);
           }}
-          placeholder="Durable project facts, decisions, and pitfalls (never overrides rules)."
+          placeholder="Project facts, conventions, and pitfalls shared with crew threads."
         />
       </section>
 
       <section className="cap-section">
-        <details className="cap-details">
-          <summary>Recent bridge events ({bridge.recentEvents.length})</summary>
-          <ul className="cap-event-list">
-            {bridge.recentEvents.map(ev => (
-              <li key={ev.seq} className="cap-event-row">
-                <span className="cap-mono">#{ev.seq}</span>
-                <span className="cap-break">{ev.summary}</span>
-              </li>
-            ))}
-          </ul>
+        <details className="cap-inline-disclosure" open={rulesDirty || rulesStale}>
+          <summary>Instructions</summary>
+          <div className="cap-disclosure-body">
+            {rulesStale && (
+              <div className="cap-conflict-bar" role="status">
+                <span>Instructions updated remotely. Your draft is preserved.</span>
+                <button
+                  type="button"
+                  className="cap-btn cap-btn-xs"
+                  data-variant="secondary"
+                  onClick={() => {
+                    setRulesCaptain(bridge.rulesCaptain);
+                    setRulesCrew(bridge.rulesCrew);
+                    setRulesBaseRev(bridge.rulesRevision);
+                    setRulesDirty(false);
+                  }}
+                >
+                  Reload
+                </button>
+              </div>
+            )}
+            <label className="cap-field">
+              <span className="cap-drawer-label">Captain</span>
+              <textarea
+                className="cap-textarea"
+                rows={5}
+                value={rulesCaptain}
+                onChange={e => {
+                  setRulesCaptain(e.target.value);
+                  setRulesDirty(true);
+                }}
+              />
+            </label>
+            <label className="cap-field">
+              <span className="cap-drawer-label">Crew</span>
+              <textarea
+                className="cap-textarea"
+                rows={5}
+                value={rulesCrew}
+                onChange={e => {
+                  setRulesCrew(e.target.value);
+                  setRulesDirty(true);
+                }}
+              />
+            </label>
+            {rulesDirty && (
+              <div>
+                <button
+                  type="button"
+                  className="cap-btn cap-btn-xs"
+                  data-variant="primary"
+                  disabled={savingRules}
+                  onClick={() => void saveRules()}
+                >
+                  {savingRules ? 'Saving…' : 'Save instructions'}
+                </button>
+              </div>
+            )}
+          </div>
         </details>
       </section>
+
+      {bridge.recentEvents.length > 0 && (
+        <section className="cap-section">
+          <details className="cap-inline-disclosure">
+            <summary>Activity ({bridge.recentEvents.length})</summary>
+            <ul className="cap-event-list">
+              {bridge.recentEvents.map(ev => (
+                <li key={ev.seq} className="cap-event-row">
+                  <span className="cap-mono">#{ev.seq}</span>
+                  <span className="cap-break">{ev.summary}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        </section>
+      )}
     </div>
   );
 }
@@ -1654,8 +1426,8 @@ function DecisionHistory({
 
   return (
     <section className="cap-section">
-      <details className="cap-details">
-        <summary>Decision history ({closed.length})</summary>
+      <details className="cap-inline-disclosure">
+        <summary>Resolved ({closed.length})</summary>
         <ul className="cap-history-list">
           {closed.map(d => {
             const chosen = d.options.find(o => o.id === d.answeredOptionId);
@@ -1663,22 +1435,20 @@ function DecisionHistory({
             return (
               <li key={d.id} className="cap-history-row">
                 <div className="cap-history-top">
-                  <span className="cap-history-title">{d.title}</span>
-                  <span className="cap-tag" data-tone={d.status === 'answered' ? 'ok' : undefined}>
-                    {d.status}
-                  </span>
+                  <span className="cap-history-title cap-break">{d.title}</span>
                   <span className="cap-time">{age(d.answeredAt ?? d.updatedAt, now)}</span>
                 </div>
-                {chosen && <div className="cap-muted">Chose: {chosen.label}</div>}
-                {d.answeredNote && <div className="cap-muted cap-break">Note: {d.answeredNote}</div>}
+                {chosen && <div className="cap-muted">{chosen.label}</div>}
+                {d.answeredNote && <div className="cap-muted cap-break">{d.answeredNote}</div>}
                 {linkedEffects.map(eff => (
                   <div key={eff.id} className="cap-history-effect">
                     <span
-                      className="cap-tag"
+                      className="cap-stat"
                       data-tone={
-                        eff.state === 'succeeded' ? 'ok' : eff.state === 'failed' || eff.state === 'unknown' ? 'danger' : undefined
+                        eff.state === 'succeeded' ? 'ok' : eff.state === 'failed' || eff.state === 'unknown' ? 'danger' : 'muted'
                       }
                     >
+                      <i aria-hidden="true" />
                       {eff.kind}: {eff.state}
                     </span>
                     {eff.error && <span className="cap-alert cap-break">{eff.error}</span>}
@@ -1708,7 +1478,7 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
   const actionItems = useStableActionItems(bridge);
   const confirm = useConfirmAction();
 
-  const [tab, setTab] = useState<'bridge' | 'settings'>('bridge');
+  const [tab, setTab] = useState<'crew' | 'notes'>('crew');
   const [selectedWorkKey, setSelectedWorkKey] = useState<string | null>(
     typeof reqWorkKey === 'string' ? reqWorkKey : null,
   );
@@ -1724,8 +1494,8 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
   const [adoptThreadId, setAdoptThreadId] = useState('');
   const [dismissedEffects, setDismissedEffects] = useState<string[]>([]);
 
-  const bridgeTabRef = useRef<HTMLButtonElement>(null);
-  const settingsTabRef = useRef<HTMLButtonElement>(null);
+  const crewTabRef = useRef<HTMLButtonElement>(null);
+  const notesTabRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (typeof reqWorkKey === 'string') setSelectedWorkKey(reqWorkKey);
@@ -1734,25 +1504,24 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
   if (error) {
     return (
       <div className="cap-empty" role="alert">
-        <p>Could not load Captain Bridge: {error}</p>
+        <p>Could not load Captain: {error}</p>
         <button type="button" className="cap-btn cap-btn-xs" data-variant="secondary" onClick={reload}>
           Retry
         </button>
       </div>
     );
   }
-  if (bridge === undefined) return <p className="cap-empty">Loading Captain Bridge…</p>;
+  if (bridge === undefined) return <p className="cap-empty">Loading…</p>;
 
   if (bridge === null || bridge.demoted) {
     const handlePromote = () => panelAction.run('promote', () => rpc.call('promote', { threadId }));
 
     return (
-      <section className="cap-panel cap-empty-state" aria-label="Captain Bridge">
+      <section className="cap-panel cap-empty-state" aria-label="Captain">
         <Icon name="Compass" className="cap-empty-icon" aria-hidden />
-        <h3 className="cap-empty-title">Promote this thread to a Captain</h3>
+        <h3 className="cap-empty-title">Make this thread a Captain</h3>
         <p className="cap-muted">
-          A Captain stays long-lived, dispatches isolated worktree crew threads, tracks a durable work ledger, and
-          surfaces only real decisions here.
+          Delegate parallel worktree threads, keep PR checks quiet, and surface only decisions that need you.
         </p>
         <button
           type="button"
@@ -1777,6 +1546,7 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
   const attention = filtered.filter(i => i.bucket === 'attention');
   const inProgress = filtered.filter(i => i.bucket === 'in_progress');
   const done = filtered.filter(i => i.bucket === 'done');
+  const hasWatchedPr = bridge.items.some(i => i.prState === 'watching');
   const failedEffects = bridge.recentEffects
     .filter(e => (e.state === 'failed' || e.state === 'unknown') && !dismissedEffects.includes(e.id))
     .slice(0, 3);
@@ -1799,77 +1569,81 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
   const onTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
       e.preventDefault();
-      const next = tab === 'bridge' ? 'settings' : 'bridge';
+      const next = tab === 'crew' ? 'notes' : 'crew';
       setTab(next);
       setSelectedWorkKey(null);
-      (next === 'bridge' ? bridgeTabRef : settingsTabRef).current?.focus();
+      (next === 'crew' ? crewTabRef : notesTabRef).current?.focus();
     }
   };
 
   return (
-    <section className="cap-panel" aria-label="Captain Bridge">
+    <section className="cap-panel" aria-label="Captain">
       <header className="cap-panel-head">
         <div className="cap-panel-title-row">
           <span className="cap-panel-title">{bridge.title}</span>
-          {bridge.sharedModel && <span className="cap-tag">{bridge.sharedModel}</span>}
-          <span className="cap-muted cap-tabular">
-            {bridge.liveCrewCount}/{bridge.maxCrew} crew
-          </span>
-        </div>
-        {bridge.statusLine && <p className="cap-status-line cap-break">{bridge.statusLine}</p>}
-        <div className="cap-tabs-bar">
-          <div className="cap-tabs" role="tablist" aria-label="Captain views" onKeyDown={onTabKeyDown}>
-            <button
-              ref={bridgeTabRef}
-              type="button"
-              role="tab"
-              aria-selected={tab === 'bridge'}
-              tabIndex={tab === 'bridge' ? 0 : -1}
-              className="cap-tab"
-              onClick={() => {
-                setTab('bridge');
-                setSelectedWorkKey(null);
-              }}
-            >
-              Bridge
-              {bridge.needsYouCount > 0 && <span className="cap-count" data-tone="warn">{bridge.needsYouCount}</span>}
-            </button>
-            <button
-              ref={settingsTabRef}
-              type="button"
-              role="tab"
-              aria-selected={tab === 'settings'}
-              tabIndex={tab === 'settings' ? 0 : -1}
-              className="cap-tab"
-              onClick={() => {
-                setTab('settings');
-                setSelectedWorkKey(null);
-              }}
-            >
-              Goals &amp; Rules
-            </button>
-          </div>
-          <div className="cap-tabs-actions">
-            <button
-              type="button"
-              className="cap-btn cap-btn-xs"
-              data-variant="quiet"
-              disabled={pollingPrs}
-              title="Check watched GitHub PRs now"
-              onClick={() => void handlePollPrs()}
-            >
-              {pollingPrs ? 'Polling…' : 'Poll PRs'}
-            </button>
+          <div className="cap-panel-actions">
+            {hasWatchedPr && (
+              <button
+                type="button"
+                className="cap-btn cap-btn-xs"
+                data-variant="quiet"
+                disabled={pollingPrs}
+                title="Check watched GitHub PRs now"
+                onClick={() => void handlePollPrs()}
+              >
+                {pollingPrs ? 'Polling…' : 'Poll PRs'}
+              </button>
+            )}
             <button
               type="button"
               className="cap-btn cap-btn-xs"
               data-variant={confirm.armedKey === 'demote' ? 'danger' : 'quiet'}
               disabled={demoting}
               aria-label={confirm.armedKey === 'demote' ? 'Confirm demote Captain' : 'Demote Captain'}
-              title="Turn back into an ordinary thread and pause PR polling. Crew threads remain intact."
+              title="Turn back into an ordinary thread. Crew threads stay intact."
               onClick={() => confirm.run('demote', handleDemote)}
             >
-              {demoting ? 'Demoting…' : confirm.armedKey === 'demote' ? 'Demote?' : 'Demote'}
+              {demoting ? 'Demoting…' : confirm.armedKey === 'demote' ? 'Confirm demote' : 'Demote'}
+            </button>
+          </div>
+        </div>
+        {(bridge.statusLine || bridge.sharedModel) && (
+          <p className="cap-status-line cap-break">
+            {bridge.statusLine}
+            {bridge.statusLine && bridge.sharedModel ? ' · ' : ''}
+            {bridge.sharedModel && <span className="cap-mono">{bridge.sharedModel}</span>}
+          </p>
+        )}
+        <div className="cap-tabs-bar">
+          <div className="cap-tabs" role="tablist" aria-label="Captain views" onKeyDown={onTabKeyDown}>
+            <button
+              ref={crewTabRef}
+              type="button"
+              role="tab"
+              aria-selected={tab === 'crew'}
+              tabIndex={tab === 'crew' ? 0 : -1}
+              className="cap-tab"
+              onClick={() => {
+                setTab('crew');
+                setSelectedWorkKey(null);
+              }}
+            >
+              Crew
+              {bridge.needsYouCount > 0 && <span className="cap-dot-warn" aria-label={`${bridge.needsYouCount} needing attention`} />}
+            </button>
+            <button
+              ref={notesTabRef}
+              type="button"
+              role="tab"
+              aria-selected={tab === 'notes'}
+              tabIndex={tab === 'notes' ? 0 : -1}
+              className="cap-tab"
+              onClick={() => {
+                setTab('notes');
+                setSelectedWorkKey(null);
+              }}
+            >
+              Notes
             </button>
           </div>
         </div>
@@ -1884,8 +1658,8 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
         </p>
       )}
 
-      {tab === 'settings' ? (
-        <RulesAndGoalsPane bridge={bridge} rpc={rpc} />
+      {tab === 'notes' ? (
+        <NotesPane bridge={bridge} rpc={rpc} />
       ) : inspected ? (
         <CrewInspector bridge={bridge} item={inspected} rpc={rpc} onBack={() => setSelectedWorkKey(null)} />
       ) : (
@@ -1899,14 +1673,13 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
           )}
 
           {failedEffects.length > 0 && (
-            <section className="cap-section" aria-label="Recent host action failures">
+            <section className="cap-section" aria-label="Recent failed actions">
               <div className="cap-receipt-banner" role="alert">
                 <div className="cap-section-head">
-                  <span className="cap-details-label">Host action receipt</span>
+                  <span className="cap-drawer-label">Action failed</span>
                   <button
                     type="button"
-                    className="cap-btn cap-btn-xs"
-                    data-variant="quiet"
+                    className="cap-ghost-link"
                     onClick={() => setDismissedEffects(prev => [...prev, ...failedEffects.map(e => e.id)])}
                   >
                     Dismiss
@@ -1914,10 +1687,11 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
                 </div>
                 {failedEffects.map(eff => (
                   <div key={eff.id} className="cap-history-effect">
-                    <span className="cap-tag" data-tone="danger">
+                    <span className="cap-stat" data-tone="danger">
+                      <i aria-hidden="true" />
                       {eff.kind}: {eff.state}
                     </span>
-                    <span className="cap-break">{eff.error ?? 'Inspect before retrying.'}</span>
+                    <span className="cap-break">{eff.error ?? 'Check before retrying.'}</span>
                   </div>
                 ))}
               </div>
@@ -1926,7 +1700,9 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
 
           {actionItems.length > 0 && (
             <section className="cap-section">
-              <h4 className="cap-section-title">Needs you ({actionItems.length})</h4>
+              <h4 className="cap-section-title">
+                Needs you <span className="cap-tabular">{actionItems.length}</span>
+              </h4>
               <div className="cap-card-stack">
                 {actionItems.map(entry => (
                   <article key={entry.key} className="cap-card">
@@ -1953,7 +1729,9 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
 
           <section className="cap-section">
             <div className="cap-section-head">
-              <h4 className="cap-section-title">Crew ({bridge.items.length})</h4>
+              <h4 className="cap-section-title">
+                Crew <span className="cap-tabular">{bridge.liveCrewCount}/{bridge.maxCrew}</span>
+              </h4>
               <div className="cap-section-controls">
                 {bridge.items.length >= 8 && (
                   <input
@@ -1961,14 +1739,13 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
                     className="cap-input cap-search"
                     value={query}
                     onChange={e => setQuery(e.target.value)}
-                    placeholder="Filter crew…"
+                    placeholder="Filter…"
                     aria-label="Filter crew"
                   />
                 )}
                 <button
                   type="button"
-                  className="cap-btn cap-btn-xs"
-                  data-variant="quiet"
+                  className="cap-ghost-link"
                   onClick={() => setAdoptOpen(v => !v)}
                 >
                   {adoptOpen ? 'Cancel' : '+ Adopt'}
@@ -1983,7 +1760,7 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
                   className="cap-input"
                   value={adoptThreadId}
                   onChange={e => setAdoptThreadId(e.target.value)}
-                  placeholder="Thread ID (e.g. thr_...)"
+                  placeholder="Thread ID (thr_…)"
                   aria-label="Existing thread ID to adopt"
                 />
                 <button
@@ -1999,8 +1776,7 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
 
             {bridge.items.length === 0 ? (
               <p className="cap-muted">
-                No crew dispatched yet. Give this Captain a goal in chat and it will dispatch isolated worktree threads
-                here.
+                No crew yet. Ask the Captain to delegate tasks in chat.
               </p>
             ) : (
               <>
@@ -2013,7 +1789,7 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
                   onSelect={setSelectedWorkKey}
                 />
                 <CrewBucket
-                  label="In progress"
+                  label="Active"
                   items={inProgress}
                   collapsible
                   defaultOpen
@@ -2022,7 +1798,7 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
                   onSelect={setSelectedWorkKey}
                 />
                 <CrewBucket
-                  label="Ready & done"
+                  label="Done"
                   items={done}
                   collapsible
                   defaultOpen={inProgress.length === 0 && attention.length === 0}
@@ -2054,14 +1830,14 @@ function LoadedChatBridgeCard({ captainId }: { captainId: string }) {
   const openBridge = useOpenBridge(captainId);
   if (!bridge) return null;
   return (
-    <section className="cap-chat-card" aria-label="Captain bridge summary">
+    <section className="cap-chat-card" aria-label="Captain summary">
       <div className="cap-chat-card-left">
-        <Icon name="Compass" aria-hidden />
+        <Icon name="Compass" className="cap-chat-card-icon" aria-hidden />
         <span className="cap-panel-title">{bridge.title}</span>
         <span className="cap-muted cap-break">{bridge.statusLine ?? summariseBridge(bridge)}</span>
       </div>
       <button type="button" className="cap-btn cap-btn-xs" data-variant="secondary" onClick={() => openBridge()}>
-        Open bridge →
+        Open →
       </button>
     </section>
   );
@@ -2094,7 +1870,7 @@ export default definePluginApp(app => {
 
   app.commands.register({
     id: 'toggle-bridge',
-    title: 'Toggle Captain bridge',
+    title: 'Toggle Captain panel',
     isAvailable: ({ threadId }) => threadId !== null,
     run: ({ panel }) => {
       panel.toggleTab({ tab: bridgeTab, title: 'Captain' });
