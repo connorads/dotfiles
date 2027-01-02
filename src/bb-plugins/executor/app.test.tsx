@@ -70,7 +70,7 @@ it('settings: a failed state read says why and loads again on Try again', async 
   expect(await slot.findByText('No connections yet.')).toBeTruthy();
 });
 
-it('popover: opens connection settings by click and returns to the picker', async () => {
+it('popover: opens Executor settings through BB navigation and closes the picker', async () => {
   const overlay = renderSlot(app.appOverlays[0]!, {}, {
     rpc: {
       state: () => stateOf({ connections: [connection('coding', 'Coding', { isDefault: true })] }),
@@ -80,12 +80,8 @@ it('popover: opens connection settings by click and returns to the picker', asyn
   act(() => toggle('t-settings', 'keyboard'));
   await overlay.findByRole('button', { name: /no Executor tools/ });
   fireEvent.click(overlay.getByRole('button', { name: 'Executor settings' }));
-  expect(overlay.getByRole('button', { name: 'Sign out' })).toBeTruthy();
-  expect(overlay.getByRole('dialog', { name: 'Executor settings' })).toBeTruthy();
-  expect(fireEvent.keyDown(overlay.getByRole('textbox', { name: 'Connection name' }), { key: 'a' })).toBe(true);
-  fireEvent.click(overlay.getByRole('button', { name: 'Back to connections' }));
-  expect(overlay.getByRole('button', { name: /no Executor tools/ })).toBeTruthy();
-  expect(document.activeElement).toBe(overlay.getByRole('button', { name: 'Executor settings' }));
+  expect(overlay.queryByRole('dialog')).toBeNull();
+  expect(overlay.navigateCalls).toEqual([{ method: 'experimental_toSettings', target: undefined }]);
 });
 
 it('settings: adds a connection, then starts its sign-in', async () => {
@@ -1615,7 +1611,7 @@ it('popover: a failed Check all says why and Try again repeats it; the automatic
   expect(overlay.rpcCalls.filter(c => c.method === 'checkAll').map(c => c.input)).toEqual([{ force: false }, { force: true }, { force: true }]);
 });
 
-it('popover and settings: a failed refresh says the rows are old, and Try again reads them again', async () => {
+it('popover: a failed refresh says the rows are old, and Try again reads them again', async () => {
   let fail = false;
   const rpc = { state: () => { if (fail) throw new Error('Executor plugin server is not responding.'); return two; }, threadChoice: () => ({ kind: 'default' }) };
   const overlay = renderSlot(app.appOverlays[0]!, {}, { rpc });
@@ -1626,7 +1622,6 @@ it('popover and settings: a failed refresh says the rows are old, and Try again 
   await overlay.emitRealtime('state', null);
   expect((await overlay.findByRole('alert')).textContent).toContain('Could not refresh. Executor plugin server is not responding.');
   expect(overlay.getByRole('button', { name: /^1 Coding/ })).toBeTruthy();
-  fireEvent.click(overlay.getByRole('button', { name: 'Executor settings' }));
   expect(alerts(overlay)).toHaveLength(1);
   fail = false;
   fireEvent.click(overlay.getByRole('button', { name: 'Try again' }));
@@ -1684,17 +1679,6 @@ it('popover: hovering a row changes neither the project action nor the tray; foc
   expect(overlay.getByText('Approves in browser')).toBeTruthy();
   act(() => overlay.getByRole('button', { name: /^o Off/ }).focus());
   expect(overlay.queryByRole('region', { name: /details/ })).toBeNull();
-});
-
-it('popover: Escape in settings goes back to the connections and to the Settings button', async () => {
-  const overlay = renderSlot(app.appOverlays[0]!, {}, { rpc: { state: () => two, threadChoice: () => ({ kind: 'default' }) } });
-  act(() => toggle('t-settings-escape', 'keyboard'));
-  await overlay.findByRole('button', { name: /^1 Coding/ });
-  fireEvent.click(overlay.getByRole('button', { name: 'Executor settings' }));
-  expect(document.activeElement).toBe(overlay.getByRole('button', { name: 'Back to connections' }));
-  fireEvent(overlay.getByRole('dialog'), new Event('cancel', { cancelable: true }));
-  await waitFor(() => expect(overlay.getByRole('dialog', { name: 'Executor connection' })).toBeTruthy());
-  expect(document.activeElement).toBe(overlay.getByRole('button', { name: 'Executor settings' }));
 });
 
 it('settings: shows each host with the full URL in its title, and leaves the default to the Global default select', async () => {
@@ -1938,28 +1922,6 @@ it('approval card: required input fields say so, and only number fields carry a 
   const attributes = (name: string) => [/Reason/, /Memo/, /Amount/, /Count/].map(label => card.getByLabelText(label).getAttribute(name));
   expect(attributes('aria-required')).toEqual(['true', 'true', null, null]);
   expect(attributes('step')).toEqual([null, null, 'any', '1']);
-});
-
-it('popover: a row action in settings keeps focus on that row, not on the dialog', async () => {
-  let view = two;
-  const overlay = renderSlot(app.appOverlays[0]!, {}, {
-    rpc: {
-      state: () => view, threadChoice: () => ({ kind: 'default' }), checkAll: () => null,
-      signOut: () => { view = stateOf({ connections: [connection('coding', 'Coding', { isDefault: true, status: 'signed-out' }), two.connections[1]!] }); return null; },
-    },
-  });
-  act(() => toggle('t-settings-focus', 'keyboard'));
-  await overlay.findByRole('button', { name: /^1 Coding/ });
-  fireEvent.click(overlay.getByRole('button', { name: 'Executor settings' }));
-  const signOut = overlay.getByRole('button', { name: 'Sign out' });
-  act(() => signOut.focus());
-  fireEvent.click(signOut);
-  await waitFor(() => expect(overlay.rpcCalls.some(c => c.method === 'signOut')).toBe(true));
-  await overlay.emitRealtime('state', null);
-  await waitFor(() => expect(signOut.isConnected).toBe(false));
-  await settle();
-  expect(document.activeElement?.textContent).toBe('Sign in');
-  expect(document.activeElement?.closest('li')?.textContent).toContain('Coding');
 });
 
 it('warns for the actual approval deadline even before the 20m marker', async () => {

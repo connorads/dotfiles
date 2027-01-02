@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { experimental_copyToClipboard, experimental_Icon as Icon, UrlLink } from '@get-bb/plugin-sdk/app';
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { experimental_copyToClipboard, experimental_Icon as Icon, UrlLink, useBbNavigate } from '@get-bb/plugin-sdk/app';
 import { ChipPopover } from '@bb-plugins/chip';
 import { AddForm, looksLikeMcpUrl } from './add-form.tsx';
 import { AppList } from './app-list.tsx';
 import { RefreshProblem, useCheckAll } from './check-all.tsx';
 import type { ConnectionView, OwnerResolutionView, ScopedChoiceView, StateView } from './contracts.ts';
-import { ExecutorSettings } from './settings.tsx';
 import { ShimmerText } from './shimmer.tsx';
 import { SignInPanel } from './sign-in.tsx';
 import {
@@ -110,11 +109,9 @@ export function ExecutorPopover({ view, loadError, threadId, projectId, choice, 
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const backButton = useRef<HTMLButtonElement>(null);
-  const settingsButton = useRef<HTMLButtonElement>(null);
+  const navigate = useBbNavigate();
   const [error, setError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
   // The last row to hold focus. `p`, `r` and the tray act on it, or on the current row when there is none.
   const [focusedRow, setFocusedRow] = useState<string | null>(null);
   const check = useCheckAll(view, loadError);
@@ -184,27 +181,13 @@ export function ExecutorPopover({ view, loadError, threadId, projectId, choice, 
   const focusRow = useCallback((id: string) => {
     dialog.current?.querySelector<HTMLElement>(`[data-row="${id}"]`)?.focus({ preventScroll: true });
   }, []);
-  function showPanel(settings: boolean) {
-    // The rows' first focus must not take over from the Settings button on the way back.
-    focused.current = true;
-    setFocusedRow(null);
-    setShowSettings(settings);
-  }
-  // Each panel's header button replaces the other's, so focus moves between them. Layout effect: it runs before
-  // ChipPopover sees the focused button go and puts focus on the dialog.
-  const shown = useRef(showSettings);
-  useLayoutEffect(() => {
-    if (shown.current === showSettings) return;
-    shown.current = showSettings;
-    (showSettings ? backButton : settingsButton).current?.focus({ preventScroll: true });
-  }, [showSettings]);
   // Focus the thread's current row once, when the state first arrives.
   const focused = useRef(false);
   useEffect(() => {
-    if (!view || showSettings || focused.current) return;
+    if (!view || focused.current) return;
     focused.current = true;
     focusRow(current);
-  }, [view, showSettings, current, focusRow]);
+  }, [view, current, focusRow]);
   // Chromium closes a modal dialog itself on a repeated Escape, even when its cancel is prevented, as during an add.
   // Close the popover with it, so the store does not hold a closed dialog open. A removed dialog's late close is not one.
   useEffect(() => {
@@ -305,7 +288,7 @@ export function ExecutorPopover({ view, loadError, threadId, projectId, choice, 
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
-    if (showSettings || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target as HTMLElement;
     if (target.closest('.ex-signin, .ex-add')) return;
     const index = rows.findIndex(row => row.id === target.dataset['row']);
@@ -330,43 +313,42 @@ export function ExecutorPopover({ view, loadError, threadId, projectId, choice, 
   // Paste an MCP URL anywhere in the popover to start adding it.
   // Not while a pick or an add runs: a new add form would replace the running one and its outcome.
   function onPaste(event: ClipboardEvent<HTMLDialogElement>) {
-    if (showSettings || busy || (event.target as HTMLElement).closest('input')) return;
+    if (busy || (event.target as HTMLElement).closest('input')) return;
     const text = event.clipboardData.getData('text/plain');
     if (!looksLikeMcpUrl(text)) return;
     event.preventDefault();
     openAdd(text.trim());
   }
 
-  const title = showSettings ? 'Executor settings' : 'Executor connection';
   const projectLabel = project?.name ? `${project.name}'s` : "this project's";
   const projectAction = projectTarget && (isAlreadyProjectDefault
     ? `Clear ${projectLabel} default` : `Make ${projectTarget.label} ${projectLabel} default`);
 
-  return <ChipPopover ref={dialog} aria-label={title} trigger={visibleChip} anchor={anchor} width={400}
+  return <ChipPopover ref={dialog} aria-label="Executor connection" trigger={visibleChip} anchor={anchor} width={400}
     instant={instant} panelClassName="ex-panel" className="ex-dialog" onKeyDown={onKeyDown} onPaste={onPaste}
     // While the add runs, neither Escape nor a click outside closes the popover, so a stray press keeps the add's
     // outcome in view. The form's Close leaves on purpose; an add that ends after the popover closed switches nothing.
     onClose={pending === 'add' ? () => {} : onClose}
     // Escape leaves the add form first; with no connections the form is the whole popover.
     onEscape={pending === 'add' ? () => {}
-      : showSettings ? () => showPanel(false)
       : adding !== null && hasRows ? () => setAdding(null) : undefined}>
     <header className="bbp-head">
-      {showSettings && <button ref={backButton} type="button" className="bbp-icon-button ex-back" aria-label="Back to connections"
-        title="Back to connections (Esc)" onClick={() => showPanel(false)}><Icon name="ArrowLeft" className="size-4" /></button>}
-      <h2 className="bbp-title">{title}</h2>
-      {!showSettings && anySignedIn && <button type="button" className="bbp-icon-button" aria-label="Check all"
+      <h2 className="bbp-title">Executor connection</h2>
+      {anySignedIn && <button type="button" className="bbp-icon-button" aria-label="Check all"
         title={`Check all (c)${checkedAt > 0 ? ` · checked ${timeAgo(checkedAt, now)}` : ''}`}
         aria-disabled={check.checking || undefined} aria-busy={check.checking || undefined}
         onFocus={() => setFocusedRow(null)}
         onClick={() => { if (!check.checking) void check.run(); }}><Icon name="ArrowReloadHorizontal" className="size-4" /></button>}
-      {!showSettings && <button ref={settingsButton} type="button" className="bbp-icon-button" aria-label="Executor settings"
+      <button type="button" className="bbp-icon-button" aria-label="Executor settings"
         title="Executor settings" aria-disabled={busy !== null || undefined}
         onFocus={() => setFocusedRow(null)}
-        onClick={() => { if (!busy) showPanel(true); }}><Icon name="Settings" className="size-4" /></button>}
+        onClick={() => {
+          if (busy) return;
+          onClose();
+          navigate.experimental_toSettings();
+        }}><Icon name="Settings" className="size-4" /></button>
     </header>
-    {showSettings ? <div className="ex-settings"><ExecutorSettings /></div> : <>
-      {check.problem && <RefreshProblem reason={check.problem} stale={view !== null} retry={check.retry} />}
+    {check.problem && <RefreshProblem reason={check.problem} stale={view !== null} retry={check.retry} />}
       {!view ? !loadError && <p className="ex-empty">Loading…</p>
         : !hasRows ? <p className="ex-empty">No connections yet. Add one from Executor's Connect page.</p>
         : <section className="ex-rows" aria-label="Connections">
@@ -411,7 +393,6 @@ export function ExecutorPopover({ view, loadError, threadId, projectId, choice, 
         onRepair={() => repair(targetConnection)}
         onCode={() => void startSignIn(targetConnection, 'device')}
       />}
-    </>}
   </ChipPopover>;
 }
 

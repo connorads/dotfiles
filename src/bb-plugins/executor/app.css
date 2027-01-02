@@ -97,7 +97,6 @@
 .ex-code { padding: 1px 6px; border-radius: 4px; background: var(--muted); font: 600 var(--text-sm, 13px)/1.4 var(--font-mono); }
 
 /* Popover rows */
-.ex-back { margin-left: -6px; }
 .ex-rows { padding: 6px; }
 .ex-project { padding: 0 6px 6px; }
 .ex-row {
@@ -151,8 +150,7 @@
 .ex-add-row { display: flex; gap: 6px; }
 .ex-add-row .ex-input { flex: 1; }
 
-/* Settings, on BB's own page and inside the popover */
-.ex-settings { padding: 12px 14px; }
+/* Settings */
 .ex-settings-body { min-width: 0; }
 .ex-heading { margin: 0; color: var(--foreground); font: 600 var(--text-xs, 12px)/1.35 var(--font-sans); }
 .ex-settings-section { padding-top: 16px; border-top: 1px solid var(--border-seam, var(--border)); }
@@ -165,9 +163,6 @@
 .ex-settings-list { list-style: none; padding: 0; border: 1px solid var(--border-seam, var(--border)); border-radius: 12px; }
 .ex-connection-row { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 10px 12px; }
 .ex-connection-row + .ex-connection-row { border-top: 1px solid var(--border-seam, var(--border)); }
-/* Inside the popover the list is a run of rows, not a card in a card. */
-.ex-panel .ex-settings-list { border: 0; border-radius: 0; }
-.ex-panel .ex-connection-row { padding-inline: 0; }
 .ex-connection { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px; }
 .ex-connection-name { flex-basis: 180px; }
 .ex-connection-host {

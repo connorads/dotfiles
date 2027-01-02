@@ -29,19 +29,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 
 ## Ready to retire
 
-### Plugin pickers cannot open their own settings
-
-- Found: 2026-11-18, executor, SDK 0.6.37
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: ready-to-retire
-- Category: sdk-gap
-- Upstream: exact [#5014](https://github.com/get-bb/bb/issues/5014) (fixed by PR #7954)
-- Wanted: open Executor settings with a click or tap from the connection picker.
-- Gap: Fixed in BB 0.52.1. The picker can open Executor settings with useBbNavigate().experimental_toSettings(). Omitting the target selects the calling plugin.
-- Workaround: render the existing settings component inside the picker ([popover.tsx](../executor/popover.tsx)). Retirement: Executor uses the 0.6.37 catalogue pin. Update its types, close the picker and navigate. Only the inline settings branch becomes redundant.
-- Ask: Retire local workaround and move entry to archive. Executor uses the 0.6.37 catalogue pin. Update its types, close the picker and navigate. Only the inline settings branch becomes redundant.
-- Evidence: `BbNavigate` and `experimental_sidebarFooter` SDK declarations.
-
 ### Persistent message metadata
 
 - Found: 2026-10-19, chat-timestamps, SDK 0.6.37
