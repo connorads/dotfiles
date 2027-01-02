@@ -101,7 +101,7 @@ honours `<!-- allow-policy-prose -->` for deliberate opt-outs),
 `adr-unique-number` (`~/.hk-hooks/adr-unique-number.sh`: a staged ADR fails
 when its dir already holds another record with the same `NNNN-` prefix; links
 cite the number, so a repeat makes the citation ambiguous),
-`bb-frictions-schema` (`src/bb-plugins/scripts/check-frictions.mjs`: enforces the 10-field
+`bb-frictions-schema` (`src/bb-plugins/scripts/check-frictions.mjs`: enforces the 11-field
 schema, enum values, section placement, unique headings, and relative links in
 `src/bb-plugins/docs/sdk-frictions.md`),
 `no-gitlinks` (`~/.hk-hooks/no-gitlinks.sh`: globless, fails when the index

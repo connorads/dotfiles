@@ -1235,10 +1235,11 @@ local fast_steps = new Mapping<String, Step> {
                         - Found: 2027-01-01, sample, BB 0.52.1, SDK 0.6.343
                         - Verified: 2027-01-01, BB 0.52.1, SDK 0.6.343 (code-read)
                         - Status: open
+                        - Impact: daily
                         - Category: sdk-gap
                         - Upstream: none
-                        - Wanted: sample outcome
-                        - Gap: sample gap
+                        - Scenario: sample user workflow
+                        - Symptom: sample observed failure
                         - Workaround: none
                         - Ask: sample ask
                         - Evidence: sample source
