@@ -52,8 +52,8 @@ fi
 
 # A staged suite runs itself. A staged script runs the suite named after it,
 # plus any suite that names it - `-w` so a short stem like `rl` matches
-# `rl-kill` but not `curl`. The exact up, dotfiles and dhk routes
-# avoid ordinary-word matches.
+# `rl-kill` but not `curl`. The exact up, dotfiles, dhk and cleanup
+# routes avoid ordinary-word matches.
 select_suites() {
 	for f in "$@"; do
 		case $f in
@@ -71,6 +71,9 @@ select_suites() {
 			;;
 		.config/zsh/functions/dhk)
 			echo "$TESTS_DIR/dhk.bats"
+			;;
+		.config/zsh/functions/cleanup)
+			printf '%s\n' "$TESTS_DIR"/{cleanup,cleanup-agent-temp,disk-janitor}.bats
 			;;
 		# A case pattern's `*` crosses `/`, so the .claude arm covers both the
 		# top-level scripts (statusline.sh, subagent-statusline.sh) and hooks/.
