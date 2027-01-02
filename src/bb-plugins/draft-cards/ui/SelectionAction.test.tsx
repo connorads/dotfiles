@@ -77,7 +77,7 @@ describe('copy-selection-for-slack', () => {
     expect(action).not.toHaveProperty('run');
   });
 
-  it('copies a quoted multi-paragraph draft as an unquoted Slack message', async () => {
+  it('copies a quoted multi-paragraph draft via fallback and reports HTML fallback in the toast', async () => {
     const { action, inspection } = await setup();
     const successToast = vi.spyOn(toast, 'success');
 
@@ -93,8 +93,45 @@ describe('copy-selection-for-slack', () => {
         html: '<p>Rollout <strong>complete</strong>.</p><ul><li>Queue drained</li><li>Alerts quiet</li></ul>',
       },
     ]);
-    expect(successToast).toHaveBeenCalledWith('Copied for Slack');
+    expect(successToast).toHaveBeenCalledWith('Copied as HTML (Slack format unavailable)');
     expect(inspection.experimental_errorToasts).toEqual([]);
+  });
+
+  it('shows Copied for Slack when slack/texty copy event succeeds', async () => {
+    const { action, inspection } = await setup();
+    const successToast = vi.spyOn(toast, 'success');
+    const written = new Map<string, string>();
+    Object.defineProperty(document, 'execCommand', {
+      value: vi.fn((command: string) => {
+        if (command !== 'copy') return false;
+        const event = new Event('copy', { cancelable: true }) as ClipboardEvent;
+        Object.defineProperty(event, 'clipboardData', {
+          value: {
+            setData: (mime: string, value: string) => {
+              written.set(mime, value);
+            },
+          },
+        });
+        window.dispatchEvent(event);
+        return true;
+      }),
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      await runOn(action, {
+        text: 'Rollout complete.',
+        markdown: '> Rollout **complete**.',
+      });
+
+      expect(written.get('slack/texty')).toContain('"bold":true');
+      expect(successToast).toHaveBeenCalledWith('Copied for Slack');
+      expect(inspection.experimental_clipboardWrites).toEqual([]);
+      expect(inspection.experimental_errorToasts).toEqual([]);
+    } finally {
+      delete (document as { execCommand?: unknown }).execCommand;
+    }
   });
 
   it('copies text selected inside a text fence as written', async () => {

@@ -39,13 +39,13 @@ describe('writeClipboard', () => {
     const { inspection } = renderSlot({ component: () => null }, {});
     const { written, execMock } = installExecCommandMock(true, true);
 
-    const ok = await writeClipboard({
+    const result = await writeClipboard({
       text: 'Rollout **complete**',
       html: '<p>Rollout <strong>complete</strong></p>',
       custom: { 'slack/texty': '{"ops":[{"insert":"Rollout "},{"insert":"complete","attributes":{"bold":true}},{"insert":"\\n"}]}' },
     });
 
-    expect(ok).toBe(true);
+    expect(result).toBe('copied');
     expect(execMock).toHaveBeenCalledWith('copy');
     expect(written.get('text/plain')).toBe('Rollout **complete**');
     expect(written.get('text/html')).toBe('<p>Rollout <strong>complete</strong></p>');
@@ -53,17 +53,17 @@ describe('writeClipboard', () => {
     expect(inspection.experimental_clipboardWrites).toEqual([]);
   });
 
-  it('falls back to experimental_copyToClipboard without custom key when execCommand fails', async () => {
+  it('returns fallback when custom MIME copy fails and experimental_copyToClipboard succeeds', async () => {
     const { inspection } = renderSlot({ component: () => null }, {});
     installExecCommandMock(true, false);
 
-    const ok = await writeClipboard({
+    const result = await writeClipboard({
       text: 'Rollout **complete**',
       html: '<p>Rollout <strong>complete</strong></p>',
       custom: { 'slack/texty': '{"ops":[]}' },
     });
 
-    expect(ok).toBe(true);
+    expect(result).toBe('fallback');
     expect(inspection.experimental_clipboardWrites).toEqual([
       {
         text: 'Rollout **complete**',
@@ -72,13 +72,26 @@ describe('writeClipboard', () => {
     ]);
   });
 
+  it('returns failed when both custom MIME copy and fallback fail', async () => {
+    renderSlot({ component: () => null }, {}, { experimental_copyToClipboard: async () => false });
+    installExecCommandMock(true, false);
+
+    const result = await writeClipboard({
+      text: 'Rollout **complete**',
+      html: '<p>Rollout <strong>complete</strong></p>',
+      custom: { 'slack/texty': '{"ops":[]}' },
+    });
+
+    expect(result).toBe('failed');
+  });
+
   it('uses experimental_copyToClipboard directly when no custom MIME types are present', async () => {
     const { inspection } = renderSlot({ component: () => null }, {});
     const { execMock } = installExecCommandMock(true, true);
 
-    const ok = await writeClipboard({ text: 'Plain text' });
+    const result = await writeClipboard({ text: 'Plain text' });
 
-    expect(ok).toBe(true);
+    expect(result).toBe('copied');
     expect(execMock).not.toHaveBeenCalled();
     expect(inspection.experimental_clipboardWrites).toEqual([{ text: 'Plain text' }]);
   });

@@ -38,8 +38,13 @@ export default definePluginApp(app => {
       return {
         label: DESTINATION_META.slack.copyLabel,
         run: async () => {
-          if (await writeClipboard(payload)) {
+          const result = await writeClipboard(payload);
+          if (result === 'copied') {
             toast.success('Copied for Slack');
+            return;
+          }
+          if (result === 'fallback') {
+            toast.success('Copied as HTML (Slack format unavailable)');
             return;
           }
           const fallbackMessage = "Couldn't copy for Slack";

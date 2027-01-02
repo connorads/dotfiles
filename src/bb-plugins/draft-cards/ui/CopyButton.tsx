@@ -50,7 +50,7 @@ export function CopyButton({
 
     let ok = false;
     try {
-      ok = await writeClipboard(payload);
+      ok = (await writeClipboard(payload)) !== 'failed';
     } catch {
       ok = false;
     }

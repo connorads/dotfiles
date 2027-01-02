@@ -47,15 +47,20 @@ function writeViaCopyEvent(payload: ClipboardPayload): boolean {
   }
 }
 
+export type ClipboardWriteResult = 'copied' | 'fallback' | 'failed';
+
 /**
  * Writes clipboard payloads, using a synchronous `copy` event when custom MIME
  * types such as `slack/texty` are present (the async Clipboard API and BB's
  * SDK writer cannot set bare custom MIME types), then falling back to BB's
  * `experimental_copyToClipboard`.
  */
-export async function writeClipboard(payload: ClipboardPayload): Promise<boolean> {
-  if (payload.custom && Object.keys(payload.custom).length > 0 && writeViaCopyEvent(payload)) {
-    return true;
+export async function writeClipboard(payload: ClipboardPayload): Promise<ClipboardWriteResult> {
+  const hasCustom = Boolean(payload.custom && Object.keys(payload.custom).length > 0);
+  if (hasCustom && writeViaCopyEvent(payload)) {
+    return 'copied';
   }
-  return experimental_copyToClipboard(toSdkClipboardContent(payload));
+  const ok = await experimental_copyToClipboard(toSdkClipboardContent(payload));
+  if (!ok) return 'failed';
+  return hasCustom ? 'fallback' : 'copied';
 }
