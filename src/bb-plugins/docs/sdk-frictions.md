@@ -99,10 +99,10 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ### No all-providers env contribution; `sdk.providers.list()` deadlocks plugin `load()`
 
 - Found: 2026-12-10, aws, BB 0.51.0, SDK 0.6.216
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: open
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (observed)
+- Status: tracked
 - Category: sdk-gap
-- Upstream: none
+- Upstream: exact [#10879](https://github.com/get-bb/bb/issues/10879)
 - Wanted: contribute environment variables to every provider process without hardcoding provider IDs or blocking server startup.
 - Gap: `bb.providers.experimental_contributeEnv(providerId, resolve)` requires one exact provider ID per call and supports no wildcard or all-providers target. Calling `await bb.sdk.providers.list()` during `load(bb)` deadlocks cold BB server boot: `GET /api/v1/system/providers` awaits `providerRegistry.whenRegistrationsSettled()`, which only resolves in `startServerPlugins().finally()` after every enabled plugin finishes loading, causing the plugin to hit the 30s load timeout.
 - Workaround: [aws](../aws/src/providers.ts) registers a static fallback set synchronously during `load()`, runs `bb.sdk.providers.list()` asynchronously afterwards, and registers any unseen `providerId` just in time in a `message.dispatch` hook ([server.ts](../aws/server.ts)).
@@ -920,12 +920,12 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ### Antigravity model discovery reports network timeouts as signed out
 
 - Found: 2026-12-07, Agent Switcher, BB 0.50.1, agy 1.5.15
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: partial
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (observed)
+- Status: tracked
 - Category: provider
-- Upstream: none
+- Upstream: exact [#10883](https://github.com/get-bb/bb/issues/10883)
 - Wanted: a model-load failure says whether the account is signed out or the provider could not be reached, and its sign-in advice matches the account route.
-- Gap: Cached reads and frontend change notifications exist. Server command timeouts have a distinct code. Model-load errors still lack a route-specific sign-in action. The historical cause remains unproven.
+- Gap: `authenticateAcpAgent` in `packages/provider-bridge-acp/src/bridge/bridge.ts` catches every error from `authenticate` (including request timeouts, process exits and `-32603` internal/network errors) and unconditionally rethrows `AcpAuthRequiredError` (`recovery.kind: "authRequired"`). Model-load errors also still lack a route-specific sign-in action.
 - Workaround: Agent Switcher loads providers independently, keeps each last catalogue in memory and keeps it on failure. Its sign-in copy also suggests retrying, and **Sign in** opens Agent Usage.
 - Ask: return `timeout` when the provider exceeds the discovery deadline, and let a provider or plugin supply the sign-in action. Offer a cached-first `executionOptions` read with a `provider-model-catalog-changed` event that plugin UI can subscribe to.
 - Evidence: `server.37.log` (17 `auth_required` outcomes at `durationMs` ~21000 or ~400, then `success`), `host-daemon.37.log` (`provider.list_models` `AgentRuntimeRecoveryError`), commit `4e30129e`, @thread:thr_gjhtp56bs6
@@ -1102,10 +1102,10 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ### Plugin agent tools fail in background sub-agents after the turn ends
 
 - Found: 2026-11-14, claude-connectors, BB 0.45.0
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (observed)
-- Status: partial
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (observed)
+- Status: tracked
 - Category: app-bug
-- Upstream: none
+- Upstream: exact [#10880](https://github.com/get-bb/bb/issues/10880)
 - Wanted: a native Claude Code background sub-agent or Workflow worker calls a plugin agent tool.
 - Gap: On a successful result, the Claude bridge holds the turn open for local_agent and local_subagent tasks. It deliberately does not hold it for built-in Workflows, since PR #854. A Workflow worker that calls a plugin tool after the turn completes is rejected. A call in flight when the turn completes is aborted with no result or error sent. Both routing defects are identical in 0.52.1 and main.
 - Workaround: the [agent instruction](../claude-connectors/server.ts) says to call connectors in the turn or use a BB workflow. BB workflow workers get their origin thread's connectors read-only.
@@ -1128,10 +1128,10 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ### Awaiting `sdk.plugins.updateSettings` inside a plugin `bb.http.route` handler stalls up to 5 s on reload
 
 - Found: 2026-10-17, executor, BB 0.46.0, SDK 0.6.37
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (observed)
-- Status: open
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (observed)
+- Status: tracked
 - Category: app-bug
-- Upstream: none
+- Upstream: exact [#10881](https://github.com/get-bb/bb/issues/10881)
 - Wanted: Persist plugin credentials or restart-requiring settings from an OAuth `bb.http.route` callback without self-stalling the worker.
 - Gap: When a plugin in `needs-configuration` (or changing a restart-requiring setting) awaits `sdk.plugins.updateSettings` inside its own `bb.http.route` handler, the update triggers plugin disposal, which waits up to 5 s for the active HTTP handler to drain before timing out with a reloaded-or-disabled error.
 - Workaround: Use `settings.experimental_set` (which does not trigger a reload) or defer `sdk.plugins.updateSettings` until after the HTTP handler returns.
@@ -1338,12 +1338,12 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ### Workflow pre-call failures can disappear from call history
 
 - Found: 2026-10-31, built-in Workflows plugin
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (observed)
-- Status: open
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (observed)
+- Status: tracked
 - Category: app-bug
-- Upstream: none
+- Upstream: exact [#10882](https://github.com/get-bb/bb/issues/10882)
 - Wanted: account for every attempted branch in a parallel research workflow.
-- Gap: a five-branch research fan-out returned only four persisted call rows. The next persisted call index skipped the missing branch. The run succeeded, and compact status reported no failed calls. The missing branch selected a different provider. The cause was not established from bounded history.
+- Gap: `capabilities.agent` increments `callIndex` before `validateSelection` and `assertBoundedJson`, and `runAgentCall` only calls `startCall(db, ...)` after both succeed. If pre-call validation throws and the workflow catches the rejection (such as `Promise.allSettled`), no row is written for that `call_index`, leaving holes in `workflow_calls` and `failed: 0` in run status.
 - Workaround: compare expected labels and output files with persisted history. Mark gaps explicitly and run the missing research through its normal CLI.
 - Ask: persist attempted calls before selection/preflight, or expose rejected calls and their reasons in history and compact status.
 - Evidence: validated source had five research labels; history contained four research calls, no call index 4, and nine successful calls overall. The provider's CLI completed the missing public-search task separately.
