@@ -46,6 +46,7 @@ Search this file before logging a new friction so resolved or declined patterns 
 | Inline visualisations look plain next to T3 Code | Dropped (vague) | none | No concrete visual requirement or target example specified. |
 | `openThreadPanel` always declines in an app overlay | Resolved / won't expand | none | Command-context `openPanel` covers Fork, `openThreadPanel` is retired, and its replacement documents its surface scope; event-driven overlay hook declined as low priority. |
 | Builtin plugins ship source maps without sources | Low impact | none | Desktop 0.52.1 ships 74 maps whose source paths do not resolve inside the bundle; dropped as low impact. |
+| OpenCode Go usage can prefer a stale key over Console OAuth | Won't request | none | Niche OpenCode 1-to-2 upgrade residue when a revoked `opencode-go` key stays alongside Console OAuth. Adding HTTP 401/403 retry heuristics on top of scraping `opencode.db` deepens cross-vendor coupling and risks silent account misattribution; clearing dead keys with `opencode auth logout` avoids extra BB debt. |
 
 ## Merged duplicates
 

@@ -629,19 +629,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: client presence events or a host `onClientDetached`, scoped realtime channels, and typed cross-plugin RPC.
 - Evidence: @thread:thr_8mt4jyww4v
 
-### OpenCode Go usage can prefer a stale key over Console OAuth
-
-- Found: 2026-10-31, installed desktop provider-acp bundle
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (observed)
-- Status: open
-- Category: app-bug
-- Upstream: none
-- Wanted: display Go allowance after native Console device authorisation.
-- Gap: `readStoredCredential` returns an `opencode-go` key before checking Console OAuth. `readOpenCodeGoUsage` returns expired on HTTP 401 without trying OAuth. OpenCode resolves Console-managed models through integration `opencode`, so inference can work while BB reports expired usage.
-- Workaround: Agent Switcher uses native device authorisation and separates completed authorisation from unavailable Go usage. It preserves stored keys.
-- Ask: select the credential through OpenCode's provider integration mapping and let OpenCode refresh OAuth before collecting allowance.
-- Evidence: installed provider-acp `dist/host.js` retains both function names; [OpenCode device flow](https://github.com/anomalyco/opencode/pull/48501) and [model resolver](https://github.com/anomalyco/opencode/blob/v2.1.4/packages/core/src/model-resolver.ts).
-
 ### Usage contract is private and drops failure detail
 
 - Found: 2026-10-12, agent-usage, claude-profiles, SDK 0.6.15 (rechecked 0.6.37)
@@ -855,10 +842,10 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ### ACP forms drop every question when one multi-select has over four options
 
 - Found: 2027-01-01, built-in `provider-acp`, BB 0.51.0
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: open
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (observed)
+- Status: tracked
 - Category: provider
-- Upstream: none
+- Upstream: exact [#10875](https://github.com/get-bb/bb/issues/10875)
 - Wanted: a question card for every valid ACP form, including multi-select questions with five or more options.
 - Gap: `USER_QUESTION_MAX_OPTIONS` is 4. `shownField` turns a longer single-select into a text box but returns `null` for a longer multi-select, so `provider-acp` rejects the whole form with `bb cannot show the field "q4"`. Antigravity then prints the questions as text and ends the turn. The limit is the same in 0.52.0 and on `main` at `75b5448624`. The built-in `ask-user-question` plugin has the same limit.
 - Workaround: [global BB instructions](../../../.bb/AGENTS.md) tell agents to give each question at most four options.
@@ -1247,10 +1234,10 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ### Global and workspace instruction paths can load the same file twice
 
 - Found: 2026-10-30, agent configuration
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: open
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (observed)
+- Status: tracked
 - Category: app-bug
-- Upstream: none
+- Upstream: exact [#10874](https://github.com/get-bb/bb/issues/10874)
 - Wanted: Include each instruction file once when the workspace `.bb` directory is also the server data directory.
 - Gap: Runtime configuration appends data-directory and workspace instructions independently, without checking file identity. A home-directory workspace with the default data directory loads the same `.bb/AGENTS.md` under both headings.
 - Workaround: Keep the global file intact. A workspace with a distinct `.bb` directory avoids this path collision.
