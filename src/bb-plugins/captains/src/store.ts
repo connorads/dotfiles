@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import {
+  captainSchema,
+  decisionSchema,
+  effectSchema,
+  eventSchema,
+  workItemSchema,
   type Captain,
   type CaptainEvent,
   type CaptainEventKind,
@@ -160,283 +165,34 @@ export const migrations: readonly string[] = [
   )`,
 ];
 
-const captainRowSchema = z.object({
-  id: z.string(),
-  thread_id: z.string(),
-  title: z.string(),
-  status_line: z.string().nullable(),
-  settled_at: z.number().nullable(),
-  wake_cursor: z.number(),
-  wake_due_at: z.number().nullable(),
-  wake_in_flight_seq: z.number().nullable(),
-  max_crew: z.number(),
-  settle_ms: z.number(),
-  max_hold_ms: z.number(),
-  rules_captain: z.string(),
-  rules_crew: z.string(),
-  rules_revision: z.number(),
-  memory: z.string(),
-  memory_revision: z.number(),
-  created_at: z.number(),
-  updated_at: z.number(),
-  demoted_at: z.number().nullable(),
-});
-
-const workItemRowSchema = z.object({
-  captain_id: z.string(),
-  key: z.string(),
-  title: z.string(),
-  done_when: z.string(),
-  brief: z.string(),
-  isolation: z.enum(['worktree', 'reuse', 'adopted']),
-  base_branch: z.string().nullable(),
-  provider_id: z.string().nullable(),
-  model: z.string().nullable(),
-  thread_id: z.string().nullable(),
-  thread_state: z.enum(['unspawned', 'spawning', 'active', 'idle', 'failed', 'gone']),
-  last_active_at: z.number().nullable(),
-  last_error: z.string().nullable(),
-  quiet_notified_at: z.number().nullable(),
-  work_state: z.enum(['open', 'reported', 'settled', 'dropped']),
-  declared_standing: z.enum(['ready', 'waiting', 'idle', 'resolved']).nullable(),
-  last_summary: z.string().nullable(),
-  proof: z.string().nullable(),
-  review_rounds: z.number(),
-  settled_at: z.number().nullable(),
-  pr_state: z.enum(['none', 'watching', 'merged', 'closed']),
-  pr_url: z.string().nullable(),
-  pr_number: z.number().nullable(),
-  pr_is_draft: z.number(),
-  pr_head_sha: z.string().nullable(),
-  pr_checks_status: z.enum(['unknown', 'pending', 'passing', 'failing']),
-  pr_mergeable: z.enum(['unknown', 'mergeable', 'conflicting']),
-  pr_ci_wakes: z.number(),
-  pr_review_wakes: z.number(),
-  pr_last_comment_at: z.string().nullable(),
-  pr_consecutive_misses: z.number(),
-  created_at: z.number(),
-  updated_at: z.number(),
-});
-
-const eventKindSchema = z.enum([
-  'promoted',
-  'demoted',
-  'work_dispatched',
-  'work_adopted',
-  'work_released',
-  'crew_reported',
-  'crew_idle',
-  'crew_failed',
-  'crew_quiet',
-  'crew_interaction',
-  'crew_human_message',
-  'pr_notice',
-  'pr_closed',
-  'decision_opened',
-  'decision_answered',
-  'decision_withdrawn',
-  'goal_nudge',
-  'effect_unknown',
-]);
-
-const jsonRecordSchema = z.record(z.string(), z.unknown());
-
-const decisionEffectSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('reply') }),
-  z.object({
-    kind: z.literal('settle_work'),
-    workKey: z.string(),
-    standing: z.enum(['ready', 'waiting', 'idle', 'resolved']),
-  }),
-  z.object({ kind: z.literal('merge_pr'), workKey: z.string(), prUrl: z.string(), expectedHeadSha: z.string().optional() }),
-  z.object({
-    kind: z.literal('apply_rule'),
-    target: z.enum(['captain', 'crew']),
-    content: z.string(),
-    expectedRevision: z.number().optional(),
-  }),
-  z.object({ kind: z.literal('stop_work'), workKey: z.string() }),
-]);
-
-const decisionOptionsSchema = z.array(
-  z.object({
-    id: z.string(),
-    label: z.string(),
-    follows: z.string(),
-    recommended: z.boolean().optional(),
-    danger: z.boolean().optional(),
-    declines: z.boolean().optional(),
-    effect: decisionEffectSchema.optional(),
-  }),
-);
-
+/* Column names are the snake_case form of entity keys; JSON columns add a `_json` suffix. */
+const JSON_KEYS = new Set(['options', 'payload', 'result']);
+const BOOLEAN_KEYS = new Set(['prIsDraft', 'urgent']);
 const maxSeqRowSchema = z.object({ max_seq: z.number() });
 
-const eventRowSchema = z.object({
-  captain_id: z.string(),
-  seq: z.number(),
-  kind: eventKindSchema,
-  work_key: z.string().nullable(),
-  urgent: z.number(),
-  summary: z.string(),
-  payload_json: z.string(),
-  at: z.number(),
-});
-
-const decisionRowSchema = z.object({
-  id: z.string(),
-  captain_id: z.string(),
-  revision: z.number(),
-  status: z.enum(['open', 'answered', 'withdrawn', 'superseded']),
-  author: z.enum(['captain', 'crew', 'host']),
-  work_key: z.string().nullable(),
-  pr_url: z.string().nullable(),
-  title: z.string(),
-  summary: z.string(),
-  recommendation: z.string().nullable(),
-  proof: z.string().nullable(),
-  risks: z.string().nullable(),
-  options_json: z.string(),
-  answered_option_id: z.string().nullable(),
-  answered_note: z.string().nullable(),
-  answered_at: z.number().nullable(),
-  created_at: z.number(),
-  updated_at: z.number(),
-});
-
-const effectRowSchema = z.object({
-  id: z.string(),
-  captain_id: z.string(),
-  decision_id: z.string().nullable(),
-  work_key: z.string().nullable(),
-  kind: z.string(),
-  state: z.enum(['intended', 'executing', 'succeeded', 'failed', 'unknown']),
-  payload_json: z.string(),
-  result_json: z.string().nullable(),
-  error: z.string().nullable(),
-  created_at: z.number(),
-  updated_at: z.number(),
-});
-
-function parseJsonRecord(raw: string): Record<string, unknown> {
-  const parsed = jsonRecordSchema.safeParse(JSON.parse(raw));
-  return parsed.success ? parsed.data : {};
+function column(key: string): string {
+  return key.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`) + (JSON_KEYS.has(key) ? '_json' : '');
 }
 
-function toCaptain(raw: unknown): Captain {
-  const r = captainRowSchema.parse(raw);
-  return {
-    id: r.id,
-    threadId: r.thread_id,
-    title: r.title,
-    statusLine: r.status_line,
-    wakeCursor: r.wake_cursor,
-    wakeDueAt: r.wake_due_at,
-    maxCrew: r.max_crew,
-    settleMs: r.settle_ms,
-    maxHoldMs: r.max_hold_ms,
-    rulesCaptain: r.rules_captain,
-    rulesCrew: r.rules_crew,
-    rulesRevision: r.rules_revision,
-    memory: r.memory,
-    memoryRevision: r.memory_revision,
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
-    demotedAt: r.demoted_at,
-  };
+function encode(value: unknown): string | number | null {
+  if (value === null || typeof value === 'string' || typeof value === 'number') return value;
+  return typeof value === 'boolean' ? (value ? 1 : 0) : JSON.stringify(value);
 }
 
-function toWorkItem(raw: unknown): WorkItem {
-  const r = workItemRowSchema.parse(raw);
-  return {
-    captainId: r.captain_id,
-    key: r.key,
-    title: r.title,
-    doneWhen: r.done_when,
-    brief: r.brief,
-    isolation: r.isolation,
-    baseBranch: r.base_branch,
-    providerId: r.provider_id,
-    model: r.model,
-    threadId: r.thread_id,
-    threadState: r.thread_state,
-    lastActiveAt: r.last_active_at,
-    lastError: r.last_error,
-    quietNotifiedAt: r.quiet_notified_at,
-    workState: r.work_state,
-    declaredStanding: r.declared_standing,
-    lastSummary: r.last_summary,
-    proof: r.proof,
-    reviewRounds: r.review_rounds,
-    settledAt: r.settled_at,
-    prState: r.pr_state,
-    prUrl: r.pr_url,
-    prNumber: r.pr_number,
-    prIsDraft: r.pr_is_draft !== 0,
-    prHeadSha: r.pr_head_sha,
-    prChecksStatus: r.pr_checks_status,
-    prMergeable: r.pr_mergeable,
-    prCiWakes: r.pr_ci_wakes,
-    prLastCommentAt: r.pr_last_comment_at,
-    prConsecutiveMisses: r.pr_consecutive_misses,
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
-  };
-}
-
-function toEvent(raw: unknown): CaptainEvent {
-  const r = eventRowSchema.parse(raw);
-  return {
-    seq: r.seq,
-    captainId: r.captain_id,
-    kind: r.kind,
-    workKey: r.work_key,
-    urgent: r.urgent !== 0,
-    summary: r.summary,
-    payload: parseJsonRecord(r.payload_json),
-    at: r.at,
-  };
-}
-
-function toDecision(raw: unknown): Decision {
-  const r = decisionRowSchema.parse(raw);
-  return {
-    id: r.id,
-    captainId: r.captain_id,
-    revision: r.revision,
-    status: r.status,
-    author: r.author,
-    workKey: r.work_key,
-    prUrl: r.pr_url,
-    title: r.title,
-    summary: r.summary,
-    recommendation: r.recommendation,
-    proof: r.proof,
-    risks: r.risks,
-    options: decisionOptionsSchema.parse(JSON.parse(r.options_json)),
-    answeredOptionId: r.answered_option_id,
-    answeredNote: r.answered_note,
-    answeredAt: r.answered_at,
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
-  };
-}
-
-function toEffect(raw: unknown): EffectRecord {
-  const r = effectRowSchema.parse(raw);
-  return {
-    id: r.id,
-    captainId: r.captain_id,
-    decisionId: r.decision_id,
-    workKey: r.work_key,
-    kind: r.kind,
-    state: r.state,
-    payload: parseJsonRecord(r.payload_json),
-    result: r.result_json ? parseJsonRecord(r.result_json) : null,
-    error: r.error,
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
-  };
+function decode<S extends z.ZodType>(schema: S, row: unknown): z.infer<S> {
+  if (typeof row !== 'object' || row === null) {
+    throw new Error('Expected SQLite row object.');
+  }
+  const entity: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(row)) {
+    const key = name.replace(/_json$/, '').replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
+    entity[key] = BOOLEAN_KEYS.has(key)
+      ? value !== 0
+      : JSON_KEYS.has(key) && typeof value === 'string'
+        ? JSON.parse(value)
+        : value;
+  }
+  return schema.parse(entity);
 }
 
 export interface CaptainStore {
@@ -461,7 +217,7 @@ export interface CaptainStore {
   findWorkItemByThread(threadId: ThreadId): WorkItem | null;
   listWorkItems(captainId: CaptainId): WorkItem[];
   listWatchingPrItems(): WorkItem[];
-  updateWorkItem(captainId: CaptainId, key: WorkKey, patch: Partial<WorkItem>): WorkItem | null;
+  updateWorkItem(captainId: CaptainId, key: WorkKey, patch: Partial<WorkItem>): void;
 
   appendEvent(input: {
     readonly captainId: CaptainId;
@@ -479,8 +235,8 @@ export interface CaptainStore {
   getDecision(id: DecisionId): Decision | null;
   listOpenDecisions(captainId: CaptainId): Decision[];
   listClosedDecisions(captainId: CaptainId, limit?: number): Decision[];
-  updateDecision(id: DecisionId, patch: Partial<Decision>): Decision | null;
-  closeOpenDecisionsForPr(captainId: CaptainId, prUrl: string, now: number): number;
+  updateDecision(id: DecisionId, patch: Partial<Decision>): void;
+  closeOpenDecisionsForPr(captainId: CaptainId, prUrl: string, now: number): void;
 
   createEffect(effect: EffectRecord): void;
   getEffect(id: EffectId): EffectRecord | null;
@@ -512,63 +268,44 @@ export function createStore(db: Sql): CaptainStore {
     }
   };
 
+  const one = <S extends z.ZodType>(schema: S, sql: string, ...params: (string | number | null)[]): z.infer<S> | null => {
+    const row = db.prepare(sql).get(...params);
+    return row ? decode(schema, row) : null;
+  };
+  const many = <S extends z.ZodType>(schema: S, sql: string, ...params: (string | number | null)[]): z.infer<S>[] =>
+    db.prepare(sql).all(...params).map(row => decode(schema, row));
+  const insert = (table: string, entity: object) => {
+    const entries = Object.entries(entity).filter(([, value]) => value !== undefined);
+    db.prepare(`INSERT INTO ${table} (${entries.map(([key]) => column(key)).join(', ')}) VALUES (${entries.map(() => '?').join(', ')})`).run(
+      ...entries.map(([, value]) => encode(value)),
+    );
+  };
+  const update = (table: string, patch: object, where: string, ...params: (string | number | null)[]) => {
+    const entries = Object.entries(patch).filter(([, value]) => value !== undefined);
+    if (entries.length === 0) return;
+    db.prepare(`UPDATE ${table} SET ${entries.map(([key]) => `${column(key)} = ?`).join(', ')} WHERE ${where}`).run(
+      ...entries.map(([, value]) => encode(value)),
+      ...params,
+    );
+  };
+
   return {
     transaction,
 
-    createCaptain(c) {
-      db.prepare(
-        `INSERT INTO captains (
-          id, thread_id, title, status_line, settled_at, wake_cursor, wake_due_at, wake_in_flight_seq,
-          max_crew, settle_ms, max_hold_ms, rules_captain, rules_crew, rules_revision,
-          memory, memory_revision, created_at, updated_at, demoted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
-        c.id, c.threadId, c.title, c.statusLine, null, c.wakeCursor, c.wakeDueAt, null,
-        c.maxCrew, c.settleMs, c.maxHoldMs, c.rulesCaptain, c.rulesCrew, c.rulesRevision,
-        c.memory, c.memoryRevision, c.createdAt, c.updatedAt, c.demotedAt,
-      );
-    },
-
-    getCaptain(id) {
-      const row = db.prepare('SELECT * FROM captains WHERE id = ?').get(id);
-      return row ? toCaptain(row) : null;
-    },
-
-    getCaptainByThread(threadId) {
-      const row = db.prepare('SELECT * FROM captains WHERE thread_id = ?').get(threadId);
-      return row ? toCaptain(row) : null;
-    },
-
-    listActiveCaptains() {
-      return db.prepare('SELECT * FROM captains WHERE demoted_at IS NULL ORDER BY updated_at DESC').all().map(toCaptain);
-    },
-
-    updateCaptain(id, patch) {
-      const current = this.getCaptain(id);
-      if (!current) return;
-      const next = { ...current, ...patch };
-      db.prepare(
-        `UPDATE captains SET
-          title = ?, status_line = ?, wake_cursor = ?, wake_due_at = ?,
-          max_crew = ?, demoted_at = ?, updated_at = ?
-         WHERE id = ?`,
-      ).run(
-        next.title, next.statusLine, next.wakeCursor, next.wakeDueAt,
-        next.maxCrew, next.demotedAt, next.updatedAt, id,
-      );
-    },
+    createCaptain: captain => insert('captains', captain),
+    getCaptain: id => one(captainSchema, 'SELECT * FROM captains WHERE id = ?', id),
+    getCaptainByThread: threadId => one(captainSchema, 'SELECT * FROM captains WHERE thread_id = ?', threadId),
+    listActiveCaptains: () => many(captainSchema, 'SELECT * FROM captains WHERE demoted_at IS NULL ORDER BY updated_at DESC'),
+    updateCaptain: (id, patch) => update('captains', patch, 'id = ?', id),
 
     updateRulesCas({ id, expectedRevision, rulesCaptain, rulesCrew, now }) {
       return transaction(() => {
         const current = this.getCaptain(id);
-        if (!current) return { ok: false, currentRevision: 0 };
-        if (current.rulesRevision !== expectedRevision) {
-          return { ok: false, currentRevision: current.rulesRevision };
+        if (current?.rulesRevision !== expectedRevision) {
+          return { ok: false, currentRevision: current?.rulesRevision ?? 0 };
         }
-        const revision = current.rulesRevision + 1;
-        db.prepare('UPDATE captains SET rules_captain = ?, rules_crew = ?, rules_revision = ?, updated_at = ? WHERE id = ?').run(
-          rulesCaptain, rulesCrew, revision, now, id,
-        );
+        const revision = expectedRevision + 1;
+        update('captains', { rulesCaptain, rulesCrew, rulesRevision: revision, updatedAt: now }, 'id = ?', id);
         return { ok: true, revision };
       });
     },
@@ -576,14 +313,11 @@ export function createStore(db: Sql): CaptainStore {
     updateMemoryCas(id, expectedRevision, memory, now) {
       return transaction(() => {
         const current = this.getCaptain(id);
-        if (!current) return { ok: false, currentRevision: 0 };
-        if (current.memoryRevision !== expectedRevision) {
-          return { ok: false, currentRevision: current.memoryRevision };
+        if (current?.memoryRevision !== expectedRevision) {
+          return { ok: false, currentRevision: current?.memoryRevision ?? 0 };
         }
-        const revision = current.memoryRevision + 1;
-        db.prepare('UPDATE captains SET memory = ?, memory_revision = ?, updated_at = ? WHERE id = ?').run(
-          memory, revision, now, id,
-        );
+        const revision = expectedRevision + 1;
+        update('captains', { memory, memoryRevision: revision, updatedAt: now }, 'id = ?', id);
         return { ok: true, revision };
       });
     },
@@ -592,75 +326,25 @@ export function createStore(db: Sql): CaptainStore {
       return transaction(() => {
         const existing = this.getWorkItem(item.captainId, item.key);
         if (existing) return { claimed: false, existing };
-        db.prepare(
-          `INSERT INTO work_items (
-            captain_id, key, title, done_when, brief, isolation, base_branch, provider_id, model,
-            thread_id, thread_state, last_active_at, last_error, quiet_notified_at,
-            work_state, declared_standing, last_summary, proof, review_rounds, settled_at,
-            pr_state, pr_url, pr_number, pr_is_draft, pr_head_sha, pr_checks_status, pr_mergeable,
-            pr_ci_wakes, pr_review_wakes, pr_last_comment_at, pr_consecutive_misses,
-            created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(
-          item.captainId, item.key, item.title, item.doneWhen, item.brief, item.isolation, item.baseBranch, item.providerId, item.model,
-          item.threadId, item.threadState, item.lastActiveAt, item.lastError, item.quietNotifiedAt,
-          item.workState, item.declaredStanding, item.lastSummary, item.proof, item.reviewRounds, item.settledAt,
-          item.prState, item.prUrl, item.prNumber, item.prIsDraft ? 1 : 0, item.prHeadSha, item.prChecksStatus, item.prMergeable,
-          item.prCiWakes, item.reviewRounds, item.prLastCommentAt, item.prConsecutiveMisses,
-          item.createdAt, item.updatedAt,
-        );
+        insert('work_items', item);
         return { claimed: true, item };
       });
     },
 
-    getWorkItem(captainId, key) {
-      const row = db.prepare('SELECT * FROM work_items WHERE captain_id = ? AND key = ?').get(captainId, key);
-      return row ? toWorkItem(row) : null;
-    },
-
-    findWorkItemByThread(threadId) {
-      const row = db.prepare('SELECT * FROM work_items WHERE thread_id = ?').get(threadId);
-      return row ? toWorkItem(row) : null;
-    },
-
-    listWorkItems(captainId) {
-      return db.prepare('SELECT * FROM work_items WHERE captain_id = ? ORDER BY created_at DESC').all(captainId).map(toWorkItem);
-    },
-
-    listWatchingPrItems() {
-      return db
-        .prepare(
-          `SELECT w.* FROM work_items w
-           INNER JOIN captains c ON c.id = w.captain_id
-           WHERE c.demoted_at IS NULL AND w.work_state != 'dropped' AND w.pr_state = 'watching' AND w.pr_url IS NOT NULL
-           ORDER BY w.updated_at ASC`,
-        )
-        .all()
-        .map(toWorkItem);
-    },
-
+    getWorkItem: (captainId, key) => one(workItemSchema, 'SELECT * FROM work_items WHERE captain_id = ? AND key = ?', captainId, key),
+    findWorkItemByThread: threadId => one(workItemSchema, 'SELECT * FROM work_items WHERE thread_id = ?', threadId),
+    listWorkItems: captainId => many(workItemSchema, 'SELECT * FROM work_items WHERE captain_id = ? ORDER BY created_at DESC', captainId),
+    listWatchingPrItems: () =>
+      many(
+        workItemSchema,
+        `SELECT w.* FROM work_items w
+         INNER JOIN captains c ON c.id = w.captain_id
+         WHERE c.demoted_at IS NULL AND w.work_state != 'dropped' AND w.pr_state = 'watching' AND w.pr_url IS NOT NULL
+         ORDER BY w.updated_at ASC`,
+      ),
     updateWorkItem(captainId, key, patch) {
-      const current = this.getWorkItem(captainId, key);
-      if (!current) return null;
-      const next = { ...current, ...patch };
-      db.prepare(
-        `UPDATE work_items SET
-          title = ?, done_when = ?, brief = ?, isolation = ?, base_branch = ?, provider_id = ?, model = ?,
-          thread_id = ?, thread_state = ?, last_active_at = ?, last_error = ?, quiet_notified_at = ?,
-          work_state = ?, declared_standing = ?, last_summary = ?, proof = ?, review_rounds = ?, settled_at = ?,
-          pr_state = ?, pr_url = ?, pr_number = ?, pr_is_draft = ?, pr_head_sha = ?, pr_checks_status = ?,
-          pr_mergeable = ?, pr_ci_wakes = ?, pr_review_wakes = ?, pr_last_comment_at = ?, pr_consecutive_misses = ?,
-          updated_at = ?
-         WHERE captain_id = ? AND key = ?`,
-      ).run(
-        next.title, next.doneWhen, next.brief, next.isolation, next.baseBranch, next.providerId, next.model,
-        next.threadId, next.threadState, next.lastActiveAt, next.lastError, next.quietNotifiedAt,
-        next.workState, next.declaredStanding, next.lastSummary, next.proof, next.reviewRounds, next.settledAt,
-        next.prState, next.prUrl, next.prNumber, next.prIsDraft ? 1 : 0, next.prHeadSha, next.prChecksStatus,
-        next.prMergeable, next.prCiWakes, next.reviewRounds, next.prLastCommentAt, next.prConsecutiveMisses,
-        next.updatedAt, captainId, key,
-      );
-      return next;
+      const { captainId: _c, key: _k, createdAt: _created, ...mutable } = patch;
+      update('work_items', mutable, 'captain_id = ? AND key = ?', captainId, key);
     },
 
     appendEvent(input) {
@@ -668,136 +352,45 @@ export function createStore(db: Sql): CaptainStore {
         const row = maxSeqRowSchema.parse(
           db.prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM events WHERE captain_id = ?').get(input.captainId),
         );
-        const seq = row.max_seq + 1;
-        db.prepare(
-          'INSERT INTO events (captain_id, seq, kind, work_key, urgent, summary, payload_json, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        ).run(
-          input.captainId, seq, input.kind, input.workKey, input.urgent ? 1 : 0, input.summary, JSON.stringify(input.payload), input.at,
-        );
-        return {
-          seq,
-          captainId: input.captainId,
-          kind: input.kind,
-          workKey: input.workKey,
-          urgent: input.urgent,
-          summary: input.summary,
-          payload: input.payload,
-          at: input.at,
-        };
+        const event: CaptainEvent = { seq: row.max_seq + 1, ...input, payload: { ...input.payload } };
+        insert('events', event);
+        return event;
       });
     },
 
-    listEventsAfter(captainId, afterSeq, limit = 100) {
-      return db
-        .prepare('SELECT * FROM events WHERE captain_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?')
-        .all(captainId, afterSeq, limit)
-        .map(toEvent);
-    },
+    listEventsAfter: (captainId, afterSeq, limit = 100) =>
+      many(eventSchema, 'SELECT * FROM events WHERE captain_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?', captainId, afterSeq, limit),
 
-    listRecentEvents(captainId, limit = 30) {
-      return db
-        .prepare('SELECT * FROM events WHERE captain_id = ? ORDER BY seq DESC LIMIT ?')
-        .all(captainId, limit)
-        .map(toEvent)
-        .reverse();
-    },
+    listRecentEvents: (captainId, limit = 30) =>
+      many(eventSchema, 'SELECT * FROM events WHERE captain_id = ? ORDER BY seq DESC LIMIT ?', captainId, limit).reverse(),
 
-    createDecision(d) {
-      db.prepare(
-        `INSERT INTO decisions (
-          id, captain_id, revision, status, author, work_key, pr_url, title, summary,
-          recommendation, proof, risks, options_json, answered_option_id, answered_note,
-          answered_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
-        d.id, d.captainId, d.revision, d.status, d.author, d.workKey, d.prUrl, d.title, d.summary,
-        d.recommendation, d.proof, d.risks, JSON.stringify(d.options), d.answeredOptionId, d.answeredNote,
-        d.answeredAt, d.createdAt, d.updatedAt,
-      );
-    },
-
-    getDecision(id) {
-      const row = db.prepare('SELECT * FROM decisions WHERE id = ?').get(id);
-      return row ? toDecision(row) : null;
-    },
-
-    listOpenDecisions(captainId) {
-      return db
-        .prepare(`SELECT * FROM decisions WHERE captain_id = ? AND status = 'open' ORDER BY created_at ASC`)
-        .all(captainId)
-        .map(toDecision);
-    },
-
-    listClosedDecisions(captainId, limit = 30) {
-      return db
-        .prepare(`SELECT * FROM decisions WHERE captain_id = ? AND status != 'open' ORDER BY updated_at DESC LIMIT ?`)
-        .all(captainId, limit)
-        .map(toDecision);
-    },
-
+    createDecision: decision => insert('decisions', decision),
+    getDecision: id => one(decisionSchema, 'SELECT * FROM decisions WHERE id = ?', id),
+    listOpenDecisions: captainId =>
+      many(decisionSchema, `SELECT * FROM decisions WHERE captain_id = ? AND status = 'open' ORDER BY created_at ASC`, captainId),
+    listClosedDecisions: (captainId, limit = 30) =>
+      many(decisionSchema, `SELECT * FROM decisions WHERE captain_id = ? AND status != 'open' ORDER BY updated_at DESC LIMIT ?`, captainId, limit),
     updateDecision(id, patch) {
-      const current = this.getDecision(id);
-      if (!current) return null;
-      const next = { ...current, ...patch };
-      db.prepare(
-        `UPDATE decisions SET
-          revision = ?, status = ?, title = ?, summary = ?, recommendation = ?, proof = ?, risks = ?,
-          options_json = ?, answered_option_id = ?, answered_note = ?, answered_at = ?, updated_at = ?
-         WHERE id = ?`,
-      ).run(
-        next.revision, next.status, next.title, next.summary, next.recommendation, next.proof, next.risks,
-        JSON.stringify(next.options), next.answeredOptionId, next.answeredNote, next.answeredAt, next.updatedAt, id,
-      );
-      return next;
+      const { id: _id, captainId: _c, author: _a, createdAt: _created, ...mutable } = patch;
+      update('decisions', mutable, 'id = ?', id);
     },
-
     closeOpenDecisionsForPr(captainId, prUrl, now) {
-      const open = this.listOpenDecisions(captainId).filter(d => d.prUrl === prUrl);
-      for (const d of open) {
-        this.updateDecision(d.id, { status: 'withdrawn', updatedAt: now });
-      }
-      return open.length;
-    },
-
-    createEffect(e) {
-      db.prepare(
-        `INSERT INTO effects (
-          id, captain_id, decision_id, work_key, kind, state, payload_json, result_json, error, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
-        e.id, e.captainId, e.decisionId, e.workKey, e.kind, e.state,
-        JSON.stringify(e.payload), e.result ? JSON.stringify(e.result) : null, e.error, e.createdAt, e.updatedAt,
+      db.prepare(`UPDATE decisions SET status = 'withdrawn', updated_at = ? WHERE captain_id = ? AND status = 'open' AND pr_url = ?`).run(
+        now,
+        captainId,
+        prUrl,
       );
     },
 
-    getEffect(id) {
-      const row = db.prepare('SELECT * FROM effects WHERE id = ?').get(id);
-      return row ? toEffect(row) : null;
-    },
+    createEffect: effect => insert('effects', effect),
+    getEffect: id => one(effectSchema, 'SELECT * FROM effects WHERE id = ?', id),
+    listPendingEffects: () =>
+      many(effectSchema, `SELECT * FROM effects WHERE state IN ('intended', 'executing') ORDER BY created_at ASC`),
+    listRecentEffects: (captainId, limit = 20) =>
+      many(effectSchema, 'SELECT * FROM effects WHERE captain_id = ? ORDER BY updated_at DESC LIMIT ?', captainId, limit),
+    updateEffect: (id, patch) => update('effects', patch, 'id = ?', id),
 
-    listPendingEffects() {
-      return db.prepare(`SELECT * FROM effects WHERE state IN ('intended', 'executing') ORDER BY created_at ASC`).all().map(toEffect);
-    },
-
-    listRecentEffects(captainId, limit = 20) {
-      return db
-        .prepare('SELECT * FROM effects WHERE captain_id = ? ORDER BY updated_at DESC LIMIT ?')
-        .all(captainId, limit)
-        .map(toEffect);
-    },
-
-    updateEffect(id, patch) {
-      const current = this.getEffect(id);
-      if (!current) return;
-      const next = { ...current, ...patch };
-      db.prepare('UPDATE effects SET state = ?, result_json = ?, error = ?, updated_at = ? WHERE id = ?').run(
-        next.state, next.result ? JSON.stringify(next.result) : null, next.error, next.updatedAt, id,
-      );
-    },
-
-    hasDedupeKey(key) {
-      return Boolean(db.prepare('SELECT dedupe_key FROM dedupe_keys WHERE dedupe_key = ?').get(key));
-    },
+    hasDedupeKey: key => Boolean(db.prepare('SELECT dedupe_key FROM dedupe_keys WHERE dedupe_key = ?').get(key)),
 
     claimDedupeKey(key, now) {
       return transaction(() => {

@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 export type CaptainId = string;
 export type ThreadId = string;
 export type WorkKey = string;
@@ -62,59 +64,71 @@ export function sanitisePlainText(raw: string): string {
 
 /* ----------------------------- Orthogonal regions ----------------------------- */
 
-export type ThreadRegionState = 'unspawned' | 'spawning' | 'active' | 'idle' | 'failed' | 'gone';
-export type WorkRegionState = 'open' | 'reported' | 'settled' | 'dropped';
-export type PrRegionState = 'none' | 'watching' | 'merged' | 'closed';
-export type DeclaredStanding = 'ready' | 'waiting' | 'idle' | 'resolved' | null;
-export type WorkIsolation = 'worktree' | 'reuse' | 'adopted';
+export const threadRegionStateSchema = z.enum(['unspawned', 'spawning', 'active', 'idle', 'failed', 'gone']);
+export const workRegionStateSchema = z.enum(['open', 'reported', 'settled', 'dropped']);
+export const prRegionStateSchema = z.enum(['none', 'watching', 'merged', 'closed']);
+export const declaredStandingSchema = z.enum(['ready', 'waiting', 'idle', 'resolved']);
+export const workIsolationSchema = z.enum(['worktree', 'reuse', 'adopted']);
+export const prChecksStatusSchema = z.enum(['unknown', 'pending', 'passing', 'failing']);
+export const prMergeableSchema = z.enum(['unknown', 'mergeable', 'conflicting']);
 
-export interface WorkItem {
-  readonly captainId: CaptainId;
-  readonly key: WorkKey;
-  readonly title: string;
-  readonly doneWhen: string;
-  readonly brief: string;
-  readonly isolation: WorkIsolation;
-  readonly baseBranch: string | null;
-  readonly providerId: string | null;
-  readonly model: string | null;
+export type ThreadRegionState = z.infer<typeof threadRegionStateSchema>;
+export type WorkRegionState = z.infer<typeof workRegionStateSchema>;
+export type PrRegionState = z.infer<typeof prRegionStateSchema>;
+export type DeclaredStanding = z.infer<typeof declaredStandingSchema> | null;
+export type WorkIsolation = z.infer<typeof workIsolationSchema>;
+
+export const workItemSchema = z.object({
+  captainId: z.string(),
+  key: z.string(),
+  title: z.string(),
+  doneWhen: z.string(),
+  brief: z.string(),
+  isolation: workIsolationSchema,
+  baseBranch: z.string().nullable(),
+  providerId: z.string().nullable(),
+  model: z.string().nullable(),
 
   // Region 1: BB thread runtime truth
-  readonly threadId: ThreadId | null;
-  readonly threadState: ThreadRegionState;
-  readonly lastActiveAt: number | null;
-  readonly lastError: string | null;
-  readonly quietNotifiedAt: number | null;
+  threadId: z.string().nullable(),
+  threadState: threadRegionStateSchema,
+  lastActiveAt: z.number().nullable(),
+  lastError: z.string().nullable(),
+  quietNotifiedAt: z.number().nullable(),
 
   // Region 2: Work lifecycle
-  readonly workState: WorkRegionState;
-  readonly declaredStanding: DeclaredStanding;
-  readonly lastSummary: string | null;
-  readonly proof: string | null;
-  readonly reviewRounds: number;
-  readonly settledAt: number | null;
+  workState: workRegionStateSchema,
+  declaredStanding: declaredStandingSchema.nullable(),
+  lastSummary: z.string().nullable(),
+  proof: z.string().nullable(),
+  reviewRounds: z.number(),
+  settledAt: z.number().nullable(),
 
   // Region 3: Pull request watch (independent of work settle)
-  readonly prState: PrRegionState;
-  readonly prUrl: string | null;
-  readonly prNumber: number | null;
-  readonly prIsDraft: boolean;
-  readonly prHeadSha: string | null;
-  readonly prChecksStatus: 'unknown' | 'pending' | 'passing' | 'failing';
-  readonly prMergeable: 'unknown' | 'mergeable' | 'conflicting';
-  readonly prCiWakes: number;
-  readonly prLastCommentAt: string | null;
-  readonly prConsecutiveMisses: number;
+  prState: prRegionStateSchema,
+  prUrl: z.string().nullable(),
+  prNumber: z.number().nullable(),
+  prIsDraft: z.boolean(),
+  prHeadSha: z.string().nullable(),
+  prChecksStatus: prChecksStatusSchema,
+  prMergeable: prMergeableSchema,
+  prCiWakes: z.number(),
+  prLastCommentAt: z.string().nullable(),
+  prConsecutiveMisses: z.number(),
 
-  readonly createdAt: number;
-  readonly updatedAt: number;
-}
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+
+export type WorkItem = z.infer<typeof workItemSchema>;
 
 /** Internal 7-state taxonomy (pi-roam precedence + Capy separate needsYou flag). */
-export type InternalStanding = 'needs' | 'failed' | 'working' | 'waiting' | 'ready' | 'idle' | 'resolved';
+export const internalStandingSchema = z.enum(['needs', 'failed', 'working', 'waiting', 'ready', 'idle', 'resolved']);
+export type InternalStanding = z.infer<typeof internalStandingSchema>;
 
 /** Calm 3-bucket presentation for the Captain Bridge panel. */
-export type BridgeBucket = 'attention' | 'in_progress' | 'done';
+export const bridgeBucketSchema = z.enum(['attention', 'in_progress', 'done']);
+export type BridgeBucket = z.infer<typeof bridgeBucketSchema>;
 
 export interface ProjectedStanding {
   readonly standing: InternalStanding;
@@ -173,117 +187,132 @@ export function projectStanding(
 
 /* --------------------------------- Decisions --------------------------------- */
 
-export type DecisionEffect =
-  | { readonly kind: 'reply' }
-  | { readonly kind: 'settle_work'; readonly workKey: WorkKey; readonly standing: 'ready' | 'waiting' | 'idle' | 'resolved' }
-  | { readonly kind: 'merge_pr'; readonly workKey: WorkKey; readonly prUrl: string; readonly expectedHeadSha?: string }
-  | { readonly kind: 'apply_rule'; readonly target: 'captain' | 'crew'; readonly content: string; readonly expectedRevision?: number }
-  | { readonly kind: 'stop_work'; readonly workKey: WorkKey };
+export const decisionEffectSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('reply') }),
+  z.object({ kind: z.literal('settle_work'), workKey: z.string(), standing: declaredStandingSchema }),
+  z.object({ kind: z.literal('merge_pr'), workKey: z.string(), prUrl: z.string(), expectedHeadSha: z.string().optional() }),
+  z.object({ kind: z.literal('apply_rule'), target: z.enum(['captain', 'crew']), content: z.string(), expectedRevision: z.number().optional() }),
+  z.object({ kind: z.literal('stop_work'), workKey: z.string() }),
+]);
 
-export interface DecisionOption {
-  readonly id: string;
-  readonly label: string;
-  readonly follows: string;
-  readonly recommended?: boolean;
-  readonly danger?: boolean;
-  readonly declines?: boolean;
-  readonly effect?: DecisionEffect;
-}
+export const decisionOptionSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  follows: z.string(),
+  recommended: z.boolean().optional(),
+  danger: z.boolean().optional(),
+  declines: z.boolean().optional(),
+  effect: decisionEffectSchema.optional(),
+});
 
-export type DecisionStatus = 'open' | 'answered' | 'withdrawn' | 'superseded';
-export type DecisionAuthor = 'captain' | 'crew' | 'host';
+export const decisionStatusSchema = z.enum(['open', 'answered', 'withdrawn', 'superseded']);
+export const decisionAuthorSchema = z.enum(['captain', 'crew', 'host']);
 
-export interface Decision {
-  readonly id: DecisionId;
-  readonly captainId: CaptainId;
-  readonly revision: number;
-  readonly status: DecisionStatus;
-  readonly author: DecisionAuthor;
-  readonly workKey: WorkKey | null;
-  readonly prUrl: string | null;
-  readonly title: string;
-  readonly summary: string;
-  readonly recommendation: string | null;
-  readonly proof: string | null;
-  readonly risks: string | null;
-  readonly options: readonly DecisionOption[];
-  readonly answeredOptionId: string | null;
-  readonly answeredNote: string | null;
-  readonly answeredAt: number | null;
-  readonly createdAt: number;
-  readonly updatedAt: number;
-}
+export const decisionSchema = z.object({
+  id: z.string(),
+  captainId: z.string(),
+  revision: z.number(),
+  status: decisionStatusSchema,
+  author: decisionAuthorSchema,
+  workKey: z.string().nullable(),
+  prUrl: z.string().nullable(),
+  title: z.string(),
+  summary: z.string(),
+  recommendation: z.string().nullable(),
+  proof: z.string().nullable(),
+  risks: z.string().nullable(),
+  options: z.array(decisionOptionSchema),
+  answeredOptionId: z.string().nullable(),
+  answeredNote: z.string().nullable(),
+  answeredAt: z.number().nullable(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+
+export type DecisionEffect = z.infer<typeof decisionEffectSchema>;
+export type DecisionOption = z.infer<typeof decisionOptionSchema>;
+export type DecisionStatus = z.infer<typeof decisionStatusSchema>;
+export type DecisionAuthor = z.infer<typeof decisionAuthorSchema>;
+export type Decision = z.infer<typeof decisionSchema>;
 
 /* ----------------------------- Events & Effects ------------------------------ */
 
-export type CaptainEventKind =
-  | 'promoted'
-  | 'demoted'
-  | 'work_dispatched'
-  | 'work_adopted'
-  | 'work_released'
-  | 'crew_reported'
-  | 'crew_idle'
-  | 'crew_failed'
-  | 'crew_quiet'
-  | 'crew_interaction'
-  | 'crew_human_message'
-  | 'pr_notice'
-  | 'pr_closed'
-  | 'decision_opened'
-  | 'decision_answered'
-  | 'decision_withdrawn'
-  | 'goal_nudge'
-  | 'effect_unknown';
+export const eventKindSchema = z.enum([
+  'promoted',
+  'demoted',
+  'work_dispatched',
+  'work_adopted',
+  'work_released',
+  'crew_reported',
+  'crew_idle',
+  'crew_failed',
+  'crew_quiet',
+  'crew_interaction',
+  'crew_human_message',
+  'pr_notice',
+  'pr_closed',
+  'decision_opened',
+  'decision_answered',
+  'decision_withdrawn',
+  'goal_nudge',
+  'effect_unknown',
+]);
 
-export interface CaptainEvent {
-  readonly seq: number;
-  readonly captainId: CaptainId;
-  readonly kind: CaptainEventKind;
-  readonly workKey: WorkKey | null;
-  readonly urgent: boolean;
-  readonly summary: string;
-  readonly payload: Readonly<Record<string, unknown>>;
-  readonly at: number;
-}
+export const eventSchema = z.object({
+  seq: z.number(),
+  captainId: z.string(),
+  kind: eventKindSchema,
+  workKey: z.string().nullable(),
+  urgent: z.boolean(),
+  summary: z.string(),
+  payload: z.record(z.string(), z.unknown()),
+  at: z.number(),
+});
 
-export type EffectState = 'intended' | 'executing' | 'succeeded' | 'failed' | 'unknown';
+export const effectStateSchema = z.enum(['intended', 'executing', 'succeeded', 'failed', 'unknown']);
 
-export interface EffectRecord {
-  readonly id: EffectId;
-  readonly captainId: CaptainId;
-  readonly decisionId: DecisionId | null;
-  readonly workKey: WorkKey | null;
-  readonly kind: string;
-  readonly state: EffectState;
-  readonly payload: Readonly<Record<string, unknown>>;
-  readonly result: Readonly<Record<string, unknown>> | null;
-  readonly error: string | null;
-  readonly createdAt: number;
-  readonly updatedAt: number;
-}
+export const effectSchema = z.object({
+  id: z.string(),
+  captainId: z.string(),
+  decisionId: z.string().nullable(),
+  workKey: z.string().nullable(),
+  kind: z.string(),
+  state: effectStateSchema,
+  payload: z.record(z.string(), z.unknown()),
+  result: z.record(z.string(), z.unknown()).nullable(),
+  error: z.string().nullable(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+
+export type CaptainEventKind = z.infer<typeof eventKindSchema>;
+export type CaptainEvent = z.infer<typeof eventSchema>;
+export type EffectState = z.infer<typeof effectStateSchema>;
+export type EffectRecord = z.infer<typeof effectSchema>;
 
 /* ---------------------------------- Captain ---------------------------------- */
 
-export interface Captain {
-  readonly id: CaptainId;
-  readonly threadId: ThreadId;
-  readonly title: string;
-  readonly statusLine: string | null;
-  readonly wakeCursor: number;
-  readonly wakeDueAt: number | null;
-  readonly maxCrew: number;
-  readonly settleMs: number;
-  readonly maxHoldMs: number;
-  readonly rulesCaptain: string;
-  readonly rulesCrew: string;
-  readonly rulesRevision: number;
-  readonly memory: string;
-  readonly memoryRevision: number;
-  readonly createdAt: number;
-  readonly updatedAt: number;
-  readonly demotedAt: number | null;
-}
+export const captainSchema = z.object({
+  id: z.string(),
+  threadId: z.string(),
+  title: z.string(),
+  statusLine: z.string().nullable(),
+  wakeCursor: z.number(),
+  wakeDueAt: z.number().nullable(),
+  maxCrew: z.number(),
+  settleMs: z.number(),
+  maxHoldMs: z.number(),
+  rulesCaptain: z.string(),
+  rulesCrew: z.string(),
+  rulesRevision: z.number(),
+  memory: z.string(),
+  memoryRevision: z.number(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  demotedAt: z.number().nullable(),
+});
+
+export type Captain = z.infer<typeof captainSchema>;
 
 /* ------------------------------ Memory helpers ------------------------------- */
 

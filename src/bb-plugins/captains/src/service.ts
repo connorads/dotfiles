@@ -784,7 +784,7 @@ export function createCaptainService(deps: ServiceDeps) {
       readonly prUrl?: string | null;
       readonly options: readonly DecisionOption[];
     },
-  ): { ok: true; workKey: WorkKey | null; prUrl: string | null; options: readonly DecisionOption[] } | { ok: false; error: string } {
+  ): { ok: true; workKey: WorkKey | null; prUrl: string | null; options: DecisionOption[] } | { ok: false; error: string } {
     if (hasDuplicateOptionIds(input.options)) {
       return { ok: false, error: 'Decision options must have unique IDs.' };
     }

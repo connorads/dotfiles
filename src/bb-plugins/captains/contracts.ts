@@ -1,5 +1,17 @@
 import { defineRpcContract } from '@get-bb/plugin-sdk';
 import { z } from 'zod';
+import {
+  bridgeBucketSchema,
+  decisionSchema,
+  declaredStandingSchema,
+  effectSchema,
+  eventSchema,
+  internalStandingSchema,
+  prChecksStatusSchema,
+  prMergeableSchema,
+  prRegionStateSchema,
+  workItemSchema,
+} from './src/domain.ts';
 
 const providerBadge = z.object({
   id: z.string(),
@@ -8,37 +20,28 @@ const providerBadge = z.object({
   glyph: z.string().nullable(),
 });
 
-const workItem = z.object({
-  key: z.string(),
-  title: z.string(),
-  doneWhen: z.string(),
-  isolation: z.enum(['worktree', 'reuse', 'adopted']),
-  baseBranch: z.string().nullable(),
-  threadId: z.string().nullable(),
-  threadState: z.enum(['unspawned', 'spawning', 'active', 'idle', 'failed', 'gone']),
-  workState: z.enum(['open', 'reported', 'settled', 'dropped']),
-  standing: z.enum(['needs', 'failed', 'working', 'waiting', 'ready', 'idle', 'resolved']),
-  bucket: z.enum(['attention', 'in_progress', 'done']),
-  needsYou: z.boolean(),
-  quietMs: z.number().nullable(),
-  lastSummary: z.string().nullable(),
-  proof: z.string().nullable(),
-  lastError: z.string().nullable(),
-  reviewRounds: z.number(),
-  prState: z.enum(['none', 'watching', 'merged', 'closed']),
-  prUrl: z.string().nullable(),
-  prNumber: z.number().nullable(),
-  prHeadSha: z.string().nullable(),
-  prIsDraft: z.boolean(),
-  prChecksStatus: z.enum(['unknown', 'pending', 'passing', 'failing']),
-  prMergeable: z.enum(['unknown', 'mergeable', 'conflicting']),
-  provider: providerBadge.nullable(),
-  model: z.string().nullable(),
-  reasoning: z.string().nullable(),
-  account: z.string().nullable(),
-  createdAt: z.number(),
-  updatedAt: z.number(),
-});
+const workItem = workItemSchema
+  .omit({
+    captainId: true,
+    brief: true,
+    providerId: true,
+    lastActiveAt: true,
+    quietNotifiedAt: true,
+    declaredStanding: true,
+    settledAt: true,
+    prCiWakes: true,
+    prLastCommentAt: true,
+    prConsecutiveMisses: true,
+  })
+  .extend({
+    standing: internalStandingSchema,
+    bucket: bridgeBucketSchema,
+    needsYou: z.boolean(),
+    quietMs: z.number().nullable(),
+    provider: providerBadge.nullable(),
+    reasoning: z.string().nullable(),
+    account: z.string().nullable(),
+  });
 
 const decisionOption = z.object({
   id: z.string(),
@@ -56,35 +59,19 @@ const changeFacts = z.object({
   prNumber: z.number().nullable(),
   prUrl: z.string().nullable(),
   prDiffUrl: z.string().nullable(),
-  prState: z.enum(['none', 'watching', 'merged', 'closed']),
+  prState: prRegionStateSchema,
   prIsDraft: z.boolean(),
-  prChecksStatus: z.enum(['unknown', 'pending', 'passing', 'failing']),
-  prMergeable: z.enum(['unknown', 'mergeable', 'conflicting']),
+  prChecksStatus: prChecksStatusSchema,
+  prMergeable: prMergeableSchema,
   prHeadSha: z.string().nullable(),
   expectedHeadSha: z.string().nullable(),
   shaMatches: z.boolean(),
   doneWhen: z.string().nullable(),
 });
 
-const decision = z.object({
-  id: z.string(),
-  revision: z.number(),
-  status: z.enum(['open', 'answered', 'withdrawn', 'superseded']),
-  author: z.enum(['captain', 'crew', 'host']),
-  workKey: z.string().nullable(),
-  prUrl: z.string().nullable(),
-  title: z.string(),
-  summary: z.string(),
-  recommendation: z.string().nullable(),
-  proof: z.string().nullable(),
-  risks: z.string().nullable(),
+const decision = decisionSchema.omit({ captainId: true, options: true }).extend({
   changeFacts: changeFacts.nullable(),
   options: z.array(decisionOption),
-  answeredOptionId: z.string().nullable(),
-  answeredNote: z.string().nullable(),
-  answeredAt: z.number().nullable(),
-  createdAt: z.number(),
-  updatedAt: z.number(),
 });
 
 const relayedInteraction = z.object({
@@ -97,24 +84,9 @@ const relayedInteraction = z.object({
   createdAt: z.number(),
 });
 
-const event = z.object({
-  seq: z.number(),
-  kind: z.string(),
-  workKey: z.string().nullable(),
-  urgent: z.boolean(),
-  summary: z.string(),
-  at: z.number(),
-});
+const event = eventSchema.omit({ captainId: true, payload: true });
 
-const effect = z.object({
-  id: z.string(),
-  decisionId: z.string().nullable(),
-  workKey: z.string().nullable(),
-  kind: z.string(),
-  state: z.enum(['intended', 'executing', 'succeeded', 'failed', 'unknown']),
-  error: z.string().nullable(),
-  updatedAt: z.number(),
-});
+const effect = effectSchema.omit({ captainId: true, payload: true, result: true, createdAt: true });
 
 const bridge = z.object({
   id: z.string(),
@@ -200,7 +172,7 @@ export const rpcContract = defineRpcContract({
     input: z.object({
       captainId: z.string(),
       workKey: z.string(),
-      standing: z.enum(['ready', 'waiting', 'idle', 'resolved']),
+      standing: declaredStandingSchema,
     }).strict(),
     output: outcome,
   },
