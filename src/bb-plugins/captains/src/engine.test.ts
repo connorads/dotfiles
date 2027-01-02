@@ -10,7 +10,6 @@ describe('wake coalescing and ordering', () => {
     const t0 = 100_000;
     const due1 = computeWakeDueAt({
       currentDueAt: null,
-      earliestUndeliveredAt: t0,
       settleMs: 5_000,
       maxHoldMs: 30_000,
       urgent: false,
@@ -21,7 +20,6 @@ describe('wake coalescing and ordering', () => {
 
     const urgentDue = computeWakeDueAt({
       currentDueAt: due1,
-      earliestUndeliveredAt: t0,
       settleMs: 5_000,
       maxHoldMs: 30_000,
       urgent: true,

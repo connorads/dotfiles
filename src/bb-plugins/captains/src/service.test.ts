@@ -1073,4 +1073,65 @@ describe('CaptainService acceptance invariants', () => {
 
     h.service.dispose();
   });
+
+  it('batches wakes after dispatch, captures post-report and downtime completions, skips quiet alerts on released work, and includes card title in answer digests', async () => {
+    const h = makeHarness();
+    const capThread = 'thr_cap_20' as ThreadId;
+    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'Batching' });
+    const captainId = prom.data!.captainId as CaptainId;
+
+    await h.service.executeCaptainTool(capThread, { action: 'dispatch', workKey: 'a', title: 'A', doneWhen: 'ok', prompt: 'go' });
+    await h.service.executeCaptainTool(capThread, { action: 'dispatch', workKey: 'b', title: 'B', doneWhen: 'ok', prompt: 'go' });
+    const crewA = h.spawned[0]!.id;
+
+    // 1) First finish 5 minutes after dispatch still batches for settleMs (5000ms) while sibling b is active
+    h.advance(5 * 60_000);
+    h.service.onThreadIdle(crewA, 'First finish');
+    const dueAfterFirst = h.store.getCaptain(captainId)?.wakeDueAt ?? 0;
+    assert.equal(dueAfterFirst - (1_000_000 + 5 * 60_000), 5_000);
+    h.advance(5_000);
+    await h.service.flushCaptain(captainId);
+
+    // 2) Second turn after crew_report (including PR-fix turn without crew_report) wakes Captain and updates summary
+    h.service.executeCrewReport(crewA, { outcome: 'done', summary: 'first report' });
+    h.service.onThreadIdle(crewA, 'first report');
+    await h.service.flushCaptain(captainId);
+    h.advance(1_000);
+    h.service.onThreadActive(crewA);
+    h.advance(1_000);
+    h.service.onThreadIdle(crewA, 'SECOND_TURN_RESULT');
+    assert.equal(h.store.getWorkItem(captainId, 'a' as WorkKey)?.lastSummary, 'SECOND_TURN_RESULT');
+    assert.ok(h.store.listEventsAfter(captainId, h.store.getCaptain(captainId)!.wakeCursor, 10).some(e => e.kind === 'crew_idle'));
+
+    // 3) Released active worker never raises quiet nudges
+    await h.service.executeCaptainTool(capThread, { action: 'release', workKey: 'b' });
+    h.advance(24 * 3_600_000);
+    assert.equal(h.service.sweepGoalsAndQuiet(), 0);
+
+    // 4) Completion missed while plugin was down wakes Captain on reconcile
+    await h.service.executeCaptainTool(capThread, { action: 'dispatch', workKey: 'c', title: 'C', doneWhen: 'ok', prompt: 'go' });
+    const crewC = h.spawned[2]!.id;
+    h.observed.set(crewC, { state: 'idle', lastReply: 'finished during downtime' });
+    await h.service.reconcile();
+    assert.equal(h.store.getWorkItem(captainId, 'c' as WorkKey)?.threadState, 'idle');
+    assert.equal(h.store.getWorkItem(captainId, 'c' as WorkKey)?.lastSummary, 'finished during downtime');
+    assert.ok(h.store.listEventsAfter(captainId, h.store.getCaptain(captainId)!.wakeCursor, 20).some(e => e.kind === 'crew_idle' && e.workKey === 'c'));
+
+    // 5) Answered decision digest includes the card title/ID alongside the chosen label
+    const dec = await h.service.executeCaptainTool(capThread, {
+      action: 'decide',
+      title: 'Deploy staging build?',
+      summary: 'Ready',
+      options: [{ id: 'yes', label: 'Yes', follows: 'Deploys' }],
+    });
+    await h.service.answerDecision({
+      captainId,
+      decisionId: dec.data!.decisionId as DecisionId,
+      expectedRevision: 1,
+      optionId: 'yes',
+    });
+    await h.service.flushCaptain(captainId);
+    assert.match(h.wakes.at(-1)?.text ?? '', /\[CARD\].*Deploy staging build\?/);
+    h.service.dispose();
+  });
 });

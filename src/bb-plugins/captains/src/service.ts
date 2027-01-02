@@ -200,13 +200,10 @@ export function createCaptainService(deps: ServiceDeps) {
       if (!input.skipWake) {
         const items = store.listWorkItems(input.captainId);
         const hasActiveSiblings = items.some(
-          i => i.key !== input.workKey && (i.threadState === 'active' || i.threadState === 'spawning'),
+          i => i.key !== input.workKey && i.workState !== 'dropped' && (i.threadState === 'active' || i.threadState === 'spawning'),
         );
-        const undelivered = store.listEventsAfter(input.captainId, captain.wakeCursor, 50);
-        const earliest = undelivered[0]?.at ?? ts;
         const wakeDueAt = computeWakeDueAt({
           currentDueAt: captain.wakeDueAt,
-          earliestUndeliveredAt: earliest,
           settleMs: captain.settleMs,
           maxHoldMs: captain.maxHoldMs,
           urgent: input.urgent,
@@ -1548,6 +1545,7 @@ export function createCaptainService(deps: ServiceDeps) {
     const ts = now();
     store.updateWorkItem(item.captainId, item.key, {
       threadState: 'active',
+      ...(item.workState === 'reported' ? { workState: 'open' } : {}),
       declaredStanding: null,
       lastActiveAt: ts,
       lastError: null,
@@ -1685,14 +1683,12 @@ export function createCaptainService(deps: ServiceDeps) {
         const obs = await agents.observe(item.threadId).catch(() => null);
         if (!obs) continue;
         const nextState = obs.state === 'working' ? 'active' : obs.state === 'failed' ? 'failed' : obs.state === 'gone' ? 'gone' : 'idle';
-        if (nextState !== item.threadState) {
-          store.updateWorkItem(captain.id, item.key, {
-            threadState: nextState,
-            ...(obs.error ? { lastError: obs.error } : {}),
-            ...(obs.lastReply && nextState === 'idle' ? { lastSummary: obs.lastReply.slice(0, 1200) } : {}),
-            updatedAt: ts,
-          });
-        }
+        if (nextState === item.threadState) continue;
+        // Replay missed transitions through live handlers so completions during downtime still wake the Captain.
+        if (nextState === 'idle') onThreadIdle(item.threadId, obs.lastReply ?? null);
+        else if (nextState === 'failed') onThreadFailed(item.threadId, obs.error ?? 'Turn failed.');
+        else if (nextState === 'gone') onThreadGone(item.threadId);
+        else onThreadActive(item.threadId);
       }
       const pending = store.listEventsAfter(captain.id, captain.wakeCursor, 1);
       if (pending.length > 0) scheduleFlush(captain.id);

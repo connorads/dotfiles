@@ -86,6 +86,9 @@ export function renderWakeDigest(params: {
       const note = typeof event.payload.note === 'string' && event.payload.note ? ` · note: ${event.payload.note}` : '';
       const hostNote = typeof event.payload.effectNote === 'string' && event.payload.effectNote ? event.payload.effectNote : '';
       lines.push(`- #${event.seq} [HUMAN]${urgentTag} decision_answered${keyTag}: chose "${choice}"${note}`);
+      if (typeof event.payload.decisionId === 'string') {
+        lines.push(`  [CARD] ${event.payload.decisionId}: ${event.summary}`);
+      }
       if (hostNote) {
         lines.push(`  [HOST] ${hostNote.trim()}`);
       }

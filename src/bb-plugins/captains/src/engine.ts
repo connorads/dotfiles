@@ -21,11 +21,10 @@ const MAX_GOAL_NUDGES = 3;
 /**
  * Computes the next persisted wake deadline when an event is appended.
  * - Urgent events set wakeDueAt = now so the entire backlog up to the latest seq flushes in order.
- * - Routine events defer by settleMs, capped at earliestUndeliveredAt + maxHoldMs so siblings coalesce.
+ * - The first routine event opens a window of settleMs, capped at maxHoldMs; later siblings join it.
  */
 export function computeWakeDueAt(params: {
   readonly currentDueAt: number | null;
-  readonly earliestUndeliveredAt: number;
   readonly settleMs: number;
   readonly maxHoldMs: number;
   readonly urgent: boolean;
@@ -35,10 +34,7 @@ export function computeWakeDueAt(params: {
   if (params.urgent || !params.hasActiveSiblings) {
     return params.now;
   }
-  const ceiling = params.earliestUndeliveredAt + params.maxHoldMs;
-  const candidate = Math.min(params.now + params.settleMs, ceiling);
-  if (params.currentDueAt === null) return candidate;
-  return Math.min(params.currentDueAt, ceiling);
+  return params.currentDueAt ?? params.now + Math.min(params.settleMs, params.maxHoldMs);
 }
 
 export interface WakeFlushPlan {
@@ -194,7 +190,7 @@ export function evaluateGoalNudges(params: {
 /** Finds active crew threads that have been quiet past QUIET_THRESHOLD_MS without a recent quiet notice. */
 export function findNewlyQuietCrew(items: readonly WorkItem[], now: number): readonly WorkItem[] {
   return items.filter(item => {
-    if (item.threadState !== 'active' || item.lastActiveAt === null) return false;
+    if (item.workState === 'dropped' || item.threadState !== 'active' || item.lastActiveAt === null) return false;
     if (now - item.lastActiveAt < QUIET_THRESHOLD_MS) return false;
     if (item.quietNotifiedAt !== null && item.quietNotifiedAt >= item.lastActiveAt) return false;
     return true;
