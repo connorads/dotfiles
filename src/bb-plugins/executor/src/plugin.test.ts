@@ -4,7 +4,7 @@ import { createFakePluginHost, makePluginAgentConfigurationContext, makeMessageD
 import type { View } from "./apps.ts";
 import type { StateView } from "../contracts.ts";
 import { createPlugin } from "../server.ts";
-import { connectionUrl, FAKE_INSTRUCTIONS, fakeExecutor } from "./fake-executor.ts";
+import { connectionUrl, fakeExecutor } from "./fake-executor.ts";
 
 const instant = async (_ms: number, signal: AbortSignal) => {
   if (signal.aborted) throw signal.reason;
@@ -96,7 +96,9 @@ test("draft selection applies before first-session tools, survives reload, and l
   await hook(makeMessageDispatchHookContext({ thread: { id: "draft-off" }, experimental_submission: {
     pluginId: "executor", data: { executorChoice: { kind: "off" } },
   } }));
-  assert.deepEqual(await t.tools("draft-off"), []);
+  assert.ok((await t.tools("draft-off")).length > 0);
+  const offResult = await t.harness.behavior.callAgentTool("executor_whoami", {}, { threadId: "draft-off" });
+  assert.ok(typeof offResult !== "string" && offResult.isError);
   assert.ok((await t.tools("unrelated")).length > 0);
   await hook(makeMessageDispatchHookContext({ thread: { id: "draft-ops" }, experimental_submission: {
     pluginId: "executor", data: { executorChoice: { kind: "connection", id: ops } },
@@ -107,7 +109,8 @@ test("draft selection applies before first-session tools, survives reload, and l
   } }));
   assert.ok((await t.tools("unrelated")).length > 0);
   await t.reload();
-  assert.deepEqual(await t.tools("draft-off"), []);
+  const offAfterReload = await t.harness.behavior.callAgentTool("executor_whoami", {}, { threadId: "draft-off" });
+  assert.ok(typeof offAfterReload !== "string" && offAfterReload.isError);
   await t.harness.lifecycle.dispose();
 });
 
@@ -118,7 +121,7 @@ test("browser sign-in stores the grant, learns the tools and asks for one reload
   await t.reload();
   assert.deepEqual(await t.tools(), ["executor_create-artifact", "executor_search", "executor_execute", "executor_chart", "executor_whoami"]);
   const config = await t.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext());
-  assert.match(config.instructions ?? "", new RegExp(FAKE_INSTRUCTIONS));
+  assert.match(config.instructions ?? "", /executor_skills/);
   await t.harness.lifecycle.dispose();
 });
 
@@ -210,12 +213,13 @@ test("a thread's choice survives a plugin reload", async () => {
   await t.harness.lifecycle.dispose();
 });
 
-test("turning Executor off removes the tools and refuses calls", async () => {
+test("turning Executor off keeps static tools and refuses calls", async () => {
   const t = await setup();
   await t.connect("Coding", "c_1");
   await t.reload();
+  const beforeTools = await t.tools("thread-off");
   await t.rpc("setThreadChoice", { threadId: "thread-off", choice: { kind: "off" } });
-  assert.deepEqual(await t.tools("thread-off"), []);
+  assert.deepEqual(await t.tools("thread-off"), beforeTools);
   const result = await t.harness.behavior.callAgentTool("executor_whoami", {}, { threadId: "thread-off" });
   assert.ok(typeof result !== "string" && result.isError);
   assert.match((result.content[0] as { text: string }).text, /off for this thread/);
@@ -323,11 +327,11 @@ test("model and browser connections retain separate tools, instructions and OAut
     await t.rpc("setThreadChoice", {threadId: "browser", choice: {kind: "connection", id: browser}});
     assert.ok((await t.tools("model")).includes("executor_execute"));
     assert.ok(!(await t.tools("model")).includes("executor_resume"));
-    assert.ok(!(await t.tools("model")).includes("executor_browser_resume"));
+    assert.deepEqual(await t.tools("model"), await t.tools("browser"));
     assert.ok((await t.tools("browser")).includes("executor_browser_resume"));
     assert.ok(!(await t.tools("browser")).includes("executor_resume"));
     const configuration = await t.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({thread: {id: "browser"} as never}));
-    assert.match(configuration.instructions ?? "", /requestId only/);
+    assert.match(configuration.instructions ?? "", /`requestId` only/);
     const definitions = t.harness.inspection.registrations.agentTools;
     const browserTool = definitions.find(tool => tool.name === "executor_browser_resume");
     assert.ok(browserTool);
@@ -339,7 +343,8 @@ test("model and browser connections retain separate tools, instructions and OAut
     const wrong = await t.harness.behavior.callAgentTool("executor_browser_resume", {requestId: "apr_fixture"}, {threadId: "model"});
     assert.ok(typeof wrong !== "string" && wrong.isError);
     await t.rpc("setThreadChoice", {threadId: "browser", choice: {kind: "off"}});
-    assert.deepEqual(await t.tools("browser"), []);
+    const offBrowser = await t.harness.behavior.callAgentTool("executor_browser_resume", {requestId: "apr_fixture"}, {threadId: "browser"});
+    assert.ok(typeof offBrowser !== "string" && offBrowser.isError);
   } finally { await t.harness.lifecycle.dispose(); }
 });
 
@@ -408,7 +413,7 @@ test("schema-only and instruction-only changes reload the matching registration"
         assert.ok(Object.hasOwn(schema.properties, "label"));
       } else {
         const configuration = await t.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext());
-        assert.match(configuration.instructions ?? "", /Updated server-only instructions/);
+        assert.match(configuration.instructions ?? "", /executor_skills/);
       }
     }
   } finally { await t.harness.lifecycle.dispose(); }
@@ -607,10 +612,8 @@ test("project defaults override global default, support off, survive reload, and
 
     assert.equal(await callWhoami("thr-a1", "proj-acme"), "c_acme");
     assert.equal(await callWhoami("thr-other", "proj-other"), "c_northwind");
-    const untrustedTools = (await t.harness.behavior.resolveAgentConfiguration(
-      makePluginAgentConfigurationContext({ thread: { id: "thr-u1" } as never, project: { id: "proj-untrusted" } as never }),
-    )).tools;
-    assert.deepEqual(untrustedTools, []);
+    const untrustedRes = await t.harness.behavior.callAgentTool("executor_whoami", {}, { threadId: "thr-u1", projectId: "proj-untrusted" });
+    assert.ok(typeof untrustedRes !== "string" && untrustedRes.isError);
 
     // A workflow worker inherits its origin thread's explicit pick (Cloudflare), even over the project default.
     await t.rpc("setThreadChoice", { threadId: "thr-parent", choice: { kind: "connection", id: cf } });
@@ -628,10 +631,8 @@ test("project defaults override global default, support off, survive reload, and
     await t.reload();
     assert.equal(await callWhoami("thr-a1", "proj-acme"), "c_acme");
     assert.equal(await callWhoami("thr-worker", "proj-acme"), "c_cf");
-    const otherTools = (await t.harness.behavior.resolveAgentConfiguration(
-      makePluginAgentConfigurationContext({ thread: { id: "thr-other" } as never, project: { id: "proj-other" } as never }),
-    )).tools;
-    assert.deepEqual(otherTools, []);
+    const otherRes = await t.harness.behavior.callAgentTool("executor_whoami", {}, { threadId: "thr-other", projectId: "proj-other" });
+    assert.ok(typeof otherRes !== "string" && otherRes.isError);
   } finally { await t.harness.lifecycle.dispose(); }
 });
 

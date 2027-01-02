@@ -22,7 +22,7 @@ import { PolicyStore } from './src/policy-store.ts';
 import { resolveProfileLocation } from './src/profile.ts';
 import { bounded as boundText, deliverToolResult, formatConnectorToolList } from './src/result.ts';
 import { ConnectorService, UserFacingError, type Run } from './src/service.ts';
-import { formatSkillsInstruction, type SkillSummary } from './src/skill-format.ts';
+import { type SkillSummary } from './src/skill-format.ts';
 import { SKILLS_CACHE_MIGRATIONS, SqliteSkillCache } from './src/skills-cache.ts';
 import {
   decodeSkillMentionId, formatResolvedSkillMention, searchSkillMentions, SKILLS_MENTION_PROVIDER_ID,
@@ -652,31 +652,23 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
 
-  // Every session gets the tools: a Codex thread keeps its start-time tool list for life, even across resume.
-  // The tools check access per call, so turning connectors or skills on works from the thread's next call.
-  bb.agents.configure(ctx => {
-    const tools = ['claude_connectors_list', 'claude_connectors_call', 'claude_skills_list', 'claude_skills_read'];
-    const resolved = resolve(ctx.thread.id, ctx.project.id);
-    if (!resolved.profile) return { tools, skills: [] };
-    const parts = [
-      `Claude connectors from the "${resolved.profile}" Claude profile are available through claude_connectors_list and claude_connectors_call. `
-        + 'They act as the person in that workspace. '
-        + (resolved.readOnly ? 'This thread has read-only access from the thread that started it. '
-          : 'Write tools marked access "ask" prompt the person for inline approval with your exact arguments when called; invoke them directly when asked rather than sending the person to settings. For auto-allowed write tools, confirm unexpected writes before calling. ')
-        + 'These tools answer only during this thread\'s own turn. A background sub-agent or a built-in Workflow worker that outlives the turn gets an error or no reply. '
-        + 'Call them in this turn or from a foreground sub-agent. For workers that need connectors, use a BB workflow: its workers get this thread\'s connectors read-only.',
-    ];
-    if (resolved.skills) {
-      const summaries = skillsService.cachedSummaries(resolved.profile);
-      if (skillsService.lastSyncedAt(resolved.profile) === null) warmSkills(resolved.profile);
-      parts.push(formatSkillsInstruction(resolved.profile, summaries));
-    }
-    return {
-      tools,
-      skills: [],
-      instructions: parts.join('\n\n'),
-    };
-  });
+  // Every session gets the same static tools and instructions so mid-thread profile/skill
+  // toggles never mutate the prompt prefix or break Codex's start-time tool lock.
+  // Access and scope are enforced server-side per call.
+  const STATIC_INSTRUCTIONS =
+    'Claude connectors and org skills are available through claude_connectors_list, claude_connectors_call, claude_skills_list, and claude_skills_read when enabled for this thread. '
+    + 'They act as the person in the selected workspace and fail closed when disabled or out of scope. '
+    + 'Write tools marked access "ask" prompt the person for inline approval with your exact arguments when called; invoke them directly when asked rather than sending the person to settings. '
+    + 'For auto-allowed write tools, confirm unexpected writes before calling. '
+    + 'These tools answer only during this thread\'s own turn. A background sub-agent or a built-in Workflow worker that outlives the turn gets an error or no reply. '
+    + 'Call them in this turn or from a foreground sub-agent. For workers that need connectors, use a BB workflow: its workers get this thread\'s connectors read-only. '
+    + 'Call claude_skills_list to discover synced org skills.';
+
+  bb.agents.configure(() => ({
+    tools: ['claude_connectors_list', 'claude_connectors_call', 'claude_skills_list', 'claude_skills_read'],
+    skills: [],
+    instructions: STATIC_INSTRUCTIONS,
+  }));
 
   bb.experimental_hooks.on('message.dispatch', async ctx => {
     if (ctx.thread.status !== 'pending') return { action: 'proceed' };

@@ -19,7 +19,6 @@ import {
 } from "./src/service.ts";
 import { bindTools, errorResult, toBbResult } from "./src/tools.ts";
 
-const MAX_INSTRUCTIONS = 4096;
 const CALLBACK_PATH = "/oauth/callback";
 
 type Options = {
@@ -117,15 +116,12 @@ async function load(bb: BbPluginApi, options: Options) {
       : result;
     return { result: visible, repair, receipt };
   };
-  const toolNames = {
-    model: registerTools(bb, invoke, service.tools.model, "model"),
-    browser: registerTools(bb, invoke, service.tools.browser, "browser"),
-  };
+  const toolNames = [
+    ...registerTools(bb, invoke, service.tools.model, "model"),
+    ...registerTools(bb, invoke, service.tools.browser, "browser"),
+  ].sort();
   toolsAtLoad = JSON.stringify(service.tools);
-  const instructions = {
-    model: agentInstructions(service.tools.model?.instructions ?? null, "model"),
-    browser: agentInstructions(service.tools.browser?.instructions ?? null, "browser"),
-  };
+  const staticInstructions = staticAgentInstructions();
   bb.experimental_hooks.on("message.dispatch", async (ctx) => {
     // Always capture project and parent/workflow owner so subthreads inherit their owner's connection.
     await service.recordThreadContext(ctx.thread.id, ctx.project?.id ?? null, ownerOf(ctx.thread));
@@ -140,10 +136,13 @@ async function load(bb: BbPluginApi, options: Options) {
     return { action: "proceed" };
   });
 
-  bb.agents.configure((ctx) => {
-    const mode = service.modeFor(ctx.thread.id, ctx.project?.id ?? null);
-    return { tools: mode ? toolNames[mode] : [], skills: [], instructions: mode ? instructions[mode] : "" };
-  });
+  // Always expose the static tool list and static instructions so mid-thread toggles
+  // or connection switches never mutate the prompt prefix or break Codex/ACP start-time tool locks.
+  bb.agents.configure(() => ({
+    tools: toolNames,
+    skills: [],
+    instructions: staticInstructions,
+  }));
 
   bb.rpc.register(rpcContract, {
     view: async ({ id, threadId }) => views.get(id, threadId)?.view ?? null,
@@ -252,7 +251,7 @@ async function load(bb: BbPluginApi, options: Options) {
 
   // Never block load on the network: tools come from the cache, refreshed here.
   void service.refreshTools().catch((e: unknown) => log.warn(`tool list: ${describe(e)}`));
-  bb.log.info(`loaded with ${toolNames.model.length + toolNames.browser.length} Executor tools`);
+  bb.log.info(`loaded with ${toolNames.length} Executor tools`);
 }
 
 type Invoke = (
@@ -346,16 +345,13 @@ function scriptCaller(ctx: ExperimentalPluginRpcHandlerContext): string {
   return ctx.experimental_caller.pluginId;
 }
 
-function agentInstructions(server: string | null, mode: ApprovalMode): string {
-  const prefix = mode === "browser" ? "executor_browser_" : "executor_";
-  const lead = `Executor tools carry the \`${prefix}\` prefix. The person picks which Executor connection this thread uses.`
-    + (mode === "browser"
-      ? " Show approvalUrl for approval or input. The person answers in their signed-in browser. Call executor_browser_resume with requestId only; never submit a decision yourself."
-      : " Tool approvals and input forms are handled inline by BB automatically when you call executor_call or executor_execute; invoke tools directly rather than asking for approval in chat, and ignore any upstream mention of calling resume.");
-  const text = server ? `${lead}\n\n${server}` : lead;
-  if (text.length <= MAX_INSTRUCTIONS) return text;
-  const note = `\n\n[Truncated. Call ${prefix}skills for the full guide.]`;
-  return text.slice(0, MAX_INSTRUCTIONS - note.length) + note;
+function staticAgentInstructions(): string {
+  return [
+    "Executor tools carry the `executor_` prefix (or `executor_browser_` for browser-approval connections). The person picks which Executor connection this thread uses and may enable, disable, or switch it mid-thread.",
+    "For `executor_*` tools, approvals and input forms are handled inline by BB automatically when you call `executor_call` or `executor_execute`; invoke tools directly rather than asking for approval in chat, and ignore any upstream mention of calling resume.",
+    "For `executor_browser_*` tools, show `approvalUrl` for approval or input and call `executor_browser_resume` with `requestId` only; never submit a decision yourself.",
+    "Call `executor_skills` (or `executor_browser_skills`) to read the active connection's guide and available skills.",
+  ].join(" ");
 }
 
 function callbackPage(result: { ok: true; name: string } | { ok: false; message: string }): string {

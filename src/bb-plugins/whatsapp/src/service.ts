@@ -153,22 +153,18 @@ export class WhatsAppService {
 
   /**
    * Synchronous selection for `bb.agents.configure`.
-   * Always exposes `ALL_TOOL_NAMES` because Codex and ACP providers lock their
-   * start-time MCP tool list for the life of a session; every tool enforces the
-   * thread's grant, tier, allowMedia, and scoped chatHandle server-side on each
-   * call so mid-thread Alt+M grants work on the very next turn.
+   * Always exposes the same static `ALL_TOOL_NAMES` and static instructions so
+   * mid-thread grant changes never mutate the prompt prefix or break Codex/ACP
+   * start-time tool locks. Every tool enforces the thread's grant, tier,
+   * allowMedia, and scoped chatHandle server-side on each call.
    * Strict monotonic attenuation: grants are bound ONLY to explicit threadIds and
    * NEVER inherited by subthreads, forks, or workflow workers.
    */
-  configureForThread(threadId: string): AgentSessionSelection {
-    const grant = this.#liveGrantForThread(threadId);
-    if (!grant) {
-      return { tools: [...ALL_TOOL_NAMES], skills: [], instructions: "" };
-    }
+  configureForThread(_threadId: string): AgentSessionSelection {
     return {
       tools: [...ALL_TOOL_NAMES],
-      skills: ["whatsapp"],
-      instructions: buildAgentInstructions(grant),
+      skills: [],
+      instructions: STATIC_WHATSAPP_INSTRUCTIONS,
     };
   }
 
@@ -940,24 +936,12 @@ export class WhatsAppService {
   }
 }
 
-function buildAgentInstructions(grant: GrantMetadata): string {
-  const chatList = grant.chats
-    .map((chat) => `${chat.handle} (${chat.name}, ${chat.kind})`)
-    .join(", ");
-  const expiryText = grant.expiresAt === null ? "until revoked" : `expires ${grant.expiresAt}`;
-  const lines = [
-    `WhatsApp access is active for this thread (${grant.tier}, ${grant.windowDays}d window, ${expiryText}).`,
-    `Scoped chats: ${chatList}.`,
-    "You only see human-scoped chats through opaque handles (chat_1, sender_...). Never ask for or infer phone numbers or JIDs.",
-    "You cannot send WhatsApp messages. Never claim you sent a message.",
-  ];
-  if (grant.tier === "draft-only") {
-    lines.push(
-      'After creating or updating a draft with whatsapp_draft_write, emit ::whatsapp-draft{id="<draftId>"} on its own line so the user can review, copy, or open it in WhatsApp.',
-    );
-  }
-  return lines.join("\n");
-}
+const STATIC_WHATSAPP_INSTRUCTIONS = [
+  "WhatsApp tools (`whatsapp_*`) are available when the user grants this thread access to scoped chats, and fail closed otherwise.",
+  "Call `whatsapp_list_chats` to see the active grant's scoped chats and handles. You only see human-scoped chats through opaque handles (`chat_1`, `sender_...`). Never ask for or infer phone numbers or JIDs.",
+  "You cannot send WhatsApp messages. Never claim you sent a message.",
+  'After creating or updating a draft with `whatsapp_draft_write`, emit ::whatsapp-draft{id="<draftId>"} on its own line so the user can review, copy, or open it in WhatsApp.',
+].join("\n");
 
 function toGrantSummary(grant: GrantMetadata): GrantSummaryView {
   return {
