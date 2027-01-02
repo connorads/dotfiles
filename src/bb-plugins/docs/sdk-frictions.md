@@ -42,19 +42,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: Retire local workaround and move entry to archive. Keep the Executor and claude-connectors plugins. Executor adds approval cards, grants and its own UI, and connectors use claude.ai accounts. Only the per-scope entries and self-reload for generic MCP servers can retire, after upgrading and enabling the gateway.
 - Evidence: @thread:thr_gphz9jr2wb, commit `615faf0f`, @thread:thr_bfkcq2ncri
 
-### Native Claude usage retains retired plan names
-
-- Found: 2026-10-31, Agent Switcher, SDK 0.6.49
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (observed)
-- Status: ready-to-retire
-- Category: provider
-- Upstream: related [#6685](https://github.com/get-bb/bb/issues/6685)
-- Wanted: Personal Claude usage displays Max and Ultra plan names.
-- Gap: Fixed in BB 0.52.1. The native Claude source returns Ultra live, both in bb settings usage and in its provider-usage resource. The formatter capitalises the name Claude Code supplies and builds no multiplier label. Upstream reports match: #6685 shows 'Max (20x)' on 0.48.0, and #7644 shows 'Ultra' on 0.49.0. The formatting code is the same in 0.52.1 and main.
-- Workaround: Agent Switcher normalises the two known personal labels after collection, including refreshed observations. Team labels and unknown labels pass through. Retirement: The native-row call to normaliseClaudePlanLabel in usage/overview.ts can go. account.ts still builds 'Max (20x)' for profiles itself, so make it emit Ultra or Max directly before deleting the helper.
-- Ask: Retire local workaround and move entry to archive. The native-row call to normaliseClaudePlanLabel in usage/overview.ts can go. account.ts still builds 'Max (20x)' for profiles itself, so make it emit Ultra or Max directly before deleting the helper.
-- Evidence: [plan formatter](../claude-profiles/src/accounts/account.ts), [collector merge](../claude-profiles/src/accounts/usage/overview.ts), [Anthropic plan definition](https://support.claude.com/en/articles/17728952-what-is-the-ultra-plan).
-
 ### Claude fork and side chat ignore the account config dir
 
 - Found: 2026-10-02, claude-profiles, BB 0.46.0

@@ -224,7 +224,7 @@ test('missing usage remains unavailable instead of reporting zero', async () => 
 
 test('the default Claude profile folds into the native login it shares, keeping both sources\' windows', async () => {
   const native = claude('provider-claude-code:["host-one","claude-code"]', null, { status: 'ok', accountEmail: 'me@example.com',
-    planLabel: 'Max (20x)', windows: [window('Five-hour limit', 9), window('Weekly limit', 4), window('Weekly · Fable', 0)] });
+    planLabel: 'Ultra', windows: [window('Five-hour limit', 9), window('Weekly limit', 4), window('Weekly · Fable', 0)] });
   const profile = (name: string, windows: unknown[]) => claude(`claude-profiles:["host-one","~/.claude-profiles","${name}"]`, null,
     { status: 'ok', accountEmail: null, planLabel: null, windows });
   const source = { machines: [{ ...snapshot.machines[0], providers: [native,
@@ -293,12 +293,11 @@ test('Grok folds duplicate native and plugin readings into one entry and yields 
   });
 });
 
-test('overview and refreshed inspection use current Claude plan names without inferring windows', async () => {
-  for (const [providerId, planLabel, expected] of [
-    ['claude-code', 'Max (20x)', 'Ultra'], ['claude-code', 'Max (5x)', 'Max'],
-    ['claude-code', 'Team Premium (5x)', 'Team Premium (5x)'],
-    ['claude-code', 'Ultra', 'Ultra'], ['claude-code', 'Future plan', 'Future plan'],
-    ['codex', 'Max (20x)', 'Max (20x)'],
+test('overview and refreshed inspection pass native plan labels through without inferring windows', async () => {
+  for (const [providerId, planLabel] of [
+    ['claude-code', 'Ultra'], ['claude-code', 'Max'],
+    ['claude-code', 'Team Premium (5x)'], ['claude-code', 'Future plan'],
+    ['codex', 'Pro'],
   ]) {
     const account = { ...claude('provider-test:["host-one","test"]', null,
       { status: 'ok', accountEmail: null, planLabel, windows: [window('Weekly limit', 87)] }), providerId };
@@ -308,7 +307,7 @@ test('overview and refreshed inspection use current Claude plan names without in
     });
     for (const result of [await reader.overview(false), (await reader.inspection(false)).snapshot]) {
       assert.partialDeepStrictEqual(result.machines[0]?.providers[0]?.usage,
-        { planLabel: expected, windows: [{ label: 'Weekly', period: 'week', usedPercent: 87 }] });
+        { planLabel, windows: [{ label: 'Weekly', period: 'week', usedPercent: 87 }] });
     }
   }
 });
