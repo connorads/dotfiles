@@ -17,6 +17,7 @@ number as current.
 |---|---|---|---|
 | Can this concurrent or distributed design reach a bad state? | TLA+ with TLC (or Spock for new typed specs) | Spock (typed TLA, native/GPU checking, `spock prove` + `spock trace`); Quint (TLA logic, TypeScript-like syntax, Apalache or TLC backend); P (communicating state machines, AWS); Apalache for large data domains | Checks the *design*. Ties to code only via trace validation or generated tests; see [tla-plus.md](tla-plus.md) |
 | Does this data model or config have a bad instance? | Alloy 6 | TLA+ | Relational models with transitive closure and small temporal bounds suit Alloy's SAT backend; see [alloy.md](alloy.md) |
+| Do interacting policy rules clash, or can threshold/schedule maths breach a bound? | Z3 (SMT-LIB) | Alloy 6 (structural), Clingo/ASP (defeasible "unless" overrides) | Fast countermodels and `:named` unsat cores without proof tactics; watch for closed-world and nonlinear float timeouts |
 | Can this small Rust/C unit panic, overflow or break an assertion for any input? | Kani (Rust), CBMC (C) | ESBMC | Harnesses look like tests; results hold only up to the unwinding bound |
 | Is this implementation functionally correct? | Dafny (new code), Verus (Rust) | SPARK (Ada, firmware), F* (crypto), Creusot, Lean via Aeneas (Rust) | Code must be written in or annotated for the verifier; proofs need upkeep on change |
 | Is this mathematical claim or system model correct? | Lean 4 | Rocq, Isabelle | Pair a Lean model with differential testing of the production code (Cedar pattern); see [lean.md](lean.md) |
@@ -57,6 +58,10 @@ Costs or misses:
 - **Models don't answer performance questions.** Datadog paired TLA+ with
   simulation for latency and throughput
   ([Datadog](https://www.datadoghq.com/blog/engineering/formal-modeling-and-simulation/)).
+- **Short prose debates rarely justify a solver.** Encoding 3-to-6-premise
+  Slack or RFC arguments mostly confirms what translation already exposed and
+  misses incentive, governance, and test-oracle flaws; reserve disposable
+  models for hidden state ordering, permission matrices, or large rule sets.
 
 ## AI changes the cost, not the hard part
 

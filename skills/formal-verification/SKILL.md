@@ -2,16 +2,16 @@
 name: formal-verification
 description: >-
   Guides using formal methods and judging what a verification result actually
-  establishes: model checking designs (TLA+, PlusCal, Spock, Quint, P, Alloy 6)
-  and proving code or theorems (Lean 4, Dafny, Verus, Kani, SPARK, Bend 2). Use
-  when writing or running a TLA+, Spock, or Alloy 6 spec, proving something in
-  Lean, adding Dafny or Verus contracts or Kani harnesses, reviewing an
-  AI-written proof or spec, when someone says formally verify, prove correct,
-  model check, invariant, liveness, sorry or axiom, or when deciding whether
-  formal verification is worth it for a concurrency, distributed-systems,
-  protocol or security bug. Not for weighing empirical evidence (prove-it) or
-  ordinary test design, including property-based and simulation testing
-  (testing).
+  establishes: model checking designs (TLA+, PlusCal, Spock, Quint, P, Alloy 6),
+  SMT solving (Z3), and proving code or theorems (Lean 4, Dafny, Verus, Kani,
+  SPARK, Bend 2). Use when writing or running a TLA+, Spock, Alloy 6, or Z3
+  spec, proving something in Lean, adding Dafny or Verus contracts or Kani
+  harnesses, reviewing an AI-written proof or spec, when someone says formally
+  verify, prove correct, model check, invariant, liveness, sorry or axiom, or
+  when deciding whether formal verification is worth it for a concurrency,
+  distributed-systems, protocol or security bug. Not for weighing empirical
+  evidence (prove-it) or ordinary test design, including property-based and
+  simulation testing (testing).
 ---
 
 # Formal Verification
@@ -35,6 +35,8 @@ missed case is expensive:
 - concurrent or distributed protocol designs: model check (TLA+ or Spock by
   default)
 - relational data models, permissions or structural invariants: Alloy 6
+- policy contradictions, threshold arithmetic, or schedule/capacity bounds: Z3
+  (`:named` unsat cores and countermodels)
 - small, adversarial units with huge input spaces: bounded model check (Kani
   for Rust, CBMC for C)
 - code whose correctness is the product (parsers, crypto, authorisation,
@@ -47,6 +49,15 @@ works in one trace can still fail in another. Tool map, costs and the case
 evidence: [references/choosing.md](references/choosing.md). Tool knowledge
 here goes stale fast (Bend 2 is not the GPU language Bend 1 was); check the
 live docs before describing a tool from memory.
+
+For prose arguments, RFCs, or Slack debates, default to plain-English audit
+(`prove-it`) - formalising a few premises misses incentive, governance, and
+proxy flaws. Escalate to a disposable Spock, Alloy 6, or Z3 model only when a
+proposal changes stateful auth/session flows, multi-read consistency,
+permission matrices, or 10+ interacting rules, and replay any counterexample
+against real code or config before reporting it. Do not use Lean 4 to hunt for
+flaws in prose. It emits no countermodels and only checks claims you already
+wrote.
 
 ## The statement is the product
 

@@ -142,7 +142,10 @@ alone carries no information; restate the evidence if nothing material changed.
   audit empirical premises inside a plan without choosing the plan.
 - **typescript** and **formal-verification** own compile-time, mathematical
   and logical proof. Prove-it addresses claims about observed systems and
-  evidence.
+  evidence. Hand off to `formal-verification` (Spock, Alloy 6, or Z3) when an
+  audited proposal changes stateful protocols, auth/session rules, or
+  multi-rule policies whose interleavings or edge cases cannot be enumerated by
+  hand.
 - **design-forking** widens options for a design. Prove-it's rivals are
   explanations to update using evidence, not options to compare on trade-offs.
 
