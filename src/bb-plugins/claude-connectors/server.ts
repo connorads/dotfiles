@@ -657,6 +657,7 @@ export default async function plugin(bb: BbPluginApi) {
   // Access and scope are enforced server-side per call.
   const STATIC_INSTRUCTIONS =
     'Claude connectors and org skills are available through claude_connectors_list, claude_connectors_call, claude_skills_list, and claude_skills_read when enabled for this thread. '
+    + 'Profiles, connectors, and skills can be enabled, disabled, or switched during a thread; call claude_connectors_list or claude_skills_list before assuming one is unavailable or which profile is active. '
     + 'They act as the person in the selected workspace and fail closed when disabled or out of scope. '
     + 'Write tools marked access "ask" prompt the person for inline approval with your exact arguments when called; invoke them directly when asked rather than sending the person to settings. '
     + 'For auto-allowed write tools, confirm unexpected writes before calling. '

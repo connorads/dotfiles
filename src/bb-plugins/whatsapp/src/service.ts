@@ -937,7 +937,7 @@ export class WhatsAppService {
 }
 
 const STATIC_WHATSAPP_INSTRUCTIONS = [
-  "WhatsApp tools (`whatsapp_*`) are available when the user grants this thread access to scoped chats, and fail closed otherwise.",
+  "WhatsApp tools (`whatsapp_*`) are available when the user grants this thread access to scoped chats, and fail closed otherwise. Grants can change during a thread; call `whatsapp_list_chats` before assuming WhatsApp is unavailable.",
   "Call `whatsapp_list_chats` to see the active grant's scoped chats and handles. You only see human-scoped chats through opaque handles (`chat_1`, `sender_...`). Never ask for or infer phone numbers or JIDs.",
   "You cannot send WhatsApp messages. Never claim you sent a message.",
   'After creating or updating a draft with `whatsapp_draft_write`, emit ::whatsapp-draft{id="<draftId>"} on its own line so the user can review, copy, or open it in WhatsApp.',
