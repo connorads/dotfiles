@@ -97,6 +97,10 @@ pop-up uses the package's `ChipPopover`;
 composer status card and `/swarm` launcher for Antigravity (`agy`) threads, covering
 both Default and isolated Antigravity accounts.
 
+## Captains
+
+[Captains](captains/README.md) turns any BB thread into a long-lived orchestrator that dispatches isolated worktree crew threads, maintains a durable SQLite work ledger, coalesces sibling wakes, watches GitHub PRs safely via `gh`, and surfaces structured Decision Cards and relayed crew interactions in a Bridge side panel and Needs-You composer card.
+
 ## Swarm
 
 [Swarm](swarm/README.md) lets agent threads from any provider coordinate through one shared

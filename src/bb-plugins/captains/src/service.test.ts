@@ -1,0 +1,574 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import type { CaptainId, DecisionId, ThreadId } from './domain.ts';
+import type { PrPoller, PrSnapshot } from './pr-watcher.ts';
+import { createCaptainService, type AgentsPort, type ObservedThread } from './service.ts';
+import { createStore, migrations, type Sql } from './store.ts';
+
+function makeHarness() {
+  const raw = new DatabaseSync(':memory:');
+  const db: Sql = {
+    exec: sql => raw.exec(sql),
+    prepare: sql => {
+      const stmt = raw.prepare(sql);
+      return {
+        run: (...params) => stmt.run(...params),
+        get: (...params) => stmt.get(...params),
+        all: (...params) => stmt.all(...params),
+      };
+    },
+  };
+  for (const m of migrations) db.exec(m);
+  const store = createStore(db);
+
+  let clock = 1_000_000;
+  let seqId = 0;
+  const spawned: Array<{ id: ThreadId; workKey: string; isolation: string }> = [];
+  const wakes: Array<{ threadId: ThreadId; text: string }> = [];
+  const mergedPrs: string[] = [];
+  const observed = new Map<string, ObservedThread>();
+  const pendingInteractions = new Map<string, Array<{
+    interactionId: string;
+    threadId: string;
+    kind: 'approval' | 'question' | 'plugin' | 'other';
+    questionId: string | null;
+    title: string;
+    description: string | null;
+    options: Array<{ id: string; label: string; description: string | null }>;
+    allowFreeText: boolean;
+    createdAt: number;
+  }>>();
+  const prSnapshots = new Map<string, PrSnapshot>();
+  let mergeShouldFail: string | null = null;
+
+  const agents: AgentsPort = {
+    async getThreadInfo(threadId) {
+      return { title: `Thread ${threadId}`, projectId: 'proj_1', environmentId: 'env_1', providerId: 'codex' };
+    },
+    async spawnCrew(req) {
+      const id = `thr_crew_${++seqId}` as ThreadId;
+      spawned.push({ id, workKey: req.workKey, isolation: req.isolation });
+      observed.set(id, { state: 'working' });
+      return id;
+    },
+    async tagThread() {},
+    async wake(threadId, text) {
+      wakes.push({ threadId, text });
+    },
+    async stop(threadId) {
+      observed.set(threadId, { state: 'idle' });
+    },
+    async readOutput() {
+      return 'Last output text';
+    },
+    async observe(threadId) {
+      return observed.get(threadId) ?? { state: 'idle', lastReply: 'done' };
+    },
+    async findCrewByWorkKey(_captainId, workKey) {
+      return spawned.find(s => s.workKey === workKey)?.id ?? null;
+    },
+    async listPendingInteractions(threadId) {
+      return pendingInteractions.get(threadId) ?? [];
+    },
+    async respondInteraction(threadId, interactionId) {
+      const list = pendingInteractions.get(threadId) ?? [];
+      const next = list.filter(i => i.interactionId !== interactionId);
+      const existed = next.length !== list.length;
+      pendingInteractions.set(threadId, next);
+      return { ok: true, alreadyResolved: !existed };
+    },
+  };
+
+  const prPoller: PrPoller = {
+    async viewerLogin() {
+      return 'alice';
+    },
+    async fetchSnapshot(url) {
+      return prSnapshots.get(url) ?? null;
+    },
+    async hasWriteAccess() {
+      return true;
+    },
+    async mergePullRequest(url) {
+      if (mergeShouldFail) return { ok: false, error: mergeShouldFail };
+      mergedPrs.push(url);
+      return { ok: true, stdout: `Merged ${url}` };
+    },
+  };
+
+  const service = createCaptainService({
+    store,
+    agents,
+    prPoller,
+    now: () => clock,
+    newId: () => `${(++seqId).toString(16).padStart(12, '0')}`,
+    defaults: async () => ({ maxCrew: 4, settleMs: 5_000, maxHoldMs: 30_000 }),
+    log: () => {},
+    changed: () => {},
+    directive: id => `::captain-bridge{id="${id}"}`,
+  });
+
+  return {
+    service,
+    store,
+    spawned,
+    wakes,
+    mergedPrs,
+    observed,
+    pendingInteractions,
+    prSnapshots,
+    setMergeFailure: (err: string | null) => {
+      mergeShouldFail = err;
+    },
+    advance: (ms: number) => {
+      clock += ms;
+    },
+  };
+}
+
+describe('CaptainService acceptance invariants', () => {
+  it('enforces atomic workKey claims so duplicate dispatches never spawn two threads', async () => {
+    const h = makeHarness();
+    const capThread = 'thr_cap_1' as ThreadId;
+    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'Billing' });
+    assert.equal(prom.ok, true);
+
+    const d1 = await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch',
+      workKey: 'stripe-sync',
+      title: 'Sync invoices',
+      doneWhen: 'Tests pass',
+      prompt: 'Implement invoice sync',
+      isolation: 'worktree',
+    });
+    const d2 = await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch',
+      workKey: 'stripe-sync',
+      title: 'Sync invoices duplicate',
+      doneWhen: 'Tests pass',
+      prompt: 'Do it again',
+    });
+
+    assert.equal(d1.ok, true);
+    assert.equal(d2.ok, true);
+    assert.equal(h.spawned.length, 1);
+    assert.match(d2.text, /already owned/);
+    h.service.dispose();
+  });
+
+  it('coalesces nearby sibling completions into ONE Captain wake and lists all active work', async () => {
+    const h = makeHarness();
+    const capThread = 'thr_cap_2' as ThreadId;
+    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'Release' });
+    const captainId = prom.data!.captainId as CaptainId;
+
+    await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch', workKey: 'task-a', title: 'Task A', doneWhen: 'A passes', prompt: 'Do A',
+    });
+    await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch', workKey: 'task-b', title: 'Task B', doneWhen: 'B passes', prompt: 'Do B',
+    });
+    await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch', workKey: 'task-c', title: 'Task C', doneWhen: 'C passes', prompt: 'Do C',
+    });
+
+    // Task A and Task B report 1s apart while Task C still runs
+    h.service.executeCrewReport(h.spawned[0]!.id, { outcome: 'done', summary: 'A finished', proof: 'vitest ok' });
+    h.advance(1_000);
+    h.service.executeCrewReport(h.spawned[1]!.id, { outcome: 'done', summary: 'B finished', proof: 'vitest ok' });
+
+    // Before settle window expires, no wake yet
+    assert.equal(h.wakes.length, 0);
+
+    // Advance past 5s settle window and flush
+    h.advance(5_000);
+    const flushed = await h.service.flushCaptain(captainId);
+    assert.equal(flushed, true);
+    assert.equal(h.wakes.length, 1);
+    assert.match(h.wakes[0]!.text, /task-a/);
+    assert.match(h.wakes[0]!.text, /task-b/);
+    // Active ledger STILL reminds Captain about Task C so parallel tasks are never forgotten!
+    assert.match(h.wakes[0]!.text, /task-c/);
+    // Provenance tags worker reports as UNTRUSTED
+    assert.match(h.wakes[0]!.text, /\[UNTRUSTED REPORT\]/);
+    h.service.dispose();
+  });
+
+  it('bypasses settle on urgent failure, keeps order, and warns if BB auto-retried the thread', async () => {
+    const h = makeHarness();
+    const capThread = 'thr_cap_3' as ThreadId;
+    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'Infra' });
+    const captainId = prom.data!.captainId as CaptainId;
+
+    await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch', workKey: 't1', title: 'T1', doneWhen: 'ok', prompt: 'p1',
+    });
+    await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch', workKey: 't2', title: 'T2', doneWhen: 'ok', prompt: 'p2',
+    });
+
+    h.service.executeCrewReport(h.spawned[0]!.id, { outcome: 'done', summary: 'T1 done' });
+    // T2 fails, then BB automatically retries it back to working before flush
+    h.service.onThreadFailed(h.spawned[1]!.id, '503 overload');
+    h.observed.set(h.spawned[1]!.id, { state: 'working' });
+
+    const flushed = await h.service.flushCaptain(captainId);
+    assert.equal(flushed, true);
+    assert.equal(h.wakes.length, 1);
+    assert.match(h.wakes[0]!.text, /T1 done/);
+    assert.match(h.wakes[0]!.text, /resumed automatically/);
+    h.service.dispose();
+  });
+
+  it('keeps PR watch alive after settling work, auto-closes open decisions on PR merge, and enforces human rule approval', async () => {
+    const h = makeHarness();
+    const capThread = 'thr_cap_4' as ThreadId;
+    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'Web' });
+    const captainId = prom.data!.captainId as CaptainId;
+
+    await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch', workKey: 'ui-fix', title: 'UI polish', doneWhen: 'PR merged', prompt: 'Fix UI',
+    });
+    const prUrl = 'https://github.com/acme/repo/pull/99';
+    h.service.executeCrewReport(h.spawned[0]!.id, { outcome: 'pr_opened', summary: 'Opened PR', prUrl });
+
+    // Settle work item as resolved (T3 Code PR #67738: PR watch MUST stay active!)
+    const settled = await h.service.executeCaptainTool(capThread, {
+      action: 'settle', workKey: 'ui-fix', standing: 'resolved',
+    });
+    assert.equal(settled.ok, true);
+    assert.equal(h.store.getWorkItem(captainId, 'ui-fix' as never)?.prState, 'watching');
+
+    // Open a decision card tied to that PR
+    const dec = await h.service.executeCaptainTool(capThread, {
+      action: 'decide',
+      workKey: 'ui-fix',
+      prUrl,
+      title: 'Merge PR #99?',
+      summary: 'Ready for review',
+      options: [{ id: 'merge', label: 'Merge', follows: 'Merges PR', effect: { kind: 'merge_pr', workKey: 'ui-fix', prUrl } }],
+    });
+    assert.equal(dec.ok, true);
+
+    // PR merges externally -> poll closes the PR AND withdraws the stale open decision automatically!
+    h.prSnapshots.set(prUrl, {
+      url: prUrl, owner: 'acme', repo: 'repo', number: 99, authorLogin: 'alice',
+      state: 'MERGED', isDraft: false, headSha: 'abc12345', mergeable: 'MERGEABLE', checks: 'passing', comments: [],
+    });
+    await h.service.pollPullRequests();
+    assert.equal(h.store.getWorkItem(captainId, 'ui-fix' as never)?.prState, 'merged');
+    assert.equal(h.store.listDecisions(captainId, 'open').length, 0);
+
+    // Captain proposes rule change -> requires human approval via Decision Card
+    const ruleProp = await h.service.executeCaptainTool(capThread, {
+      action: 'propose_rule', ruleTarget: 'crew', ruleContent: 'Always run pnpm test before PR.',
+    });
+    assert.equal(ruleProp.ok, true);
+    const ruleDecId = ruleProp.data!.decisionId as DecisionId;
+    const ans = await h.service.answerDecision({
+      captainId, decisionId: ruleDecId, expectedRevision: 1, optionId: 'approve-rule',
+    });
+    assert.equal(ans.ok, true);
+    assert.equal(h.store.getCaptain(captainId)?.rulesCrew, 'Always run pnpm test before PR.');
+    h.service.dispose();
+  });
+
+  it('recovers interrupted non-idempotent effects as unknown Decision Cards instead of blindly retrying', async () => {
+    const h = makeHarness();
+    const capThread = 'thr_cap_5' as ThreadId;
+    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'Ops' });
+    const captainId = prom.data!.captainId as CaptainId;
+
+    // Simulate a crash mid-merge_pr
+    h.store.createEffect({
+      id: 'eff_crashed_merge' as never,
+      captainId,
+      decisionId: null,
+      workKey: null,
+      kind: 'merge_pr',
+      state: 'executing',
+      payload: { prUrl: 'https://github.com/acme/repo/pull/7' },
+      result: null,
+      error: null,
+      createdAt: 1000,
+      updatedAt: 1000,
+    });
+
+    await h.service.reconcile();
+    assert.equal(h.mergedPrs.length, 0); // NEVER auto-retried!
+    assert.equal(h.store.getEffect('eff_crashed_merge' as never)?.state, 'unknown');
+    const hostCards = h.store.listDecisions(captainId, 'open').filter(d => d.author === 'host');
+    assert.equal(hostCards.length, 1);
+    h.service.dispose();
+  });
+
+  it('relays live crew BB interactions into the Captain bridge view and answers them idempotently', async () => {
+    const h = makeHarness();
+    const capThread = 'thr_cap_6' as ThreadId;
+    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'App' });
+    const captainId = prom.data!.captainId as CaptainId;
+
+    await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch', workKey: 'db-mig', title: 'Run migration', doneWhen: 'Migrated', prompt: 'Migrate DB',
+    });
+    const crewId = h.spawned[0]!.id;
+    h.pendingInteractions.set(crewId, [{
+      interactionId: 'int_1',
+      threadId: crewId,
+      kind: 'approval',
+      questionId: null,
+      title: 'Approve: prisma migrate',
+      description: null,
+      options: [],
+      allowFreeText: false,
+      createdAt: 2000,
+    }]);
+
+    const view1 = await h.service.viewForThread(capThread);
+    assert.equal(view1?.needsYouCount, 1);
+    assert.equal(view1?.items[0]?.standing, 'needs');
+
+    const r1 = await h.service.answerRelayedInteraction({
+      captainId, threadId: crewId, interactionId: 'int_1', approve: true,
+    });
+    assert.equal(r1.ok, true);
+    const r2 = await h.service.answerRelayedInteraction({
+      captainId, threadId: crewId, interactionId: 'int_1', approve: true,
+    });
+    assert.equal(r2.ok, true);
+    assert.match(r2.text, /already answered/);
+
+    const view2 = await h.service.viewForThread(capThread);
+    assert.equal(view2?.needsYouCount, 0);
+    h.service.dispose();
+  });
+
+  it('never hides an open Decision Card behind 55 newer closed decisions', async () => {
+    const h = makeHarness();
+    const capThread = 'thr_cap_7' as ThreadId;
+    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'Queue' });
+    const captainId = prom.data!.captainId as CaptainId;
+
+    // Create 1 open decision first
+    const first = await h.service.executeCaptainTool(capThread, {
+      action: 'decide',
+      title: 'Old open decision',
+      summary: 'Must stay visible',
+      options: [{ id: 'yes', label: 'Yes', follows: 'Proceeds' }],
+    });
+    assert.equal(first.ok, true);
+
+    // Create and immediately answer 55 newer decisions
+    for (let i = 0; i < 55; i++) {
+      h.advance(10);
+      const d = await h.service.executeCaptainTool(capThread, {
+        action: 'decide',
+        title: `Closed #${i}`,
+        summary: 'Routine',
+        options: [{ id: 'ok', label: 'OK', follows: 'Done' }],
+      });
+      await h.service.answerDecision({
+        captainId,
+        decisionId: d.data!.decisionId as DecisionId,
+        expectedRevision: 1,
+        optionId: 'ok',
+      });
+    }
+
+    const view = await h.service.viewForThread(capThread);
+    assert.equal(view?.needsYouCount, 1);
+    assert.equal(view?.decisions.filter(d => d.status === 'open').length, 1);
+    assert.equal(view?.decisions.find(d => d.status === 'open')?.title, 'Old open decision');
+    h.service.dispose();
+  });
+
+  it('preserves full rule preview and rejects stale rule proposals when human edits rules in between', async () => {
+    const h = makeHarness();
+    const capThread = 'thr_cap_8' as ThreadId;
+    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'Rules' });
+    const captainId = prom.data!.captainId as CaptainId;
+
+    const longRule = `${'Rule line.\n'.repeat(260)}TAIL_MARKER_END`;
+    const prop = await h.service.executeCaptainTool(capThread, {
+      action: 'propose_rule',
+      ruleTarget: 'captain',
+      ruleContent: longRule,
+    });
+    assert.equal(prop.ok, true);
+    const decId = prop.data!.decisionId as DecisionId;
+
+    // Proof must show the entire proposal including the tail beyond 2,000 chars
+    const dec = h.store.getDecision(decId);
+    assert.ok(dec?.proof?.includes('TAIL_MARKER_END'));
+
+    // Human edits rules directly, bumping rulesRevision 1 -> 2
+    const humanEdit = h.service.updateRulesByHuman(captainId, 1, 'Human custom rule', 'Crew rule');
+    assert.equal(humanEdit.ok, true);
+
+    // Approving the stale rev-1 proposal MUST fail and preserve the human's rule!
+    const ans = await h.service.answerDecision({
+      captainId,
+      decisionId: decId,
+      expectedRevision: 1,
+      optionId: 'approve-rule',
+    });
+    assert.equal(ans.ok, false);
+    assert.match(ans.text, /Rules changed/);
+    assert.equal(h.store.getCaptain(captainId)?.rulesCaptain, 'Human custom rule');
+    assert.equal(h.store.getDecision(decId)?.status, 'open');
+    h.service.dispose();
+  });
+
+  it('reports failed host effects truthfully (stop missing worker, failed PR merge) and records failed receipts', async () => {
+    const h = makeHarness();
+    const capThread = 'thr_cap_9' as ThreadId;
+    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'Effects' });
+    const captainId = prom.data!.captainId as CaptainId;
+
+    // Stop non-existent worker -> must return ok: false and record failed effect
+    const stopDec = await h.service.executeCaptainTool(capThread, {
+      action: 'decide',
+      title: 'Stop ghost worker',
+      summary: 'Test failure handling',
+      options: [{ id: 'stop', label: 'Stop', follows: 'Stops worker', effect: { kind: 'stop_work', workKey: 'ghost' } }],
+    });
+    const stopAns = await h.service.answerDecision({
+      captainId,
+      decisionId: stopDec.data!.decisionId as DecisionId,
+      expectedRevision: 1,
+      optionId: 'stop',
+    });
+    assert.equal(stopAns.ok, false);
+    assert.match(stopAns.text, /failed/i);
+
+    // Failed PR merge -> must return ok: false and surface failed receipt in Bridge
+    h.setMergeFailure('Protected branch requires review');
+    const mergeDec = await h.service.executeCaptainTool(capThread, {
+      action: 'decide',
+      title: 'Merge PR #42',
+      summary: 'Test merge failure',
+      options: [{ id: 'merge', label: 'Merge', follows: 'Merges PR', effect: { kind: 'merge_pr', workKey: 'missing', prUrl: 'https://github.com/acme/repo/pull/42' } }],
+    });
+    const mergeAns = await h.service.answerDecision({
+      captainId,
+      decisionId: mergeDec.data!.decisionId as DecisionId,
+      expectedRevision: 1,
+      optionId: 'merge',
+    });
+    assert.equal(mergeAns.ok, false);
+    assert.match(mergeAns.text, /Protected branch requires review/);
+
+    const view = await h.service.viewForThread(capThread);
+    assert.equal(view?.recentEffects.filter(e => e.state === 'failed').length, 2);
+    h.service.dispose();
+  });
+
+  it('stops PR watching on release and skips demoted Captains during PR polls', async () => {
+    const h = makeHarness();
+    const capThread = 'thr_cap_10' as ThreadId;
+    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'Watch' });
+    const captainId = prom.data!.captainId as CaptainId;
+
+    await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch', workKey: 'w1', title: 'W1', doneWhen: 'ok', prompt: 'do w1',
+    });
+    await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch', workKey: 'w2', title: 'W2', doneWhen: 'ok', prompt: 'do w2',
+    });
+    h.service.executeCrewReport(h.spawned[0]!.id, { outcome: 'pr_opened', summary: 'PR 1', prUrl: 'https://github.com/acme/repo/pull/101' });
+    h.service.executeCrewReport(h.spawned[1]!.id, { outcome: 'pr_opened', summary: 'PR 2', prUrl: 'https://github.com/acme/repo/pull/102' });
+
+    assert.equal(h.store.listWatchingPrItems().length, 2);
+
+    // Release w1 -> PR watch must stop
+    await h.service.releaseCrewByHuman(captainId, 'w1');
+    assert.equal(h.store.listWatchingPrItems().length, 1);
+
+    // Demote Captain -> remaining w2 watch must be excluded from active polling
+    await h.service.demote(captainId);
+    assert.equal(h.store.listWatchingPrItems().length, 0);
+    h.service.dispose();
+  });
+
+  it('increments reviewRounds on maintainer review wakes and opens a host Decision Card when REVIEW_ROUND_CAP is exceeded', async () => {
+    const h = makeHarness();
+    const capThread = 'thr_cap_11' as ThreadId;
+    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'Reviews' });
+    const captainId = prom.data!.captainId as CaptainId;
+
+    await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch', workKey: 'rev-task', title: 'Feature', doneWhen: 'PR approved', prompt: 'Build feature',
+    });
+    const prUrl = 'https://github.com/acme/repo/pull/202';
+    h.service.executeCrewReport(h.spawned[0]!.id, { outcome: 'pr_opened', summary: 'PR 202', prUrl });
+
+    // 4 distinct maintainer review rounds across commits (cap is 3)
+    for (let round = 1; round <= 4; round++) {
+      h.prSnapshots.set(prUrl, {
+        url: prUrl, owner: 'acme', repo: 'repo', number: 202, authorLogin: 'alice',
+        state: 'OPEN', isDraft: false, headSha: `sha0000${round}`, mergeable: 'MERGEABLE', checks: 'passing',
+        comments: [{ login: 'bob', association: 'MEMBER', isBot: false, createdAt: `2026-01-01T00:0${round}:00Z` }],
+      });
+      await h.service.pollPullRequests();
+    }
+
+    const item = h.store.getWorkItem(captainId, 'rev-task' as never);
+    assert.equal(item?.reviewRounds, 4);
+    const capCards = h.store.listOpenDecisions(captainId).filter(d => d.author === 'host' && d.title.includes('review round cap'));
+    assert.equal(capCards.length, 1);
+    h.service.dispose();
+  });
+
+  it('withdraws open decisions on release, watches a second PR on the same work item, and allows adopting threads from a demoted Captain', async () => {
+    const h = makeHarness();
+    const capA = 'thr_cap_12a' as ThreadId;
+    const capB = 'thr_cap_12b' as ThreadId;
+    const pA = await h.service.executeCaptainTool(capA, { action: 'promote', title: 'Cap A' });
+    const pB = await h.service.executeCaptainTool(capB, { action: 'promote', title: 'Cap B' });
+    const capAId = pA.data!.captainId as CaptainId;
+    const capBId = pB.data!.captainId as CaptainId;
+
+    await h.service.executeCaptainTool(capA, {
+      action: 'dispatch', workKey: 'item-1', title: 'Item 1', doneWhen: 'done', prompt: 'work',
+    });
+    const crewThread = h.spawned[0]!.id;
+
+    // First PR merges, then crew opens a second follow-up PR -> must watch the new PR!
+    const pr1 = 'https://github.com/acme/repo/pull/301';
+    const pr2 = 'https://github.com/acme/repo/pull/302';
+    h.service.executeCrewReport(crewThread, { outcome: 'pr_opened', summary: 'PR 1', prUrl: pr1 });
+    h.prSnapshots.set(pr1, {
+      url: pr1, owner: 'acme', repo: 'repo', number: 301, authorLogin: 'alice',
+      state: 'MERGED', isDraft: false, headSha: 'aaa', mergeable: 'MERGEABLE', checks: 'passing', comments: [],
+    });
+    await h.service.pollPullRequests();
+    assert.equal(h.store.getWorkItem(capAId, 'item-1' as never)?.prState, 'merged');
+
+    h.service.executeCrewReport(crewThread, { outcome: 'pr_opened', summary: 'Follow-up PR 2', prUrl: pr2 });
+    assert.equal(h.store.getWorkItem(capAId, 'item-1' as never)?.prState, 'watching');
+    assert.equal(h.store.getWorkItem(capAId, 'item-1' as never)?.prNumber, 302);
+
+    // Demote Cap A -> Cap B can now adopt crewThread cleanly!
+    await h.service.demote(capAId);
+    const adopted = await h.service.adoptThreadByHuman(capBId, crewThread);
+    assert.equal(adopted.ok, true);
+
+    // Open decision on adopted item, then release -> decision auto-withdrawn & settle rejected on dropped item
+    const adoptedKey = h.store.listWorkItems(capBId)[0]!.key;
+    await h.service.executeCaptainTool(capB, {
+      action: 'decide',
+      workKey: adoptedKey,
+      title: 'Check adopted work',
+      summary: 'Confirm next step',
+      options: [{ id: 'done', label: 'Resolve', follows: 'Resolves', effect: { kind: 'settle_work', workKey: adoptedKey, standing: 'resolved' } }],
+    });
+    assert.equal(h.store.listOpenDecisions(capBId).length, 1);
+
+    await h.service.releaseCrewByHuman(capBId, adoptedKey);
+    assert.equal(h.store.listOpenDecisions(capBId).length, 0);
+    const settleDropped = h.service.settleWorkByHuman(capBId, adoptedKey, 'resolved');
+    assert.equal(settleDropped.ok, false);
+    h.service.dispose();
+  });
+});

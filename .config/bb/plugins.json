@@ -6,6 +6,7 @@
   "bb-codemode": true,
   "cache-hits": true,
   "caffeine": true,
+  "captains": true,
   "chat-timestamps": true,
   "claude-connectors": true,
   "claude-experiments": true,
