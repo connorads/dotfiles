@@ -50,12 +50,12 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (code-read)
 - Status: open
 - Category: sdk-gap
-- Upstream: none
-- Wanted: let stateful plugins notify a live thread on the next turn when a user toggles a connection, switches profile/account, mints/revokes a grant, or updates shared memory without mutating the system prompt or tool-list prefix.
-- Gap: `PluginAgentConfiguration` (`tools`, `skills`, `instructions`) applies only at session start or resume and exposes no per-turn tail delta; `MessageDispatchHookDecision` (`proceed` | `wait` | `reject`) cannot append a one-shot context delta to the next user turn. (Note: deferred tool loading is already the default for unmarked tools on Claude Code, Antigravity and Codex 0.167.0+ via `experimental_alwaysListed`, `#6011` and `#9136`.)
-- Workaround: froze `configure().tools` and `configure().instructions` to static strings across `executor`, `claude-connectors`, `whatsapp`, and `captains` (`f592fb84`), enforcing access server-side per call and relying on tool responses or user prompts for mid-thread discovery.
-- Ask: add an optional `turnContext?: { revision: string; text: string } | null` return field on `bb.agents.configure()`, with BB tracking `lastDeliveredRevision` per `(threadId, pluginId, sessionEpoch)`, appending a compact tail delta to the next user turn only when `revision` changes, and resetting `sessionEpoch` on compaction or resume.
-- Evidence: `packages/plugin-sdk/src/backend-contract.ts` (`PluginAgentConfiguration`, `MessageDispatchHookDecision`, `PluginAgentToolRegistrationBase.experimental_alwaysListed`), commit `f592fb84`, @thread:thr_7hrjhfutsp
+- Upstream: partial [#8749](https://github.com/get-bb/bb/issues/8749) (also [#7285](https://github.com/get-bb/bb/issues/7285); missing: changed-only state snapshot on `configure()`)
+- Wanted: let stateful plugins notify a live thread on the next user turn when a connection is turned on or an account changes mid-thread without starting a turn on an idle thread or asking the user to pick a mention.
+- Gap: `PluginAgentConfiguration` (`tools`, `skills`, `instructions`) is frozen for the life of a provider session (#1268) on Claude Code, Codex, ACP and Pi (only `bb-harness` appends section diffs via #9415), `threads.send` starts a turn on an idle thread, and `MessageDispatchHookDecision` (`proceed` | `wait` | `reject`) cannot attach context to the next message. (Note: deferred tool loading is already the default for unmarked tools on Claude Code, Antigravity and Codex 0.167.0+ via `experimental_alwaysListed`, #6011 and #9136.)
+- Workaround: froze `configure().tools` and `configure().instructions` to static strings across `executor`, `claude-connectors`, `whatsapp`, and `captains` (`f592fb84`), enforcing access server-side per call; add a static line telling the agent to check list tools before claiming a connection or account is unavailable.
+- Ask: if static instructions still fail in live runs, add an optional `turnContext?: string | null` on `agents/configure` so BB appends a hidden `agent-only` note after ordinary user messages only when the text differs from the last accepted turn request (sending a short retraction on `null`, and resending after compaction or lost context).
+- Evidence: `packages/plugin-sdk/src/backend-contract.ts` (`PluginAgentConfiguration`, `MessageDispatchHookDecision`), `plugins/bb-harness/src/prompt-sections.ts`, #8749, #7285, #9415, @thread:thr_7hrjhfutsp
 
 ### No call returns a rendered Mermaid SVG
 
