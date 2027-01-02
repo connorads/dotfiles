@@ -47,7 +47,5 @@ Run those steps from the origin thread after the workflow ends, or in a `bb thre
 The `worker-attention` plugin sends a push notification and tells the origin thread when a worker blocks anyway.
 Verify any current-state claim or warning extrapolated from dated logs or incidental worker notes before relaying it.
 
-For BB SDK gaps, app bugs, provider issues and CLI problems, read `~/src/bb-plugins/docs/sdk-frictions.md`.
-Search for an existing entry and extend it rather than adding a duplicate.
-Record the gap, workaround, evidence and smallest upstream request.
+For BB SDK gaps, app bugs, provider issues and CLI problems, use `personal/bb-friction-triage` (`skl preview personal/bb-friction-triage`) and record entries in `~/src/bb-plugins/docs/sdk-frictions.md` following its schema.
 This feedback log is public. Keep private workspace metadata and security issues out of it.

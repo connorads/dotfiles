@@ -198,9 +198,8 @@ The Custom instructions plugin remains empty to avoid duplicate rules.
 `bb instructions get` reads only that plugin's text, not the native file.
 Use `bb guide agent-configuration` to inspect supported instruction locations.
 
-The feedback log is [SDK frictions](../src/bb-plugins/docs/sdk-frictions.md).
-It covers SDK gaps, app bugs, provider issues and CLI problems.
-Global BB instructions point agents to this log. Search for a matching entry before adding feedback.
+The feedback log is [SDK frictions](../src/bb-plugins/docs/sdk-frictions.md) (schema at the top of that file; validated and queried via `node src/bb-plugins/scripts/check-frictions.mjs`).
+Use `personal/bb-friction-triage` when logging, auditing, reproducing, retiring, or filing BB frictions.
 Keep private workspace metadata and security reports out of this public file.
 
 ## Platform operations
