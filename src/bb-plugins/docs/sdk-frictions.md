@@ -229,10 +229,10 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ### Split chat viewport has no keyboard focus target
 
 - Found: 2026-10-23, fork, installed desktop frontend, SDK 0.6.49
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (observed)
-- Status: open
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (observed)
+- Status: tracked
 - Category: app-bug
-- Upstream: none
+- Upstream: exact [#10871](https://github.com/get-bb/bb/issues/10871)
 - Wanted: Scroll a split conversation with PageUp, PageDown and arrow keys after clicking chat text or using Tab.
 - Gap: Stock split panes focus a `tabindex="-1"` wrapper when clicking non-focusable chat content. The inner `[data-page-scroll-viewport].thread-scrollbar` has no tab stop, role or accessible name. Native keyboard scrolling then has no scrollable ancestor of the focused wrapper. Fork calls `threads.open({ split })`; its notice overlay does not render conversation content.
 - Workaround: [Fork content script](../fork/chat-scroll.ts) adds absent focus and naming attributes only within observed split conversation panes. Numbered Conversation labels distinguish the split regions and follow pane order. Native browser scrolling handles the keys. Scoped CSS shows the scrollbar on hover or focus. The script preserves composer focus and restores its attributes on disposal. The shared stock surface also covers ordinary split threads. Single-pane views remain unchanged.
@@ -946,10 +946,10 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ### Expanding `<details>` or collapsible rows jumps the chat viewport to the bottom
 
 - Found: 2026-12-06, markdown-details, BB 0.50.1
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: open
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (observed)
+- Status: tracked
 - Category: app-bug
-- Upstream: none
+- Upstream: exact [#10870](https://github.com/get-bb/bb/issues/10870)
 - Wanted: Expanding or collapsing a native `<details>` block (or BB collapsible row) keeps the clicked toggle pinned in place, grows content downward, and detaches cleanly from bottom-attached follow mode.
 - Gap: `BottomAnchoredScrollBody`'s `positionKeeper` (`workspace-route-BgBdpC3y.js`) sets `overflow-anchor: none` and observes `pageContentRef` with a `ResizeObserver`. When `position.kind === 'bottom'`, any `scrollHeight` increase snaps `scrollTop` to `maxScrollTop`, treating user-triggered disclosures identically to newly streamed output. `positionKeeper.hold()` (used by `holdContentPosition` / "Show more") also returns early when `position.kind === 'bottom'`. Separately, when scrolled up inside a tall message whose top edge is above the viewport and a newer row is visible below, `capture()` anchors to that newer row; expanding a `<details>` above it pushes the anchor down and scrolls the toggled `<summary>` upward out of view.
 - Workaround: [Markdown Details](../markdown-details/details.ts) snapshots the toggled `<summary>` viewport Y on user clicks, keyboard activations, and `Shift+Click`, dispatches a non-bubbling zero-delta `WheelEvent` on the scroll container so `positionKeeper` opens its input-session window (`extendInput`), and restores `scrollTop` by the `<summary>` delta across `ResizeObserver` and animation-frame passes until the next user scroll input.
@@ -1024,10 +1024,10 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ### Native `<dialog>` is not treated as modal
 
 - Found: 2026-10-11, chip, thread-clipboard spike, BB 0.46.0
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: open
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (observed)
+- Status: tracked
 - Category: app-bug
-- Upstream: none
+- Upstream: exact [#10873](https://github.com/get-bb/bb/issues/10873)
 - Wanted: BB's global shortcuts pause while a plugin modal is open.
 - Gap: BB sets `modalOpen` from `aria-modal` or `[role=dialog][data-state=open]`, not from `showModal()`. Escape in a plugin dialog also fires `app.back`.
 - Workaround: `ChipPopover` sets `aria-modal` and stops other keys: [popover.tsx](../chip/popover.tsx).
@@ -1037,10 +1037,10 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ### Composer focus not restored after a question form
 
 - Found: 2026-10-12, handsfree, BB 0.46.0
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: open
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (observed)
+- Status: tracked
 - Category: app-bug
-- Upstream: none
+- Upstream: exact [#10872](https://github.com/get-bb/bb/issues/10872)
 - Wanted: after a native question is answered, the caret returns to the composer.
 - Gap: `question-form.tsx:387` submits and `UserQuestionInteractionContent.tsx:49` resolves. Neither restores focus, and `PluginPendingInteractionComposer.tsx:57` is the same. The resolved-interaction cache unmounts the focused form.
 - Workaround: the plugin watches the form root until it disconnects, then calls `composer.focus()` with guards.
