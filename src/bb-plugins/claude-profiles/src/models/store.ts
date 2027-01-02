@@ -51,5 +51,16 @@ export function createStore(
         return list;
       });
     },
+    move(id: string, direction: 'up' | 'down') {
+      return mutate(list => {
+        const index = find(list, id);
+        const target = index + (direction === 'up' ? -1 : 1);
+        if (target < 0 || target >= list.length) return list;
+        const a = list[index]!, b = list[target]!;
+        list[index] = { ...a, slot: b.slot };
+        list[target] = { ...b, slot: a.slot };
+        return list;
+      });
+    },
   };
 }

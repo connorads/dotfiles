@@ -26,7 +26,7 @@ BB's composer markup. A BB markup change brings the native controls back beside
 the chip; they hide nothing else. Disabling the plugin removes the rules.
 
 ```text
- [low|medium|high]  Fast
+ [auto|low|medium|high]  Fast
  ────────────────────────────────────────────
  1  ◎ Sol            Fast ●○○
  2  ✳ Opus                    ★   current row
@@ -42,6 +42,7 @@ the chip; they hide nothing else. Disabling the plugin removes the rules.
 | --- | --- |
 | **1-9** | Use that favourite |
 | **Up / Down** | Use the next or previous favourite |
+| **Alt+Up / Alt+Down** | Move the current favourite up or down one slot |
 | **Left / Right** | Lower or raise the effort |
 | A letter | Use the account with that letter |
 | **⌘S** | Star or unstar the current model |
@@ -73,8 +74,12 @@ star appears on hover or focus, and always on touch screens. **All models** open
 search. With no favourites, **Add model…** opens it too. Pressing the current row closes the switcher and
 leaves its effort as it is.
 
-The top strip shows one effort segment per supported level and the speed tiers
-BB reports for the current model. A single speed tier appears as a toggle.
+The top strip shows **auto** beside one effort segment per supported level and
+the speed tiers BB reports for the current model. Choosing **auto** applies the
+model's default effort and clears any saved override on the current favourite.
+When a model supports multiple effort levels, its effort label sits beside the
+composer chip; click it for a small popover that changes only this thread
+without mutating the favourite. A single speed tier appears as a toggle.
 Multiple tiers appear beside **Default**. The composer chip names the active
 speed tier when it differs from **Default**.
 

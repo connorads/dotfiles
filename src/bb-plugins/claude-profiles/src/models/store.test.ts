@@ -68,3 +68,18 @@ test('standard and Daybreak favourites persist independently for the same model'
   const reopened = createStore(storage, () => '3', () => {});
   assert.deepEqual((await reopened.list()).map(f => f.daybreak), [false, true]);
 });
+
+test('move swaps adjacent slots and leaves edges unchanged', async () => {
+  const { store } = memory();
+  await store.add({ name: 'One', ...setup });
+  await store.add({ name: 'Two', ...setup, model: 'model-b' });
+  await store.add({ name: 'Three', ...setup, model: 'model-c' });
+  await store.remove('2');
+  const movedUp = await store.move('3', 'up');
+  assert.deepEqual(movedUp.map(f => [f.id, f.slot]), [['3', 1], ['1', 3]]);
+  const atTop = await store.move('3', 'up');
+  assert.deepEqual(atTop.map(f => [f.id, f.slot]), [['3', 1], ['1', 3]]);
+  const movedDown = await store.move('3', 'down');
+  assert.deepEqual(movedDown.map(f => [f.id, f.slot]), [['1', 1], ['3', 3]]);
+  await assert.rejects(store.move('missing', 'up'), /Favourite no longer exists/);
+});

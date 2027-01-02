@@ -71,6 +71,18 @@ function render(options: Options = {}) {
         else if (input.serviceTier) next.serviceTier = input.serviceTier;
         return next;
       }); return saved; },
+      'favourites.move': input => {
+        const sorted = [...saved].sort((a, b) => a.slot - b.slot);
+        const index = sorted.findIndex(f => f.id === input.id);
+        const target = index + (input.direction === 'up' ? -1 : 1);
+        if (index !== -1 && target >= 0 && target < sorted.length) {
+          const a = sorted[index]!, b = sorted[target]!;
+          sorted[index] = { ...a, slot: b.slot };
+          sorted[target] = { ...b, slot: a.slot };
+          saved = sorted.sort((x, y) => x.slot - y.slot);
+        }
+        return saved;
+      },
       antigravityAccounts: () => [
         { id: 'acp-antigravity', label: 'Default', configDir: null, key: 'D' },
         { id: 'acp-antigravity-profile-secondary', label: 'Secondary', configDir: null, key: 'S' },
@@ -441,6 +453,22 @@ test('a press on an effort segment sets that effort and auto resets the favourit
       { id: 'b', reasoningLevel: null },
     ]));
     await waitFor(() => expect(slot.getByRole('button', { name: 'auto' }).getAttribute('aria-pressed')).toBe('true'));
+  } finally { slot.lifecycle.unmount(); }
+});
+
+test('Alt+Up and Alt+Down reorder the current favourite', async () => {
+  const slot = render();
+  try {
+    await slot.findByRole('button', { name: '2. Opus' });
+    fireEvent.keyDown(dialog(slot), { key: 'ArrowUp', altKey: true });
+    await waitFor(() => expect(calls(slot, 'favourites.move')).toEqual([{ id: 'b', direction: 'up' }]));
+    await slot.findByRole('button', { name: '1. Opus' });
+    fireEvent.keyDown(dialog(slot), { key: 'ArrowDown', altKey: true });
+    await waitFor(() => expect(calls(slot, 'favourites.move')).toEqual([
+      { id: 'b', direction: 'up' },
+      { id: 'b', direction: 'down' },
+    ]));
+    await slot.findByRole('button', { name: '2. Opus' });
   } finally { slot.lifecycle.unmount(); }
 });
 

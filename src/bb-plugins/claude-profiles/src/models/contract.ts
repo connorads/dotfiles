@@ -35,4 +35,5 @@ export const modelsContract = defineRpcContract({
   'favourites.add': { input: addSchema, output: listSchema },
   'favourites.remove': { input: z.object({ id: z.string() }).strict(), output: listSchema },
   'favourites.remember': { input: rememberedSchema.extend({ id: z.string() }).strict(), output: listSchema },
+  'favourites.move': { input: z.object({ id: z.string(), direction: z.enum(['up', 'down']) }).strict(), output: listSchema },
 });

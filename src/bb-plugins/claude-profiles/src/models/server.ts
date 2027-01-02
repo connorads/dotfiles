@@ -13,5 +13,6 @@ export function registerModels(bb: BbPluginApi) {
     'favourites.add': input => store.add(input),
     'favourites.remove': input => store.remove(input.id),
     'favourites.remember': ({ id, ...values }) => store.remember(id, values),
+    'favourites.move': ({ id, direction }) => store.move(id, direction),
   });
 }

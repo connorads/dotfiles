@@ -378,6 +378,15 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
       else if (currentRow) void star(currentRow.setup, currentFavourite);
       return;
     }
+    if (event.altKey && !event.metaKey && !event.ctrlKey && view === 'quick' && (key === 'ArrowUp' || key === 'ArrowDown')) {
+      if (currentFavourite) {
+        event.preventDefault();
+        void run(async () => {
+          setFavourites(await rpc.call('favourites.move', { id: currentFavourite.id, direction: key === 'ArrowUp' ? 'up' : 'down' }));
+        });
+      }
+      return;
+    }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (key === 'Escape') {
       event.preventDefault();
