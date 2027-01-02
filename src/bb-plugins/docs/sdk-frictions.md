@@ -398,10 +398,10 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ### ACP full mode auto-approves hook-originated asks
 
 - Found: 2026-12-04, agent-guard, BB 0.50.1
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: open
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (code-read)
+- Status: tracked
 - Category: provider
-- Upstream: none
+- Upstream: exact [#10886](https://github.com/get-bb/bb/issues/10886)
 - Wanted: in `full` mode, a guard's ask (OpenCode `ask`, Antigravity `force_ask`) reaches the user, as Claude's `fullAccessApprovalsEnabled` allows.
 - Gap: provider-acp answers every `session/request_permission` itself in `full` mode, so a guard cannot tell a prompt from an approval.
 - Workaround: agent-guard turns these asks into denials under ACP. Antigravity's adapter walks the process tree for an interactive `agy`; OpenCode's plugin reads `OPENCODE_PERMISSION`. The user runs the command.
@@ -411,10 +411,10 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ### Codex threads cannot require a human approver
 
 - Found: 2026-12-04, agent-guard, BB 0.50.1, Codex 0.171.0
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: open
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (code-read)
+- Status: tracked
 - Category: provider
-- Upstream: none
+- Upstream: exact [#10887](https://github.com/get-bb/bb/issues/10887)
 - Wanted: a Codex `prefix_rule` with `decision = "prompt"` for merges and exposure reaches the user, not the automatic reviewer.
 - Gap: Codex app-server `initialize` accepts a `requiredHumanApproval` client capability. BB does not send it, so the reviewer answers every prompt under BB, managed `prompt-user` rules included.
 - Workaround: agent-guard keeps tier 2 asks for the reviewer and denies tier 3 asks in Codex under BB. The user runs the command.
@@ -894,10 +894,10 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ### Built-in `bb-guide` omits current host name and ID from thread instructions
 
 - Found: 2026-12-10, machine-health, BB 0.51.0
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (observed)
-- Status: open
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (code-read)
+- Status: tracked
 - Category: app-bug
-- Upstream: none
+- Upstream: exact [#10888](https://github.com/get-bb/bb/issues/10888)
 - Wanted: every BB thread knows which host it runs on without an extra tool call, preventing cross-machine misattribution and avoiding an extra `bb status` lookup for `git-glance`/`diff-viewer` host IDs.
 - Gap: `bb-guide` instructs agents to run `bb status` rather than including `ctx.host.name` and `ctx.host.id` in `<system_instructions>`, even though BB already resolves `ctx.host` on every thread start.
 - Workaround: [Machine Health](../machine-health/server.ts) registers a `bb.agents.configure` provider emitting `Current BB host: <name> (<id>).`.
@@ -1034,26 +1034,13 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: restore composer focus when the form unmounts, or an `onInteractionResolved` event.
 - Evidence: @thread:thr_autjzsat5n
 
-### No downgrade guard for the data dir
-
-- Found: 2026-10-11, bb-patched spike, BB 0.46.0
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: open
-- Category: app-bug
-- Upstream: none
-- Wanted: run a pinned or patched server beside stock desktop releases.
-- Gap: a stock desktop update migrates `~/.bb` forward, with no guard against an older server reading it.
-- Workaround: rebase patches before each stock update, and quit the desktop first. The spike went back to stock in `cd06c1d7`.
-- Ask: a schema version check that refuses to start an older server on newer data.
-- Evidence: @thread:thr_a2edzfz5r9, `spikes/bb-patched/README.md` (ignored research)
-
 ### Plugin uninstall and rename strand stored data
 
 - Found: 2026-10-10, cache-hits, claude-profiles, BB 0.46.0
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (observed)
-- Status: open
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (code-read)
+- Status: tracked
 - Category: app-bug
-- Upstream: none
+- Upstream: exact [#10890](https://github.com/get-bb/bb/issues/10890)
 - Wanted: clean uninstall and safe package renames.
 - Gap: uninstall leaves `plugin_kv` rows. Storage is keyed by a plugin id from the package name, with no rename or migration.
 - Workaround: manual `sqlite3` delete. The package kept its old name; only the display name changed.
@@ -1085,19 +1072,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Workaround: explicit injection per tool. Clone Repository resolves the current macOS login-session SSH agent through `launchctl getenv SSH_AUTH_SOCK`. A live host-worker clone failed with public-key authentication before this correction; the same Git command succeeded from the terminal. The worker receives the daemon environment and imports only the login shell's PATH.
 - Ask: a documented env allow-list setting.
 - Evidence: @thread:thr_mnd7v923jw
-
-### Generated thread titles read as refusals
-
-- Found: 2026-10-18, no plugin, BB 0.46.0
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (observed)
-- Status: open
-- Category: app-bug
-- Upstream: none
-- Wanted: titles that summarise the prompt.
-- Gap: BB cloud titled child threads "I can't inspect the local files, Git history, or..." although the agents ran normally.
-- Workaround: none.
-- Ask: the title model summarises the prompt and never answers it.
-- Evidence: @thread:thr_k8h8gbmkid
 
 ### Plugin agent tools fail in background sub-agents after the turn ends
 
@@ -1141,10 +1115,10 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ### Recurring automation disables and repeated failures need persistent alerts
 
 - Found: 2026-11-06, bundled automations and push-notifications plugins
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (observed)
-- Status: partial
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (code-read)
+- Status: tracked
 - Category: app-bug
-- Upstream: none
+- Upstream: exact [#10889](https://github.com/get-bb/bb/issues/10889)
 - Wanted: receive a persistent notification when a recurring automation is automatically disabled or keeps failing across scheduled slots.
 - Gap: Repeated failures no longer pause a recurring automation after two quick retries; it waits for its next slot while staying enabled, with no automation-level failure summary. Automations are still disabled silently when a target thread is unusable, the project is missing, or (on `main`) access is refused. None of those transitions emits a dedicated event or pushes a notification.
 - Workaround: inspect Automations periodically.
@@ -1163,19 +1137,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Workaround: start a regular thread and create the schedule there.
 - Ask: distinguish a direct user follow-up from autonomous automation execution when applying the creation restriction.
 - Evidence: `bb automation create --project <project> ... --json` returned `automation_failed` with the message above.
-
-### Claude model discovery omits an available model
-
-- Found: 2026-11-12, BB 0.49.0 with Claude Code 2.1.322.
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (observed)
-- Status: partial
-- Category: provider
-- Upstream: none
-- Wanted: select Fable 5.2 from the model picker after updating Claude Code.
-- Gap: The installed list shows Fable 5.2 with a native label and Mythos 5.2 as custom. Neither snapshot exposes the executable, refresh source and raw model IDs together.
-- Workaround: add `{"providerId":"claude-code","model":"claude-fable-5-2","displayName":"Fable 5.2"}` to `customModels` in the data directory's `config.json`, then run `bb-app config refresh`. Use the same entry format with the verified Mythos model ID where the Claude account has access.
-- Ask: expose the executable and refresh provenance for model discovery, including which models the bridge received before BB built its catalogue.
-- Evidence: `bb updates status` reports Claude Code 2.1.322; `bb provider models claude-code` returns Fable 5.1. The same CLI's initialisation resolves `fable` to `claude-fable-5-2`, and an explicit model request succeeds. With Claude Code 2.1.326, the native `initialize` response includes `claude-mythos-5-2`, and a direct request reports usage for that ID. BB's provider list includes the ID after adding it to `customModels` and refreshing the running server config.
 
 ### ACP turn-1 `<system_instructions>` blocks native slash-command expansion
 
@@ -1247,28 +1208,15 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ### SDK types lag the runtime
 
 - Found: 2026-10-10, handsfree, tmux spikes, SDK 0.6.15 to 0.6.39
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: partial
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (code-read)
+- Status: tracked
 - Category: cli
-- Upstream: none
+- Upstream: exact [#10891](https://github.com/get-bb/bb/issues/10891)
 - Wanted: published types and harness that match what BB ships.
 - Gap: Most earlier lag is resolved in `0.52.1`: SDK types publish with each release, harness peers are declared, captured commands are typed, named APIs exist, and `callRpc` accepts any `{ parse }` schema. One gap remains: `zod` is still a direct dependency rather than a peer, and `registerTool` requires a nominal `z.ZodType`, so duplicate `zod` copies can still clash.
 - Workaround: Pin `zod` through the pnpm workspace catalogue in [pnpm-workspace.yaml](../pnpm-workspace.yaml).
 - Ask: Make `zod` a peer dependency (or accept structural parsers in `registerTool`) so workspace plugins cannot hit duplicate-`zod` type mismatches.
 - Evidence: @thread:thr_iumjki3tqm, commits `c146447c`, `ac5b2a71`, `4d553f6b`
-
-### Plugin CLI diagnostics
-
-- Found: 2026-10-12, caffeine, workspace, BB 0.46.0
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (observed)
-- Status: partial
-- Category: cli
-- Upstream: none
-- Wanted: plugin errors and versions that are easy to diagnose.
-- Gap: BB 0.52.1 and main report handler messages and log timestamps. List output still lacks failure times. The null default, literal catalogue comparison and strict bundle parser remain. A successful reload refreshes hashes and schedules reconciliation, but the entry file can change under an existing URL.
-- Workaround: Keep log verification and cache clearing as diagnostics. Neither proves which code a browser activated. The local catalogue pin still triggers the check.
-- Ask: fix each diagnostic; ensure frontend asset URLs change with their bytes and plugin reload invalidates the active app bundle. Let the CLI tolerate missing bundle arrays, or name the plugin whose record fails validation.
-- Evidence: @thread:thr_w2ahaf7phe, @thread:thr_3da878v5xx, commit `ef48adfe` Stale-app reproduction: build Git Glance, reload the plugin, reload its page, compare the preview with the served app JavaScript, then clear the HTTP cache.
 
 ### Plugin scaffold and build traps
 

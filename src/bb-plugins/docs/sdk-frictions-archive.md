@@ -20,6 +20,8 @@ Search this file before logging a new friction so resolved or declined patterns 
 | Native Claude usage retains retired plan names | BB 0.52.1 | [#6685](https://github.com/get-bb/bb/issues/6685) | BB's native Claude usage formatter returns current plan names (`Ultra`, `Max`) directly without multiplier suffixes. Removed `normaliseClaudePlanLabel` from `claude-profiles` and updated `parseAccount` to emit `Ultra` and `Max` directly. |
 | Claude fork and side chat ignore the account config dir | BB 0.52.1 | [#6358](https://github.com/get-bb/bb/pull/6358) | PR #6358 resolves Claude fork, resume, and transcript reads from the thread's contributed session environment. Deleted `fork-stage.ts`, the `stageFork`/`unstageFork`/`sweepForkStages` host RPCs, and the `fork-stage-sweep` schedule from `claude-profiles` while keeping profile binding and transcript transfer on switch. |
 | Queued limit retry blocks account switching | BB 0.52.1 | [#6172](https://github.com/get-bb/bb/issues/6172) | BB exposes queued retry rows and supports sending them immediately (`bb provider-retry retry` / `bb thread queue send`). Updated `claude-profiles` `queueSwitch` to switch quiet threads with queued retries immediately (`allowQueued: true`) and recheck `message.dispatch` on completion, retiring the manual stop-delete-retry workaround. |
+| Plugin CLI diagnostics | BB main `8472354` | none | Stale frontend asset URLs after `bb plugin reload` are fixed via content-hashed `/api/v1/plugin-app-assets/${hash}/app.js` URLs (`app-bundle.ts:539-546`); handler messages and log timestamps also shipped. Archived rather than filing for the remaining failure-timestamp column in `bb plugin list`. |
+| Claude model discovery omits an available model | BB 0.52.1 | [#7329](https://github.com/get-bb/bb/issues/7329) | Fable 5.2 is native in BB 0.52.1 and Account Pooler model discovery shipped in #7329. Archived rather than filing for the remaining discovery-provenance ask. |
 
 ## Declined, stale, or not a BB defect
 
@@ -47,6 +49,8 @@ Search this file before logging a new friction so resolved or declined patterns 
 | `openThreadPanel` always declines in an app overlay | Resolved / won't expand | none | Command-context `openPanel` covers Fork, `openThreadPanel` is retired, and its replacement documents its surface scope; event-driven overlay hook declined as low priority. |
 | Builtin plugins ship source maps without sources | Low impact | none | Desktop 0.52.1 ships 74 maps whose source paths do not resolve inside the bundle; dropped as low impact. |
 | OpenCode Go usage can prefer a stale key over Console OAuth | Won't request | none | Niche OpenCode 1-to-2 upgrade residue when a revoked `opencode-go` key stays alongside Console OAuth. Adding HTTP 401/403 retry heuristics on top of scraping `opencode.db` deepens cross-vendor coupling and risks silent account misattribution; clearing dead keys with `opencode auth logout` avoids extra BB debt. |
+| No downgrade guard for the data dir | Won't request | none | Only affected running an older patched server spike (`cd06c1d7`, reverted back to stock) against a newer desktop-migrated `~/.bb`. |
+| Generated thread titles read as refusals | Stale and not reproducible | none | Sighted on BB 0.46.0; live BB Cloud LLM refusals cannot be reproduced locally. Reopen with a fresh transcript if it recurs. |
 
 ## Merged duplicates
 
