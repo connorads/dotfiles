@@ -43,7 +43,6 @@ function makeItem(overrides: Partial<WorkItem> = {}): WorkItem {
     prChecksStatus: 'unknown',
     prMergeable: 'unknown',
     prCiWakes: 0,
-    prReviewWakes: 0,
     prLastCommentAt: null,
     prConsecutiveMisses: 0,
     createdAt: 1000,

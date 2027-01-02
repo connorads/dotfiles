@@ -36,7 +36,7 @@ import type {
   EffectView,
   RelayedInteractionView,
   WorkItemView,
-} from './format.ts';
+} from '../contracts.ts';
 import { resolveSharedModel } from './format.ts';
 import { evaluatePrSnapshot, parseGitHubPrUrl, prEvaluationToPatch, type PrPoller } from './pr-watcher.ts';
 import { buildCaptainInstructions, buildCrewInstructions, DEFAULT_CAPTAIN_RULES, DEFAULT_CREW_RULES, renderWakeDigest } from './prompts.ts';
@@ -232,7 +232,7 @@ export function createCaptainService(deps: ServiceDeps) {
       );
 
       const refreshedItems = store.listWorkItems(captainId);
-      const openDecisions = store.listDecisions(captainId, 'open');
+      const openDecisions = store.listOpenDecisions(captainId);
       const digest = renderWakeDigest({
         captain,
         events: liveCheckedEvents,
@@ -327,7 +327,6 @@ export function createCaptainService(deps: ServiceDeps) {
       threadId,
       title,
       statusLine: 'Ready for work',
-      settledAt: null,
       wakeCursor: 0,
       wakeDueAt: null,
       maxCrew: cfg.maxCrew || DEFAULT_MAX_CREW,
@@ -407,7 +406,6 @@ export function createCaptainService(deps: ServiceDeps) {
       prChecksStatus: 'unknown',
       prMergeable: 'unknown',
       prCiWakes: 0,
-      prReviewWakes: 0,
       prLastCommentAt: null,
       prConsecutiveMisses: 0,
       createdAt: ts,
@@ -1211,7 +1209,6 @@ export function createCaptainService(deps: ServiceDeps) {
         prChecksStatus: 'unknown',
         prMergeable: 'unknown',
         prCiWakes: 0,
-        prReviewWakes: 0,
         prLastCommentAt: null,
         prConsecutiveMisses: 0,
         reviewRounds: 0,
@@ -1251,7 +1248,7 @@ export function createCaptainService(deps: ServiceDeps) {
           changed(captain.id);
         }
         const items = store.listWorkItems(captain.id);
-        const decisions = store.listDecisions(captain.id, 'open');
+        const decisions = store.listOpenDecisions(captain.id);
         const lines = [
           `Captain "${captain.title}" (${captain.id}) · status: ${cleanStatusLine(input.statusLine) ?? captain.statusLine ?? '(none)'}`,
           `Crew: ${countLiveCrew(items)}/${captain.maxCrew} live · Open decisions: ${decisions.length}`,

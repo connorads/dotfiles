@@ -21,17 +21,16 @@ import {
 } from '@get-bb/plugin-sdk/app';
 import { Chip, ChipDot, ChipValue } from '@bb-plugins/chip';
 import { registerThreadHeaderChip } from '@bb-plugins/chip/header';
-import type { rpcContract } from './contracts.ts';
-import {
-  age,
-  summariseBridge,
-  type CaptainBridgeView,
-  type DecisionOptionView,
-  type DecisionView,
-  type EffectView,
-  type RelayedInteractionView,
-  type WorkItemView,
-} from './src/format.ts';
+import type {
+  CaptainBridgeView,
+  DecisionOptionView,
+  DecisionView,
+  EffectView,
+  RelayedInteractionView,
+  WorkItemView,
+  rpcContract,
+} from './contracts.ts';
+import { age, summariseBridge } from './src/format.ts';
 import './app.css';
 
 // Kept equal to contracts.ts (app bundle cannot import server contracts at runtime).
@@ -184,16 +183,17 @@ function usePhaseLock(active: boolean) {
 }
 
 /**
- * Slot-locked ordering for Needs-You items: existing items keep their slot while
- * newly arriving items append behind them so active reading never jumps.
+ * Slot-locked ordering plus optimistic resolution for Needs-You items:
+ * existing items keep their slot while newly arriving items append behind them.
  */
-function useStableActionItems(
+function useActionItems(
   bridge: CaptainBridgeView | null | undefined,
   opts?: { readonly adoptedInteractionsOnly?: boolean },
-): readonly ActionItem[] {
+) {
   const orderRef = useRef<string[]>([]);
+  const [resolvedKeys, setResolvedKeys] = useState<readonly string[]>([]);
   const adoptedOnly = Boolean(opts?.adoptedInteractionsOnly);
-  return useMemo(() => {
+  const ordered = useMemo(() => {
     if (!bridge) return [];
     const interactions = adoptedOnly ? bridge.interactions.filter(i => i.adopted) : bridge.interactions;
     const current: ActionItem[] = [
@@ -207,18 +207,35 @@ function useStableActionItems(
       })),
     ];
     const byKey = new Map(current.map(item => [item.key, item] as const));
-    const ordered: ActionItem[] = [];
+    const nextOrdered: ActionItem[] = [];
     for (const k of orderRef.current) {
       const hit = byKey.get(k);
       if (hit) {
-        ordered.push(hit);
+        nextOrdered.push(hit);
         byKey.delete(k);
       }
     }
-    for (const rest of byKey.values()) ordered.push(rest);
-    orderRef.current = ordered.map(i => i.key);
-    return ordered;
+    for (const rest of byKey.values()) nextOrdered.push(rest);
+    orderRef.current = nextOrdered.map(i => i.key);
+    return nextOrdered;
   }, [bridge, adoptedOnly]);
+
+  // Drop optimistic keys once the server reload removes them.
+  useEffect(() => {
+    const liveKeys = new Set(ordered.map(i => i.key));
+    setResolvedKeys(prev => {
+      const next = prev.filter(k => liveKeys.has(k));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [ordered]);
+
+  const items = useMemo(() => ordered.filter(i => !resolvedKeys.includes(i.key)), [ordered, resolvedKeys]);
+  const markResolved = useCallback(
+    (itemKey: string) => setResolvedKeys(prev => (prev.includes(itemKey) ? prev : [...prev, itemKey])),
+    [],
+  );
+
+  return { items, markResolved };
 }
 
 function useOpenBridge(captainId: string | null) {
@@ -689,8 +706,7 @@ function ComposerCaptainBanner({
   const navigate = useBbNavigate();
   const openBridge = useOpenBridge(bridge?.id ?? null);
   // Spawned child threads surface prompts via BB's native Active child threads card; only link adopted threads here.
-  const items = useStableActionItems(bridge, { adoptedInteractionsOnly: true });
-  const [resolvedKeys, setResolvedKeys] = useState<readonly string[]>([]);
+  const { items: visibleItems, markResolved } = useActionItems(bridge, { adoptedInteractionsOnly: true });
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [folded, setFolded] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -698,16 +714,6 @@ function ComposerCaptainBanner({
   const bannerRef = useRef<HTMLElement>(null);
   const confirm = useConfirmAction();
 
-  // Drop optimistic keys once the server reload removes them.
-  useEffect(() => {
-    const liveKeys = new Set(items.map(i => i.key));
-    setResolvedKeys(prev => {
-      const next = prev.filter(k => liveKeys.has(k));
-      return next.length === prev.length ? prev : next;
-    });
-  }, [items]);
-
-  const visibleItems = items.filter(i => !resolvedKeys.includes(i.key));
   const idx = visibleItems.length === 0 ? 0 : Math.max(0, visibleItems.findIndex(i => i.key === selectedKey));
   const active = visibleItems[idx] ?? visibleItems[0] ?? null;
 
@@ -786,7 +792,7 @@ function ComposerCaptainBanner({
 
   const handleResolved = () => {
     setDraftFor(active.key, '');
-    setResolvedKeys(prev => (prev.includes(active.key) ? prev : [...prev, active.key]));
+    markResolved(active.key);
     const nextItem = visibleItems[idx + 1] ?? visibleItems[idx - 1] ?? null;
     if (nextItem) {
       setSelectedKey(nextItem.key);
@@ -1436,21 +1442,8 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
   const { bridge, error, rpc, reload } = useBridge(source);
   const navigate = useBbNavigate();
   const now = useNow();
-  const actionItems = useStableActionItems(bridge);
-  const [resolvedKeys, setResolvedKeys] = useState<readonly string[]>([]);
+  const { items: visibleActionItems, markResolved } = useActionItems(bridge);
   const confirm = useConfirmAction();
-
-  useEffect(() => {
-    const liveKeys = new Set(actionItems.map(i => i.key));
-    setResolvedKeys(prev => {
-      const next = prev.filter(k => liveKeys.has(k));
-      return next.length === prev.length ? prev : next;
-    });
-  }, [actionItems]);
-
-  const visibleActionItems = actionItems.filter(i => !resolvedKeys.includes(i.key));
-  const markResolved = (itemKey: string) =>
-    setResolvedKeys(prev => (prev.includes(itemKey) ? prev : [...prev, itemKey]));
 
   const [tab, setTab] = useState<'crew' | 'notes'>('crew');
   const [selectedWorkKey, setSelectedWorkKey] = useState<string | null>(
@@ -1588,38 +1581,36 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
             {bridge.sharedModel && <span className="cap-mono">{bridge.sharedModel}</span>}
           </p>
         )}
-        <div className="cap-tabs-bar">
-          <div className="cap-tabs" role="tablist" aria-label="Captain views" onKeyDown={onTabKeyDown}>
-            <button
-              ref={crewTabRef}
-              type="button"
-              role="tab"
-              aria-selected={tab === 'crew'}
-              tabIndex={tab === 'crew' ? 0 : -1}
-              className="cap-tab"
-              onClick={() => {
-                setTab('crew');
-                setSelectedWorkKey(null);
-              }}
-            >
-              Crew
-              {bridge.needsYouCount > 0 && <span className="cap-dot-warn" aria-label={`${bridge.needsYouCount} needing attention`} />}
-            </button>
-            <button
-              ref={notesTabRef}
-              type="button"
-              role="tab"
-              aria-selected={tab === 'notes'}
-              tabIndex={tab === 'notes' ? 0 : -1}
-              className="cap-tab"
-              onClick={() => {
-                setTab('notes');
-                setSelectedWorkKey(null);
-              }}
-            >
-              Notes
-            </button>
-          </div>
+        <div className="cap-tabs" role="tablist" aria-label="Captain views" onKeyDown={onTabKeyDown}>
+          <button
+            ref={crewTabRef}
+            type="button"
+            role="tab"
+            aria-selected={tab === 'crew'}
+            tabIndex={tab === 'crew' ? 0 : -1}
+            className="cap-tab"
+            onClick={() => {
+              setTab('crew');
+              setSelectedWorkKey(null);
+            }}
+          >
+            Crew
+            {bridge.needsYouCount > 0 && <span className="cap-dot-warn" aria-label={`${bridge.needsYouCount} needing attention`} />}
+          </button>
+          <button
+            ref={notesTabRef}
+            type="button"
+            role="tab"
+            aria-selected={tab === 'notes'}
+            tabIndex={tab === 'notes' ? 0 : -1}
+            className="cap-tab"
+            onClick={() => {
+              setTab('notes');
+              setSelectedWorkKey(null);
+            }}
+          >
+            Notes
+          </button>
         </div>
       </header>
 

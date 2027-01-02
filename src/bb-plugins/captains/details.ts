@@ -1,6 +1,7 @@
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
 import { z } from 'zod';
-import { resolveSharedModel, type CaptainBridgeView, type ThreadRuntimeDetail } from './src/format.ts';
+import type { CaptainBridgeView } from './contracts.ts';
+import { resolveSharedModel, type ThreadRuntimeDetail } from './src/format.ts';
 
 const freshMs = 20_000;
 const threadAccounts = z.array(z.object({ threadId: z.string(), label: z.string() }).loose());

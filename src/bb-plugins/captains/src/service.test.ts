@@ -287,7 +287,7 @@ describe('CaptainService acceptance invariants', () => {
     });
     await h.service.pollPullRequests();
     assert.equal(h.store.getWorkItem(captainId, 'ui-fix' as never)?.prState, 'merged');
-    assert.equal(h.store.listDecisions(captainId, 'open').length, 0);
+    assert.equal(h.store.listOpenDecisions(captainId).length, 0);
 
     // Captain proposes rule change -> requires human approval via Decision Card
     const ruleProp = await h.service.executeCaptainTool(capThread, {
@@ -327,7 +327,7 @@ describe('CaptainService acceptance invariants', () => {
     await h.service.reconcile();
     assert.equal(h.mergedPrs.length, 0); // NEVER auto-retried!
     assert.equal(h.store.getEffect('eff_crashed_merge' as never)?.state, 'unknown');
-    const hostCards = h.store.listDecisions(captainId, 'open').filter(d => d.author === 'host');
+    const hostCards = h.store.listOpenDecisions(captainId).filter(d => d.author === 'host');
     assert.equal(hostCards.length, 1);
     h.service.dispose();
   });

@@ -4,12 +4,6 @@
  * zero nested boxes inside cards, and Chromium-safe floating hover scrollbars.
  */
 
-@property --cap-scrollbar-hover {
-  syntax: '<number>';
-  inherits: false;
-  initial-value: 0;
-}
-
 .cap-panel,
 .cap-needs-banner,
 .cap-worker-bar,
@@ -26,11 +20,6 @@
   --cap-hover: var(--state-hover, color-mix(in oklab, var(--foreground) 5.5%, transparent));
   --cap-press: color-mix(in oklab, var(--foreground) 9.5%, transparent);
   --cap-rim: var(--bbp-rim, color-mix(in oklab, var(--foreground) 14%, transparent));
-  --cap-elevation: var(
-    --bbp-elevation-raised,
-    0 1px 2px rgba(0, 0, 0, 0.08),
-    0 0 0 0.5px var(--cap-rim)
-  );
   color: var(--foreground);
   font-size: 13px;
   font-weight: 440;
@@ -665,26 +654,12 @@
   color: var(--muted-foreground);
 }
 
-.cap-tabs-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  margin-top: 4px;
-}
-
 .cap-tabs {
   display: flex;
   align-items: center;
   gap: 4px;
+  margin-top: 4px;
   margin-inline-start: -6px;
-}
-
-.cap-tabs-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding-bottom: 3px;
 }
 
 .cap-tab {
@@ -707,20 +682,6 @@
 .cap-tab[aria-selected='true'] {
   color: var(--foreground);
   border-bottom-color: var(--foreground);
-}
-
-.cap-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  font-variant-numeric: tabular-nums;
-  background: color-mix(in oklab, var(--cap-warn) 18%, transparent);
-  color: var(--cap-warn);
 }
 
 .cap-toolbar-note,
@@ -769,10 +730,6 @@
     border-radius: 999px;
     background-color: transparent;
     background-clip: padding-box;
-  }
-  .cap-scroll:hover,
-  .cap-needs-scroll:hover {
-    --cap-scrollbar-hover: 1;
   }
   .cap-scroll:hover::-webkit-scrollbar-thumb,
   .cap-needs-scroll:hover::-webkit-scrollbar-thumb {
@@ -938,14 +895,6 @@
   flex: 1;
 }
 
-.cap-crew-top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
 .cap-crew-title-group {
   display: inline-flex;
   align-items: baseline;
@@ -966,13 +915,6 @@
 .cap-crew-key {
   flex: none;
   opacity: 0.78;
-}
-
-.cap-crew-right {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
-  flex: none;
 }
 
 .cap-crew-meta {

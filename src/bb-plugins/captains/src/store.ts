@@ -6,7 +6,6 @@ import {
   type CaptainId,
   type Decision,
   type DecisionId,
-  type DecisionStatus,
   type EffectId,
   type EffectRecord,
   type ThreadId,
@@ -331,7 +330,6 @@ function toCaptain(raw: unknown): Captain {
     threadId: r.thread_id,
     title: r.title,
     statusLine: r.status_line,
-    settledAt: r.settled_at,
     wakeCursor: r.wake_cursor,
     wakeDueAt: r.wake_due_at,
     maxCrew: r.max_crew,
@@ -379,7 +377,6 @@ function toWorkItem(raw: unknown): WorkItem {
     prChecksStatus: r.pr_checks_status,
     prMergeable: r.pr_mergeable,
     prCiWakes: r.pr_ci_wakes,
-    prReviewWakes: r.pr_review_wakes,
     prLastCommentAt: r.pr_last_comment_at,
     prConsecutiveMisses: r.pr_consecutive_misses,
     createdAt: r.created_at,
@@ -448,7 +445,7 @@ export interface CaptainStore {
   getCaptain(id: CaptainId): Captain | null;
   getCaptainByThread(threadId: ThreadId): Captain | null;
   listActiveCaptains(): Captain[];
-  updateCaptain(id: CaptainId, patch: Partial<Pick<Captain, 'title' | 'statusLine' | 'settledAt' | 'wakeCursor' | 'wakeDueAt' | 'maxCrew' | 'demotedAt' | 'updatedAt'>>): void;
+  updateCaptain(id: CaptainId, patch: Partial<Pick<Captain, 'title' | 'statusLine' | 'wakeCursor' | 'wakeDueAt' | 'maxCrew' | 'demotedAt' | 'updatedAt'>>): void;
   updateRulesCas(input: {
     readonly id: CaptainId;
     readonly expectedRevision: number;
@@ -482,7 +479,6 @@ export interface CaptainStore {
   getDecision(id: DecisionId): Decision | null;
   listOpenDecisions(captainId: CaptainId): Decision[];
   listClosedDecisions(captainId: CaptainId, limit?: number): Decision[];
-  listDecisions(captainId: CaptainId, status?: DecisionStatus): Decision[];
   updateDecision(id: DecisionId, patch: Partial<Decision>): Decision | null;
   closeOpenDecisionsForPr(captainId: CaptainId, prUrl: string, now: number): number;
 
@@ -527,7 +523,7 @@ export function createStore(db: Sql): CaptainStore {
           memory, memory_revision, created_at, updated_at, demoted_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
-        c.id, c.threadId, c.title, c.statusLine, c.settledAt, c.wakeCursor, c.wakeDueAt, null,
+        c.id, c.threadId, c.title, c.statusLine, null, c.wakeCursor, c.wakeDueAt, null,
         c.maxCrew, c.settleMs, c.maxHoldMs, c.rulesCaptain, c.rulesCrew, c.rulesRevision,
         c.memory, c.memoryRevision, c.createdAt, c.updatedAt, c.demotedAt,
       );
@@ -553,11 +549,11 @@ export function createStore(db: Sql): CaptainStore {
       const next = { ...current, ...patch };
       db.prepare(
         `UPDATE captains SET
-          title = ?, status_line = ?, settled_at = ?, wake_cursor = ?, wake_due_at = ?,
+          title = ?, status_line = ?, wake_cursor = ?, wake_due_at = ?,
           max_crew = ?, demoted_at = ?, updated_at = ?
          WHERE id = ?`,
       ).run(
-        next.title, next.statusLine, next.settledAt, next.wakeCursor, next.wakeDueAt,
+        next.title, next.statusLine, next.wakeCursor, next.wakeDueAt,
         next.maxCrew, next.demotedAt, next.updatedAt, id,
       );
     },
@@ -610,7 +606,7 @@ export function createStore(db: Sql): CaptainStore {
           item.threadId, item.threadState, item.lastActiveAt, item.lastError, item.quietNotifiedAt,
           item.workState, item.declaredStanding, item.lastSummary, item.proof, item.reviewRounds, item.settledAt,
           item.prState, item.prUrl, item.prNumber, item.prIsDraft ? 1 : 0, item.prHeadSha, item.prChecksStatus, item.prMergeable,
-          item.prCiWakes, item.prReviewWakes, item.prLastCommentAt, item.prConsecutiveMisses,
+          item.prCiWakes, item.reviewRounds, item.prLastCommentAt, item.prConsecutiveMisses,
           item.createdAt, item.updatedAt,
         );
         return { claimed: true, item };
@@ -661,7 +657,7 @@ export function createStore(db: Sql): CaptainStore {
         next.threadId, next.threadState, next.lastActiveAt, next.lastError, next.quietNotifiedAt,
         next.workState, next.declaredStanding, next.lastSummary, next.proof, next.reviewRounds, next.settledAt,
         next.prState, next.prUrl, next.prNumber, next.prIsDraft ? 1 : 0, next.prHeadSha, next.prChecksStatus,
-        next.prMergeable, next.prCiWakes, next.prReviewWakes, next.prLastCommentAt, next.prConsecutiveMisses,
+        next.prMergeable, next.prCiWakes, next.reviewRounds, next.prLastCommentAt, next.prConsecutiveMisses,
         next.updatedAt, captainId, key,
       );
       return next;
@@ -739,17 +735,6 @@ export function createStore(db: Sql): CaptainStore {
         .map(toDecision);
     },
 
-    listDecisions(captainId, status) {
-      if (status === 'open') return this.listOpenDecisions(captainId);
-      if (status) {
-        return db
-          .prepare('SELECT * FROM decisions WHERE captain_id = ? AND status = ? ORDER BY created_at DESC LIMIT 50')
-          .all(captainId, status)
-          .map(toDecision);
-      }
-      return [...this.listOpenDecisions(captainId), ...this.listClosedDecisions(captainId, 30)];
-    },
-
     updateDecision(id, patch) {
       const current = this.getDecision(id);
       if (!current) return null;
@@ -767,7 +752,7 @@ export function createStore(db: Sql): CaptainStore {
     },
 
     closeOpenDecisionsForPr(captainId, prUrl, now) {
-      const open = this.listDecisions(captainId, 'open').filter(d => d.prUrl === prUrl);
+      const open = this.listOpenDecisions(captainId).filter(d => d.prUrl === prUrl);
       for (const d of open) {
         this.updateDecision(d.id, { status: 'withdrawn', updatedAt: now });
       }

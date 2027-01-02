@@ -60,7 +60,7 @@ export interface PrEvaluation {
   readonly nextHeadSha: string;
   readonly nextIsDraft: boolean;
   readonly nextCiWakes: number;
-  readonly nextReviewWakes: number;
+  readonly nextReviewRounds: number;
   readonly nextLastCommentAt: string | null;
   readonly notice: {
     readonly kind: 'ci_failed' | 'merge_conflict' | 'maintainer_review' | 'pr_merged' | 'pr_closed';
@@ -106,7 +106,7 @@ export function evaluatePrSnapshot(params: {
     nextHeadSha: snapshot.headSha,
     nextIsDraft: snapshot.isDraft,
     nextCiWakes: item.prCiWakes,
-    nextReviewWakes: item.prReviewWakes,
+    nextReviewRounds: item.reviewRounds,
     nextLastCommentAt: item.prLastCommentAt,
   };
 
@@ -219,13 +219,13 @@ export function evaluatePrSnapshot(params: {
     .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
 
   const newest = eligible.at(-1);
-  if (newest && item.prReviewWakes < PR_REVIEW_WAKE_CAP) {
-    const nextReviewWakes = item.prReviewWakes + 1;
-    const capReached = nextReviewWakes >= PR_REVIEW_WAKE_CAP;
+  if (newest && item.reviewRounds < PR_REVIEW_WAKE_CAP) {
+    const nextReviewRounds = item.reviewRounds + 1;
+    const capReached = nextReviewRounds >= PR_REVIEW_WAKE_CAP;
     const authors = [...new Set(eligible.map(c => `@${c.login}`))].join(', ');
     return {
       ...base,
-      nextReviewWakes,
+      nextReviewRounds,
       nextLastCommentAt: newest.createdAt,
       notice: {
         kind: 'maintainer_review',
@@ -264,7 +264,6 @@ export function prEvaluationToPatch(input: {
     prHeadSha: deliveryFailed ? currentItem.prHeadSha : evaluation.nextHeadSha,
     prIsDraft: evaluation.nextIsDraft,
     prCiWakes: delivered ? evaluation.nextCiWakes : currentItem.prCiWakes,
-    prReviewWakes: delivered ? evaluation.nextReviewWakes : currentItem.prReviewWakes,
     prLastCommentAt: delivered ? evaluation.nextLastCommentAt : currentItem.prLastCommentAt,
     prConsecutiveMisses: 0,
     reviewRounds: delivered ? nextReviewRounds : currentItem.reviewRounds,

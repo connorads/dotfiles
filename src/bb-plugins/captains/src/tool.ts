@@ -1,22 +1,21 @@
 import { z } from 'zod';
 
-const crewDecisionOptionInput = z.object({
+const optionBase = {
   id: z.string().min(1).max(64),
   label: z.string().min(1).max(80),
   follows: z.string().min(1).max(200),
   recommended: z.boolean().optional(),
   danger: z.boolean().optional(),
   declines: z.boolean().optional(),
+};
+
+const crewDecisionOptionInput = z.object({
+  ...optionBase,
   effect: z.object({ kind: z.literal('reply') }).optional(),
 });
 
 const decisionOptionInput = z.object({
-  id: z.string().min(1).max(64),
-  label: z.string().min(1).max(80),
-  follows: z.string().min(1).max(200),
-  recommended: z.boolean().optional(),
-  danger: z.boolean().optional(),
-  declines: z.boolean().optional(),
+  ...optionBase,
   effect: z
     .discriminatedUnion('kind', [
       z.object({ kind: z.literal('reply') }),

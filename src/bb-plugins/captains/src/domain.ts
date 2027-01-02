@@ -103,7 +103,6 @@ export interface WorkItem {
   readonly prChecksStatus: 'unknown' | 'pending' | 'passing' | 'failing';
   readonly prMergeable: 'unknown' | 'mergeable' | 'conflicting';
   readonly prCiWakes: number;
-  readonly prReviewWakes: number;
   readonly prLastCommentAt: string | null;
   readonly prConsecutiveMisses: number;
 
@@ -271,7 +270,6 @@ export interface Captain {
   readonly threadId: ThreadId;
   readonly title: string;
   readonly statusLine: string | null;
-  readonly settledAt: number | null;
   readonly wakeCursor: number;
   readonly wakeDueAt: number | null;
   readonly maxCrew: number;

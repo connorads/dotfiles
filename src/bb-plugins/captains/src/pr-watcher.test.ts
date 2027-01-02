@@ -33,7 +33,6 @@ function makeWorkItem(overrides: Partial<WorkItem> = {}): WorkItem {
     prChecksStatus: 'pending',
     prMergeable: 'mergeable',
     prCiWakes: 0,
-    prReviewWakes: 0,
     prLastCommentAt: null,
     prConsecutiveMisses: 0,
     createdAt: 1000,
@@ -110,7 +109,7 @@ describe('evaluatePrSnapshot prompt-injection defences and caps', () => {
     assert.equal(allowed.notice.kind, 'maintainer_review');
     assert.match(allowed.notice.text, /@bob/);
     assert.match(allowed.notice.text, /untrusted external data/);
-    assert.equal(allowed.nextReviewWakes, 1);
+    assert.equal(allowed.nextReviewRounds, 1);
   });
 
   it('enforces 5-wake cap on CI/conflict wakes and routes to Captain if crew thread is gone', () => {
