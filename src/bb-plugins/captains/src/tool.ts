@@ -1,5 +1,15 @@
 import { z } from 'zod';
 
+const crewDecisionOptionInput = z.object({
+  id: z.string().min(1).max(64),
+  label: z.string().min(1).max(80),
+  follows: z.string().min(1).max(200),
+  recommended: z.boolean().optional(),
+  danger: z.boolean().optional(),
+  declines: z.boolean().optional(),
+  effect: z.object({ kind: z.literal('reply') }).optional(),
+});
+
 const decisionOptionInput = z.object({
   id: z.string().min(1).max(64),
   label: z.string().min(1).max(80),
@@ -93,7 +103,7 @@ export const crewReportToolSchema = z.object({
       title: z.string().min(1).max(160),
       summary: z.string().min(1).max(2000),
       recommendation: z.string().max(400).optional(),
-      options: z.array(decisionOptionInput).min(1).max(5),
+      options: z.array(crewDecisionOptionInput).min(1).max(5),
     })
     .optional()
     .describe('Optional structured human decision request surfaced directly on the Captain Bridge.'),

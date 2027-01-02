@@ -29,6 +29,7 @@ import {
   countLiveCrew,
   evaluateGoalNudges,
   findNewlyQuietCrew,
+  hasDuplicateOptionIds,
   planDecisionAnswer,
   planWakeFlush,
 } from './engine.ts';
@@ -709,6 +710,69 @@ export function createCaptainService(deps: ServiceDeps) {
 
   /* ------------------------------- Decisions ------------------------------- */
 
+  function describeHostEffect(effect: DecisionOption['effect']): string | null {
+    if (!effect || effect.kind === 'reply') return null;
+    if (effect.kind === 'merge_pr') return `Host action: merge ${effect.prUrl} for ${effect.workKey} via gh`;
+    if (effect.kind === 'stop_work') return `Host action: stop crew thread for ${effect.workKey}`;
+    if (effect.kind === 'settle_work') return `Host action: settle ${effect.workKey} as ${effect.standing}`;
+    const target = effect.target === 'captain' ? 'CAPTAIN.md' : 'CREW.md';
+    return `Host action: replace ${target}${effect.expectedRevision !== undefined ? ` (requires rev ${effect.expectedRevision})` : ''}`;
+  }
+
+  function validateDecisionOptions(
+    captain: Captain,
+    author: Decision['author'],
+    input: {
+      readonly workKey?: string | null;
+      readonly prUrl?: string | null;
+      readonly options: readonly DecisionOption[];
+    },
+  ): { ok: true; workKey: WorkKey | null; prUrl: string | null; options: readonly DecisionOption[] } | { ok: false; error: string } {
+    if (hasDuplicateOptionIds(input.options)) {
+      return { ok: false, error: 'Decision options must have unique IDs.' };
+    }
+    let resolvedWorkKey = input.workKey ?? null;
+    let resolvedPrUrl = input.prUrl ? (parseGitHubPrUrl(input.prUrl)?.canonicalUrl ?? input.prUrl) : null;
+    const normalisedOptions: DecisionOption[] = [];
+
+    for (const opt of input.options) {
+      const eff = opt.effect;
+      if (!eff || eff.kind === 'reply') {
+        normalisedOptions.push(opt);
+        continue;
+      }
+      if (author === 'crew') {
+        return { ok: false, error: `Crew decisions cannot attach host effect "${eff.kind}". Report the PR or blocker and let the Captain raise host actions.` };
+      }
+      if (eff.kind === 'merge_pr') {
+        if (resolvedWorkKey && resolvedWorkKey !== eff.workKey) {
+          return { ok: false, error: `Decision workKey (${resolvedWorkKey}) does not match merge_pr target (${eff.workKey}).` };
+        }
+        const item = store.getWorkItem(captain.id, eff.workKey);
+        if (!item || item.workState === 'dropped' || !item.prUrl) {
+          return { ok: false, error: `Work item \`${eff.workKey}\` has no tracked PR URL to merge.` };
+        }
+        const effectPr = parseGitHubPrUrl(eff.prUrl)?.canonicalUrl;
+        if (!effectPr || effectPr !== item.prUrl) {
+          return { ok: false, error: `Merge target (${eff.prUrl}) does not match work item \`${eff.workKey}\` PR (${item.prUrl}).` };
+        }
+        if (resolvedPrUrl && resolvedPrUrl !== item.prUrl) {
+          return { ok: false, error: `Card PR URL (${resolvedPrUrl}) does not match work item \`${eff.workKey}\` PR (${item.prUrl}).` };
+        }
+        resolvedWorkKey = item.key;
+        resolvedPrUrl = item.prUrl;
+        normalisedOptions.push({ ...opt, effect: { ...eff, prUrl: item.prUrl } });
+        continue;
+      }
+      if ((eff.kind === 'settle_work' || eff.kind === 'stop_work') && resolvedWorkKey && resolvedWorkKey !== eff.workKey) {
+        return { ok: false, error: `Decision workKey (${resolvedWorkKey}) does not match ${eff.kind} target (${eff.workKey}).` };
+      }
+      normalisedOptions.push(opt);
+    }
+
+    return { ok: true, workKey: resolvedWorkKey, prUrl: resolvedPrUrl, options: normalisedOptions };
+  }
+
   function upsertDecision(captain: Captain, author: Decision['author'], input: {
     readonly decisionId?: string;
     readonly workKey?: string | null;
@@ -720,6 +784,8 @@ export function createCaptainService(deps: ServiceDeps) {
     readonly risks?: string | null;
     readonly options: readonly DecisionOption[];
   }): Outcome {
+    const validated = validateDecisionOptions(captain, author, input);
+    if (!validated.ok) return { ok: false, text: validated.error };
     const ts = now();
     if (input.decisionId) {
       const existing = store.getDecision(input.decisionId);
@@ -737,7 +803,7 @@ export function createCaptainService(deps: ServiceDeps) {
         recommendation: input.recommendation?.trim() ?? null,
         proof: input.proof?.trim() ?? null,
         risks: input.risks?.trim() ?? null,
-        options: input.options,
+        options: validated.options,
         updatedAt: ts,
       });
       changed(captain.id);
@@ -751,14 +817,14 @@ export function createCaptainService(deps: ServiceDeps) {
       revision: 1,
       status: 'open',
       author,
-      workKey: input.workKey ?? null,
-      prUrl: input.prUrl ?? null,
+      workKey: validated.workKey,
+      prUrl: validated.prUrl,
       title: input.title.trim(),
       summary: input.summary.trim(),
       recommendation: input.recommendation?.trim() ?? null,
       proof: input.proof?.trim() ?? null,
       risks: input.risks?.trim() ?? null,
-      options: input.options,
+      options: validated.options,
       answeredOptionId: null,
       answeredNote: null,
       answeredAt: null,
@@ -879,7 +945,14 @@ export function createCaptainService(deps: ServiceDeps) {
         return { effectNote: ` Host rule update failed: ${err}`, effectFailure: err };
       }
 
-      const merged = await prPoller.mergePullRequest(effect.prUrl);
+      const item = store.getWorkItem(captain.id, effect.workKey);
+      const effectPr = parseGitHubPrUrl(effect.prUrl)?.canonicalUrl;
+      if (!item || item.workState === 'dropped' || !item.prUrl || !effectPr || item.prUrl !== effectPr || (decision.prUrl && decision.prUrl !== effectPr)) {
+        const err = `Refused merge: work item \`${effect.workKey}\` PR (${item?.prUrl ?? 'none'}) does not match card/effect PR (${effect.prUrl}).`;
+        store.updateEffect(effectId, { state: 'failed', error: err, updatedAt: now() });
+        return { effectNote: ` Host PR merge refused: ${err}`, effectFailure: err };
+      }
+      const merged = await prPoller.mergePullRequest(item.prUrl);
       if (merged.ok) {
         store.updateWorkItem(captain.id, effect.workKey, { prState: 'merged', updatedAt: now() });
         store.closeOpenDecisionsForPr(captain.id, effect.prUrl, now());
@@ -1760,6 +1833,7 @@ export function createCaptainService(deps: ServiceDeps) {
         danger: Boolean(o.danger),
         declines: Boolean(o.declines),
         effectKind: o.effect?.kind ?? null,
+        effectSummary: describeHostEffect(o.effect),
       })),
       answeredOptionId: d.answeredOptionId,
       answeredNote: d.answeredNote,

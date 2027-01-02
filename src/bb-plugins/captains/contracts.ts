@@ -47,6 +47,7 @@ const decisionOption = z.object({
   danger: z.boolean(),
   declines: z.boolean(),
   effectKind: z.enum(['reply', 'settle_work', 'merge_pr', 'apply_rule', 'stop_work']).nullable(),
+  effectSummary: z.string().nullable(),
 });
 
 const decision = z.object({

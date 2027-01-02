@@ -75,6 +75,15 @@ export interface DecisionAnswerPlan {
   readonly option?: DecisionOption;
 }
 
+export function hasDuplicateOptionIds(options: readonly Pick<DecisionOption, 'id'>[]): boolean {
+  const seen = new Set<string>();
+  for (const opt of options) {
+    if (seen.has(opt.id)) return true;
+    seen.add(opt.id);
+  }
+  return false;
+}
+
 /** Pure CAS check before answering a Decision Card. */
 export function planDecisionAnswer(
   decision: Decision,
@@ -96,11 +105,14 @@ export function planDecisionAnswer(
       error: `Decision changed while you were reading (expected rev ${input.expectedRevision}, current rev ${decision.revision}). Review the updated card and pick again.`,
     };
   }
-  const option = decision.options.find(o => o.id === input.optionId);
-  if (!option) {
+  if (hasDuplicateOptionIds(decision.options)) {
+    return { ok: false, error: 'Decision has duplicate option IDs and cannot be safely answered; withdraw and recreate it.' };
+  }
+  const matches = decision.options.filter(o => o.id === input.optionId);
+  if (matches.length !== 1) {
     return { ok: false, error: `Unknown option "${input.optionId}".` };
   }
-  return { ok: true, option };
+  return { ok: true, option: matches[0] };
 }
 
 export type GoalNudgeAction =

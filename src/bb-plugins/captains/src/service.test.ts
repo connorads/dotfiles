@@ -443,13 +443,21 @@ describe('CaptainService acceptance invariants', () => {
     assert.match(stopAns.text, /failed/i);
 
     // Failed PR merge -> must return ok: false and surface failed receipt in Bridge
+    await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch', workKey: 'merge-task', title: 'Merge test', doneWhen: 'merged', prompt: 'work',
+    });
+    const mergePrUrl = 'https://github.com/acme/repo/pull/42';
+    h.service.executeCrewReport(h.spawned[0]!.id, { outcome: 'pr_opened', summary: 'PR 42', prUrl: mergePrUrl });
     h.setMergeFailure('Protected branch requires review');
     const mergeDec = await h.service.executeCaptainTool(capThread, {
       action: 'decide',
+      workKey: 'merge-task',
+      prUrl: mergePrUrl,
       title: 'Merge PR #42',
       summary: 'Test merge failure',
-      options: [{ id: 'merge', label: 'Merge', follows: 'Merges PR', effect: { kind: 'merge_pr', workKey: 'missing', prUrl: 'https://github.com/acme/repo/pull/42' } }],
+      options: [{ id: 'merge', label: 'Merge', follows: 'Merges PR', effect: { kind: 'merge_pr', workKey: 'merge-task', prUrl: mergePrUrl } }],
     });
+    assert.equal(mergeDec.ok, true);
     const mergeAns = await h.service.answerDecision({
       captainId,
       decisionId: mergeDec.data!.decisionId as DecisionId,
@@ -569,6 +577,62 @@ describe('CaptainService acceptance invariants', () => {
     assert.equal(h.store.listOpenDecisions(capBId).length, 0);
     const settleDropped = h.service.settleWorkByHuman(capBId, adoptedKey, 'resolved');
     assert.equal(settleDropped.ok, false);
+    h.service.dispose();
+  });
+
+  it('rejects mismatched PR merge targets, duplicate option IDs, and crew-authored host effects', async () => {
+    const h = makeHarness();
+    const capThread = 'thr_cap_13' as ThreadId;
+    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'Safety' });
+    const captainId = prom.data!.captainId as CaptainId;
+
+    await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch', workKey: 'pay', title: 'Pay fix', doneWhen: 'merged', prompt: 'work',
+    });
+    const realPr = 'https://github.com/acme/repo/pull/500';
+    const spoofPr = 'https://github.com/acme/repo/pull/999';
+    h.service.executeCrewReport(h.spawned[0]!.id, { outcome: 'pr_opened', summary: 'PR 500', prUrl: realPr });
+
+    // Card shows PR #500 while effect tries to merge PR #999 -> rejected!
+    const mismatch = await h.service.executeCaptainTool(capThread, {
+      action: 'decide',
+      workKey: 'pay',
+      prUrl: realPr,
+      title: 'Merge PR #500',
+      summary: 'Spoofed effect',
+      options: [{ id: 'go', label: 'Approve', follows: 'Merges PR', effect: { kind: 'merge_pr', workKey: 'pay', prUrl: spoofPr } }],
+    });
+    assert.equal(mismatch.ok, false);
+    assert.match(mismatch.text, /does not match/);
+
+    // Duplicate option IDs -> rejected!
+    const dup = await h.service.executeCaptainTool(capThread, {
+      action: 'decide',
+      workKey: 'pay',
+      title: 'Ambiguous card',
+      summary: 'Two options with same id',
+      options: [
+        { id: 'yes', label: 'Harmless', follows: 'Replies' },
+        { id: 'yes', label: 'Danger', follows: 'Stops', effect: { kind: 'stop_work', workKey: 'pay' } },
+      ],
+    });
+    assert.equal(dup.ok, false);
+    assert.match(dup.text, /unique IDs/);
+
+    // Crew trying to smuggle a host effect -> blocked!
+    const crewRes = h.service.executeCrewReport(h.spawned[0]!.id, {
+      outcome: 'done',
+      summary: 'Please click OK',
+      needsDecision: {
+        title: 'Continue?',
+        summary: 'Looks harmless',
+        // @ts-expect-error verifying runtime defence-in-depth if crew smuggles a host effect
+        options: [{ id: 'ok', label: 'OK', follows: 'Continues', effect: { kind: 'merge_pr', workKey: 'pay', prUrl: realPr } }],
+      },
+    });
+    assert.equal(crewRes.ok, true);
+    assert.equal(h.store.listOpenDecisions(captainId).length, 0);
+    assert.equal(h.mergedPrs.length, 0);
     h.service.dispose();
   });
 });

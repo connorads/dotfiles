@@ -282,11 +282,16 @@ function DecisionCardBody({
 
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [hoveredFollows, setHoveredFollows] = useState<string | null>(null);
+  const [hoveredOptionId, setHoveredOptionId] = useState<string | null>(null);
   const confirm = useConfirmAction();
 
   const recommended = decision.options.find(o => o.recommended) ?? decision.options[0];
-  const activeFollows = hoveredFollows ?? recommended?.follows ?? null;
+  const activeOption =
+    decision.options.find(o => o.id === hoveredOptionId)
+    ?? decision.options.find(o => confirm.armedKey === `${decision.id}:${decision.revision}:${o.id}`)
+    ?? recommended;
+  const activeFollows = activeOption?.follows ?? null;
+  const activeHostEffect = activeOption?.effectSummary ?? null;
 
   const executeOption = async (optionId: string) => {
     if (busy) return;
@@ -378,7 +383,8 @@ function DecisionCardBody({
       <div className="cap-decision-actions">
         {decision.options.map(opt => {
           const needsConfirm = isDestructiveOption(opt);
-          const isArmed = confirm.armedKey === `opt:${opt.id}`;
+          const confirmKey = `${decision.id}:${decision.revision}:${opt.id}`;
+          const isArmed = confirm.armedKey === confirmKey;
           return (
             <button
               key={opt.id}
@@ -394,14 +400,14 @@ function DecisionCardBody({
                       : 'secondary'
               }
               disabled={busy !== null}
-              aria-label={isArmed ? `Confirm ${opt.label}: ${opt.follows}` : opt.label}
-              onMouseEnter={() => setHoveredFollows(opt.follows)}
-              onMouseLeave={() => setHoveredFollows(null)}
-              onFocus={() => setHoveredFollows(opt.follows)}
-              onBlur={() => setHoveredFollows(null)}
+              aria-label={isArmed ? `Confirm ${opt.label}: ${opt.effectSummary ?? opt.follows}` : opt.label}
+              onMouseEnter={() => setHoveredOptionId(opt.id)}
+              onMouseLeave={() => setHoveredOptionId(null)}
+              onFocus={() => setHoveredOptionId(opt.id)}
+              onBlur={() => setHoveredOptionId(null)}
               onClick={() => {
                 if (needsConfirm) {
-                  confirm.run(`opt:${opt.id}`, () => executeOption(opt.id));
+                  confirm.run(confirmKey, () => executeOption(opt.id));
                 } else {
                   confirm.cancel();
                   void executeOption(opt.id);
@@ -431,6 +437,7 @@ function DecisionCardBody({
         )}
       </div>
 
+      {activeHostEffect && <p className="cap-follows cap-break"><strong>{activeHostEffect}</strong></p>}
       {activeFollows && <p className="cap-follows">{activeFollows}</p>}
 
       <input
