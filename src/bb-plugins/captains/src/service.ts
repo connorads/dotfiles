@@ -261,8 +261,7 @@ export function createCaptainService(deps: ServiceDeps) {
         activeGoals,
       });
 
-      const hasUrgent = liveCheckedEvents.some(e => e.urgent);
-      await agents.wake(captain.threadId, digest, hasUrgent ? undefined : { visibility: 'agent-only' });
+      await agents.wake(captain.threadId, digest, { visibility: 'agent-only' });
       const latestAfter = store.listEventsAfter(captainId, plan.upToSeq, 1);
       store.updateCaptain(captainId, {
         wakeCursor: plan.upToSeq,

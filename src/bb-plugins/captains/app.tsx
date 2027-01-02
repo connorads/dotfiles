@@ -51,7 +51,7 @@ function isConsequentialEffect(effectKind: DecisionOptionView['effectKind']): bo
 }
 
 function isDestructiveOption(opt: DecisionOptionView): boolean {
-  return opt.danger || isConsequentialEffect(opt.effectKind);
+  return opt.danger || opt.effectKind === 'merge_pr' || opt.effectKind === 'stop_work';
 }
 
 /* ---------------------------------- hooks --------------------------------- */
@@ -105,8 +105,8 @@ function useNow(): number {
   return now;
 }
 
-/** Two-click inline confirmation for destructive actions with 4-second auto-reset. */
-function useConfirmAction(timeoutMs = 4_000) {
+/** Two-click inline confirmation for destructive actions with 8-second auto-reset. */
+function useConfirmAction(timeoutMs = 8_000) {
   const [armedKey, setArmedKey] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -763,6 +763,7 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
   const navigate = useBbNavigate();
   const openBridge = useOpenBridge(bridge?.id ?? null);
   const items = useStableActionItems(bridge);
+  const [resolvedKeys, setResolvedKeys] = useState<readonly string[]>([]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [folded, setFolded] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -770,8 +771,18 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
   const bannerRef = useRef<HTMLElement>(null);
   const confirm = useConfirmAction();
 
-  const idx = items.length === 0 ? 0 : Math.max(0, items.findIndex(i => i.key === selectedKey));
-  const active = items[idx] ?? items[0] ?? null;
+  // Drop optimistic keys once the server reload removes them.
+  useEffect(() => {
+    const liveKeys = new Set(items.map(i => i.key));
+    setResolvedKeys(prev => {
+      const next = prev.filter(k => liveKeys.has(k));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [items]);
+
+  const visibleItems = items.filter(i => !resolvedKeys.includes(i.key));
+  const idx = visibleItems.length === 0 ? 0 : Math.max(0, visibleItems.findIndex(i => i.key === selectedKey));
+  const active = visibleItems[idx] ?? visibleItems[0] ?? null;
 
   const setDraftFor = (key: string, value: string) => {
     setDrafts(prev => {
@@ -839,16 +850,17 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
     }
     if (e.key === 'ArrowLeft' && idx > 0) {
       e.preventDefault();
-      setSelectedKey(items[idx - 1]!.key);
-    } else if (e.key === 'ArrowRight' && idx < items.length - 1) {
+      setSelectedKey(visibleItems[idx - 1]!.key);
+    } else if (e.key === 'ArrowRight' && idx < visibleItems.length - 1) {
       e.preventDefault();
-      setSelectedKey(items[idx + 1]!.key);
+      setSelectedKey(visibleItems[idx + 1]!.key);
     }
   };
 
   const handleResolved = () => {
     setDraftFor(active.key, '');
-    const nextItem = items[idx + 1] ?? items[idx - 1] ?? null;
+    setResolvedKeys(prev => (prev.includes(active.key) ? prev : [...prev, active.key]));
+    const nextItem = visibleItems[idx + 1] ?? visibleItems[idx - 1] ?? null;
     if (nextItem) {
       setSelectedKey(nextItem.key);
       requestAnimationFrame(() => bannerRef.current?.focus());
@@ -870,7 +882,7 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
       onKeyDown={onBannerKeyDown}
     >
       <span className="cap-sr-only" aria-live="polite">
-        {items.length > 1 ? `Request ${idx + 1} of ${items.length}: ${activeTitle}` : `Request: ${activeTitle}`}
+        {visibleItems.length > 1 ? `Request ${idx + 1} of ${visibleItems.length}: ${activeTitle}` : `Request: ${activeTitle}`}
       </span>
       <header className="cap-needs-head">
         <span className="cap-needs-badge">
@@ -878,26 +890,26 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
           <span>Needs you</span>
           {activeWorkKey && <span className="cap-muted cap-break">· {activeWorkKey}</span>}
         </span>
-        {items.length > 1 && (
+        {visibleItems.length > 1 && (
           <span className="cap-pager">
             <button
               type="button"
               className="cap-icon-btn"
               aria-label="Previous request"
               disabled={idx === 0}
-              onClick={() => setSelectedKey(items[idx - 1]!.key)}
+              onClick={() => setSelectedKey(visibleItems[idx - 1]!.key)}
             >
               ‹
             </button>
             <span>
-              {idx + 1}/{items.length}
+              {idx + 1}/{visibleItems.length}
             </span>
             <button
               type="button"
               className="cap-icon-btn"
               aria-label="Next request"
-              disabled={idx >= items.length - 1}
-              onClick={() => setSelectedKey(items[idx + 1]!.key)}
+              disabled={idx >= visibleItems.length - 1}
+              onClick={() => setSelectedKey(visibleItems[idx + 1]!.key)}
             >
               ›
             </button>
@@ -1476,7 +1488,20 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
   const navigate = useBbNavigate();
   const now = useNow();
   const actionItems = useStableActionItems(bridge);
+  const [resolvedKeys, setResolvedKeys] = useState<readonly string[]>([]);
   const confirm = useConfirmAction();
+
+  useEffect(() => {
+    const liveKeys = new Set(actionItems.map(i => i.key));
+    setResolvedKeys(prev => {
+      const next = prev.filter(k => liveKeys.has(k));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [actionItems]);
+
+  const visibleActionItems = actionItems.filter(i => !resolvedKeys.includes(i.key));
+  const markResolved = (itemKey: string) =>
+    setResolvedKeys(prev => (prev.includes(itemKey) ? prev : [...prev, itemKey]));
 
   const [tab, setTab] = useState<'crew' | 'notes'>('crew');
   const [selectedWorkKey, setSelectedWorkKey] = useState<string | null>(
@@ -1698,19 +1723,20 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
             </section>
           )}
 
-          {actionItems.length > 0 && (
+          {visibleActionItems.length > 0 && (
             <section className="cap-section">
               <h4 className="cap-section-title">
-                Needs you <span className="cap-tabular">{actionItems.length}</span>
+                Needs you <span className="cap-tabular">{visibleActionItems.length}</span>
               </h4>
               <div className="cap-card-stack">
-                {actionItems.map(entry => (
+                {visibleActionItems.map(entry => (
                   <article key={entry.key} className="cap-card">
                     {entry.kind === 'decision' ? (
                       <DecisionCardBody
                         captainId={bridge.id}
                         decision={entry.decision}
                         rpc={rpc}
+                        onResolved={() => markResolved(entry.key)}
                         allowWithdraw
                       />
                     ) : (
@@ -1718,6 +1744,7 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
                         captainId={bridge.id}
                         interaction={entry.interaction}
                         rpc={rpc}
+                        onResolved={() => markResolved(entry.key)}
                         onOpenThread={id => navigate.toThread(id)}
                       />
                     )}

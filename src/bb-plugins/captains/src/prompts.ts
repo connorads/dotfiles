@@ -105,7 +105,10 @@ export function renderWakeDigest(params: {
   }
 
   const needsSettle = items.filter(
-    i => i.workState === 'reported' || (i.workState === 'open' && (i.threadState === 'idle' || i.threadState === 'failed' || i.threadState === 'gone')),
+    i =>
+      i.declaredStanding === null
+      && (i.workState === 'reported'
+        || (i.workState === 'open' && (i.threadState === 'idle' || i.threadState === 'failed' || i.threadState === 'gone'))),
   );
   if (needsSettle.length > 0) {
     lines.push('', `## Action required: settle or follow up on: ${needsSettle.map(i => `\`${i.key}\``).join(', ')}`);

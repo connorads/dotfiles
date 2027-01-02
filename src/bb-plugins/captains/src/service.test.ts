@@ -906,7 +906,7 @@ describe('CaptainService acceptance invariants', () => {
     h.service.dispose();
   });
 
-  it('sends routine Captain digests as agent-only while keeping urgent digests, crew sends, and PR wakes visible', async () => {
+  it('sends all Captain digests as agent-only while keeping crew sends and PR wakes visible', async () => {
     const h = makeHarness();
     const capThread = 'thr_cap_18' as ThreadId;
     const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'Quiet' });
@@ -923,17 +923,32 @@ describe('CaptainService acceptance invariants', () => {
     await h.service.flushCaptain(captainId);
     assert.equal(h.wakes.at(-1)?.visibility, 'agent-only');
 
-    // 2) Urgent blocker -> visible digest
+    // 2) Urgent blocker -> still agent-only (urgent controls timing, not chat pollution)
     h.service.executeCrewReport(crewId, { outcome: 'blocked', summary: 'Need schema choice' });
     await h.service.flushCaptain(captainId);
-    assert.equal(h.wakes.at(-1)?.visibility, undefined);
+    assert.equal(h.wakes.at(-1)?.visibility, 'agent-only');
 
-    // 3) Captain sendToCrew -> visible
+    // 3) Settling as ready stops digest from nagging "Action required: settle" on subsequent wakes
+    await h.service.executeCaptainTool(capThread, { action: 'settle', workKey: 'q1', standing: 'ready' });
+    await h.service.executeCaptainTool(capThread, {
+      action: 'decide',
+      title: 'Quick check',
+      summary: 'Test settled ledger',
+      options: [{ id: 'ok', label: 'OK', follows: 'Done' }],
+    });
+    const decId = h.store.listOpenDecisions(captainId)[0]!.id;
+    await h.service.answerDecision({ captainId, decisionId: decId, expectedRevision: 1, optionId: 'ok' });
+    await h.service.flushCaptain(captainId);
+    const ansWake = h.wakes.at(-1)!;
+    assert.equal(ansWake.visibility, 'agent-only');
+    assert.doesNotMatch(ansWake.text, /Action required: settle.*q1/);
+
+    // 4) Captain sendToCrew -> visible
     await h.service.executeCaptainTool(capThread, { action: 'send', workKey: 'q1', prompt: 'Use option A' });
     assert.equal(h.wakes.at(-1)?.threadId, crewId);
     assert.equal(h.wakes.at(-1)?.visibility, undefined);
 
-    // 4) PR CI fail wake to crew -> visible
+    // 5) PR CI fail wake to crew -> visible
     h.prSnapshots.set(prUrl, {
       url: prUrl, owner: 'acme', repo: 'repo', number: 801, authorLogin: 'alice',
       state: 'OPEN', isDraft: false, headSha: 'sha801', mergeable: 'MERGEABLE', checks: 'failing', comments: [],
@@ -942,7 +957,7 @@ describe('CaptainService acceptance invariants', () => {
     assert.equal(h.wakes.at(-1)?.threadId, crewId);
     assert.equal(h.wakes.at(-1)?.visibility, undefined);
 
-    // 5) Crew instructions include routine-vs-human question routing
+    // 6) Crew instructions include routine-vs-human question routing
     const crewPrompt = h.service.instructionsFor(crewId) ?? '';
     assert.match(crewPrompt, /Question routing/);
     h.service.dispose();
