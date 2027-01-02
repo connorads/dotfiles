@@ -505,25 +505,21 @@ function runList(argv) {
 const args = process.argv.slice(2);
 if (args[0] === '-h' || args[0] === '--help') {
   printHelp();
-  process.exit(0);
-}
-
-if (args[0] === 'list') {
+} else if (args[0] === 'list') {
   runList(args.slice(1));
-  process.exit(0);
-}
-
-const fileArg = args[0] === 'check' ? args[1] : args[0];
-const targetPath = path.resolve(fileArg ?? defaultFile);
-const { errors, stats } = parseAndValidateFrictions(targetPath);
-if (errors.length > 0) {
-  console.error(`FAIL ${path.relative(process.cwd(), targetPath)}: ${errors.length} error(s)`);
-  for (const err of errors) {
-    console.error(`  - ${err}`);
+} else {
+  const fileArg = args[0] === 'check' ? args[1] : args[0];
+  const targetPath = path.resolve(fileArg ?? defaultFile);
+  const { errors, stats } = parseAndValidateFrictions(targetPath);
+  if (errors.length > 0) {
+    console.error(`FAIL ${path.relative(process.cwd(), targetPath)}: ${errors.length} error(s)`);
+    for (const err of errors) {
+      console.error(`  - ${err}`);
+    }
+    process.exitCode = 1;
+  } else {
+    console.log(
+      `OK ${path.relative(process.cwd(), targetPath)}: ${stats.entries} entries, ${stats.unconfirmedBullets} unconfirmed signals`,
+    );
   }
-  process.exit(1);
 }
-
-console.log(
-  `OK ${path.relative(process.cwd(), targetPath)}: ${stats.entries} entries, ${stats.unconfirmedBullets} unconfirmed signals`,
-);
