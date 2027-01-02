@@ -5,7 +5,6 @@ import {
   decisionSchema,
   declaredStandingSchema,
   effectSchema,
-  eventSchema,
   internalStandingSchema,
   prChecksStatusSchema,
   prMergeableSchema,
@@ -84,8 +83,6 @@ const relayedInteraction = z.object({
   createdAt: z.number(),
 });
 
-const event = eventSchema.omit({ captainId: true, payload: true });
-
 const effect = effectSchema.omit({ captainId: true, payload: true, result: true, createdAt: true });
 
 const bridge = z.object({
@@ -104,7 +101,6 @@ const bridge = z.object({
   decisions: z.array(decision),
   interactions: z.array(relayedInteraction),
   interactionsError: z.string().nullable(),
-  recentEvents: z.array(event),
   recentEffects: z.array(effect),
   rulesCaptain: z.string(),
   rulesCrew: z.string(),
@@ -120,14 +116,12 @@ export type ChangeFactsView = z.infer<typeof changeFacts>;
 export type DecisionOptionView = z.infer<typeof decisionOption>;
 export type DecisionView = z.infer<typeof decision>;
 export type RelayedInteractionView = z.infer<typeof relayedInteraction>;
-export type EventView = z.infer<typeof event>;
 export type EffectView = z.infer<typeof effect>;
 export type CaptainBridgeView = z.infer<typeof bridge>;
 
 const outcome = z.object({ ok: z.boolean(), text: z.string() });
 
 export const changedChannel = 'captains-changed';
-export const bridgeDirective = 'captain-bridge';
 
 export const rpcContract = defineRpcContract({
   bridgeForThread: {
@@ -162,10 +156,6 @@ export const rpcContract = defineRpcContract({
       decisionId: z.string(),
       reason: z.string().optional(),
     }).strict(),
-    output: outcome,
-  },
-  adoptThread: {
-    input: z.object({ captainId: z.string(), threadId: z.string() }).strict(),
     output: outcome,
   },
   settleWork: {

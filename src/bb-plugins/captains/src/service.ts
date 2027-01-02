@@ -95,7 +95,6 @@ export interface ServiceDeps {
   readonly defaults: () => Promise<{ maxCrew: number; settleMs: number; maxHoldMs: number }>;
   readonly log: (msg: string) => void;
   readonly changed: (captainId: CaptainId) => void;
-  readonly directive: (captainId: CaptainId) => string;
 }
 
 const MAX_OUTPUT_PREVIEW = 3500;
@@ -300,7 +299,7 @@ export function createCaptainService(deps: ServiceDeps) {
         return {
           ok: true,
           text: `Already active as Captain "${existing.title}" (${existing.id}).`,
-          data: { captainId: existing.id, directive: deps.directive(existing.id) },
+          data: { captainId: existing.id },
         };
       }
       store.updateCaptain(existing.id, {
@@ -313,7 +312,7 @@ export function createCaptainService(deps: ServiceDeps) {
       return {
         ok: true,
         text: `Re-promoted to Captain "${titleOverride?.trim() || existing.title}" (${existing.id}).\n\n${buildCaptainInstructions(store.getCaptain(existing.id)!)}`,
-        data: { captainId: existing.id, directive: deps.directive(existing.id) },
+        data: { captainId: existing.id },
       };
     }
 
@@ -347,12 +346,11 @@ export function createCaptainService(deps: ServiceDeps) {
       ok: true,
       text: [
         `Promoted thread to Captain "${title}" (${id}).`,
-        `Optional bridge card directive: ${deps.directive(id)}`,
         '',
         'Operating protocol (active immediately):',
         buildCaptainInstructions(captain),
       ].join('\n'),
-      data: { captainId: id, directive: deps.directive(id) },
+      data: { captainId: id },
     };
   }
 
@@ -1889,7 +1887,6 @@ export function createCaptainService(deps: ServiceDeps) {
       decisions: decisionViews,
       interactions,
       interactionsError,
-      recentEvents: store.listRecentEvents(captain.id, 30),
       recentEffects: store.listRecentEffects(captain.id, 20),
       rulesCaptain: captain.rulesCaptain,
       rulesCrew: captain.rulesCrew,

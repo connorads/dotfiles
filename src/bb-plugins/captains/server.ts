@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { PluginCliError, cliCommand, defineCli, type BbPluginApi } from '@get-bb/plugin-sdk';
-import { bridgeDirective, changedChannel, rpcContract } from './contracts.ts';
+import { changedChannel, rpcContract } from './contracts.ts';
 import { createDetails } from './details.ts';
 import {
   DEFAULT_MAX_CREW,
@@ -192,7 +192,6 @@ export default function plugin(bb: BbPluginApi) {
     },
     log: msg => bb.log.warn(msg),
     changed: captainId => bb.realtime.publish(changedChannel, { captainId }),
-    directive: captainId => `::${bridgeDirective}{id="${captainId}"}`,
   });
 
   const toToolResult = ({ ok, text }: Outcome) => ({ content: [{ type: 'text' as const, text }], isError: !ok });
@@ -272,7 +271,6 @@ export default function plugin(bb: BbPluginApi) {
     answerDecision: input => service.answerDecision(input),
     withdrawDecision: ({ captainId, decisionId, reason }) =>
       service.withdrawDecisionByHuman(captainId, decisionId, reason),
-    adoptThread: ({ captainId, threadId }) => service.adoptThreadByHuman(captainId, threadId),
     settleWork: ({ captainId, workKey, standing }) => service.settleWorkByHuman(captainId, workKey, standing),
     stopWork: ({ captainId, workKey }) => service.stopCrewByHuman(captainId, workKey),
     releaseWork: ({ captainId, workKey }) => service.releaseCrewByHuman(captainId, workKey),

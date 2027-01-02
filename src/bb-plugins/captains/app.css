@@ -5,10 +5,7 @@
  */
 
 .cap-panel,
-.cap-needs-banner,
-.cap-worker-bar,
-.cap-worker-bar-wrap,
-.cap-chat-card {
+.cap-needs-banner {
   --cap-working: var(--bb-accent, var(--timeline-accent, oklch(62% 0.14 250)));
   --cap-warn: var(--warning-text, var(--warning, oklch(72% 0.14 76)));
   --cap-danger: var(--destructive-text, var(--destructive, oklch(64% 0.19 25)));
@@ -27,20 +24,18 @@
   text-wrap-style: pretty;
 }
 
-:where(.cap-panel, .cap-needs-banner, .cap-worker-bar, .cap-worker-bar-wrap, .cap-chat-card),
-:where(.cap-panel, .cap-needs-banner, .cap-worker-bar, .cap-worker-bar-wrap, .cap-chat-card) * {
+:where(.cap-panel, .cap-needs-banner),
+:where(.cap-panel, .cap-needs-banner) * {
   box-sizing: border-box;
 }
 
-:where(.cap-panel, .cap-needs-banner, .cap-worker-bar, .cap-chat-card) button {
+:where(.cap-panel, .cap-needs-banner) button {
   font: inherit;
   cursor: pointer;
 }
 
 .cap-panel :focus-visible,
-.cap-needs-banner :focus-visible,
-.cap-worker-bar :focus-visible,
-.cap-chat-card :focus-visible {
+.cap-needs-banner :focus-visible {
   outline: 1.5px solid var(--ring, var(--foreground));
   outline-offset: 1px;
 }
@@ -436,42 +431,6 @@
   padding: 0 2px;
 }
 
-.cap-worker-bar-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-bottom: 6px;
-}
-
-.cap-worker-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 5px 10px;
-  border-radius: 9px;
-  background: var(--cap-recessed);
-  box-shadow: inset 0 0 0 0.5px var(--cap-rim);
-}
-
-.cap-worker-bar-main,
-.cap-worker-bar-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
-.cap-worker-bar-title {
-  font-size: 12.5px;
-  font-weight: 530;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 /* ----------------------------- decision card ------------------------------ */
 
 .cap-decision-body {
@@ -595,12 +554,6 @@
   font-size: 12px;
   line-height: 1.4;
   color: var(--foreground);
-}
-
-.cap-inline-form {
-  display: flex;
-  gap: 6px;
-  align-items: center;
 }
 
 /* ------------------------------ bridge panel ------------------------------ */
@@ -1071,7 +1024,6 @@
   color: var(--muted-foreground);
 }
 
-.cap-event-list,
 .cap-history-list {
   list-style: none;
   margin: 0;
@@ -1079,13 +1031,6 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.cap-event-row {
-  display: flex;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--muted-foreground);
 }
 
 .cap-history-row {
@@ -1123,7 +1068,7 @@
   margin-top: 2px;
 }
 
-/* ----------------------------- empty & chat card -------------------------- */
+/* ---------------------------------- empty --------------------------------- */
 
 .cap-empty {
   padding: 16px 14px;
@@ -1152,33 +1097,6 @@
   margin: 0;
   font-size: 14px;
   font-weight: 530;
-}
-
-.cap-chat-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 8px 11px;
-  border-radius: 9px;
-  background: var(--cap-recessed);
-  box-shadow: inset 0 0 0 0.5px var(--cap-rim);
-}
-
-.cap-chat-card-left {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 7px;
-  min-width: 0;
-}
-
-.cap-chat-card-icon {
-  width: 14px;
-  height: 14px;
-  color: var(--muted-foreground);
-  flex: none;
 }
 
 .cap-markdown {

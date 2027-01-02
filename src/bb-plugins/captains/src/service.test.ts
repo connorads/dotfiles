@@ -114,7 +114,6 @@ function makeHarness() {
     defaults: async () => ({ maxCrew: 4, settleMs: 5_000, maxHoldMs: 30_000 }),
     log: () => {},
     changed: () => {},
-    directive: id => `::captain-bridge{id="${id}"}`,
   });
 
   return {

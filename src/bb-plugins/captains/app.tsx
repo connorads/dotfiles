@@ -4,7 +4,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
   type KeyboardEvent,
 } from 'react';
 import {
@@ -35,7 +34,6 @@ import './app.css';
 
 // Kept equal to contracts.ts (app bundle cannot import server contracts at runtime).
 const changedChannel = 'captains-changed';
-const bridgeDirective = 'captain-bridge';
 const bridgeTab = { id: 'bridge', context: { kind: 'thread' as const }, availability: 'action' as const };
 const captainIdPattern = /^cap_[0-9a-f]{12}$/;
 
@@ -710,9 +708,7 @@ function ComposerCaptainBanner({
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [folded, setFolded] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const workerAction = useAsyncAction();
   const bannerRef = useRef<HTMLElement>(null);
-  const confirm = useConfirmAction();
 
   const idx = visibleItems.length === 0 ? 0 : Math.max(0, visibleItems.findIndex(i => i.key === selectedKey));
   const active = visibleItems[idx] ?? visibleItems[0] ?? null;
@@ -729,45 +725,7 @@ function ComposerCaptainBanner({
 
   if (!bridge || bridge.demoted) return null;
 
-  if (bridge.viewerRole === 'crew' && bridge.viewerWorkKey) {
-    const workKey = bridge.viewerWorkKey;
-    const release = () => workerAction.run('release', () => rpc.call('releaseWork', { captainId: bridge.id, workKey }));
-
-    return (
-      <div className="cap-worker-bar-wrap">
-        <div className="cap-worker-bar">
-          <span className="cap-worker-bar-main">
-            <Icon name="Compass" aria-hidden />
-            <span className="cap-worker-bar-title">{bridge.title}</span>
-            <span className="cap-muted cap-break">· {workKey}</span>
-          </span>
-          <span className="cap-worker-bar-actions">
-            <button
-              type="button"
-              className="cap-btn cap-btn-xs"
-              data-variant={confirm.armedKey === 'release' ? 'danger' : 'quiet'}
-              disabled={workerAction.busyKey !== null}
-              title="Stop Captain management and PR watch; keeps this thread intact."
-              onClick={() => confirm.run('release', release)}
-            >
-              {workerAction.busyKey === 'release' ? 'Releasing…' : confirm.armedKey === 'release' ? 'Confirm release' : 'Release'}
-            </button>
-            <button
-              type="button"
-              className="cap-btn cap-btn-xs"
-              data-variant="quiet"
-              onClick={() => navigate.toThread(bridge.threadId)}
-            >
-              Captain ↗
-            </button>
-          </span>
-        </div>
-        {workerAction.feedback && <p className="cap-alert" role="alert">{workerAction.feedback.text}</p>}
-      </div>
-    );
-  }
-
-  // On a Captain thread: stay invisible until an actionable decision or crew prompt needs input.
+  // On a Captain thread: stay invisible until an actionable decision or adopted crew prompt needs input.
   if (bridge.viewerRole !== 'captain' || !active) return null;
 
   const activeTitle = active.kind === 'decision' ? active.decision.title : active.interaction.title;
@@ -1351,22 +1309,6 @@ function NotesPane({
           </div>
         </details>
       </section>
-
-      {bridge.recentEvents.length > 0 && (
-        <section className="cap-section">
-          <details className="cap-inline-disclosure">
-            <summary>Activity ({bridge.recentEvents.length})</summary>
-            <ul className="cap-event-list">
-              {bridge.recentEvents.map(ev => (
-                <li key={ev.seq} className="cap-event-row">
-                  <span className="cap-mono">#{ev.seq}</span>
-                  <span className="cap-break">{ev.summary}</span>
-                </li>
-              ))}
-            </ul>
-          </details>
-        </section>
-      )}
     </div>
   );
 }
@@ -1454,11 +1396,8 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
   const promoting = panelAction.busyKey === 'promote';
   const pollingPrs = panelAction.busyKey === 'poll';
   const demoting = panelAction.busyKey === 'demote';
-  const adopting = panelAction.busyKey === 'adopt';
   const toolbarNote = panelAction.feedback;
 
-  const [adoptOpen, setAdoptOpen] = useState(false);
-  const [adoptThreadId, setAdoptThreadId] = useState('');
   const [dismissedEffects, setDismissedEffects] = useState<string[]>([]);
 
   const crewTabRef = useRef<HTMLButtonElement>(null);
@@ -1520,18 +1459,6 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
 
   const handlePollPrs = () => panelAction.run('poll', () => rpc.call('pollPrs', {}), { showSuccess: true });
   const handleDemote = () => panelAction.run('demote', () => rpc.call('demote', { captainId: bridge.id }));
-  const handleAdopt = (e: FormEvent) => {
-    e.preventDefault();
-    const target = adoptThreadId.trim();
-    if (!target) return;
-    void panelAction.run('adopt', () => rpc.call('adoptThread', { captainId: bridge.id, threadId: target }), {
-      showSuccess: true,
-      onSuccess: () => {
-        setAdoptThreadId('');
-        setAdoptOpen(false);
-      },
-    });
-  };
 
   const onTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
@@ -1704,36 +1631,8 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
                     aria-label="Filter crew"
                   />
                 )}
-                <button
-                  type="button"
-                  className="cap-ghost-link"
-                  onClick={() => setAdoptOpen(v => !v)}
-                >
-                  {adoptOpen ? 'Cancel' : '+ Adopt'}
-                </button>
               </div>
             </div>
-
-            {adoptOpen && (
-              <form className="cap-inline-form" onSubmit={handleAdopt}>
-                <input
-                  type="text"
-                  className="cap-input"
-                  value={adoptThreadId}
-                  onChange={e => setAdoptThreadId(e.target.value)}
-                  placeholder="Thread ID (thr_…)"
-                  aria-label="Existing thread ID to adopt"
-                />
-                <button
-                  type="submit"
-                  className="cap-btn cap-btn-xs"
-                  data-variant="primary"
-                  disabled={adopting || !adoptThreadId.trim()}
-                >
-                  {adopting ? 'Adopting…' : 'Adopt'}
-                </button>
-              </form>
-            )}
 
             {bridge.items.length === 0 ? (
               <p className="cap-muted">
@@ -1778,32 +1677,6 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
   );
 }
 
-/* ------------------------------- Chat Card ------------------------------- */
-
-function ChatBridgeCard({ attributes, source }: { attributes: Readonly<Record<string, string>>; source: string }) {
-  const id = attributes.id ?? '';
-  if (!captainIdPattern.test(id)) return <code>{source}</code>;
-  return <LoadedChatBridgeCard captainId={id} />;
-}
-
-function LoadedChatBridgeCard({ captainId }: { captainId: string }) {
-  const { bridge } = useBridge({ captainId });
-  const openBridge = useOpenBridge(captainId);
-  if (!bridge) return null;
-  return (
-    <section className="cap-chat-card" aria-label="Captain summary">
-      <div className="cap-chat-card-left">
-        <Icon name="Compass" className="cap-chat-card-icon" aria-hidden />
-        <span className="cap-panel-title">{bridge.title}</span>
-        <span className="cap-muted cap-break">{bridge.statusLine ?? summariseBridge(bridge)}</span>
-      </div>
-      <button type="button" className="cap-btn cap-btn-xs" data-variant="secondary" onClick={() => openBridge()}>
-        Open →
-      </button>
-    </section>
-  );
-}
-
 /* ----------------------------- Registration ----------------------------- */
 
 export default definePluginApp(app => {
@@ -1814,8 +1687,6 @@ export default definePluginApp(app => {
     layout: 'flush',
     component: BridgePanel,
   });
-
-  app.slots.messageDirective({ id: bridgeDirective, component: ChatBridgeCard });
 
   registerThreadHeaderChip(app, {
     id: 'captain-chip',
