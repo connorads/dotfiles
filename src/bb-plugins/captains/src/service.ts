@@ -966,11 +966,12 @@ export function createCaptainService(deps: ServiceDeps) {
 
     try {
       if (effect.kind === 'settle_work') {
+        const existing = store.getWorkItem(captain.id, effect.workKey);
         const res = settleWork({
           captain,
           rawKey: effect.workKey,
           standing: effect.standing,
-          summary: `Human chose "${option.label}"`,
+          ...(existing?.lastSummary ? {} : { summary: `Chosen: ${option.label}` }),
         });
         return res.ok
           ? finishEffect({

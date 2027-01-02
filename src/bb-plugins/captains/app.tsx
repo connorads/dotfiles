@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react';
 import {
   definePluginApp,
@@ -276,12 +277,74 @@ function StatusMark({ standing }: { standing: WorkItemView['standing'] }) {
   );
 }
 
+function formatEffectReceipt(eff: EffectView): { readonly label: string; readonly tone: 'ok' | 'danger' | 'muted' } | null {
+  const tone = eff.state === 'succeeded' ? 'ok' : eff.state === 'failed' || eff.state === 'unknown' ? 'danger' : 'muted';
+  if (eff.state === 'succeeded') {
+    if (eff.kind === 'settle_work') return null;
+    if (eff.kind === 'merge_pr') return { label: 'PR merged', tone };
+    if (eff.kind === 'apply_rule') return { label: 'Instructions updated', tone };
+    if (eff.kind === 'stop_work') return { label: 'Worker stopped', tone };
+    return null;
+  }
+  const kindLabel =
+    eff.kind === 'merge_pr'
+      ? 'PR merge'
+      : eff.kind === 'apply_rule'
+        ? 'Rule update'
+        : eff.kind === 'stop_work'
+          ? 'Stop worker'
+          : eff.kind === 'settle_work'
+            ? 'Settle item'
+            : eff.kind.replace(/_/g, ' ');
+  return {
+    label: eff.state === 'unknown' ? `${kindLabel} status unknown` : `${kindLabel} failed`,
+    tone,
+  };
+}
+
+function Disclosure({
+  label,
+  count,
+  tone,
+  defaultOpen = false,
+  forceOpen,
+  children,
+}: {
+  label: string;
+  count?: number;
+  tone?: 'warn';
+  defaultOpen?: boolean;
+  forceOpen?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  const expanded = forceOpen || open;
+  return (
+    <div className="cap-disclosure">
+      <button
+        type="button"
+        className="cap-disclosure-trigger"
+        data-tone={tone}
+        aria-expanded={expanded}
+        onClick={() => setOpen(v => !v)}
+      >
+        <Icon name={expanded ? 'ChevronDown' : 'ChevronRight'} className="cap-inline-icon" aria-hidden />
+        <span>{label}</span>
+        {count !== undefined && <span className="cap-disclosure-count cap-tabular">{count}</span>}
+      </button>
+      {expanded && children}
+    </div>
+  );
+}
+
 function RuntimeBadge({ item, hideModel }: { item: WorkItemView; hideModel: boolean }) {
-  const parts = [hideModel ? null : (item.model ?? item.provider?.name ?? null), item.reasoning, item.account].filter(Boolean);
-  if (!item.provider && parts.length === 0) return null;
+  const modelPart = hideModel ? null : (item.model ?? item.provider?.name ?? null);
+  const reasoningPart = item.reasoning ? (modelPart ? item.reasoning : `${item.reasoning} effort`) : null;
+  const parts = [modelPart, reasoningPart, item.account].filter((p): p is string => Boolean(p));
+  if (parts.length === 0) return null;
   return (
     <span className="cap-runtime" title={item.model ?? item.provider?.name ?? ''}>
-      {item.provider && (
+      {item.provider && !hideModel && (
         <ProviderIcon
           providerKind="agent"
           provider={{
@@ -289,14 +352,12 @@ function RuntimeBadge({ item, hideModel }: { item: WorkItemView; hideModel: bool
             logoUrl: item.provider.logoUrl,
             icon: item.provider.glyph ? { glyph: item.provider.glyph } : null,
           }}
-          fallback="Compass"
+          fallback="Explore"
           className="cap-runtime-icon"
           aria-hidden
         />
       )}
-      {parts.map((part, i) => (
-        <span key={i}>{part}</span>
-      ))}
+      <span>{parts.join(' · ')}</span>
     </span>
   );
 }
@@ -1050,7 +1111,7 @@ function CaptainHeaderChip({ threadId }: { threadId: string }) {
   if (bridge.viewerRole === 'crew') {
     return (
       <Chip
-        icon={<Icon name="Compass" />}
+        icon={<Icon name="Explore" />}
         aria-label={`Crew thread managed by Captain ${bridge.title}`}
         title={`Managed by Captain ${bridge.title} (${bridge.viewerWorkKey ?? 'crew'})`}
         onClick={() => navigate.toThread(bridge.threadId)}
@@ -1062,7 +1123,7 @@ function CaptainHeaderChip({ threadId }: { threadId: string }) {
 
   return (
     <Chip
-      icon={<Icon name="Compass" />}
+      icon={<Icon name="Explore" />}
       tone={bridge.needsYouCount > 0 ? 'warn' : undefined}
       aria-label={`Captain ${bridge.title} · ${summariseBridge(bridge)}`}
       title={bridge.statusLine ? `${bridge.title}: ${bridge.statusLine}` : summariseBridge(bridge)}
@@ -1087,35 +1148,24 @@ function CrewRow({
   now: number;
   onSelect: () => void;
 }) {
-  const hasSecondaryMeta = Boolean(
-    (!hideModel && (item.model || item.provider))
-    || item.reasoning
-    || item.account
-    || item.quietMs !== null,
-  );
-
   return (
     <li className="cap-crew-item" data-standing={item.standing}>
-      <button type="button" className="cap-crew-row" onClick={onSelect}>
+      <button type="button" className="cap-crew-row" onClick={onSelect} title={`Work key: ${item.key}`}>
         <StatusMark standing={item.standing} />
         <span className="cap-crew-body">
-          <span className="cap-crew-title-group">
-            <span className="cap-crew-title">{item.title}</span>
-            <span className="cap-mono cap-crew-key">{item.key}</span>
-          </span>
+          <span className="cap-crew-title">{item.title}</span>
           {(item.lastError || item.lastSummary) && (
             <span className="cap-crew-sub cap-break" data-tone={item.lastError ? 'danger' : undefined}>
               {item.lastError ?? item.lastSummary}
             </span>
           )}
-          {hasSecondaryMeta && (
-            <span className="cap-crew-meta">
-              <RuntimeBadge item={item} hideModel={hideModel} />
-              {item.quietMs !== null && (
-                <span className="cap-quiet">quiet {Math.round(item.quietMs / 60_000)}m</span>
-              )}
-            </span>
-          )}
+          <span className="cap-crew-meta">
+            <span className="cap-crew-key">{item.key}</span>
+            <RuntimeBadge item={item} hideModel={hideModel} />
+            {item.quietMs !== null && (
+              <span className="cap-quiet">quiet {Math.round(item.quietMs / 60_000)}m</span>
+            )}
+          </span>
         </span>
       </button>
       <div className="cap-crew-aside">
@@ -1161,18 +1211,16 @@ function CrewBucket({
   );
   if (collapsible) {
     return (
-      <details className="cap-bucket" open={defaultOpen}>
-        <summary className="cap-bucket-label" data-tone={tone}>
-          {label} <span className="cap-tabular">{items.length}</span>
-        </summary>
+      <Disclosure label={label} count={items.length} tone={tone} defaultOpen={defaultOpen}>
         {list}
-      </details>
+      </Disclosure>
     );
   }
   return (
-    <div className="cap-bucket">
+    <div className="cap-disclosure">
       <div className="cap-bucket-label" data-tone={tone}>
-        {label} <span className="cap-tabular">{items.length}</span>
+        <span>{label}</span>
+        <span className="cap-disclosure-count cap-tabular">{items.length}</span>
       </div>
       {list}
     </div>
@@ -1219,10 +1267,9 @@ function CrewInspector({
       <div className="cap-inspector-meta">
         <p className="cap-inspector-text cap-break">{item.doneWhen}</p>
         {item.proof && (
-          <details className="cap-inline-disclosure">
-            <summary>Worker report</summary>
+          <Disclosure label="Worker report">
             <Markdown content={item.proof} className="cap-markdown" />
-          </details>
+          </Disclosure>
         )}
         <div className="cap-inspector-controls">
           <PrLink item={item} />
@@ -1436,8 +1483,7 @@ function NotesPane({
       </section>
 
       <section className="cap-section">
-        <details className="cap-inline-disclosure" open={rulesDirty || rulesStale}>
-          <summary>Instructions</summary>
+        <Disclosure label="Instructions" forceOpen={rulesDirty || rulesStale}>
           <div className="cap-disclosure-body">
             {rulesStale && (
               <div className="cap-conflict-bar" role="status">
@@ -1495,7 +1541,7 @@ function NotesPane({
               </div>
             )}
           </div>
-        </details>
+        </Disclosure>
       </section>
     </div>
   );
@@ -1523,12 +1569,16 @@ function DecisionHistory({
 
   return (
     <section className="cap-section">
-      <details className="cap-inline-disclosure">
-        <summary>Resolved ({closed.length})</summary>
+      <Disclosure label="Resolved" count={closed.length}>
         <ul className="cap-history-list">
           {closed.map(d => {
             const chosen = d.options.find(o => o.id === d.answeredOptionId);
-            const linkedEffects = effectsByDecision.get(d.id) ?? [];
+            const linkedEffects = (effectsByDecision.get(d.id) ?? [])
+              .map(eff => ({ eff, formatted: formatEffectReceipt(eff) }))
+              .filter(
+                (entry): entry is { eff: EffectView; formatted: NonNullable<ReturnType<typeof formatEffectReceipt>> } =>
+                  entry.formatted !== null,
+              );
             return (
               <li key={d.id} className="cap-history-row">
                 <div className="cap-history-top">
@@ -1537,16 +1587,11 @@ function DecisionHistory({
                 </div>
                 {chosen && <div className="cap-muted">{chosen.label}</div>}
                 {d.answeredNote && <div className="cap-muted cap-break">{d.answeredNote}</div>}
-                {linkedEffects.map(eff => (
+                {linkedEffects.map(({ eff, formatted }) => (
                   <div key={eff.id} className="cap-history-effect">
-                    <span
-                      className="cap-stat"
-                      data-tone={
-                        eff.state === 'succeeded' ? 'ok' : eff.state === 'failed' || eff.state === 'unknown' ? 'danger' : 'muted'
-                      }
-                    >
+                    <span className="cap-stat" data-tone={formatted.tone}>
                       <i aria-hidden="true" />
-                      {eff.kind}: {eff.state}
+                      {formatted.label}
                     </span>
                     {eff.error && <span className="cap-alert cap-break">{eff.error}</span>}
                   </div>
@@ -1555,7 +1600,7 @@ function DecisionHistory({
             );
           })}
         </ul>
-      </details>
+      </Disclosure>
     </section>
   );
 }
@@ -1612,7 +1657,7 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
 
     return (
       <section className="cap-panel cap-empty-state" aria-label="Captain">
-        <Icon name="Compass" className="cap-empty-icon" aria-hidden />
+        <Icon name="Explore" className="cap-empty-icon" aria-hidden />
         <h3 className="cap-empty-title">Make this thread a Captain</h3>
         <p className="cap-muted">
           Delegate parallel worktree threads, keep PR checks quiet, and surface only decisions that need you.
@@ -1691,9 +1736,7 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
         </div>
         {(bridge.statusLine || bridge.sharedModel) && (
           <p className="cap-status-line cap-break">
-            {bridge.statusLine}
-            {bridge.statusLine && bridge.sharedModel ? ' · ' : ''}
-            {bridge.sharedModel && <span className="cap-mono">{bridge.sharedModel}</span>}
+            {[bridge.statusLine, bridge.sharedModel].filter(Boolean).join(' · ')}
           </p>
         )}
         <div className="cap-tabs" role="tablist" aria-label="Captain views" onKeyDown={onTabKeyDown}>
@@ -1710,6 +1753,7 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
             }}
           >
             Crew
+            <span className="cap-tab-count cap-tabular">{bridge.liveCrewCount}/{bridge.maxCrew}</span>
             {bridge.needsYouCount > 0 && <span className="cap-dot-warn" aria-label={`${bridge.needsYouCount} needing attention`} />}
           </button>
           <button
@@ -1765,15 +1809,18 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
                     Dismiss
                   </button>
                 </div>
-                {failedEffects.map(eff => (
-                  <div key={eff.id} className="cap-history-effect">
-                    <span className="cap-stat" data-tone="danger">
-                      <i aria-hidden="true" />
-                      {eff.kind}: {eff.state}
-                    </span>
-                    <span className="cap-break">{eff.error ?? 'Check before retrying.'}</span>
-                  </div>
-                ))}
+                {failedEffects.map(eff => {
+                  const formatted = formatEffectReceipt(eff);
+                  return (
+                    <div key={eff.id} className="cap-history-effect">
+                      <span className="cap-stat" data-tone="danger">
+                        <i aria-hidden="true" />
+                        {formatted?.label ?? eff.kind}
+                      </span>
+                      <span className="cap-break">{eff.error ?? 'Check before retrying.'}</span>
+                    </div>
+                  );
+                })}
               </div>
             </section>
           )}
@@ -1803,23 +1850,18 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
           )}
 
           <section className="cap-section">
-            <div className="cap-section-head">
-              <h4 className="cap-section-title">
-                Crew <span className="cap-tabular">{bridge.liveCrewCount}/{bridge.maxCrew}</span>
-              </h4>
-              <div className="cap-section-controls">
-                {(bridge.items.length >= 8 || query.length > 0) && (
-                  <input
-                    type="search"
-                    className="cap-input cap-search"
-                    value={query}
-                    onChange={e => setQuery(e.target.value)}
-                    placeholder="Filter…"
-                    aria-label="Filter crew"
-                  />
-                )}
+            {(bridge.items.length >= 8 || query.length > 0) && (
+              <div className="cap-section-head">
+                <input
+                  type="search"
+                  className="cap-input cap-search"
+                  value={query}
+                  onChange={e => setQuery(e.target.value)}
+                  placeholder="Filter crew…"
+                  aria-label="Filter crew"
+                />
               </div>
-            </div>
+            )}
 
             {bridge.items.length === 0 ? (
               <p className="cap-muted">
@@ -1870,7 +1912,7 @@ export default definePluginApp(app => {
   app.slots.experimental_tab({
     ...bridgeTab,
     title: 'Captain',
-    icon: 'Compass',
+    icon: 'Explore',
     layout: 'flush',
     component: BridgePanel,
   });

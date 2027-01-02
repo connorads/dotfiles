@@ -7,7 +7,7 @@
   "bb": {
     "name": "Captains",
     "description": "Long-lived Captain orchestrators managing isolated crew threads, a durable work ledger, decision cards, and injection-safe PR watches.",
-    "branding": { "icon": "Compass" },
+    "branding": { "icon": "Explore" },
     "server": "./server.ts",
     "app": "./app.tsx"
   },

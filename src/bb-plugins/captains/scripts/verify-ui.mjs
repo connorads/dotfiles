@@ -93,7 +93,7 @@ const paths = {
   ChevronUp: 'm18 15-6-6-6 6',
   ChevronLeft: 'm15 18-6-6 6-6',
   ChevronRight: 'm9 18 6-6-6-6',
-  Compass: 'M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm3.5 6.5-2 5-5 2 2-5 5-2Z',
+  Explore: 'M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm3.5 6.5-2 5-5 2 2-5 5-2Z',
   Check: 'M20 6 9 17l-5-5',
 };
 const Icon = ({ name, className, fallback, ...rest }) =>
@@ -143,7 +143,26 @@ const makeBridge = mode => ({
   id: 'cap_0123456789ab', threadId: 'thr_c', title: 'Release Captain', statusLine: 'Waiting on PR #42',
   demoted: false, maxCrew: 6, liveCrewCount: 2, needsYouCount: 2, viewerRole: 'captain', viewerWorkKey: null,
   sharedModel: 'claude-opus-5.6',
-  items: [
+  items: mode === 'panel-settled' ? [
+    {
+      key: 'docs', title: 'Audit README surfaces', doneWhen: 'README matches current UI', isolation: 'reuse',
+      baseBranch: null, threadId: 'thr_w1', threadState: 'idle', workState: 'settled', standing: 'ready',
+      bucket: 'done', needsYou: false, quietMs: null, lastSummary: 'README matches the current plugin surfaces with Goals and Worker Bar removed.',
+      proof: 'Verified README.md', lastError: null, reviewRounds: 0, prState: 'none',
+      prUrl: null, prNumber: null, prHeadSha: null, prIsDraft: false, prChecksStatus: 'unknown', prMergeable: 'unknown',
+      provider: { id: 'acp-antigravity', name: 'Gemini', logoUrl: null, glyph: null }, model: 'Gemini Neon',
+      reasoning: 'high', account: null, createdAt: now - 300_000, updatedAt: now - 180_000,
+    },
+    {
+      key: 'scripts', title: 'Audit package scripts', doneWhen: 'All 4 scripts verified', isolation: 'reuse',
+      baseBranch: null, threadId: 'thr_w2', threadState: 'idle', workState: 'settled', standing: 'ready',
+      bucket: 'done', needsYou: false, quietMs: null, lastSummary: 'package.json defines test, typecheck, build, and verify:ui scripts cleanly.',
+      proof: 'Verified package.json', lastError: null, reviewRounds: 0, prState: 'none',
+      prUrl: null, prNumber: null, prHeadSha: null, prIsDraft: false, prChecksStatus: 'unknown', prMergeable: 'unknown',
+      provider: { id: 'acp-antigravity', name: 'Gemini', logoUrl: null, glyph: null }, model: 'Gemini Neon',
+      reasoning: 'high', account: null, createdAt: now - 360_000, updatedAt: now - 240_000,
+    },
+  ] : [
     {
       key: 'auth-pr', title: 'Fix auth token refresh', doneWhen: 'Auth tests pass', isolation: 'worktree',
       baseBranch: 'main', threadId: 'thr_w1', threadState: 'idle', workState: 'reported', standing: 'needs',
@@ -164,8 +183,18 @@ const makeBridge = mode => ({
       reasoning: null, account: null, createdAt: now - 300_000, updatedAt: now - 30_000,
     },
   ],
-  decisions: mode === 'radio' ? [radioDec] : [dec('d1'), dec('d2', { workKey: 'readme', title: 'Apply CREW.md update?', changeFacts: null, options: [opt('approve', 'Apply update', { recommended: true, effectKind: 'apply_rule', effectSummary: 'Updates crew instructions' }), opt('keep', 'Keep current', { declines: true })] })],
-  interactions: [], interactionsError: null, recentEffects: [],
+  decisions: mode === 'radio'
+    ? [radioDec]
+    : mode === 'panel-settled'
+      ? [
+          { ...dec('d_done1', { workKey: 'docs', title: 'Pick next cleanup target?', status: 'answered', answeredOptionId: 'pr-test', answeredAt: now - 240_000, changeFacts: null, options: [opt('pr-test', 'Test real PR watch')] }) },
+          { ...dec('d_done2', { workKey: 'scripts', title: 'Add verify:ui to CI workflow?', status: 'answered', answeredOptionId: 'keep', answeredAt: now - 240_000, changeFacts: null, options: [opt('keep', 'Keep local only', { effectKind: 'settle_work' })] }) },
+        ]
+      : [dec('d1'), dec('d2', { workKey: 'readme', title: 'Apply CREW.md update?', changeFacts: null, options: [opt('approve', 'Apply update', { recommended: true, effectKind: 'apply_rule', effectSummary: 'Updates crew instructions' }), opt('keep', 'Keep current', { declines: true })] })],
+  interactions: [], interactionsError: null,
+  recentEffects: mode === 'panel-settled'
+    ? [{ id: 'eff_1', decisionId: 'd_done2', workKey: 'scripts', kind: 'settle_work', state: 'succeeded', error: null, updatedAt: now - 240_000 }]
+    : [],
   rulesCaptain: 'Default captain rules', rulesCrew: 'Default crew rules', rulesRevision: 1,
   memory: '- Use pnpm test', memoryRevision: 1, memoryMaxChars: 12000,
 });
@@ -235,7 +264,7 @@ import('/app.js').then(mod => {
   const lab = t => h('p', { className: 'text-xs text-subtle-foreground mb-1 mt-3' }, t);
   const composer = h('textarea', { id: 'composer', className: 'w-full rounded-lg border border-border bg-surface-raised p-3 text-xs', rows: 2, placeholder: 'Message Captain…' });
   const root = ReactDOMClient.createRoot(document.getElementById('app'));
-  if (mode === 'panel') {
+  if (mode === 'panel' || mode === 'panel-settled') {
     root.render(h('div', { style: { height: 640, width: 400, border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden' } }, h(Panel, { threadId: 'thr_c' })));
   } else if (mode === 'cmp') {
     root.render(h('div', null, lab('CAPTAINS (rebuilt native anatomy)'), h('div', { id: 'cap' }, h(Banner)), lab('NATIVE BB 0.52.0 approval reference'), h(NativeApproval)));
@@ -386,10 +415,14 @@ try {
   for (const { name, query, vp } of [
     { name: 'radio-4opt.png', query: '?m=radio&t=dark', vp: { width: 752, height: 500 } },
     { name: 'panel-400.png', query: '?m=panel&t=dark', vp: { width: 424, height: 664 } },
+    { name: 'panel-settled.png', query: '?m=panel-settled&t=dark', vp: { width: 424, height: 664 } },
   ]) {
     const p = await browser.newPage({ viewport: vp, deviceScaleFactor: 2 });
     await p.goto(`${base}/${query}`);
     await p.waitForFunction(() => globalThis.ready, null, { timeout: 10_000 });
+    if (name === 'panel-settled.png') {
+      await p.getByRole('button', { name: /Resolved/ }).click();
+    }
     const overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.equal(overflow, 0, `Overflow on ${name}: ${overflow}px`);
     await p.screenshot({ path: path.join(OUT_DIR, name), fullPage: true });
