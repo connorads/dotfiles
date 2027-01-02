@@ -122,18 +122,18 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: support contributing environment variables across all providers (e.g. a wildcard or `experimental_contributeAllProvidersEnv`), or fail fast rather than blocking when `sdk.providers.list()` is called before plugin startup settles.
 - Evidence: BB 0.51.0 `start-server.js` (`listSystemProviderInfos`, `startServerPlugins`, `providerEnvResolvers`), [providers.ts](../aws/src/providers.ts), @thread:thr_3t98xt2v72
 
-### No title provenance or rename lifecycle event
+### Title regeneration overwrites a manual rename made while inference is pending
 
 - Found: 2026-12-02, auto-retitle, BB 0.50.1, SDK 0.6.132
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: open
-- Category: sdk-gap
-- Upstream: none
-- Wanted: regenerate a fork's inherited title once without overwriting a title the user edited by hand.
-- Gap: `ThreadResponse` has no `titleSource` (`auto` | `manual` | `explicit`) field, and `bb.events.on` emits no `thread.renamed` event.
-- Workaround: [auto-retitle](../auto-retitle/server.ts) records a fork's `thread.title` in `bb.storage.kv` on `thread.created` and skips regeneration if `thread.title` differs when its first user turn finishes. A fork created without a title cannot distinguish a manual rename during turn 1 from BB's async initial title generation.
-- Ask: expose `titleSource` on `ThreadResponse` (or pass a `preserveManual` option to `threads.experimental_regenerateTitle`) and emit a `thread.renamed` lifecycle event.
-- Evidence: `start-server.js` `regenerateThreadTitle` and `threadSchema`; [decide.ts](../auto-retitle/src/decide.ts)
+- Verified: 2027-01-02, BB main 84723544 (observed)
+- Status: tracked
+- Category: app-bug
+- Upstream: exact [#10899](https://github.com/get-bb/bb/issues/10899)
+- Wanted: regenerate a thread title without overwriting a rename made while inference is pending.
+- Gap: `regenerateThreadTitle` compares only against the pre-request snapshot and calls `updateThread` by ID without re-reading SQLite, so a concurrent `PATCH /api/v1/threads/:id` rename during inference is overwritten and synced to the provider. (Dropped the broader `titleSource` and `thread.renamed` SDK ask after adversarial review.)
+- Workaround: [auto-retitle](../auto-retitle/server.ts) records a fork's `thread.title` in `bb.storage.kv` on `thread.created` and skips regeneration if `thread.title` changed before turn 1 finishes.
+- Ask: apply a regenerated title only when the stored title still matches the value read at request start, skipping provider sync on mismatch.
+- Evidence: `apps/server/src/services/threads/title-generation.ts:436-475`; HTTP race repro in `thread-title-regeneration.test.ts`; [decide.ts](../auto-retitle/src/decide.ts)
 
 ### Plugins cannot contribute dynamic skills to the `/` menu
 
@@ -356,18 +356,18 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: a workflow worker accessory slot with `{ runId, childThreadId }`, or stable DOM attributes for both IDs.
 - Evidence: `claude-profiles/ui/badges/workflows.ts`, @thread:thr_m6h4c8ja5e
 
-### Workflow running calls have no live timing
+### Workflow running calls have no live elapsed timer
 
 - Found: 2026-10-23, workflow-timers, SDK 0.6.37
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (observed)
-- Status: partial
+- Verified: 2027-01-02, BB main 84723544 (observed)
+- Status: tracked
 - Category: sdk-gap
-- Upstream: none
-- Wanted: See how long a running workflow agent has run, and whether it has stalled.
-- Gap: Run headers and the composer banner now tick every second, in both 0.52.1 and main. Running worker rows still show no elapsed time. The stored activity time stays at the start time while the worker is active.
-- Workaround: [timers.ts](../workflow-timers/timers.ts) appends a ticking timer to running preview rows. [bridge.tsx](../workflow-timers/bridge.tsx) reads the latest worker thread event through `sdk.threads.events.list` for a quiet label. Rows join to calls by unique label, as in the worker row accessories entry.
-- Ask: Render a live elapsed timer on running call rows and the run header. Add a `lastActivityAt` per call, updated from child thread events.
-- Evidence: Workflows `app.js` call row renders duration only when `startedAt` and `finishedAt` are set; `server.js` `last_activity_at` writes.
+- Upstream: exact [#10900](https://github.com/get-bb/bb/issues/10900)
+- Wanted: see how long each running workflow agent has been running across preview, composer card, and panel.
+- Gap: Run headers and the composer banner tick every second (#6418), and each call's `startedAt` already reaches the client, yet `buildSharedWorkflowView` sets `durationMs: undefined` whenever `finishedAt` is `null` so running call rows render no elapsed time. (Dropped `lastActivityAt` and stall tracking after adversarial review; #826 deliberately removed the stall timeout.)
+- Workaround: [timers.ts](../workflow-timers/timers.ts) appends a ticking timer to running inline preview rows via DOM queries and a `MutationObserver`.
+- Ask: tick running workflow agent rows once a second on the client from `startedAt` in the finished-duration slot across preview, composer card, and panel, freezing when `finishedAt` is set.
+- Evidence: `plugins/workflows/src/app.tsx:348-351`, `packages/shared-ui/src/components/ui/workflow-progress.tsx:170-173`, vitest repro in `plugins/workflows/src/app.test.tsx`
 
 ### Workflow worker approvals reach nobody
 
@@ -749,15 +749,15 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 ### Queued-message composer editor rejects `setSelection`
 
 - Found: 2026-10-12, model-favourites spike, BB 0.46.0, SDK 0.6.37
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: open
+- Verified: 2027-01-02, BB main 84723544 (observed)
+- Status: tracked
 - Category: sdk-gap
-- Upstream: none
+- Upstream: exact [#10898](https://github.com/get-bb/bb/issues/10898)
 - Wanted: Update model, reasoning, service tier, or permission mode programmatically while editing a queued message.
-- Gap: BB's queued-message editor renders live model, reasoning, service-tier, and permission pickers and the server accepts those updates, but the plugin composer handle exposes no writer so `setSelection` always rejects with `This composer has no pickers to set.`. (Ignoring unsupported fields in `setSelection` is documented and detectable from the returned selection.)
+- Gap: BB's queued-message editor renders live model, reasoning, service-tier, and permission pickers and exposes `getSelection`, yet `queuedMessagePluginComposerHost` omits `setSelection` so `experimental_setSelection` rejects with `This composer has no pickers to set.`.
 - Workaround: Use `sdk.threads.queuedMessages.update` to modify the stored row directly, though it does not update the open editor's live state.
 - Ask: Wire `setSelection` to the queued-message editor's live picker state.
-- Evidence: `spikes/model-favourites`, BB `0.52.1` / `main` queued-message composer handle
+- Evidence: `apps/app/src/views/thread-detail/ThreadDetailPromptArea.tsx:2009-2050`, `packages/plugin-sdk/src/internal/composer-handle.ts:301`, vitest repro in `ThreadDetailPromptArea.test.tsx`
 
 ### Native context detail has no public popup extension
 
