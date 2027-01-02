@@ -138,6 +138,7 @@ const bridge = z.object({
   items: z.array(workItem),
   decisions: z.array(decision),
   interactions: z.array(relayedInteraction),
+  interactionsError: z.string().nullable(),
   goals: z.array(goal),
   recentEvents: z.array(event),
   recentEffects: z.array(effect),

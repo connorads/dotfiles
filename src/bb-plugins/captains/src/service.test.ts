@@ -31,6 +31,7 @@ function makeHarness() {
   let onBeforeSpawn: (() => Promise<void>) | null = null;
   let onBeforeFetchSnapshot: ((url: string) => Promise<void>) | null = null;
   let failNextWake = false;
+  let interactionListError: string | null = null;
   const observed = new Map<string, ObservedThread>();
   const pendingInteractions = new Map<string, Array<{
     interactionId: string;
@@ -80,7 +81,8 @@ function makeHarness() {
       return spawned.find(s => s.workKey === workKey)?.id ?? null;
     },
     async listPendingInteractions(threadId) {
-      return pendingInteractions.get(threadId) ?? [];
+      if (interactionListError) return { ok: false, error: interactionListError };
+      return { ok: true, interactions: pendingInteractions.get(threadId) ?? [] };
     },
     async respondInteraction(threadId, interactionId) {
       const list = pendingInteractions.get(threadId) ?? [];
@@ -143,6 +145,9 @@ function makeHarness() {
     },
     setFailNextWake: (shouldFail: boolean) => {
       failNextWake = shouldFail;
+    },
+    setInteractionListError: (err: string | null) => {
+      interactionListError = err;
     },
     setMergeFailure: (err: string | null, unknown = false) => {
       mergeShouldFail = err ? { error: err, unknown } : null;
@@ -841,6 +846,60 @@ describe('CaptainService acceptance invariants', () => {
     assert.equal(h.wakes.filter(w => w.threadId === crewId).length, 1); // STILL 1 - crew was NOT woken!
     await h.service.flushCaptain(captainId);
     assert.ok(h.wakes.some(w => w.threadId === capThread && w.text.includes('[Paused item]')));
+    h.service.dispose();
+  });
+
+  it('skips duplicate idle digest after settlement, clears standing on new blocker, isolates HUMAN provenance, and surfaces failed interaction reads', async () => {
+    const h = makeHarness();
+    const capThread = 'thr_cap_17' as ThreadId;
+    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'Standing' });
+    const captainId = prom.data!.captainId as CaptainId;
+
+    await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch', workKey: 's1', title: 'S1', doneWhen: 'ok', prompt: 'work',
+    });
+    const crewId = h.spawned[0]!.id;
+
+    // 1) Report -> settle -> idle MUST produce ONE digest, not two!
+    h.service.executeCrewReport(crewId, { outcome: 'done', summary: 'Finished S1' });
+    await h.service.flushCaptain(captainId);
+    assert.equal(h.wakes.length, 1);
+
+    await h.service.executeCaptainTool(capThread, { action: 'settle', workKey: 's1', standing: 'resolved' });
+    h.service.onThreadIdle(crewId, 'All done');
+    h.advance(10_000);
+    await h.service.flushCaptain(captainId);
+    assert.equal(h.wakes.length, 1);
+
+    // 2) Settled & idle item frees its crew slot!
+    const vIdle = await h.service.viewForThread(capThread);
+    assert.equal(vIdle?.liveCrewCount, 0);
+
+    // 3) New blocker after settlement clears resolved standing and surfaces cleanly!
+    h.service.executeCrewReport(crewId, { outcome: 'blocked', summary: 'Need DB secret' });
+    const vBlocked = await h.service.viewForThread(capThread);
+    assert.notEqual(vBlocked?.items[0]?.standing, 'resolved');
+
+    // 4) Provenance: [HUMAN] tag must NOT contain agent-authored option.follows prose
+    const dec = await h.service.executeCaptainTool(capThread, {
+      action: 'decide',
+      workKey: 's1',
+      title: 'Check provenance',
+      summary: 'Pick one',
+      options: [{ id: 'ok', label: 'Proceed', follows: 'AGENT_PROSE_SECRET_TOKEN' }],
+    });
+    await h.service.answerDecision({
+      captainId, decisionId: dec.data!.decisionId as DecisionId, expectedRevision: 1, optionId: 'ok', note: 'Human note',
+    });
+    await h.service.flushCaptain(captainId);
+    const lastDigest = h.wakes.at(-1)!.text;
+    assert.match(lastDigest, /\[HUMAN\].*Proceed.*Human note/);
+    assert.equal(lastDigest.includes('AGENT_PROSE_SECRET_TOKEN'), false);
+
+    // 5) Failed listPendingInteractions surfaces interactionsError on Bridge view
+    h.setInteractionListError('BB RPC offline');
+    const vErr = await h.service.viewForThread(capThread);
+    assert.match(vErr?.interactionsError ?? '', /Could not load requests.*BB RPC offline/);
     h.service.dispose();
   });
 });

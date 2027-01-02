@@ -202,9 +202,11 @@ export function findNewlyQuietCrew(items: readonly WorkItem[], now: number): rea
   });
 }
 
-/** Counts live (non-dropped, non-resolved, non-gone) crew slots against maxCrew. */
+/** Counts live crew slots against maxCrew; settled items free their slot once idle. */
 export function countLiveCrew(items: readonly WorkItem[]): number {
-  return items.filter(
-    i => i.workState !== 'dropped' && i.workState !== 'settled' && i.threadState !== 'gone',
-  ).length;
+  return items.filter(i => {
+    if (i.workState === 'dropped' || i.threadState === 'gone') return false;
+    if (i.workState === 'settled') return i.threadState === 'active' || i.threadState === 'spawning';
+    return true;
+  }).length;
 }

@@ -1867,6 +1867,14 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
         <CrewInspector bridge={bridge} item={inspected} rpc={rpc} onBack={() => setSelectedWorkKey(null)} />
       ) : (
         <div className="cap-scroll">
+          {bridge.interactionsError && (
+            <section className="cap-section" aria-label="Pending request load error">
+              <div className="cap-receipt-banner" role="alert">
+                <span className="cap-break">{bridge.interactionsError}</span>
+              </div>
+            </section>
+          )}
+
           {failedEffects.length > 0 && (
             <section className="cap-section" aria-label="Recent host action failures">
               <div className="cap-receipt-banner" role="alert">

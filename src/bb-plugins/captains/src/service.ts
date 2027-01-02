@@ -81,7 +81,10 @@ export interface AgentsPort {
   readOutput(threadId: ThreadId): Promise<string | null>;
   observe(threadId: ThreadId): Promise<ObservedThread>;
   findCrewByWorkKey(captainId: CaptainId, workKey: WorkKey): Promise<ThreadId | null>;
-  listPendingInteractions(threadId: ThreadId): Promise<readonly Omit<RelayedInteractionView, 'workKey' | 'workTitle'>[]>;
+  listPendingInteractions(threadId: ThreadId): Promise<
+    | { readonly ok: true; readonly interactions: readonly Omit<RelayedInteractionView, 'workKey' | 'workTitle'>[] }
+    | { readonly ok: false; readonly error: string }
+  >;
   respondInteraction(
     threadId: ThreadId,
     interactionId: string,
@@ -1083,8 +1086,15 @@ export function createCaptainService(deps: ServiceDeps) {
       kind: 'decision_answered',
       workKey: decision.workKey,
       urgent: true,
-      summary: `User answered "${decision.title}" -> "${option.label}" (${option.follows})${note ? ` · note: ${note}` : ''}.${effectNote}`,
-      payload: { decisionId: decision.id, optionId: option.id, note, effectFailure },
+      summary: `User answered "${decision.title}" -> "${option.label}"${note ? ` · note: ${note}` : ''}`,
+      payload: {
+        decisionId: decision.id,
+        optionId: option.id,
+        choiceLabel: option.label,
+        note,
+        effectNote: effectNote.trim() || null,
+        effectFailure,
+      },
     });
 
     if (effectFailure) {
@@ -1435,6 +1445,7 @@ export function createCaptainService(deps: ServiceDeps) {
     const prPatch = input.prUrl ? buildPrWatchPatch(item, input.prUrl) : {};
     store.updateWorkItem(captain.id, item.key, {
       workState: input.outcome === 'progress' ? 'open' : 'reported',
+      declaredStanding: null,
       lastSummary: input.summary,
       ...prPatch,
       ...(input.proof ? { proof: input.proof } : {}),
@@ -1483,6 +1494,7 @@ export function createCaptainService(deps: ServiceDeps) {
     const ts = now();
     store.updateWorkItem(item.captainId, item.key, {
       threadState: 'active',
+      declaredStanding: null,
       lastActiveAt: ts,
       lastError: null,
       updatedAt: ts,
@@ -1495,13 +1507,15 @@ export function createCaptainService(deps: ServiceDeps) {
     if (!item || item.workState === 'dropped') return;
     const ts = now();
     const alreadyReported = item.workState === 'reported' && item.updatedAt >= (item.lastActiveAt ?? 0);
+    const alreadySettled = item.workState === 'settled' && item.settledAt !== null && item.settledAt >= (item.lastActiveAt ?? 0);
+    const quietFinish = alreadyReported || alreadySettled;
     store.updateWorkItem(item.captainId, item.key, {
       threadState: 'idle',
-      ...(lastAssistantText && !alreadyReported ? { lastSummary: lastAssistantText.slice(0, 1200) } : {}),
+      ...(lastAssistantText && !quietFinish ? { lastSummary: lastAssistantText.slice(0, 1200) } : {}),
       workState: item.workState === 'settled' ? 'settled' : 'reported',
       updatedAt: ts,
     });
-    if (alreadyReported) {
+    if (quietFinish) {
       changed(item.captainId);
       return;
     }
@@ -1897,14 +1911,23 @@ export function createCaptainService(deps: ServiceDeps) {
     }));
 
     // Re-read live BB pending interactions per crew thread (BB owns interaction truth!)
+    const interactionErrors: string[] = [];
     const interactionLists = await Promise.all(
       rawItems
         .filter(i => i.threadId && i.threadState !== 'gone' && i.workState !== 'dropped')
         .map(async item => {
-          const pending = await agents.listPendingInteractions(item.threadId!).catch(() => []);
-          return pending.map<RelayedInteractionView>(p => ({ ...p, workKey: item.key, workTitle: item.title }));
+          const res = await agents
+            .listPendingInteractions(item.threadId!)
+            .catch(err => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
+          if (!res.ok) {
+            interactionErrors.push(`${item.key}: ${res.error}`);
+            return [];
+          }
+          return res.interactions.map<RelayedInteractionView>(p => ({ ...p, workKey: item.key, workTitle: item.title }));
         }),
     );
+    const interactionsError =
+      interactionErrors.length > 0 ? `Could not load requests (${interactionErrors.join('; ')})` : null;
     const interactions = interactionLists.flat().sort((a, b) => a.createdAt - b.createdAt);
     const pendingInteractionThreads = new Set(interactions.map(i => i.threadId));
     const openDecisionWorkKeys = new Set(openDecisions.map(d => d.workKey).filter((k): k is WorkKey => k !== null));
@@ -2017,6 +2040,7 @@ export function createCaptainService(deps: ServiceDeps) {
       items: itemViews,
       decisions: decisionViews,
       interactions,
+      interactionsError,
       goals: goalViews,
       recentEvents: recentEvents.map(e => ({
         seq: e.seq,

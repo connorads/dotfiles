@@ -298,11 +298,12 @@ export default function plugin(bb: BbPluginApi) {
           : isRecord(res) && Array.isArray(res.interactions)
             ? res.interactions
             : [];
-        return items
+        const interactions = items
           .map(item => parsePendingInteraction(threadId, item))
           .filter((x): x is Omit<RelayedInteractionView, 'workKey' | 'workTitle'> => x !== null);
-      } catch {
-        return [];
+        return { ok: true, interactions };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
     },
 

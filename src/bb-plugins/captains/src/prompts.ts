@@ -78,9 +78,19 @@ export function renderWakeDigest(params: {
   ];
 
   for (const event of events) {
-    const tag = event.kind === 'decision_answered' || event.kind === 'crew_human_message' ? '[HUMAN]' : '[UNTRUSTED REPORT]';
     const keyTag = event.workKey ? ` (${event.workKey})` : '';
     const urgentTag = event.urgent ? ' [URGENT]' : '';
+    if (event.kind === 'decision_answered') {
+      const choice = typeof event.payload.choiceLabel === 'string' ? event.payload.choiceLabel : event.summary;
+      const note = typeof event.payload.note === 'string' && event.payload.note ? ` · note: ${event.payload.note}` : '';
+      const hostNote = typeof event.payload.effectNote === 'string' && event.payload.effectNote ? event.payload.effectNote : '';
+      lines.push(`- #${event.seq} [HUMAN]${urgentTag} decision_answered${keyTag}: chose "${choice}"${note}`);
+      if (hostNote) {
+        lines.push(`  [HOST] ${hostNote.trim()}`);
+      }
+      continue;
+    }
+    const tag = event.kind === 'crew_human_message' ? '[HUMAN]' : '[UNTRUSTED REPORT]';
     lines.push(`- #${event.seq} ${tag}${urgentTag} ${event.kind}${keyTag}: ${event.summary}`);
   }
 
