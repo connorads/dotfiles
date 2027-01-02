@@ -151,3 +151,29 @@ test('logs a warning and does not retry when title regeneration fails', async ()
   await h.emit('thread.idle', { thread: fork });
   assert.deepEqual(h.regenerated, []);
 });
+
+test('ignores null-title and explicit-title forks on creation and idle', async () => {
+  const h = createHarness();
+  const nullFork = makeThread({ id: 'thr_null', title: null, originKind: 'fork', originPluginId: 'fork' });
+  const explicitFork = makeThread({ id: 'thr_exp', title: 'Custom fork', originKind: 'fork', originPluginId: 'fork' });
+
+  await h.emit('thread.created', { thread: nullFork });
+  await h.emit('thread.created', { thread: explicitFork });
+  assert.equal(h.kv.size, 0);
+
+  h.setLatestEvent(makeTurnEvent(2, 'Work'));
+  await h.emit('thread.idle', { thread: { ...nullFork, title: 'Renamed by user' } });
+  await h.emit('thread.idle', { thread: explicitFork });
+  assert.deepEqual(h.regenerated, []);
+});
+
+test('clears KV and skips regeneration when a fork is renamed before idle', async () => {
+  const h = createHarness();
+  await h.emit('thread.created', { thread: fork });
+  assert.equal(h.kv.has('thread:thr_fork'), true);
+
+  h.setLatestEvent(makeTurnEvent(2, 'Work'));
+  await h.emit('thread.idle', { thread: { ...fork, title: 'Manual title' } });
+  assert.deepEqual(h.regenerated, []);
+  assert.equal(h.kv.size, 0);
+});

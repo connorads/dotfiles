@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   decideOnIdle,
+  isNumberedForkTitle,
   isUserTurn,
   isVisibleFork,
   parseState,
@@ -32,6 +33,7 @@ test('accepts visible forks and rejects every other thread', () => {
   assert.equal(isVisibleFork(fork), true);
   assert.equal(isVisibleFork({ ...fork, originPluginId: 'fork' }), true);
   assert.equal(isVisibleFork({ ...fork, title: null }), true);
+  assert.equal(isVisibleFork({ ...fork, title: 'Renamed fork' }), true);
 
   assert.equal(isVisibleFork({ ...fork, visibility: 'hidden' }), false);
   assert.equal(isVisibleFork({ ...fork, originPluginId: 'side-chat' }), false);
@@ -39,9 +41,23 @@ test('accepts visible forks and rejects every other thread', () => {
   assert.equal(isVisibleFork({ ...fork, originKind: null, title: null }), false);
 });
 
-test('regenerates after the first user turn when the inherited title is unchanged', () => {
+test('isNumberedForkTitle matches BB numbered fork prefixes only', () => {
+  assert.equal(isNumberedForkTitle('(1) Original'), true);
+  assert.equal(isNumberedForkTitle('(42) Deep dive'), true);
+  assert.equal(isNumberedForkTitle(null), false);
+  assert.equal(isNumberedForkTitle(''), false);
+  assert.equal(isNumberedForkTitle('Explicit title'), false);
+  assert.equal(isNumberedForkTitle('(1)   '), false);
+  assert.equal(isNumberedForkTitle('(abc) Title'), false);
+});
+
+test('regenerates after the first user turn when the numbered inherited title is unchanged', () => {
   assert.equal(decideOnIdle({ initialTitle: '(1) Original' }, '(1) Original', userTurn(2)), 'regenerate');
-  assert.equal(decideOnIdle({ initialTitle: null }, 'Generated late', userTurn(2)), 'regenerate');
+});
+
+test('stops when initialTitle is null or unnumbered', () => {
+  assert.equal(decideOnIdle({ initialTitle: null }, 'Generated late', userTurn(2)), 'stop');
+  assert.equal(decideOnIdle({ initialTitle: 'Explicit title' }, 'Explicit title', userTurn(2)), 'stop');
 });
 
 test('stops when the fork was renamed before its first user turn finished', () => {

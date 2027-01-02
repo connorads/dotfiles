@@ -1,4 +1,5 @@
 const WORKFLOW_NOTICE_PREFIX = '[BB workflow finished';
+const NUMBERED_FORK_TITLE_RE = /^\(\d+\)\s+\S/;
 
 /** Subset of BB's ThreadResponse read by the decision rules. */
 export type ThreadSummary = {
@@ -51,6 +52,11 @@ export function isVisibleFork(thread: ThreadSummary): boolean {
   );
 }
 
+/** True when a fork title has BB's numbered inherited prefix such as `(1) Original`. */
+export function isNumberedForkTitle(title: string | null): title is string {
+  return title !== null && NUMBERED_FORK_TITLE_RE.test(title);
+}
+
 /** True when a `client/turn/requested` row represents a real user prompt. */
 export function isUserTurn(event: TurnRequestEvent): boolean {
   const { data } = event;
@@ -72,13 +78,13 @@ export function isUserTurn(event: TurnRequestEvent): boolean {
   return true;
 }
 
-/** Regenerate after the first user turn, unless the inherited title was already replaced. */
+/** Regenerate after the first user turn, unless the numbered inherited title was already replaced. */
 export function decideOnIdle(
   state: PendingFork,
   currentTitle: string | null,
   latestTurn: TurnRequestEvent | null,
 ): IdleDecision {
   if (!latestTurn || !isUserTurn(latestTurn)) return 'wait';
-  if (state.initialTitle !== null && currentTitle !== state.initialTitle) return 'stop';
+  if (!isNumberedForkTitle(state.initialTitle) || currentTitle !== state.initialTitle) return 'stop';
   return 'regenerate';
 }

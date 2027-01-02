@@ -1,6 +1,7 @@
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
 import {
   decideOnIdle,
+  isNumberedForkTitle,
   isVisibleFork,
   parseState,
   type PendingFork,
@@ -24,7 +25,7 @@ export default function plugin(bb: BbPluginApi) {
   }
 
   bb.events.on('thread.created', async ({ thread }) => {
-    if (!isVisibleFork(thread)) return;
+    if (!isVisibleFork(thread) || !isNumberedForkTitle(thread.title)) return;
     const pending: PendingFork = { initialTitle: thread.title };
     await serialise(thread.id, async () => {
       await bb.storage.kv.set(kvKey(thread.id), pending);
