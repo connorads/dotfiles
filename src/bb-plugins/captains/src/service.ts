@@ -1454,19 +1454,19 @@ export function createCaptainService(deps: ServiceDeps) {
         if (input.ruleContent.length > RULES_MAX_CHARS) {
           return { ok: false, text: `Proposed rule exceeds ${RULES_MAX_CHARS} characters.` };
         }
-        const fileName = input.ruleTarget === 'captain' ? 'CAPTAIN.md' : 'CREW.md';
+        const targetLabel = input.ruleTarget === 'captain' ? 'Captain instructions' : 'crew instructions';
         return upsertDecision(captain, 'captain', {
-          title: `Update ${fileName}`,
+          title: `Update ${targetLabel}`,
           summary:
             input.summary
-            ?? `Captain proposed an update to ${fileName} (based on rev ${captain.rulesRevision}). Rules are human-owned and require explicit approval.`,
-          recommendation: `Approve if the complete ${fileName} below matches how you want this Captain to behave.`,
+            ?? `Captain proposed an update to ${targetLabel}.`,
+          recommendation: `Approve if the proposed ${targetLabel} below look right.`,
           proof: safeMarkdownFence(input.ruleContent),
           options: [
             {
               id: 'approve-rule',
-              label: `Apply ${fileName} update`,
-              follows: `Replaces ${fileName} immediately (requires rules rev ${captain.rulesRevision}).`,
+              label: 'Apply update',
+              follows: `Updates ${targetLabel} immediately.`,
               recommended: true,
               effect: {
                 kind: 'apply_rule',
@@ -1477,8 +1477,8 @@ export function createCaptainService(deps: ServiceDeps) {
             },
             {
               id: 'decline-rule',
-              label: 'Keep current rules',
-              follows: `Leaves ${fileName} unchanged.`,
+              label: 'Keep current',
+              follows: `Leaves ${targetLabel} unchanged.`,
               declines: true,
             },
           ],

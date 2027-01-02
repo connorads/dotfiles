@@ -46,10 +46,6 @@ type ActionItem =
   | { readonly kind: 'decision'; readonly key: string; readonly decision: DecisionView }
   | { readonly kind: 'interaction'; readonly key: string; readonly interaction: RelayedInteractionView };
 
-function isConsequentialEffect(effectKind: DecisionOptionView['effectKind']): boolean {
-  return effectKind === 'merge_pr' || effectKind === 'stop_work' || effectKind === 'apply_rule';
-}
-
 function isDestructiveOption(opt: DecisionOptionView): boolean {
   return opt.danger || opt.effectKind === 'merge_pr' || opt.effectKind === 'stop_work';
 }
@@ -402,7 +398,6 @@ function DecisionCardBody({
   const noteInputRef = useRef<HTMLInputElement>(null);
 
   const action = useAsyncAction();
-  const [hoveredOptionId, setHoveredOptionId] = useState<string | null>(null);
   const confirm = useConfirmAction();
 
   useEffect(() => {
@@ -415,7 +410,7 @@ function DecisionCardBody({
 
   const armedOption =
     decision.options.find(o => confirm.armedKey === `${decision.id}:${decision.revision}:${o.id}`) ?? null;
-  const hoveredOption = decision.options.find(o => o.id === hoveredOptionId) ?? null;
+  const mergeOption = decision.options.find(o => o.effectKind === 'merge_pr') ?? null;
   const mergeBlocked = Boolean(
     decision.changeFacts
     && (
@@ -426,11 +421,14 @@ function DecisionCardBody({
     ),
   );
 
-  // Show consequence footnote on arm or hover of consequential actions (avoid repeating PR/SHA at rest).
-  const safetyOption =
+  // Never mount/unmount elements on hover above a bottom-anchored composer (causes layout shift under the cursor).
+  // Render static safety text only for armed confirms or merge cards lacking an inline PR facts row.
+  const safetyText =
     armedOption
-    ?? (hoveredOption && isConsequentialEffect(hoveredOption.effectKind) ? hoveredOption : null);
-  const safetyText = safetyOption?.effectSummary ?? (armedOption ? armedOption.follows : null);
+      ? (armedOption.effectSummary ?? armedOption.follows)
+      : mergeOption && !decision.changeFacts?.prUrl
+        ? mergeOption.effectSummary
+        : null;
 
   const executeOption = (optionId: string) =>
     action.run(
@@ -531,14 +529,11 @@ function DecisionCardBody({
             const confirmKey = `${decision.id}:${decision.revision}:${opt.id}`;
             const isArmed = confirm.armedKey === confirmKey;
             const demoteMerge = opt.effectKind === 'merge_pr' && mergeBlocked;
-            // Keep destructive buttons calm at rest; promote to solid red on the confirmation step.
             const variant = isArmed
               ? 'danger'
               : opt.recommended && !demoteMerge
                 ? 'primary'
-                : opt.declines
-                  ? 'quiet'
-                  : 'secondary';
+                : 'secondary';
             return (
               <button
                 key={opt.id}
@@ -548,10 +543,6 @@ function DecisionCardBody({
                 disabled={action.busyKey !== null}
                 title={opt.effectSummary ?? opt.follows}
                 aria-label={isArmed ? `Confirm ${opt.label}: ${opt.effectSummary ?? opt.follows}` : opt.label}
-                onMouseEnter={() => setHoveredOptionId(opt.id)}
-                onMouseLeave={() => setHoveredOptionId(null)}
-                onFocus={() => setHoveredOptionId(opt.id)}
-                onBlur={() => setHoveredOptionId(null)}
                 onClick={() => {
                   if (needsConfirm) {
                     confirm.run(confirmKey, () => executeOption(opt.id));
@@ -592,7 +583,8 @@ function DecisionCardBody({
               aria-expanded={detailsOpen}
               onClick={() => setDetailsOpen(v => !v)}
             >
-              {detailsOpen ? 'Details ▴' : 'Details ▾'}
+              <span>Details</span>
+              <Icon name={detailsOpen ? 'ChevronUp' : 'ChevronDown'} className="cap-inline-icon" aria-hidden />
             </button>
           )}
           <button
@@ -899,9 +891,9 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
               disabled={idx === 0}
               onClick={() => setSelectedKey(visibleItems[idx - 1]!.key)}
             >
-              ‹
+              <Icon name="ChevronLeft" aria-hidden />
             </button>
-            <span>
+            <span className="cap-pager-count">
               {idx + 1}/{visibleItems.length}
             </span>
             <button
@@ -911,22 +903,28 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
               disabled={idx >= visibleItems.length - 1}
               onClick={() => setSelectedKey(visibleItems[idx + 1]!.key)}
             >
-              ›
+              <Icon name="ChevronRight" aria-hidden />
             </button>
           </span>
         )}
-        <button type="button" className="cap-btn cap-btn-xs" data-variant="quiet" onClick={() => openBridge()}>
-          Open panel
+        <button
+          type="button"
+          className="cap-icon-btn"
+          title="Open Captain panel"
+          aria-label="Open Captain panel"
+          onClick={() => openBridge()}
+        >
+          <Icon name="PanelRight" aria-hidden />
         </button>
-        <span className="cap-head-sep" aria-hidden="true" />
         <button
           type="button"
           className="cap-icon-btn"
           aria-expanded={!folded}
+          title={folded ? 'Expand request' : 'Collapse request'}
           aria-label={folded ? 'Expand request' : 'Collapse request'}
           onClick={() => setFolded(f => !f)}
         >
-          {folded ? '▴' : '▾'}
+          <Icon name={folded ? 'ChevronUp' : 'ChevronDown'} aria-hidden />
         </button>
       </header>
       {!folded && (
