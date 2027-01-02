@@ -410,7 +410,8 @@ function DecisionCardBody({
 
   const armedOption =
     decision.options.find(o => confirm.armedKey === `${decision.id}:${decision.revision}:${o.id}`) ?? null;
-  const mergeOption = decision.options.find(o => o.effectKind === 'merge_pr') ?? null;
+  const withdrawConfirmKey = `${decision.id}:${decision.revision}:withdraw`;
+  const armedWithdraw = confirm.armedKey === withdrawConfirmKey;
   const mergeBlocked = Boolean(
     decision.changeFacts
     && (
@@ -421,15 +422,6 @@ function DecisionCardBody({
     ),
   );
 
-  // Never mount/unmount elements on hover above a bottom-anchored composer (causes layout shift under the cursor).
-  // Render static safety text only for armed confirms or merge cards lacking an inline PR facts row.
-  const safetyText =
-    armedOption
-      ? (armedOption.effectSummary ?? armedOption.follows)
-      : mergeOption && !decision.changeFacts?.prUrl
-        ? mergeOption.effectSummary
-        : null;
-
   const executeOption = (optionId: string) =>
     action.run(
       optionId,
@@ -439,7 +431,7 @@ function DecisionCardBody({
           decisionId: decision.id,
           expectedRevision: decision.revision,
           optionId,
-          ...(note.trim() ? { note: note.trim() } : {}),
+          ...(noteOpen && note.trim() ? { note: note.trim() } : {}),
         }),
       {
         onSuccess: () => {
@@ -457,7 +449,7 @@ function DecisionCardBody({
         rpc.call('withdrawDecision', {
           captainId,
           decisionId: decision.id,
-          ...(note.trim() ? { reason: note.trim() } : {}),
+          ...(noteOpen && note.trim() ? { reason: note.trim() } : {}),
         }),
       {
         onSuccess: () => {
@@ -469,11 +461,14 @@ function DecisionCardBody({
     );
 
   const toggleNote = () => {
-    setNoteOpen(prev => {
-      const next = !prev;
-      if (next) requestAnimationFrame(() => noteInputRef.current?.focus());
-      return next;
-    });
+    if (noteOpen) {
+      // Never leave hidden note text queued for silent submission.
+      setNote('');
+      setNoteOpen(false);
+      return;
+    }
+    setNoteOpen(true);
+    requestAnimationFrame(() => noteInputRef.current?.focus());
   };
 
   return (
@@ -522,98 +517,123 @@ function DecisionCardBody({
         </div>
       )}
 
-      <div className="cap-decision-bar">
-        <div className="cap-decision-actions">
-          {decision.options.map(opt => {
-            const needsConfirm = isDestructiveOption(opt);
-            const confirmKey = `${decision.id}:${decision.revision}:${opt.id}`;
-            const isArmed = confirm.armedKey === confirmKey;
-            const demoteMerge = opt.effectKind === 'merge_pr' && mergeBlocked;
-            const variant = isArmed
-              ? 'danger'
-              : opt.recommended && !demoteMerge
-                ? 'primary'
-                : 'secondary';
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                className="cap-btn"
-                data-variant={variant}
-                disabled={action.busyKey !== null}
-                title={opt.effectSummary ?? opt.follows}
-                aria-label={isArmed ? `Confirm ${opt.label}: ${opt.effectSummary ?? opt.follows}` : opt.label}
-                onClick={() => {
-                  if (needsConfirm) {
-                    confirm.run(confirmKey, () => executeOption(opt.id));
-                  } else {
-                    confirm.cancel();
-                    void executeOption(opt.id);
-                  }
-                }}
-              >
-                {action.busyKey === opt.id ? 'Applying…' : isArmed ? `Confirm: ${opt.label}` : opt.label}
-              </button>
-            );
-          })}
-
-          {allowWithdraw && (
-            <button
-              type="button"
-              className="cap-btn cap-btn-xs"
-              data-variant={confirm.armedKey === 'withdraw' ? 'danger' : 'quiet'}
-              disabled={action.busyKey !== null}
-              aria-label={`Dismiss ${decision.title}`}
-              onClick={() => confirm.run('withdraw', executeWithdraw)}
-            >
-              {action.busyKey === '__withdraw__'
-                ? 'Dismissing…'
-                : confirm.armedKey === 'withdraw'
-                  ? 'Confirm dismiss'
-                  : 'Dismiss'}
-            </button>
-          )}
-        </div>
-
-        <div className="cap-decision-aux">
-          {hasDetails && (
-            <button
-              type="button"
-              className="cap-ghost-link"
-              aria-expanded={detailsOpen}
-              onClick={() => setDetailsOpen(v => !v)}
-            >
-              <span>Details</span>
-              <Icon name={detailsOpen ? 'ChevronUp' : 'ChevronDown'} className="cap-inline-icon" aria-hidden />
-            </button>
-          )}
-          <button
-            type="button"
-            className="cap-ghost-link"
-            aria-expanded={noteOpen}
-            onClick={toggleNote}
-          >
-            {noteOpen ? 'Hide note' : '+ Note'}
-          </button>
-        </div>
-      </div>
-
-      {safetyText && (
-        <p className="cap-footnote cap-break" data-tone={armedOption ? 'danger' : undefined}>
-          {safetyText}
-        </p>
-      )}
-
       {noteOpen && (
         <input
           ref={noteInputRef}
           type="text"
-          className="cap-input cap-note-input"
+          className="cap-input"
           value={note}
           onChange={e => setNote(e.target.value)}
           placeholder="Add a note for the Captain…"
           aria-label={`Optional note for ${decision.title}`}
         />
+      )}
+
+      {armedOption || armedWithdraw ? (
+        <div className="cap-decision-bar cap-confirm-bar" role="group" aria-label="Confirm action">
+          <span className="cap-confirm-text cap-break">
+            {armedOption ? (armedOption.effectSummary ?? armedOption.follows) : `Dismiss "${decision.title}"?`}
+          </span>
+          <div className="cap-decision-actions">
+            <button
+              type="button"
+              className="cap-btn"
+              data-variant="quiet"
+              disabled={action.busyKey !== null}
+              onClick={() => confirm.cancel()}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="cap-btn"
+              data-variant="danger"
+              disabled={action.busyKey !== null}
+              onClick={() => {
+                if (armedOption) {
+                  confirm.cancel();
+                  void executeOption(armedOption.id);
+                } else {
+                  confirm.cancel();
+                  void executeWithdraw();
+                }
+              }}
+            >
+              {action.busyKey !== null
+                ? 'Applying…'
+                : armedOption
+                  ? armedOption.label
+                  : 'Dismiss'}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="cap-decision-bar">
+          <div className="cap-decision-actions">
+            {decision.options.map(opt => {
+              const needsConfirm = isDestructiveOption(opt);
+              const confirmKey = `${decision.id}:${decision.revision}:${opt.id}`;
+              const demoteMerge = opt.effectKind === 'merge_pr' && mergeBlocked;
+              const variant = opt.recommended && !demoteMerge ? 'primary' : 'secondary';
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className="cap-btn"
+                  data-variant={variant}
+                  disabled={action.busyKey !== null}
+                  title={opt.effectSummary ?? opt.follows}
+                  aria-label={opt.label}
+                  onClick={() => {
+                    if (needsConfirm) {
+                      confirm.run(confirmKey, () => executeOption(opt.id));
+                    } else {
+                      confirm.cancel();
+                      void executeOption(opt.id);
+                    }
+                  }}
+                >
+                  {action.busyKey === opt.id ? 'Applying…' : opt.label}
+                </button>
+              );
+            })}
+
+            {allowWithdraw && (
+              <button
+                type="button"
+                className="cap-btn cap-btn-xs"
+                data-variant="quiet"
+                disabled={action.busyKey !== null}
+                aria-label={`Dismiss ${decision.title}`}
+                onClick={() => confirm.run(withdrawConfirmKey, executeWithdraw)}
+              >
+                {action.busyKey === '__withdraw__' ? 'Dismissing…' : 'Dismiss'}
+              </button>
+            )}
+          </div>
+
+          <div className="cap-decision-aux">
+            {hasDetails && (
+              <button
+                type="button"
+                className="cap-ghost-link"
+                aria-expanded={detailsOpen}
+                onClick={() => setDetailsOpen(v => !v)}
+              >
+                <span>Details</span>
+                <Icon name={detailsOpen ? 'ChevronUp' : 'ChevronDown'} className="cap-inline-icon" aria-hidden />
+              </button>
+            )}
+            <button
+              type="button"
+              className="cap-ghost-link"
+              aria-expanded={noteOpen}
+              onClick={toggleNote}
+            >
+              {noteOpen ? (note.trim() ? 'Clear note' : 'Hide note') : '+ Note'}
+            </button>
+          </div>
+        </div>
       )}
 
       {action.feedback && <p className="cap-alert" role="alert">{action.feedback.text}</p>}
@@ -713,12 +733,12 @@ function RelayedInteractionBody({
             </button>
           </>
         ) : (
-          interaction.options.map((opt, index) => (
+          interaction.options.map(opt => (
             <button
               key={opt.id}
               type="button"
               className="cap-btn"
-              data-variant={index === 0 ? 'primary' : 'secondary'}
+              data-variant="secondary"
               disabled={busy}
               title={opt.description ?? opt.label}
               onClick={() => void submit({ optionId: opt.id })}
@@ -750,7 +770,13 @@ function RelayedInteractionBody({
 
 /* ----------------------------- Composer Banner ---------------------------- */
 
-function ComposerCaptainBanner({ threadId }: { threadId: string }) {
+function ComposerCaptainBanner({
+  threadId,
+  onFocusComposer,
+}: {
+  threadId: string;
+  onFocusComposer: () => void;
+}) {
   const { bridge, rpc } = useBridge({ threadId });
   const navigate = useBbNavigate();
   const openBridge = useOpenBridge(bridge?.id ?? null);
@@ -840,12 +866,12 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
     ) {
       return;
     }
-    if (e.key === 'ArrowLeft' && idx > 0) {
+    if (visibleItems.length > 1 && e.key === 'ArrowLeft') {
       e.preventDefault();
-      setSelectedKey(visibleItems[idx - 1]!.key);
-    } else if (e.key === 'ArrowRight' && idx < visibleItems.length - 1) {
+      setSelectedKey(visibleItems[(idx - 1 + visibleItems.length) % visibleItems.length]!.key);
+    } else if (visibleItems.length > 1 && e.key === 'ArrowRight') {
       e.preventDefault();
-      setSelectedKey(visibleItems[idx + 1]!.key);
+      setSelectedKey(visibleItems[(idx + 1) % visibleItems.length]!.key);
     }
   };
 
@@ -858,10 +884,7 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
       requestAnimationFrame(() => bannerRef.current?.focus());
     } else {
       setSelectedKey(null);
-      requestAnimationFrame(() => {
-        const composer = document.querySelector<HTMLElement>('textarea, [contenteditable="true"]');
-        composer?.focus();
-      });
+      requestAnimationFrame(() => onFocusComposer());
     }
   };
 
@@ -888,20 +911,18 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
               type="button"
               className="cap-icon-btn"
               aria-label="Previous request"
-              disabled={idx === 0}
-              onClick={() => setSelectedKey(visibleItems[idx - 1]!.key)}
+              onClick={() => setSelectedKey(visibleItems[(idx - 1 + visibleItems.length) % visibleItems.length]!.key)}
             >
               <Icon name="ChevronLeft" aria-hidden />
             </button>
             <span className="cap-pager-count">
-              {idx + 1}/{visibleItems.length}
+              {idx + 1} of {visibleItems.length}
             </span>
             <button
               type="button"
               className="cap-icon-btn"
               aria-label="Next request"
-              disabled={idx >= visibleItems.length - 1}
-              onClick={() => setSelectedKey(visibleItems[idx + 1]!.key)}
+              onClick={() => setSelectedKey(visibleItems[(idx + 1) % visibleItems.length]!.key)}
             >
               <Icon name="ChevronRight" aria-hidden />
             </button>
@@ -959,8 +980,10 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
 }
 
 function ComposerBannerSlot() {
-  const { scope } = useComposer();
-  return scope.kind === 'thread' ? <ComposerCaptainBanner threadId={scope.threadId} /> : null;
+  const composer = useComposer();
+  return composer.scope.kind === 'thread' ? (
+    <ComposerCaptainBanner threadId={composer.scope.threadId} onFocusComposer={() => composer.focus()} />
+  ) : null;
 }
 
 /* ------------------------------ Header Chip ------------------------------- */
@@ -1253,30 +1276,58 @@ function NotesPane({
   const rulesStale = rulesDirty && bridge.rulesRevision !== rulesBaseRev;
   const memoryStale = memoryDirty && bridge.memoryRevision !== memoryBaseRev;
 
-  const saveRules = () =>
-    action.run(
+  const rulesCaptainRef = useRef(rulesCaptain);
+  const rulesCrewRef = useRef(rulesCrew);
+  const memoryRef = useRef(memory);
+  rulesCaptainRef.current = rulesCaptain;
+  rulesCrewRef.current = rulesCrew;
+  memoryRef.current = memory;
+
+  const saveRules = () => {
+    const sentCaptain = rulesCaptain;
+    const sentCrew = rulesCrew;
+    return action.run(
       'rules',
       () =>
         rpc.call('saveRules', {
           captainId: bridge.id,
           expectedRevision: rulesBaseRev,
-          rulesCaptain,
-          rulesCrew,
+          rulesCaptain: sentCaptain,
+          rulesCrew: sentCrew,
         }),
-      { showSuccess: true, onSuccess: () => setRulesDirty(false) },
+      {
+        showSuccess: true,
+        onSuccess: () => {
+          setRulesBaseRev(prev => prev + 1);
+          if (rulesCaptainRef.current === sentCaptain && rulesCrewRef.current === sentCrew) {
+            setRulesDirty(false);
+          }
+        },
+      },
     );
+  };
 
-  const saveMemory = () =>
-    action.run(
+  const saveMemory = () => {
+    const sentMemory = memory;
+    return action.run(
       'memory',
       () =>
         rpc.call('saveMemory', {
           captainId: bridge.id,
           expectedRevision: memoryBaseRev,
-          memory,
+          memory: sentMemory,
         }),
-      { showSuccess: true, onSuccess: () => setMemoryDirty(false) },
+      {
+        showSuccess: true,
+        onSuccess: () => {
+          setMemoryBaseRev(prev => prev + 1);
+          if (memoryRef.current === sentMemory) {
+            setMemoryDirty(false);
+          }
+        },
+      },
     );
+  };
 
   return (
     <div className="cap-scroll cap-settings-pane">
@@ -1758,7 +1809,7 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
                 Crew <span className="cap-tabular">{bridge.liveCrewCount}/{bridge.maxCrew}</span>
               </h4>
               <div className="cap-section-controls">
-                {bridge.items.length >= 8 && (
+                {(bridge.items.length >= 8 || query.length > 0) && (
                   <input
                     type="search"
                     className="cap-input cap-search"

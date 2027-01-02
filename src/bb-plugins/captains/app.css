@@ -43,12 +43,9 @@
   box-sizing: border-box;
 }
 
-.cap-panel button,
-.cap-needs-banner button,
-.cap-worker-bar button,
-.cap-chat-card button {
+:where(.cap-panel, .cap-needs-banner, .cap-worker-bar, .cap-chat-card) button {
   font: inherit;
-  cursor: default;
+  cursor: pointer;
 }
 
 .cap-panel :focus-visible,
@@ -613,19 +610,16 @@
   margin-left: auto;
 }
 
-.cap-footnote {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.35;
-  color: var(--muted-foreground);
+.cap-confirm-bar {
+  align-items: center;
 }
 
-.cap-footnote[data-tone='danger'] {
-  color: var(--cap-danger);
-}
-
-.cap-note-input {
-  margin-top: 0;
+.cap-confirm-text {
+  flex: 1;
+  min-width: 140px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--foreground);
 }
 
 .cap-inline-form {
