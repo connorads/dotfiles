@@ -185,6 +185,35 @@ Private `HOME` also changes user settings, skills, shell configuration and tool 
 The launcher does not link the real home into a profile.
 Token refresh and logout independence require further live verification.
 
+#### Instructions after a resume
+
+BB releases idle agents and resumes their sessions later. It sends its instructions to Antigravity
+on `session/new` only, so a resumed agent loses the BB guide, plugin instructions and `AGENTS.md` rules.
+[bb#10857](https://github.com/get-bb/bb/issues/10857) tracks the gap.
+
+Default launches through [`bin/agy-bb`](bin/agy-bb), which `~/.local/bin/agy-bb` links to.
+BB answers a failed resume with a `session/new` that carries its current instructions.
+The wrapper refuses the resume, then turns that `session/new` into a resume of the same session.
+
+```mermaid
+sequenceDiagram
+  BB->>agy-bb: session/resume, no instructions
+  agy-bb-->>BB: error
+  BB->>agy-bb: session/new with current instructions
+  agy-bb->>agy: session/resume with current instructions
+  agy-->>BB: same session and history
+```
+
+- Every resume shows `agy-bb acp --process-per-session could not restore the previous session`. The history is intact.
+- Edited rules reach a thread at its next resume, not while its agent is running.
+- A session that agy cannot restore fails the turn. Run `bb thread clear <id>` to start a fresh one.
+- The `dialect` setting is required. BB otherwise recognises Antigravity by the command name `agy`.
+- Isolated accounts do not use the wrapper.
+
+Remove the wrapper once BB sends instructions on resume. Until then it passes such a resume through unchanged.
+To remove it, set `command` back to `agy`, drop `dialect` and run `bb-plugins apply`.
+Delete `bin/agy-bb`, `src/accounts/antigravity-resume*` and the `~/.local/bin/agy-bb` link.
+
 #### Verify an agy release
 
 An isolated launch refuses any agy release other than `verifiedAgyVersion` and names this check.
