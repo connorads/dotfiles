@@ -1,5 +1,11 @@
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
-import { advanceOnIdle, parseState, seedOnCreate, type TurnRequestEvent } from './src/decide.ts';
+import {
+  decideOnIdle,
+  isVisibleFork,
+  parseState,
+  type PendingFork,
+  type TurnRequestEvent,
+} from './src/decide.ts';
 
 function kvKey(threadId: string): string {
   return `thread:${threadId}`;
@@ -18,17 +24,18 @@ export default function plugin(bb: BbPluginApi) {
   }
 
   bb.events.on('thread.created', async ({ thread }) => {
-    const seed = seedOnCreate(thread);
-    if (!seed) return;
+    if (!isVisibleFork(thread)) return;
+    const pending: PendingFork = { initialTitle: thread.title };
     await serialise(thread.id, async () => {
-      await bb.storage.kv.set(kvKey(thread.id), seed);
+      await bb.storage.kv.set(kvKey(thread.id), pending);
     });
   });
 
   bb.events.on('thread.idle', async ({ thread }) => {
+    if (!isVisibleFork(thread)) return;
     await serialise(thread.id, async () => {
       const state = parseState(await bb.storage.kv.get(kvKey(thread.id)));
-      if (!state || state.done) return;
+      if (!state) return;
 
       const rows = await bb.sdk.threads.events.list({
         threadId: thread.id,
@@ -40,11 +47,10 @@ export default function plugin(bb: BbPluginApi) {
       const latestTurn: TurnRequestEvent | null =
         row && row.type === 'client/turn/requested' ? { seq: row.seq, data: row.data } : null;
 
-      const { next, regenerate } = advanceOnIdle(state, thread.title, latestTurn);
-      if (next !== state) {
-        await bb.storage.kv.set(kvKey(thread.id), next);
-      }
-      if (!regenerate) return;
+      const decision = decideOnIdle(state, thread.title, latestTurn);
+      if (decision === 'wait') return;
+      await bb.storage.kv.delete(kvKey(thread.id));
+      if (decision === 'stop') return;
 
       try {
         await bb.sdk.threads.experimental_regenerateTitle({ threadId: thread.id });

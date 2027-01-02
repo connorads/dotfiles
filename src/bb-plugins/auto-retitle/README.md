@@ -1,10 +1,10 @@
 # Auto Retitle
 
-Regenerates a thread's title once if you have not renamed it: after the first user turn for visible forks, and after the third user turn for normal threads.
+Regenerates a fork's title once, after its first user turn, if you have not renamed it.
 
-BB writes a thread's initial title from the first prompt and never regenerates it on its own. Conversations that drift - and forks that inherit `(1) ...` titles - keep stale names until you run Regenerate title by hand.
+Forks inherit their source's title as `(1) ...`, which says nothing about the new direction. Normal threads keep the title BB writes from the first prompt. To replace one, run Regenerate title or `bb thread regenerate-title <id>`.
 
-On `thread.created`, the plugin tracks visible user-started threads and visible forks (skipping hidden workers, side chats, plugin-spawned automations and explicitly titled spawns). On `thread.idle`, it counts user turns from `client/turn/requested` events (ignoring retries, agent messages, agent-only fork seeds and `[BB workflow finished` notices). After the first user turn finishes on a fork - or the third user turn on a normal thread - if `thread.title` still matches the initial title recorded at fork creation (or after turn 1), it calls `threads.experimental_regenerateTitle` once and stops touching the thread.
+On `thread.created`, the plugin records the inherited title of each visible fork, skipping hidden forks and side chats. On `thread.idle`, it checks that the latest `client/turn/requested` event is a user turn (ignoring retries, agent messages, agent-only fork seeds and `[BB workflow finished` notices). If `thread.title` still matches the inherited title, it calls `threads.experimental_regenerateTitle`. Either way it then forgets the thread.
 
 ## Develop
 

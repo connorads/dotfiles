@@ -129,9 +129,9 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Status: open
 - Category: sdk-gap
 - Upstream: none
-- Wanted: regenerate a drifted thread title once without overwriting a title the user edited by hand.
+- Wanted: regenerate a fork's inherited title once without overwriting a title the user edited by hand.
 - Gap: `ThreadResponse` has no `titleSource` (`auto` | `manual` | `explicit`) field, and `bb.events.on` emits no `thread.renamed` event.
-- Workaround: [auto-retitle](../auto-retitle/server.ts) records `thread.title` in `bb.storage.kv` on `thread.created` or after turn 1 `thread.idle` and skips regeneration if `thread.title` diverges before turn 3. A manual rename during turn 1 before the first idle cannot be distinguished from BB's async initial title generation.
+- Workaround: [auto-retitle](../auto-retitle/server.ts) records a fork's `thread.title` in `bb.storage.kv` on `thread.created` and skips regeneration if `thread.title` differs when its first user turn finishes. A fork created without a title cannot distinguish a manual rename during turn 1 from BB's async initial title generation.
 - Ask: expose `titleSource` on `ThreadResponse` (or pass a `preserveManual` option to `threads.experimental_regenerateTitle`) and emit a `thread.renamed` lifecycle event.
 - Evidence: `start-server.js` `regenerateThreadTitle` and `threadSchema`; [decide.ts](../auto-retitle/src/decide.ts)
 

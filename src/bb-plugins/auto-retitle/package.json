@@ -6,7 +6,7 @@
   "engines": { "bb": ">=0.50", "bbPluginSdk": ">=0.6.132" },
   "bb": {
     "name": "Auto Retitle",
-    "description": "Regenerate a thread's title once after the third user turn if it has not been renamed.",
+    "description": "Regenerate a fork's inherited title once after its first user turn if it has not been renamed.",
     "branding": { "icon": "Pencil" },
     "server": "./server.ts",
     "skills": []
