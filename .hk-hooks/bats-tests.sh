@@ -131,10 +131,28 @@ if [[ -z $suites ]]; then
 fi
 
 echo "bats-tests: $(echo "$suites" | wc -l | tr -d ' ') suite(s)"
-jobs=()
-if runs rush --version; then
-	export BATS_PARALLEL_BINARY_NAME=rush
-	jobs=(-j 4 --no-parallelize-within-files)
+if ! runs rush --version; then
+	# shellcheck disable=SC2086  # newline-separated paths, none contain spaces
+	exec bats $suites
 fi
-# shellcheck disable=SC2086  # newline-separated paths, none contain spaces
-exec bats ${jobs[@]+"${jobs[@]}"} $suites
+export BATS_PARALLEL_BINARY_NAME=rush
+
+# These long suites have isolated tests, so their tests run side by side too.
+# up.bats alone takes about three minutes one test at a time.
+long=()
+short=()
+for suite in $suites; do
+	case ${suite##*/} in
+	up.bats | cleanup.bats) long+=("$suite") ;;
+	*) short+=("$suite") ;;
+	esac
+done
+
+fail=0
+if [ ${#short[@]} -gt 0 ]; then
+	bats -j 4 --no-parallelize-within-files "${short[@]}" || fail=1
+fi
+if [ ${#long[@]} -gt 0 ]; then
+	bats -j 6 "${long[@]}" || fail=1
+fi
+exit "$fail"

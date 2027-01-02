@@ -254,7 +254,8 @@ suite named after it plus any suite that names it. The exact
 `.config/zsh/functions/nix/up`, `.config/zsh/functions/git/dotfiles` and
 `.config/zsh/functions/dhk` paths each select only the suite named after them;
 add genuine dependants to those routes when they appear. Suites run four at a time when
-`rush` is installed. `bats` absent warns and exits
+`rush` is installed, and the long `up` and `cleanup` suites also run their own
+tests in parallel. `bats` absent warns and exits
 0, same never-brick posture as `ts-typecheck.sh`. CI is PR-only and
 commits land through the hook, so without this gate nothing runs the suite. Conventions and the meaning of the
 `integration` tag: [.config/zsh/tests/AGENTS.md](../.config/zsh/tests/AGENTS.md).
