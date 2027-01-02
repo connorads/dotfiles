@@ -122,19 +122,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: support contributing environment variables across all providers (e.g. a wildcard or `experimental_contributeAllProvidersEnv`), or fail fast rather than blocking when `sdk.providers.list()` is called before plugin startup settles.
 - Evidence: BB 0.51.0 `start-server.js` (`listSystemProviderInfos`, `startServerPlugins`, `providerEnvResolvers`), [providers.ts](../aws/src/providers.ts), @thread:thr_3t98xt2v72
 
-### Workflows have no default worker model or partial overrides
-
-- Found: 2026-12-04, built-in Workflows plugin, BB 0.50.1
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (observed)
-- Status: open
-- Category: sdk-gap
-- Upstream: none
-- Wanted: launch a workflow whose workers use a configured or per-run default model rather than silently inheriting a lightweight coordinator thread's model, or override `model` without restating all three selection fields.
-- Gap: `workflows` plugin settings expose no default worker selection; `bb_workflow_run` and `bb workflows run` accept no default-selection override; `agent()` requires all three of `provider`, `model`, and `reasoningLevel` or inherits the launch-time origin snapshot; `bb_workflow_run` omits the snapshotted origin model from its return payload; `message.dispatch` hooks can only `proceed`, `wait`, or `reject` and cannot rewrite `requestedExecution`.
-- Workaround: [Global BB instructions](../../../.bb/AGENTS.md) instruct agents to omit selection in `agent()` calls by default and override only with a clear reason.
-- Ask: add optional `defaultSelection` (`{ provider, model, reasoningLevel }`) to `workflows` settings and `bb_workflow_run` / `bb workflows run`, allow partial overrides in `agent()`, and echo `originSelection` in the `bb_workflow_run` response.
-- Evidence: BB 0.50.1 `builtin-plugins/workflows/dist/server.js` (`resolveOrigin`, `validateSelection`, `bb_workflow_run`), @thread:thr_k5wx62xiup
-
 ### No title provenance or rename lifecycle event
 
 - Found: 2026-12-02, auto-retitle, BB 0.50.1, SDK 0.6.132
@@ -434,19 +421,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: opt into `requiredHumanApproval` and route those approvals to the user.
 - Evidence: [codex-rules.ts](../../agent-guard/src/codex-rules.ts), [policy.ts](../../agent-guard/src/policy.ts) `codexSignal`
 
-### Content scripts cannot call plugin RPC or realtime
-
-- Found: 2026-10-18, claude-profiles, SDK 0.6.37
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: partial
-- Category: sdk-gap
-- Upstream: none
-- Wanted: a content script that reads the plugin's own server data and follows its realtime events.
-- Gap: On the default SDK, a content script still gets only pluginId, generation, signal and the row-status setter. The preview @get-bb/plugin API covers the need: ctx.effect runs as a content script, injected services make calls, and ctx.on follows declared events. Using it means migrating the plugin to declared services.
-- Workaround: an always-mounted `experimental_appOverlay` renders `null`, calls the RPC and writes a module store that the content script reads: [bridge.tsx](../claude-profiles/ui/badges/bridge.tsx).
-- Ask: `context.rpc` and `context.realtime.subscribe` on `PluginContentScriptContext`.
-- Evidence: `claude-profiles/ui/badges/bridge.tsx`
-
 ### Terminal options hook
 
 - Found: 2026-10-11, terminal-tweaks, SDK 0.6.15 (rechecked 0.6.37)
@@ -733,19 +707,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: a file-managed settings layer that BB watches, or a stable-order API and a settings-changed event with origin.
 - Evidence: @thread:thr_66wtwrm964, @thread:thr_9sjwthgthc, commits `913d836a`, `e1c2e977`
 
-### Host-ready signal for plugins
-
-- Found: 2026-10-14, caffeine, SDK 0.6.37
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: open
-- Category: sdk-gap
-- Upstream: none
-- Wanted: the caffeine plugin works after a BB restart.
-- Gap: plugins load about 262 ms before the host daemon connects. `system.config().primaryHostPlatform` is null in that gap, with no ready signal.
-- Workaround: cache only a confirmed Mac host, and re-read on `host:changed`: [caffeine/server.ts](../caffeine/server.ts).
-- Ask: a `hosts.ready()` promise, or config only after the primary host is known.
-- Evidence: @thread:thr_bkek4we5h9, @thread:thr_i86tgtp4dd, commit `94dc73f0`
-
 ### Provider bridge development
 
 - Found: 2026-10-16, remote-proxy spike, SDK 0.6.37
@@ -823,19 +784,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Workaround: inspect explicit installations and report loaded patch identity as unavailable. A local listener-to-executable mapping establishes executable origin only. Keep live behaviour checks separate from file inspection.
 - Ask: expose read-only startup identity and loaded core, plugin and frontend generations, with documented provenance and invalidation rules.
 - Evidence: BB 0.48.1 `start-server.js.map`, embedded `packages/plugin-sdk/src/backend-contract.ts` (`PluginServerApi`) and `services/plugins/plugin-api.ts` (server API construction).
-
-### Clipboard API lacks custom MIME types such as `slack/texty`
-
-- Found: 2026-12-30, draft-cards, BB Desktop 0.52.1
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: open
-- Category: sdk-gap
-- Upstream: none
-- Wanted: Copy rich Slack drafts with `experimental_copyToClipboard` so pasting into Slack Desktop preserves bold, italic, links, lists, and blockquotes cleanly.
-- Gap: `experimental_copyToClipboard` accepts only `{ text, html, imageUrl }` and cannot write bare custom MIME types such as `slack/texty` (Quill Delta JSON packed into `org.chromium.web-custom-data`). (The earlier claim that Electron's `ClipboardItem` array throws was debunked against Electron `45.6.1` and archived.)
-- Workaround: [clipboard.ts](../draft-cards/src/clipboard.ts) uses a synchronous `document.execCommand("copy")` capture listener when `payload.custom` is set to write `slack/texty`, `text/html`, and `text/plain` in one event, falling back to `experimental_copyToClipboard` when unavailable.
-- Ask: Support an optional `custom?: Record<string, string>` MIME map on `ExperimentalClipboardContent`, writing `org.chromium.web-custom-data` when present.
-- Evidence: [clipboard.ts](../draft-cards/src/clipboard.ts), [clipboard.test.ts](../draft-cards/src/clipboard.test.ts), BB `0.52.1` / `main` clipboard contract
 
 ## Open: app and provider bugs
 
