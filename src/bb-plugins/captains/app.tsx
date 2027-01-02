@@ -138,6 +138,40 @@ function useConfirmAction(timeoutMs = 4_000) {
   return { armedKey, run, cancel };
 }
 
+/** Shared async RPC runner keeping per-button busy keys, feedback notices, and error isolation. */
+function useAsyncAction() {
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ readonly text: string; readonly isError: boolean } | null>(null);
+
+  const run = useCallback(
+    async (
+      key: string,
+      fn: () => Promise<{ readonly ok: boolean; readonly text: string }>,
+      opts?: { readonly showSuccess?: boolean; readonly onSuccess?: () => void },
+    ) => {
+      if (busyKey !== null) return;
+      setBusyKey(key);
+      setFeedback(null);
+      try {
+        const res = await fn();
+        if (!res.ok) {
+          setFeedback({ text: res.text, isError: true });
+        } else {
+          if (opts?.showSuccess) setFeedback({ text: res.text, isError: false });
+          opts?.onSuccess?.();
+        }
+      } catch (err) {
+        setFeedback({ text: err instanceof Error ? err.message : String(err), isError: true });
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [busyKey],
+  );
+
+  return { busyKey, feedback, setFeedback, run };
+}
+
 /** Phase-locks every active spinner/pulse to the document timeline (interface-taste). */
 function usePhaseLock(active: boolean) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -280,8 +314,7 @@ function DecisionCardBody({
   const note = draft !== undefined ? draft : localNote;
   const setNote = onDraftChange ?? setLocalNote;
 
-  const [busy, setBusy] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const action = useAsyncAction();
   const [hoveredOptionId, setHoveredOptionId] = useState<string | null>(null);
   const confirm = useConfirmAction();
 
@@ -293,53 +326,41 @@ function DecisionCardBody({
   const activeFollows = activeOption?.follows ?? null;
   const activeHostEffect = activeOption?.effectSummary ?? null;
 
-  const executeOption = async (optionId: string) => {
-    if (busy) return;
-    setBusy(optionId);
-    setNotice(null);
-    try {
-      const res = await rpc.call('answerDecision', {
-        captainId,
-        decisionId: decision.id,
-        expectedRevision: decision.revision,
-        optionId,
-        ...(note.trim() ? { note: note.trim() } : {}),
-      });
-      if (!res.ok) {
-        setNotice(res.text);
-      } else {
-        setNote('');
-        onResolved?.();
-      }
-    } catch (err) {
-      setNotice(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(null);
-    }
-  };
+  const executeOption = (optionId: string) =>
+    action.run(
+      optionId,
+      () =>
+        rpc.call('answerDecision', {
+          captainId,
+          decisionId: decision.id,
+          expectedRevision: decision.revision,
+          optionId,
+          ...(note.trim() ? { note: note.trim() } : {}),
+        }),
+      {
+        onSuccess: () => {
+          setNote('');
+          onResolved?.();
+        },
+      },
+    );
 
-  const executeWithdraw = async () => {
-    if (busy) return;
-    setBusy('__withdraw__');
-    setNotice(null);
-    try {
-      const res = await rpc.call('withdrawDecision', {
-        captainId,
-        decisionId: decision.id,
-        ...(note.trim() ? { reason: note.trim() } : {}),
-      });
-      if (!res.ok) {
-        setNotice(res.text);
-      } else {
-        setNote('');
-        onResolved?.();
-      }
-    } catch (err) {
-      setNotice(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(null);
-    }
-  };
+  const executeWithdraw = () =>
+    action.run(
+      '__withdraw__',
+      () =>
+        rpc.call('withdrawDecision', {
+          captainId,
+          decisionId: decision.id,
+          ...(note.trim() ? { reason: note.trim() } : {}),
+        }),
+      {
+        onSuccess: () => {
+          setNote('');
+          onResolved?.();
+        },
+      },
+    );
 
   return (
     <div className="cap-decision-body">
@@ -399,7 +420,7 @@ function DecisionCardBody({
                       ? 'quiet'
                       : 'secondary'
               }
-              disabled={busy !== null}
+              disabled={action.busyKey !== null}
               aria-label={isArmed ? `Confirm ${opt.label}: ${opt.effectSummary ?? opt.follows}` : opt.label}
               onMouseEnter={() => setHoveredOptionId(opt.id)}
               onMouseLeave={() => setHoveredOptionId(null)}
@@ -414,7 +435,7 @@ function DecisionCardBody({
                 }
               }}
             >
-              {busy === opt.id ? 'Applying…' : isArmed ? `Confirm: ${opt.label}` : opt.label}
+              {action.busyKey === opt.id ? 'Applying…' : isArmed ? `Confirm: ${opt.label}` : opt.label}
             </button>
           );
         })}
@@ -424,11 +445,11 @@ function DecisionCardBody({
             type="button"
             className="cap-btn cap-btn-xs"
             data-variant={confirm.armedKey === 'withdraw' ? 'danger' : 'quiet'}
-            disabled={busy !== null}
+            disabled={action.busyKey !== null}
             aria-label={`Withdraw decision ${decision.title}`}
             onClick={() => confirm.run('withdraw', executeWithdraw)}
           >
-            {busy === '__withdraw__'
+            {action.busyKey === '__withdraw__'
               ? 'Withdrawing…'
               : confirm.armedKey === 'withdraw'
                 ? 'Confirm withdraw'
@@ -449,7 +470,7 @@ function DecisionCardBody({
         aria-label={`Optional note for ${decision.title}`}
       />
 
-      {notice && <p className="cap-alert" role="alert">{notice}</p>}
+      {action.feedback && <p className="cap-alert" role="alert">{action.feedback.text}</p>}
     </div>
   );
 }
@@ -475,34 +496,28 @@ function RelayedInteractionBody({
   const text = draft !== undefined ? draft : localText;
   const setText = onDraftChange ?? setLocalText;
 
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const action = useAsyncAction();
+  const busy = action.busyKey !== null;
 
-  const submit = async (payload: { optionId?: string; text?: string; approve?: boolean }) => {
-    if (busy) return;
-    setBusy(true);
-    setNotice(null);
-    try {
-      const res = await rpc.call('answerInteraction', {
-        captainId,
-        threadId: interaction.threadId,
-        interactionId: interaction.interactionId,
-        kind: interaction.kind,
-        questionId: interaction.questionId,
-        ...payload,
-      });
-      if (!res.ok) {
-        setNotice(res.text);
-      } else {
-        setText('');
-        onResolved?.();
-      }
-    } catch (err) {
-      setNotice(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const submit = (payload: { optionId?: string; text?: string; approve?: boolean }) =>
+    action.run(
+      'submit',
+      () =>
+        rpc.call('answerInteraction', {
+          captainId,
+          threadId: interaction.threadId,
+          interactionId: interaction.interactionId,
+          kind: interaction.kind,
+          questionId: interaction.questionId,
+          ...payload,
+        }),
+      {
+        onSuccess: () => {
+          setText('');
+          onResolved?.();
+        },
+      },
+    );
 
   const onFormSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -582,7 +597,7 @@ function RelayedInteractionBody({
           </button>
         </form>
       )}
-      {notice && <p className="cap-alert" role="alert">{notice}</p>}
+      {action.feedback && <p className="cap-alert" role="alert">{action.feedback.text}</p>}
     </div>
   );
 }
@@ -597,8 +612,7 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [folded, setFolded] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [workerBusy, setWorkerBusy] = useState(false);
-  const [workerError, setWorkerError] = useState<string | null>(null);
+  const workerAction = useAsyncAction();
   const bannerRef = useRef<HTMLElement>(null);
   const confirm = useConfirmAction();
 
@@ -621,18 +635,7 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
   // On a crew thread: show a quiet Worker Bar (T3 Code CaptainWorkerBar pattern)
   if (bridge.viewerRole === 'crew' && bridge.viewerWorkKey) {
     const workKey = bridge.viewerWorkKey;
-    const release = async () => {
-      setWorkerBusy(true);
-      setWorkerError(null);
-      try {
-        const res = await rpc.call('releaseWork', { captainId: bridge.id, workKey });
-        if (!res.ok) setWorkerError(res.text);
-      } catch (err) {
-        setWorkerError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setWorkerBusy(false);
-      }
-    };
+    const release = () => workerAction.run('release', () => rpc.call('releaseWork', { captainId: bridge.id, workKey }));
 
     return (
       <div className="cap-worker-bar-wrap">
@@ -647,11 +650,11 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
               type="button"
               className="cap-btn"
               data-variant={confirm.armedKey === 'release' ? 'danger' : 'quiet'}
-              disabled={workerBusy}
+              disabled={workerAction.busyKey !== null}
               title="Stop Captain management and PR watch; keeps this thread intact."
               onClick={() => confirm.run('release', release)}
             >
-              {workerBusy ? 'Releasing…' : confirm.armedKey === 'release' ? 'Confirm release' : 'Release'}
+              {workerAction.busyKey === 'release' ? 'Releasing…' : confirm.armedKey === 'release' ? 'Confirm release' : 'Release'}
             </button>
             <button
               type="button"
@@ -663,7 +666,7 @@ function ComposerCaptainBanner({ threadId }: { threadId: string }) {
             </button>
           </span>
         </div>
-        {workerError && <p className="cap-alert" role="alert">{workerError}</p>}
+        {workerAction.feedback && <p className="cap-alert" role="alert">{workerAction.feedback.text}</p>}
       </div>
     );
   }
@@ -939,23 +942,11 @@ function CrewInspector({
   onBack: () => void;
 }) {
   const navigate = useBbNavigate();
-  const [busy, setBusy] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const action = useAsyncAction();
   const confirm = useConfirmAction();
-
-  const act = async (key: string, fn: () => Promise<{ ok: boolean; text: string }>) => {
-    if (busy) return;
-    setBusy(key);
-    setNotice(null);
-    try {
-      const res = await fn();
-      if (!res.ok) setNotice(res.text);
-    } catch (err) {
-      setNotice(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(null);
-    }
-  };
+  const busy = action.busyKey;
+  const notice = action.feedback?.text ?? null;
+  const act = (key: string, fn: () => Promise<{ ok: boolean; text: string }>) => action.run(key, fn);
 
   return (
     <div className="cap-inspector">
@@ -1214,9 +1205,12 @@ function RulesAndGoalsPane({
   const [memoryBaseRev, setMemoryBaseRev] = useState(bridge.memoryRevision);
   const [memoryDirty, setMemoryDirty] = useState(false);
 
-  const [savingRules, setSavingRules] = useState(false);
-  const [savingMemory, setSavingMemory] = useState(false);
-  const [feedback, setFeedback] = useState<{ text: string; isError: boolean } | null>(null);
+  const action = useAsyncAction();
+  const savingRules = action.busyKey === 'rules';
+  const savingMemory = action.busyKey === 'memory';
+  const creatingGoal = action.busyKey === 'goal';
+  const feedback = action.feedback;
+  const setFeedback = action.setFeedback;
 
   // New goal form state
   const [newGoalOpen, setNewGoalOpen] = useState(false);
@@ -1227,7 +1221,6 @@ function RulesAndGoalsPane({
   const [goalBaseline, setGoalBaseline] = useState('');
   const [goalTarget, setGoalTarget] = useState('');
   const [goalUnit, setGoalUnit] = useState('');
-  const [creatingGoal, setCreatingGoal] = useState(false);
 
   // Sync from server ONLY when local draft is clean - never clobber unsaved edits!
   useEffect(() => {
@@ -1248,84 +1241,67 @@ function RulesAndGoalsPane({
   const rulesStale = rulesDirty && bridge.rulesRevision !== rulesBaseRev;
   const memoryStale = memoryDirty && bridge.memoryRevision !== memoryBaseRev;
 
-  const saveRules = async () => {
-    if (savingRules) return;
-    setSavingRules(true);
-    setFeedback(null);
-    try {
-      const res = await rpc.call('saveRules', {
-        captainId: bridge.id,
-        expectedRevision: rulesBaseRev,
-        rulesCaptain,
-        rulesCrew,
-      });
-      setFeedback({ text: res.text, isError: !res.ok });
-      if (res.ok) setRulesDirty(false);
-    } catch (err) {
-      setFeedback({ text: err instanceof Error ? err.message : String(err), isError: true });
-    } finally {
-      setSavingRules(false);
-    }
-  };
+  const saveRules = () =>
+    action.run(
+      'rules',
+      () =>
+        rpc.call('saveRules', {
+          captainId: bridge.id,
+          expectedRevision: rulesBaseRev,
+          rulesCaptain,
+          rulesCrew,
+        }),
+      { showSuccess: true, onSuccess: () => setRulesDirty(false) },
+    );
 
-  const saveMemory = async () => {
-    if (savingMemory) return;
-    setSavingMemory(true);
-    setFeedback(null);
-    try {
-      const res = await rpc.call('saveMemory', {
-        captainId: bridge.id,
-        expectedRevision: memoryBaseRev,
-        memory,
-      });
-      setFeedback({ text: res.text, isError: !res.ok });
-      if (res.ok) setMemoryDirty(false);
-    } catch (err) {
-      setFeedback({ text: err instanceof Error ? err.message : String(err), isError: true });
-    } finally {
-      setSavingMemory(false);
-    }
-  };
+  const saveMemory = () =>
+    action.run(
+      'memory',
+      () =>
+        rpc.call('saveMemory', {
+          captainId: bridge.id,
+          expectedRevision: memoryBaseRev,
+          memory,
+        }),
+      { showSuccess: true, onSuccess: () => setMemoryDirty(false) },
+    );
 
-  const createGoal = async (e: FormEvent) => {
+  const createGoal = (e: FormEvent) => {
     e.preventDefault();
-    if (creatingGoal) return;
     const trimmedKey = goalKey.trim() || goalTitle.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 32);
     if (!trimmedKey || !goalTitle.trim() || !goalDoneWhen.trim()) {
       setFeedback({ text: 'Goal title and doneWhen are required.', isError: true });
       return;
     }
-    setCreatingGoal(true);
-    setFeedback(null);
-    try {
-      const baselineNum = goalBaseline.trim() ? Number(goalBaseline) : undefined;
-      const targetNum = goalTarget.trim() ? Number(goalTarget) : undefined;
-      const res = await rpc.call('goalAction', {
-        captainId: bridge.id,
-        op: 'create',
-        goalKey: trimmedKey,
-        goalKind,
-        title: goalTitle.trim(),
-        doneWhen: goalDoneWhen.trim(),
-        ...(goalKind === 'metric' && baselineNum !== undefined && Number.isFinite(baselineNum) ? { baseline: baselineNum } : {}),
-        ...(goalKind === 'metric' && targetNum !== undefined && Number.isFinite(targetNum) ? { targetValue: targetNum } : {}),
-        ...(goalKind === 'metric' && goalUnit.trim() ? { unit: goalUnit.trim() } : {}),
-      });
-      setFeedback({ text: res.text, isError: !res.ok });
-      if (res.ok) {
-        setGoalKey('');
-        setGoalTitle('');
-        setGoalDoneWhen('');
-        setGoalBaseline('');
-        setGoalTarget('');
-        setGoalUnit('');
-        setNewGoalOpen(false);
-      }
-    } catch (err) {
-      setFeedback({ text: err instanceof Error ? err.message : String(err), isError: true });
-    } finally {
-      setCreatingGoal(false);
-    }
+    const baselineNum = goalBaseline.trim() ? Number(goalBaseline) : undefined;
+    const targetNum = goalTarget.trim() ? Number(goalTarget) : undefined;
+    void action.run(
+      'goal',
+      () =>
+        rpc.call('goalAction', {
+          captainId: bridge.id,
+          op: 'create',
+          goalKey: trimmedKey,
+          goalKind,
+          title: goalTitle.trim(),
+          doneWhen: goalDoneWhen.trim(),
+          ...(goalKind === 'metric' && baselineNum !== undefined && Number.isFinite(baselineNum) ? { baseline: baselineNum } : {}),
+          ...(goalKind === 'metric' && targetNum !== undefined && Number.isFinite(targetNum) ? { targetValue: targetNum } : {}),
+          ...(goalKind === 'metric' && goalUnit.trim() ? { unit: goalUnit.trim() } : {}),
+        }),
+      {
+        showSuccess: true,
+        onSuccess: () => {
+          setGoalKey('');
+          setGoalTitle('');
+          setGoalDoneWhen('');
+          setGoalBaseline('');
+          setGoalTarget('');
+          setGoalUnit('');
+          setNewGoalOpen(false);
+        },
+      },
+    );
   };
 
   return (
@@ -1350,7 +1326,7 @@ function RulesAndGoalsPane({
         </div>
 
         {newGoalOpen && (
-          <form className="cap-form-card" onSubmit={e => void createGoal(e)}>
+          <form className="cap-form-card" onSubmit={createGoal}>
             <div className="cap-form-row">
               <button
                 type="button"
@@ -1645,15 +1621,15 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
     typeof reqWorkKey === 'string' ? reqWorkKey : null,
   );
   const [query, setQuery] = useState('');
-  const [promoting, setPromoting] = useState(false);
-  const [promoteError, setPromoteError] = useState<string | null>(null);
-  const [pollingPrs, setPollingPrs] = useState(false);
-  const [demoting, setDemoting] = useState(false);
-  const [toolbarNote, setToolbarNote] = useState<{ text: string; isError: boolean } | null>(null);
+  const panelAction = useAsyncAction();
+  const promoting = panelAction.busyKey === 'promote';
+  const pollingPrs = panelAction.busyKey === 'poll';
+  const demoting = panelAction.busyKey === 'demote';
+  const adopting = panelAction.busyKey === 'adopt';
+  const toolbarNote = panelAction.feedback;
 
   const [adoptOpen, setAdoptOpen] = useState(false);
   const [adoptThreadId, setAdoptThreadId] = useState('');
-  const [adopting, setAdopting] = useState(false);
   const [dismissedEffects, setDismissedEffects] = useState<string[]>([]);
 
   const bridgeTabRef = useRef<HTMLButtonElement>(null);
@@ -1676,19 +1652,7 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
   if (bridge === undefined) return <p className="cap-empty">Loading Captain Bridge…</p>;
 
   if (bridge === null || bridge.demoted) {
-    const handlePromote = async () => {
-      if (promoting) return;
-      setPromoting(true);
-      setPromoteError(null);
-      try {
-        const res = await rpc.call('promote', { threadId });
-        if (!res.ok) setPromoteError(res.text);
-      } catch (err) {
-        setPromoteError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setPromoting(false);
-      }
-    };
+    const handlePromote = () => panelAction.run('promote', () => rpc.call('promote', { threadId }));
 
     return (
       <section className="cap-panel cap-empty-state" aria-label="Captain Bridge">
@@ -1707,7 +1671,7 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
         >
           {promoting ? 'Promoting…' : 'Promote to Captain'}
         </button>
-        {promoteError && <p className="cap-alert" role="alert">{promoteError}</p>}
+        {panelAction.feedback?.isError && <p className="cap-alert" role="alert">{panelAction.feedback.text}</p>}
       </section>
     );
   }
@@ -1725,52 +1689,19 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
     .filter(e => (e.state === 'failed' || e.state === 'unknown') && !dismissedEffects.includes(e.id))
     .slice(0, 3);
 
-  const handlePollPrs = async () => {
-    if (pollingPrs) return;
-    setPollingPrs(true);
-    setToolbarNote(null);
-    try {
-      const res = await rpc.call('pollPrs', {});
-      setToolbarNote({ text: res.text, isError: !res.ok });
-    } catch (err) {
-      setToolbarNote({ text: err instanceof Error ? err.message : String(err), isError: true });
-    } finally {
-      setPollingPrs(false);
-    }
-  };
-
-  const handleDemote = async () => {
-    if (demoting) return;
-    setDemoting(true);
-    setToolbarNote(null);
-    try {
-      const res = await rpc.call('demote', { captainId: bridge.id });
-      if (!res.ok) setToolbarNote({ text: res.text, isError: true });
-    } catch (err) {
-      setToolbarNote({ text: err instanceof Error ? err.message : String(err), isError: true });
-    } finally {
-      setDemoting(false);
-    }
-  };
-
-  const handleAdopt = async (e: FormEvent) => {
+  const handlePollPrs = () => panelAction.run('poll', () => rpc.call('pollPrs', {}), { showSuccess: true });
+  const handleDemote = () => panelAction.run('demote', () => rpc.call('demote', { captainId: bridge.id }));
+  const handleAdopt = (e: FormEvent) => {
     e.preventDefault();
     const target = adoptThreadId.trim();
-    if (!target || adopting) return;
-    setAdopting(true);
-    setToolbarNote(null);
-    try {
-      const res = await rpc.call('adoptThread', { captainId: bridge.id, threadId: target });
-      setToolbarNote({ text: res.text, isError: !res.ok });
-      if (res.ok) {
+    if (!target) return;
+    void panelAction.run('adopt', () => rpc.call('adoptThread', { captainId: bridge.id, threadId: target }), {
+      showSuccess: true,
+      onSuccess: () => {
         setAdoptThreadId('');
         setAdoptOpen(false);
-      }
-    } catch (err) {
-      setToolbarNote({ text: err instanceof Error ? err.message : String(err), isError: true });
-    } finally {
-      setAdopting(false);
-    }
+      },
+    });
   };
 
   const onTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -1954,7 +1885,7 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
             </div>
 
             {adoptOpen && (
-              <form className="cap-inline-form" onSubmit={e => void handleAdopt(e)}>
+              <form className="cap-inline-form" onSubmit={handleAdopt}>
                 <input
                   type="text"
                   className="cap-input"
