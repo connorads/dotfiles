@@ -25,6 +25,27 @@ test('opens as a modal dialog that BB counts as modal', () => {
   expect(dialog.firstElementChild?.className).toBe('bbp-popover-panel gg-panel');
 });
 
+test('signals BB browser-dimming while mounted and clears on unmount', () => {
+  const countKey = Symbol.for('bb.browser-dimming-modal-count.v1');
+  const owner = window as Window & { [countKey]?: number };
+  const events = vi.fn();
+  window.addEventListener('bb:browser-dimming-modal-change', events);
+  try {
+    const first = popover();
+    expect(owner[countKey]).toBe(1);
+    const second = render(<ChipPopover aria-label="Second popover" trigger={() => null} anchor={{ right: 500, bottom: 40 }} width={320}
+      onClose={() => {}}><button type="button">Row</button></ChipPopover>);
+    expect(owner[countKey]).toBe(2);
+    first.unmount();
+    expect(owner[countKey]).toBe(1);
+    second.unmount();
+    expect(owner[countKey]).toBe(0);
+    expect(events).toHaveBeenCalledTimes(4);
+  } finally {
+    window.removeEventListener('bb:browser-dimming-modal-change', events);
+  }
+});
+
 test('sits 8 px under the chip with its right edge on the chip', () => {
   const { dialog } = popover();
   expect(dialog.style.top).toBe('48px');

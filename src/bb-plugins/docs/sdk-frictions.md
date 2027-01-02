@@ -81,19 +81,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: Retire local workaround and move entry to archive. Retire the stop-delete-retry recipe once the local switch finishes before send. Keep the pending-switch logic and verify delivery. The built-in command cannot guarantee account ordering.
 - Evidence: @thread:thr_k8h8gbmkid, @thread:thr_dys4fhvc4c, @thread:thr_ah4vmi2dy6
 
-### Plugin dialogs sit under the native browser panel
-
-- Found: 2026-11-04, claude-profiles, chip, BB 0.48.0, SDK 0.6.49
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: ready-to-retire
-- Category: sdk-gap
-- Upstream: exact [#3812](https://github.com/get-bb/bb/issues/3812)
-- Wanted: chip popovers and centred plugin modals stay visible while the browser panel is open.
-- Gap: Fixed in BB 0.52.1. Version 0.52.1 already supplies the hook for custom popovers and registry dialogs. It hides the native view while any participating overlay remains open. Local adoption is outstanding.
-- Workaround: none yet. Close the browser panel before opening the popover. Retirement: Replace the vendored stub and call the registry hook while ChipPopover is open before retiring manual panel closure. Keep separate native-dialog keyboard modality handling separate.
-- Ask: Retire local workaround and move entry to archive. Replace the vendored stub and call the registry hook while ChipPopover is open before retiring manual panel closure. Keep separate native-dialog keyboard modality handling separate.
-- Evidence: [ChipPopover](../chip/popover.tsx), @thread:thr_36kydsm27n
-
 ## Open: SDK gaps
 
 ### No call returns a rendered Mermaid SVG

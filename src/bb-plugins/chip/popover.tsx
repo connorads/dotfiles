@@ -1,4 +1,5 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type DialogHTMLAttributes, type ReactNode, type Ref } from 'react';
+import { useBrowserDimmingModal } from './browser-dimming.ts';
 import './elevation.css';
 import './popover.css';
 
@@ -98,6 +99,7 @@ type ChipPopoverProps = Omit<DialogHTMLAttributes<HTMLDialogElement>, 'open' | '
  * ignore them; Escape goes on to the dialog's cancel.
  */
 export function ChipPopover({ ref, trigger, anchor, width, instant, place, panelClassName, onClose, onEscape, onKeyDown, onClick, className, children, ...dialog }: ChipPopoverProps) {
+  useBrowserDimmingModal(true);
   const element = useRef<HTMLDialogElement>(null);
   const pressedBackdrop = useRef(false);
   useImperativeHandle(ref, () => element.current!, []);
