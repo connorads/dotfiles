@@ -42,19 +42,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Ask: Retire local workaround and move entry to archive. Keep the Executor and claude-connectors plugins. Executor adds approval cards, grants and its own UI, and connectors use claude.ai accounts. Only the per-scope entries and self-reload for generic MCP servers can retire, after upgrading and enabling the gateway.
 - Evidence: @thread:thr_gphz9jr2wb, commit `615faf0f`, @thread:thr_bfkcq2ncri
 
-### Queued limit retry blocks account switching
-
-- Found: 2026-10-18, claude-profiles, BB 0.46.0
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (observed)
-- Status: ready-to-retire
-- Category: app-bug
-- Upstream: related [#6172](https://github.com/get-bb/bb/issues/6172)
-- Wanted: switch a rate-limited thread to another account and retry now.
-- Gap: Fixed in BB 0.52.1. BB exposes retry rows and can send the existing row now, preserving its attempt. The profile plugin must finish switching before explicit send. Normal thread retry still rejects duplicates.
-- Workaround: `bb thread stop`, `bb thread queue delete`, switch, then `bb thread retry`. Retirement: Retire the stop-delete-retry recipe once the local switch finishes before send. Keep the pending-switch logic and verify delivery. The built-in command cannot guarantee account ordering.
-- Ask: Retire local workaround and move entry to archive. Retire the stop-delete-retry recipe once the local switch finishes before send. Keep the pending-switch logic and verify delivery. The built-in command cannot guarantee account ordering.
-- Evidence: @thread:thr_k8h8gbmkid, @thread:thr_dys4fhvc4c, @thread:thr_ah4vmi2dy6
-
 ## Open: SDK gaps
 
 ### No call returns a rendered Mermaid SVG

@@ -124,6 +124,22 @@ test('an idle thread still switches immediately', async () => {
   assert.equal(await bound(), 'trove');
 });
 
+test('a quiet thread with a queued retry switches immediately and wakes any waiting dispatch', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const { harness, thread, dispatch, bound } = await setup({ transfer: () => gate });
+  thread.status = 'error';
+  thread.queuedMessageCount = 1;
+  const switching = harness.behavior.callRpc('choose', { threadId: 't1', profileId: 'trove' });
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal((await dispatch('start-turn')).action, 'wait');
+  release();
+  assert.deepEqual(await switching, { currentId: 'trove', conflict: null });
+  assert.equal(await bound(), 'trove');
+  assert.ok(harness.inspection.recheckCount >= 1);
+  assert.deepEqual(await dispatch('start-turn'), { action: 'proceed' });
+});
+
 test('choosing the current account again cancels a pending switch', async () => {
   const { harness, dispatch, transfers, finishTurn } = await setup();
   await harness.behavior.callRpc('choose', { threadId: 't1', profileId: 'trove' });

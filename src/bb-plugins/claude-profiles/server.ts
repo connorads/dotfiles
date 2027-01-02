@@ -130,9 +130,9 @@ export default function plugin(bb: BbPluginApi) {
     ['idle', 'error'].includes(thread.status) && !thread.activeBackgroundAgentCount && !await turnOpen(threadId);
   async function queueSwitch(threadId: string, profileId: string, replace: boolean) {
     const thread = await bb.sdk.threads.get({ threadId });
-    if (await quiet(threadId, thread) && !thread.queuedMessageCount) {
+    if (await quiet(threadId, thread)) {
       await bb.storage.kv.delete(pendingKey(threadId));
-      const result = await select(threadId, profileId, { replace });
+      const result = await select(threadId, profileId, { replace, allowQueued: true });
       return 'conflict' in result
         ? { currentId: (await bb.storage.kv.get<Selection>(key(threadId)))?.profile.id ?? 'default', conflict: result.conflict }
         : { currentId: result.profile.id, conflict: null };
@@ -311,7 +311,10 @@ export default function plugin(bb: BbPluginApi) {
       await invalidateCache(threadId);
       bb.realtime.publish('profiles-changed', { threadId });
       return value;
-    } finally { switching.delete(threadId); }
+    } finally {
+      switching.delete(threadId);
+      void bb.experimental_hooks.recheck('message.dispatch');
+    }
   }
   async function migrateProfiles(fromId: string, toId: string, options: { includeArchived: boolean; rebindMissing: boolean; dryRun: boolean }) {
     if (fromId === toId) throw new Error('Source and target accounts must differ.');
