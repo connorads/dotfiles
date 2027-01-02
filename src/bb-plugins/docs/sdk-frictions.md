@@ -925,7 +925,7 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Category: provider
 - Upstream: exact [#10883](https://github.com/get-bb/bb/issues/10883)
 - Wanted: a model-load failure says whether the account is signed out or the provider could not be reached, and its sign-in advice matches the account route.
-- Gap: `authenticateAcpAgent` in `packages/provider-bridge-acp/src/bridge/bridge.ts` catches every error from `authenticate` (including request timeouts, process exits and `-32603` internal/network errors) and unconditionally rethrows `AcpAuthRequiredError` (`recovery.kind: "authRequired"`). Model-load errors also still lack a route-specific sign-in action.
+- Gap: `authenticateAcpAgent` in `packages/provider-bridge-acp/src/bridge/bridge.ts` catches every error from `authenticate` (including unexpected process exits and `-32603` internal/network errors; silent-agent timeouts hit the shorter outer runtime `-32005` deadline first) and unconditionally rethrows `AcpAuthRequiredError` (`recovery.kind: "authRequired"`). Model-load errors also still lack a route-specific sign-in action.
 - Workaround: Agent Switcher loads providers independently, keeps each last catalogue in memory and keeps it on failure. Its sign-in copy also suggests retrying, and **Sign in** opens Agent Usage.
 - Ask: return `timeout` when the provider exceeds the discovery deadline, and let a provider or plugin supply the sign-in action. Offer a cached-first `executionOptions` read with a `provider-model-catalog-changed` event that plugin UI can subscribe to.
 - Evidence: `server.37.log` (17 `auth_required` outcomes at `durationMs` ~21000 or ~400, then `success`), `host-daemon.37.log` (`provider.list_models` `AgentRuntimeRecoveryError`), commit `4e30129e`, @thread:thr_gjhtp56bs6
@@ -1108,7 +1108,7 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 - Upstream: exact [#10881](https://github.com/get-bb/bb/issues/10881)
 - Wanted: Persist plugin credentials or restart-requiring settings from an OAuth `bb.http.route` callback without self-stalling the worker.
 - Gap: When a plugin in `needs-configuration` (or changing a restart-requiring setting) awaits `sdk.plugins.updateSettings` inside its own `bb.http.route` handler, the update triggers plugin disposal, which waits up to 5 s for the active HTTP handler to drain before timing out with a reloaded-or-disabled error.
-- Workaround: Use `settings.experimental_set` (which does not trigger a reload) or defer `sdk.plugins.updateSettings` until after the HTTP handler returns.
+- Workaround: Defer `sdk.plugins.updateSettings` until after the HTTP handler returns (note: `settings.experimental_set` writes without reloading, so it leaves a V1 plugin stuck in `needs-configuration`).
 - Ask: Document the reload-drain hazard on `updateSettings` or decouple post-update plugin reload from the calling HTTP request lifecycle.
 - Evidence: @thread:thr_gphz9jr2wb, BB `0.52.1` / `main` plugin reload drain path
 
