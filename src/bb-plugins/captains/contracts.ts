@@ -148,6 +148,16 @@ const bridge = z.object({
   memoryMaxChars: z.number(),
 });
 
+export type ProviderBadge = z.infer<typeof providerBadge>;
+export type WorkItemView = z.infer<typeof workItem>;
+export type DecisionOptionView = z.infer<typeof decisionOption>;
+export type DecisionView = z.infer<typeof decision>;
+export type RelayedInteractionView = z.infer<typeof relayedInteraction>;
+export type GoalView = z.infer<typeof goal>;
+export type EventView = z.infer<typeof event>;
+export type EffectView = z.infer<typeof effect>;
+export type CaptainBridgeView = z.infer<typeof bridge>;
+
 const outcome = z.object({ ok: z.boolean(), text: z.string() });
 
 export const changedChannel = 'captains-changed';

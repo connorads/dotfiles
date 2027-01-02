@@ -1,169 +1,32 @@
 import type {
-  BridgeBucket,
-  DecisionAuthor,
-  DecisionEffect,
-  DecisionStatus,
-  GoalKind,
-  GoalStatus,
-  InternalStanding,
-  PrRegionState,
-  ThreadRegionState,
-  WorkIsolation,
-  WorkRegionState,
-} from './domain.ts';
+  CaptainBridgeView,
+  DecisionOptionView,
+  DecisionView,
+  EffectView,
+  EventView,
+  GoalView,
+  ProviderBadge,
+  RelayedInteractionView,
+  WorkItemView,
+} from '../contracts.ts';
 
-export interface ProviderBadge {
-  readonly id: string;
-  readonly name: string;
-  readonly logoUrl: string | null;
-  readonly glyph: string | null;
-}
+export type {
+  CaptainBridgeView,
+  DecisionOptionView,
+  DecisionView,
+  EffectView,
+  EventView,
+  GoalView,
+  ProviderBadge,
+  RelayedInteractionView,
+  WorkItemView,
+};
 
 export interface ThreadRuntimeDetail {
   readonly provider: ProviderBadge | null;
   readonly model: string | null;
   readonly reasoning: string | null;
   readonly account: string | null;
-}
-
-export interface RelayedInteractionView {
-  readonly interactionId: string;
-  readonly threadId: string;
-  readonly workKey: string;
-  readonly workTitle: string;
-  readonly kind: 'approval' | 'question' | 'plugin' | 'other';
-  readonly questionId: string | null;
-  readonly title: string;
-  readonly description: string | null;
-  readonly options: { readonly id: string; readonly label: string; readonly description: string | null }[];
-  readonly allowFreeText: boolean;
-  readonly createdAt: number;
-}
-
-export interface WorkItemView {
-  readonly key: string;
-  readonly title: string;
-  readonly doneWhen: string;
-  readonly isolation: WorkIsolation;
-  readonly baseBranch: string | null;
-  readonly threadId: string | null;
-  readonly threadState: ThreadRegionState;
-  readonly workState: WorkRegionState;
-  readonly standing: InternalStanding;
-  readonly bucket: BridgeBucket;
-  readonly needsYou: boolean;
-  readonly quietMs: number | null;
-  readonly lastSummary: string | null;
-  readonly proof: string | null;
-  readonly lastError: string | null;
-  readonly reviewRounds: number;
-  readonly prState: PrRegionState;
-  readonly prUrl: string | null;
-  readonly prNumber: number | null;
-  readonly prIsDraft: boolean;
-  readonly prChecksStatus: 'unknown' | 'pending' | 'passing' | 'failing';
-  readonly prMergeable: 'unknown' | 'mergeable' | 'conflicting';
-  readonly provider: ProviderBadge | null;
-  readonly model: string | null;
-  readonly reasoning: string | null;
-  readonly account: string | null;
-  readonly createdAt: number;
-  readonly updatedAt: number;
-}
-
-export interface DecisionOptionView {
-  readonly id: string;
-  readonly label: string;
-  readonly follows: string;
-  readonly recommended: boolean;
-  readonly danger: boolean;
-  readonly declines: boolean;
-  readonly effectKind: DecisionEffect['kind'] | null;
-}
-
-export interface DecisionView {
-  readonly id: string;
-  readonly revision: number;
-  readonly status: DecisionStatus;
-  readonly author: DecisionAuthor;
-  readonly workKey: string | null;
-  readonly prUrl: string | null;
-  readonly title: string;
-  readonly summary: string;
-  readonly recommendation: string | null;
-  readonly proof: string | null;
-  readonly risks: string | null;
-  readonly options: DecisionOptionView[];
-  readonly answeredOptionId: string | null;
-  readonly answeredNote: string | null;
-  readonly answeredAt: number | null;
-  readonly createdAt: number;
-  readonly updatedAt: number;
-}
-
-export interface GoalView {
-  readonly id: string;
-  readonly key: string;
-  readonly kind: GoalKind;
-  readonly title: string;
-  readonly baseline: number | null;
-  readonly currentValue: number | null;
-  readonly targetValue: number | null;
-  readonly unit: string | null;
-  readonly guardrailLabel: string | null;
-  readonly guardrailMin: number | null;
-  readonly guardrailMax: number | null;
-  readonly guardrailValue: number | null;
-  readonly guardrailBreached: boolean;
-  readonly constraints: string | null;
-  readonly doneWhen: string;
-  readonly status: GoalStatus;
-  readonly updatedAt: number;
-}
-
-export interface EventView {
-  readonly seq: number;
-  readonly kind: string;
-  readonly workKey: string | null;
-  readonly urgent: boolean;
-  readonly summary: string;
-  readonly at: number;
-}
-
-export interface EffectView {
-  readonly id: string;
-  readonly decisionId: string | null;
-  readonly workKey: string | null;
-  readonly kind: string;
-  readonly state: 'intended' | 'executing' | 'succeeded' | 'failed' | 'unknown';
-  readonly error: string | null;
-  readonly updatedAt: number;
-}
-
-export interface CaptainBridgeView {
-  readonly id: string;
-  readonly threadId: string;
-  readonly title: string;
-  readonly statusLine: string | null;
-  readonly demoted: boolean;
-  readonly maxCrew: number;
-  readonly liveCrewCount: number;
-  readonly needsYouCount: number;
-  readonly viewerRole: 'captain' | 'crew' | 'other';
-  readonly viewerWorkKey: string | null;
-  readonly sharedModel: string | null;
-  readonly items: WorkItemView[];
-  readonly decisions: DecisionView[];
-  readonly interactions: RelayedInteractionView[];
-  readonly goals: GoalView[];
-  readonly recentEvents: EventView[];
-  readonly recentEffects: EffectView[];
-  readonly rulesCaptain: string;
-  readonly rulesCrew: string;
-  readonly rulesRevision: number;
-  readonly memory: string;
-  readonly memoryRevision: number;
-  readonly memoryMaxChars: number;
 }
 
 export function age(at: number, now: number): string {
