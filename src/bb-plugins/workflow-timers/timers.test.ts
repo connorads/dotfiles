@@ -7,7 +7,7 @@ afterEach(() => { dispose?.(); dispose = undefined; setSource(null); document.bo
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 const NOW = 10_000_000;
 const row = (label: string, duration = '') => `<button><span title="${label}">${label}</span><span class="ml-auto"><span title="claude-code · opus">claude-code · opus</span>${duration}</span></button>`;
-const preview = (rows: string) => `<div data-timeline-row-id="parent:assistant:1"><div data-bb-plugin="workflows"><section aria-label="Workflow" title='::workflow-preview{run="wfr_one"}'>${rows}</section></div></div>`;
+const preview = (rows: string, rowId = 'parent:assistant:1') => `<div data-timeline-row-id="${rowId}"><div data-bb-plugin="workflows"><section aria-label="Workflow" title='::workflow-preview{run="wfr_one"}'>${rows}</section></div></div>`;
 const call = (label: string, over: Partial<Call> = {}): Call => ({ label, status: 'running', startedAt: NOW - 1503_000, childThreadId: `thr_${label}`, ...over });
 const timers = () => Array.from(document.querySelectorAll<HTMLElement>('.wt-live'));
 
@@ -152,4 +152,49 @@ test('inline clocks disarm when the final live row scrolls away', async () => {
     setVisible(false);
     expect(vi.getTimerCount()).toBe(background);
   } finally { vi.unstubAllGlobals(); }
+});
+
+test('decorates duplicate preview cards for the same running workflow across messages without looping', async () => {
+  document.body.innerHTML = preview(row('P6'), 'parent:assistant:1') + preview(row('P6'), 'parent:assistant:2');
+  let mutations = 0;
+  const watcher = new MutationObserver(records => {
+    mutations += records.length;
+    // Break a feedback loop quickly so a regression fails the assertion instead of hanging the suite.
+    if (mutations >= 50) dispose?.();
+  });
+  watcher.observe(document.body, { childList: true, subtree: true });
+  try {
+    mount([call('P6')], { thr_P6: NOW - 20_000 });
+    await settle();
+    expect(mutations).toBeLessThan(20);
+    expect(timers()).toHaveLength(2);
+    expect(document.querySelectorAll('details')).toHaveLength(2);
+    const secondDetails = document.querySelectorAll('details')[1]!;
+    secondDetails.open = true;
+    secondDetails.querySelector('summary')!.focus();
+    document.querySelector('[data-timeline-row-id="parent:assistant:1"]')!.remove();
+    await settle();
+    expect(timers()).toHaveLength(1);
+    expect(document.querySelector('details')).toBe(secondDetails);
+    expect(secondDetails.open).toBe(true);
+    expect(document.activeElement).toBe(secondDetails.querySelector('summary'));
+  } finally { watcher.disconnect(); }
+});
+
+test('decorates duplicate preview cards for the same running workflow in one message without looping', async () => {
+  const card = `<div data-bb-plugin="workflows"><section aria-label="Workflow" title='::workflow-preview{run="wfr_one"}'>${row('P6')}</section></div>`;
+  document.body.innerHTML = `<div data-timeline-row-id="parent:assistant:1">${card}${card}</div>`;
+  let mutations = 0;
+  const watcher = new MutationObserver(records => {
+    mutations += records.length;
+    if (mutations >= 50) dispose?.();
+  });
+  watcher.observe(document.body, { childList: true, subtree: true });
+  try {
+    mount([call('P6')], { thr_P6: NOW - 20_000 });
+    await settle();
+    expect(mutations).toBeLessThan(20);
+    expect(timers()).toHaveLength(2);
+    expect(document.querySelectorAll('details')).toHaveLength(2);
+  } finally { watcher.disconnect(); }
 });

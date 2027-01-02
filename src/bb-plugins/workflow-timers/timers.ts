@@ -53,8 +53,9 @@ export function mountWorkflowTimers(doc: Document, now: () => number = Date.now)
   const controller = new AbortController();
   const runs = new Map<string, Entry<Call[]>>();
   const activity = new Map<string, Entry<number | null>>();
-  // Keyed by run and label, so a disclosure keeps its open state and focus when BB re-renders the row.
+  // Keyed by preview card and label, so each card owns its disclosure and keeps state across re-renders.
   const decorations = new Map<string, Decoration>();
+  let observer: MutationObserver | undefined;
 
   const visible = new Set<Element>();
   let tick: ReturnType<typeof setInterval> | undefined;
@@ -113,11 +114,16 @@ export function mountWorkflowTimers(doc: Document, now: () => number = Date.now)
     const wanted = new Set<string>();
     const seenRuns = new Set<string>();
     const seenThreads = new Set<string>();
+    const cardCounts = new Map<string, number>();
     for (const section of Array.from(doc.querySelectorAll<HTMLElement>('[data-bb-plugin="workflows"] section[aria-label="Workflow"][title]'))) {
       const runId = /^::workflow-preview\{run="(wfr_[\w-]+)"\}$/.exec(section.title)?.[1];
-      const threadId = section.closest<HTMLElement>('[data-timeline-row-id]')?.dataset.timelineRowId?.split(':')[0];
-      if (!runId || !threadId) continue;
+      const timelineRowId = section.closest<HTMLElement>('[data-timeline-row-id]')?.dataset.timelineRowId;
+      const threadId = timelineRowId?.split(':')[0];
+      if (!runId || !timelineRowId || !threadId) continue;
       const key = `${threadId}:${runId}`;
+      const cardKey = `${timelineRowId}:${runId}`;
+      const occurrence = cardCounts.get(cardKey) ?? 0;
+      cardCounts.set(cardKey, occurrence + 1);
       seenRuns.add(key);
       if (!runs.has(key)) refresh(runs, key, [], (s, signal) => s.calls(threadId, runId, signal));
       const calls = runs.get(key)?.value ?? [];
@@ -144,7 +150,7 @@ export function mountWorkflowTimers(doc: Document, now: () => number = Date.now)
         }
         // Without any event time a failed read must not look like a healthy worker.
         const level = lastAt === null ? (readFailed ? 'unknown' : null) : quietLevel(at - lastAt);
-        const id = `${key}|${label}`;
+        const id = `${cardKey}#${occurrence}|${label}`;
         let decoration = decorations.get(id);
         if (!decoration) {
           const live = doc.createElement('span');
@@ -184,9 +190,10 @@ export function mountWorkflowTimers(doc: Document, now: () => number = Date.now)
     for (const key of activity.keys()) if (!seenThreads.has(key)) activity.delete(key);
     for (const [id, decoration] of decorations) if (!wanted.has(id)) { remove(decoration); decorations.delete(id); }
     armClock();
+    observer?.takeRecords();
   }
 
-  const observer = new MutationObserver(sync);
+  observer = new MutationObserver(sync);
   listeners.add(sync);
   sync();
   observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['title', 'data-timeline-row-id'] });
