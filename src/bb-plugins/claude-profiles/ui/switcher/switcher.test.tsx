@@ -62,8 +62,15 @@ function render(options: Options = {}) {
       'favourites.list': () => saved,
       'favourites.add': input => { saved = [...saved, { ...input, id: 'new', slot: 3 }]; return saved; },
       'favourites.remove': input => { saved = saved.filter(f => f.id !== input.id); return saved; },
-      'favourites.remember': input => { saved = saved.map(f => f.id === input.id ? { ...f, ...(input.reasoningLevel ? { reasoningLevel: input.reasoningLevel } : {}),
-        ...(input.serviceTier ? { serviceTier: input.serviceTier } : {}) } : f); return saved; },
+      'favourites.remember': input => { saved = saved.map(f => {
+        if (f.id !== input.id) return f;
+        const next = { ...f };
+        if (input.reasoningLevel === null) delete next.reasoningLevel;
+        else if (input.reasoningLevel) next.reasoningLevel = input.reasoningLevel;
+        if (input.serviceTier === null) delete next.serviceTier;
+        else if (input.serviceTier) next.serviceTier = input.serviceTier;
+        return next;
+      }); return saved; },
       antigravityAccounts: () => [
         { id: 'acp-antigravity', label: 'Default', configDir: null, key: 'D' },
         { id: 'acp-antigravity-profile-secondary', label: 'Secondary', configDir: null, key: 'S' },
@@ -418,15 +425,22 @@ test('search lists Daybreak variants that can be starred directly', async () => 
   } finally { slot.lifecycle.unmount(); }
 });
 
-test('a press on an effort segment sets that effort and the current favourite remembers it', async () => {
+test('a press on an effort segment sets that effort and auto resets the favourite to default', async () => {
   const slot = render();
   try {
     const effort = await slot.findByRole('group', { name: 'Effort' });
     expect(Array.from(effort.querySelectorAll('button'), button => button).map(button => [button.textContent, button.getAttribute('aria-pressed')]))
-      .toEqual([['low', 'true'], ['medium', 'false'], ['high', 'false']]);
+      .toEqual([['auto', 'false'], ['low', 'true'], ['medium', 'false'], ['high', 'false']]);
     fireEvent.click(slot.getByRole('button', { name: 'high' }));
     await waitFor(() => expect(slot.inspection.composer.selection?.reasoningLevel).toBe('high'));
     await waitFor(() => expect(calls(slot, 'favourites.remember')).toEqual([{ id: 'b', reasoningLevel: 'high' }]));
+    fireEvent.click(slot.getByRole('button', { name: 'auto' }));
+    await waitFor(() => expect(slot.inspection.composer.selection?.reasoningLevel).toBe('medium'));
+    await waitFor(() => expect(calls(slot, 'favourites.remember')).toEqual([
+      { id: 'b', reasoningLevel: 'high' },
+      { id: 'b', reasoningLevel: null },
+    ]));
+    await waitFor(() => expect(slot.getByRole('button', { name: 'auto' }).getAttribute('aria-pressed')).toBe('true'));
   } finally { slot.lifecycle.unmount(); }
 });
 

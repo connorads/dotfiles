@@ -307,14 +307,25 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
   // A dimmed favourite says why instead of ignoring the press; touch has no hover title.
   const pick = (row: Row) => { if (row.reason) setError(row.reason); else void apply(row.setup); };
   const efforts = currentModel?.supportedReasoningEfforts.map(e => e.reasoningEffort) ?? [];
+  const isAuto = Boolean(currentModel && currentFavourite && currentFavourite.reasoningLevel === undefined
+    && (!current.reasoningLevel || current.reasoningLevel === currentModel.defaultReasoningEffort));
   const changeEffort = (direction: -1 | 1) => {
-    if (currentModel) setEffort(stepEffort(efforts, current.reasoningLevel ?? null, direction, currentModel.defaultReasoningEffort));
+    if (currentModel) {
+      const next = stepEffort(efforts, current.reasoningLevel ?? null, direction, currentModel.defaultReasoningEffort);
+      if (next) setEffort(next);
+    }
   };
   function setEffort(next: Effort | null) {
-    if (!currentModel || !providerId || !next || next === current.reasoningLevel) return;
+    if (!currentModel || !providerId) return;
+    if (next === null && isAuto) return;
+    if (next === null && !currentFavourite && current.reasoningLevel === currentModel.defaultReasoningEffort) return;
+    if (next !== null && next === current.reasoningLevel && (!currentFavourite || currentFavourite.reasoningLevel === next)) return;
+    const target = next ?? currentModel.defaultReasoningEffort;
     void run(async () => {
-      await composer.setSelection({ providerId, model: currentModel.model, reasoningLevel: next });
-      if (currentFavourite) await rpc.call('favourites.remember', { id: currentFavourite.id, reasoningLevel: next });
+      if (target !== current.reasoningLevel) {
+        await composer.setSelection({ providerId, model: currentModel.model, reasoningLevel: target });
+      }
+      if (currentFavourite) setFavourites(await rpc.call('favourites.remember', { id: currentFavourite.id, reasoningLevel: next }));
     });
   }
   const setServiceTier = (tier: string) => {
@@ -466,7 +477,8 @@ export function Switcher({ composer, onClose, anchor = null }: { composer: Plugi
     {view === 'quick' ? <>
       {now && <div className="sw-now" role="group" aria-label="Current model settings">
         {efforts.length > 0 && <div className="sw-seg" role="group" aria-label="Effort">
-          {efforts.map(level => <button type="button" key={level} aria-pressed={current.reasoningLevel === level} onClick={() => setEffort(level)}>{level}</button>)}
+          <button type="button" aria-pressed={isAuto} title={currentModel ? `Default (${currentModel.defaultReasoningEffort})` : 'Default'} onClick={() => setEffort(null)}>auto</button>
+          {efforts.map(level => <button type="button" key={level} aria-pressed={!isAuto && current.reasoningLevel === level} onClick={() => setEffort(level)}>{level}</button>)}
         </div>}
         {singleTier && <button type="button" className="sw-pill" aria-pressed={activeTier === singleTier.id}
           onClick={() => setServiceTier(activeTier === singleTier.id ? 'default' : singleTier.id)}>{tierLabel(singleTier.id, currentModel)}</button>}

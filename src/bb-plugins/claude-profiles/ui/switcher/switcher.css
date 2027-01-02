@@ -148,6 +148,19 @@
 .sw-chip-next { flex: none; margin-left: -4px; white-space: nowrap; }
 .sw-chip .sw-warn { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sw-chip .sw-key { position: static; flex: none; width: 16px; height: 16px; }
+.sw-chip-group { display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; }
+.sw-chip-effort { padding: 4px 7px; flex: none; }
+.sw-effort-pop { position: fixed; margin: 0; inset: auto; min-width: 132px; padding: 4px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--popover); color: var(--popover-foreground); font-size: var(--text-xs);
+  box-shadow: 0 12px 32px -8px var(--shadow-color), 0 4px 12px -4px var(--shadow-color); outline: none; }
+.sw-effort-pop::backdrop { background: transparent; }
+.sw-effort-pop > [role=menu] { display: flex; flex-direction: column; gap: 2px; }
+.sw-effort-pop button { all: unset; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  height: 28px; padding: 0 8px; border-radius: 6px; color: var(--muted-foreground); cursor: pointer; white-space: nowrap; }
+.sw-effort-pop button:hover { background: var(--state-hover); color: var(--foreground); }
+.sw-effort-pop button[aria-checked=true] { background: var(--state-hover); color: var(--foreground); font-weight: 500; }
+.sw-effort-pop button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.sw-effort-default { font-size: 10px; color: var(--subtle-foreground); font-weight: 400; }
 .sw-settings .sw-row { padding-right: 4px; }
 .sw-settings .sw-pill:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .sw-key-inline { position: static; display: inline-grid; width: 16px; height: 16px; }
