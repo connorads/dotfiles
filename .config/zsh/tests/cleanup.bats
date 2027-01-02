@@ -1182,6 +1182,77 @@ EOF
   [ -d "$CLEANUP_WORKTREE_ROOT/inactive/apps/web/node_modules" ]
 }
 
+# One cache per workspace, each naming its source folder in an `origin` file.
+blood_workspace() {
+  local dir="$HOME/.cache/blood/v1/ws/$1"
+  mkdir -p "$dir/f47"
+  printf 'cached\n' >"$dir/f47/memo"
+  printf '%s' "$2" >"$dir/origin"
+}
+
+blood_origin() {
+  printf '{"version":1,"kind":0,"slot":null,"physical_path":"%s"}' "$1"
+}
+
+@test "blood removes only workspace caches whose source folder is gone" {
+  local ws="$HOME/.cache/blood/v1/ws"
+  mkdir -p "$HOME/git/live" "$HOME/.cache/blood/v1/pkgs/dep"
+  blood_workspace live "$(blood_origin "$HOME/git/live")"
+  blood_workspace gone "$(blood_origin "$HOME/tmp/gone")"
+
+  run zsh --no-rcs "$CLEANUP" --yes --blood
+
+  [ "$status" -eq 0 ]
+  [ ! -e "$ws/gone" ]
+  [ -f "$ws/live/f47/memo" ]
+  [ -d "$HOME/.cache/blood/v1/pkgs/dep" ]
+}
+
+@test "blood keeps caches it cannot prove are orphaned" {
+  local ws="$HOME/.cache/blood/v1/ws"
+  blood_workspace unmounted "$(blood_origin "/Volumes/cleanup-test-absent/repo")"
+  blood_workspace relative "$(blood_origin "some/repo")"
+  blood_workspace malformed 'not json'
+  blood_workspace future '{"version":2,"kind":0,"physical_path":"/nowhere/repo"}'
+  blood_workspace otherkind '{"version":1,"kind":1,"physical_path":"/nowhere/repo"}'
+  mkdir -p "$ws/no-origin/f47"
+
+  run zsh --no-rcs "$CLEANUP" --yes --blood
+
+  [ "$status" -eq 0 ]
+  local name
+  for name in unmounted relative malformed future otherkind no-origin; do
+    [ -d "$ws/$name" ] || {
+      echo "removed $name"; return 1
+    }
+  done
+}
+
+@test "blood follows BLOOD_CACHE_DIR" {
+  blood_workspace gone "$(blood_origin "$HOME/tmp/gone")"
+  mv "$HOME/.cache/blood" "$HOME/elsewhere"
+
+  run env BLOOD_CACHE_DIR="$HOME/elsewhere" zsh --no-rcs "$CLEANUP" --yes --blood
+
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/elsewhere/v1/ws/gone" ]
+  [ -d "$HOME/elsewhere/v1/ws" ]
+}
+
+@test "blood runs by default and its dry-run deletes nothing" {
+  blood_workspace gone "$(blood_origin "$HOME/tmp/gone")"
+
+  run zsh --no-rcs "$CLEANUP" --dry-run --json
+
+  [ "$status" -eq 0 ]
+  python3 -c '
+import json, sys
+row = next(t for t in json.loads(sys.argv[1])["targets"] if t["id"] == "blood")
+assert row["default"] and row["applicable"] and row["size_kb"] > 0, row
+' "$output"
+  [ -d "$HOME/.cache/blood/v1/ws/gone" ]
+}
+
 @test "go cleanup without a toolchain removes canonical caches and preserves source and binaries" {
   mkdir -p "$HOME/Library/Caches/go-build" "$HOME/go/pkg/mod" \
     "$HOME/go/src/project" "$HOME/go/bin"
