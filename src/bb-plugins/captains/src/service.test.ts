@@ -30,6 +30,7 @@ function makeHarness() {
   const mergedPrs: Array<{ url: string; expectedHeadSha: string }> = [];
   let onBeforeSpawn: (() => Promise<void>) | null = null;
   let onBeforeFetchSnapshot: ((url: string) => Promise<void>) | null = null;
+  let failNextWake = false;
   const observed = new Map<string, ObservedThread>();
   const pendingInteractions = new Map<string, Array<{
     interactionId: string;
@@ -59,6 +60,10 @@ function makeHarness() {
     },
     async tagThread() {},
     async wake(threadId, text) {
+      if (failNextWake) {
+        failNextWake = false;
+        throw new Error('transient send error');
+      }
       wakes.push({ threadId, text });
     },
     async stop(threadId) {
@@ -135,6 +140,9 @@ function makeHarness() {
     },
     setOnBeforeFetchSnapshot: (fn: ((url: string) => Promise<void>) | null) => {
       onBeforeFetchSnapshot = fn;
+    },
+    setFailNextWake: (shouldFail: boolean) => {
+      failNextWake = shouldFail;
     },
     setMergeFailure: (err: string | null, unknown = false) => {
       mergeShouldFail = err ? { error: err, unknown } : null;
@@ -777,6 +785,62 @@ describe('CaptainService acceptance invariants', () => {
     assert.equal(afterSwap?.prUrl, pr302);
     assert.equal(afterSwap?.prState, 'watching');
     assert.equal(afterSwap?.proof, null);
+    h.service.dispose();
+  });
+
+  it('retries failed PR wakes, does not double-spend on flapping CI, serialises polls, and keeps paused waiting items quiet for crew', async () => {
+    const h = makeHarness();
+    const capThread = 'thr_cap_16' as ThreadId;
+    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'PollGuard' });
+    const captainId = prom.data!.captainId as CaptainId;
+
+    await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch', workKey: 'ci-task', title: 'CI task', doneWhen: 'green', prompt: 'work',
+    });
+    const crewId = h.spawned[0]!.id;
+    const prUrl = 'https://github.com/acme/repo/pull/701';
+    h.service.executeCrewReport(crewId, { outcome: 'pr_opened', summary: 'PR 701', prUrl });
+
+    // 1) Transient wake failure -> 0 notices counted, 0 prCiWakes spent, next poll retries cleanly!
+    h.prSnapshots.set(prUrl, {
+      url: prUrl, owner: 'acme', repo: 'repo', number: 701, authorLogin: 'alice',
+      state: 'OPEN', isDraft: false, headSha: 'sha_flap', mergeable: 'MERGEABLE', checks: 'failing', comments: [],
+    });
+    h.setFailNextWake(true);
+    const nFail = await h.service.pollPullRequests();
+    assert.equal(nFail, 0);
+    assert.equal(h.store.getWorkItem(captainId, 'ci-task')?.prCiWakes, 0);
+
+    const nRetry = await h.service.pollPullRequests();
+    assert.equal(nRetry, 1);
+    assert.equal(h.store.getWorkItem(captainId, 'ci-task')?.prCiWakes, 1);
+    assert.equal(h.wakes.filter(w => w.threadId === crewId).length, 1);
+
+    // 2) CI flaps passing -> failing on the SAME sha_flap -> dedupe holds, 0 extra wakes, prCiWakes stays 1!
+    h.prSnapshots.set(prUrl, {
+      url: prUrl, owner: 'acme', repo: 'repo', number: 701, authorLogin: 'alice',
+      state: 'OPEN', isDraft: false, headSha: 'sha_flap', mergeable: 'MERGEABLE', checks: 'passing', comments: [],
+    });
+    await h.service.pollPullRequests();
+    h.prSnapshots.set(prUrl, {
+      url: prUrl, owner: 'acme', repo: 'repo', number: 701, authorLogin: 'alice',
+      state: 'OPEN', isDraft: false, headSha: 'sha_flap', mergeable: 'MERGEABLE', checks: 'failing', comments: [],
+    });
+    const nFlap = await h.service.pollPullRequests();
+    assert.equal(nFlap, 0);
+    assert.equal(h.store.getWorkItem(captainId, 'ci-task')?.prCiWakes, 1);
+
+    // 3) Pause item as 'waiting' -> CI failure on a new SHA routes to Captain, sends ZERO wakes to crew!
+    h.service.settleWorkByHuman(captainId, 'ci-task', 'waiting');
+    h.prSnapshots.set(prUrl, {
+      url: prUrl, owner: 'acme', repo: 'repo', number: 701, authorLogin: 'alice',
+      state: 'OPEN', isDraft: false, headSha: 'sha_new2', mergeable: 'MERGEABLE', checks: 'failing', comments: [],
+    });
+    const [p1, p2] = await Promise.all([h.service.pollPullRequests(), h.service.pollPullRequests()]);
+    assert.equal(p1, p2);
+    assert.equal(h.wakes.filter(w => w.threadId === crewId).length, 1); // STILL 1 - crew was NOT woken!
+    await h.service.flushCaptain(captainId);
+    assert.ok(h.wakes.some(w => w.threadId === capThread && w.text.includes('[Paused item]')));
     h.service.dispose();
   });
 });

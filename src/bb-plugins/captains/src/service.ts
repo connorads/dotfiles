@@ -113,6 +113,7 @@ export function createCaptainService(deps: ServiceDeps) {
   const { store, agents, prPoller, now, newId, defaults, log, changed } = deps;
   const timers = new Map<CaptainId, ReturnType<typeof setTimeout>>();
   const flushing = new Set<CaptainId>();
+  let activePrPoll: Promise<number> | null = null;
 
   function clearTimer(captainId: CaptainId) {
     const t = timers.get(captainId);
@@ -1633,7 +1634,78 @@ export function createCaptainService(deps: ServiceDeps) {
     }
   }
 
-  async function pollPullRequests(): Promise<number> {
+  async function deliverPrNotice(input: {
+    readonly item: WorkItem;
+    readonly snapshot: NonNullable<Awaited<ReturnType<PrPoller['fetchSnapshot']>>>;
+    readonly notice: NonNullable<ReturnType<typeof evaluatePrSnapshot>['notice']>;
+    readonly nextReviewRounds: number;
+    readonly reviewCapExceeded: boolean;
+  }): Promise<boolean> {
+    const { item, snapshot, notice, nextReviewRounds, reviewCapExceeded } = input;
+    if (reviewCapExceeded) {
+      const captain = store.getCaptain(item.captainId);
+      if (captain && captain.demotedAt === null) {
+        const existingCapCard = store
+          .listOpenDecisions(captain.id)
+          .find(d => d.author === 'host' && d.workKey === item.key && d.title.includes('review round cap'));
+        upsertDecision(captain, 'host', {
+          ...(existingCapCard ? { decisionId: existingCapCard.id } : {}),
+          workKey: item.key,
+          prUrl: snapshot.url,
+          title: `PR #${snapshot.number} reached review round cap (${REVIEW_ROUND_CAP})`,
+          summary: `Additional maintainer review comments arrived on PR #${snapshot.number} (round ${nextReviewRounds}, cap ${REVIEW_ROUND_CAP}). Decide whether to let crew handle another round or pause for manual review.`,
+          recommendation: 'Take over manually if comments expand scope; otherwise allow one more round.',
+          options: [
+            {
+              id: 'allow-round',
+              label: 'Ask crew to address comments',
+              follows: 'Tells the Captain to send the new review feedback to the crew thread.',
+              recommended: true,
+            },
+            {
+              id: 'pause-pr',
+              label: 'Pause for manual handling',
+              follows: 'Marks this work item waiting so crew stops iterating automatically.',
+              declines: true,
+              effect: { kind: 'settle_work', workKey: item.key, standing: 'waiting' },
+            },
+          ],
+        });
+      }
+      enqueueCaptainEvent({
+        captainId: item.captainId,
+        kind: 'pr_notice',
+        workKey: item.key,
+        urgent: true,
+        summary: `PR #${snapshot.number} hit review round cap (${nextReviewRounds}/${REVIEW_ROUND_CAP}); opened host Decision Card before auto-waking crew.`,
+        payload: { prUrl: snapshot.url, kind: notice.kind, reviewRounds: nextReviewRounds },
+      });
+      return true;
+    }
+
+    const pausedForManual = item.declaredStanding === 'waiting';
+    if (!notice.routeToCaptain && !pausedForManual && item.threadId) {
+      try {
+        await agents.wake(item.threadId, notice.text);
+        return true;
+      } catch (err) {
+        log(`captains: PR wake failed for ${item.threadId}: ${String(err)}`);
+        return false;
+      }
+    }
+
+    enqueueCaptainEvent({
+      captainId: item.captainId,
+      kind: notice.kind === 'pr_merged' || notice.kind === 'pr_closed' ? 'pr_closed' : 'pr_notice',
+      workKey: item.key,
+      urgent: notice.kind === 'ci_failed' || notice.kind === 'merge_conflict',
+      summary: pausedForManual ? `[Paused item] ${notice.text}` : notice.text,
+      payload: { prUrl: snapshot.url, kind: notice.kind },
+    });
+    return true;
+  }
+
+  async function runPrPoll(): Promise<number> {
     const watching = store.listWatchingPrItems();
     if (watching.length === 0) return 0;
     const viewerLogin = await prPoller.viewerLogin();
@@ -1680,25 +1752,11 @@ export function createCaptainService(deps: ServiceDeps) {
       }
 
       const evaluation = evaluatePrSnapshot({ item: currentItem, snapshot, viewerLogin, writersWithAccess: writers });
-
+      const notice = evaluation.notice;
+      const alreadySent = notice ? store.hasDedupeKey(notice.dedupeKey) : false;
       const nextReviewRounds =
-        evaluation.notice?.kind === 'maintainer_review' ? currentItem.reviewRounds + 1 : currentItem.reviewRounds;
-      const reviewCapExceeded =
-        evaluation.notice?.kind === 'maintainer_review' && nextReviewRounds > REVIEW_ROUND_CAP;
-
-      store.updateWorkItem(item.captainId, item.key, {
-        prState: evaluation.nextPrState,
-        prChecksStatus: evaluation.nextChecksStatus,
-        prMergeable: evaluation.nextMergeable,
-        prHeadSha: evaluation.nextHeadSha,
-        prIsDraft: evaluation.nextIsDraft,
-        prCiWakes: evaluation.nextCiWakes,
-        prReviewWakes: evaluation.nextReviewWakes,
-        prLastCommentAt: evaluation.nextLastCommentAt,
-        prConsecutiveMisses: 0,
-        reviewRounds: nextReviewRounds,
-        updatedAt: ts,
-      });
+        notice?.kind === 'maintainer_review' && !alreadySent ? currentItem.reviewRounds + 1 : currentItem.reviewRounds;
+      const reviewCapExceeded = notice?.kind === 'maintainer_review' && nextReviewRounds > REVIEW_ROUND_CAP;
 
       if (evaluation.nextPrState === 'merged' || evaluation.nextPrState === 'closed') {
         store.closeOpenDecisionsForPr(item.captainId, snapshot.url, ts);
@@ -1722,63 +1780,42 @@ export function createCaptainService(deps: ServiceDeps) {
         }
       }
 
-      if (evaluation.notice && store.claimDedupeKey(evaluation.notice.dedupeKey, ts)) {
-        noticesSent += 1;
-        if (reviewCapExceeded) {
-          const captain = store.getCaptain(item.captainId);
-          if (captain && captain.demotedAt === null) {
-            const existingCapCard = store
-              .listOpenDecisions(captain.id)
-              .find(d => d.author === 'host' && d.workKey === item.key && d.title.includes('review round cap'));
-            upsertDecision(captain, 'host', {
-              ...(existingCapCard ? { decisionId: existingCapCard.id } : {}),
-              workKey: item.key,
-              prUrl: snapshot.url,
-              title: `PR #${snapshot.number} reached review round cap (${REVIEW_ROUND_CAP})`,
-              summary: `Additional maintainer review comments arrived on PR #${snapshot.number} (round ${nextReviewRounds}, cap ${REVIEW_ROUND_CAP}). Decide whether to let crew handle another round or pause for manual review.`,
-              recommendation: 'Take over manually if comments expand scope; otherwise allow one more round.',
-              options: [
-                {
-                  id: 'allow-round',
-                  label: 'Ask crew to address comments',
-                  follows: 'Tells the Captain to send the new review feedback to the crew thread.',
-                  recommended: true,
-                },
-                {
-                  id: 'pause-pr',
-                  label: 'Pause for manual handling',
-                  follows: 'Marks this work item waiting so crew stops iterating automatically.',
-                  declines: true,
-                  effect: { kind: 'settle_work', workKey: item.key, standing: 'waiting' },
-                },
-              ],
-            });
-          }
-          enqueueCaptainEvent({
-            captainId: item.captainId,
-            kind: 'pr_notice',
-            workKey: item.key,
-            urgent: true,
-            summary: `PR #${snapshot.number} hit review round cap (${nextReviewRounds}/${REVIEW_ROUND_CAP}); opened host Decision Card before auto-waking crew.`,
-            payload: { prUrl: snapshot.url, kind: evaluation.notice.kind, reviewRounds: nextReviewRounds },
-          });
-        } else if (!evaluation.notice.routeToCaptain && item.threadId) {
-          await agents.wake(item.threadId, evaluation.notice.text).catch(err => log(`captains: PR wake failed for ${item.threadId}: ${String(err)}`));
-        } else {
-          enqueueCaptainEvent({
-            captainId: item.captainId,
-            kind: evaluation.notice.kind === 'pr_merged' || evaluation.notice.kind === 'pr_closed' ? 'pr_closed' : 'pr_notice',
-            workKey: item.key,
-            urgent: evaluation.notice.kind === 'ci_failed' || evaluation.notice.kind === 'merge_conflict',
-            summary: evaluation.notice.text,
-            payload: { prUrl: snapshot.url, kind: evaluation.notice.kind },
-          });
+      let delivered = false;
+      if (notice && !alreadySent) {
+        delivered = await deliverPrNotice({ item: currentItem, snapshot, notice, nextReviewRounds, reviewCapExceeded });
+        if (delivered) {
+          store.claimDedupeKey(notice.dedupeKey, ts);
+          noticesSent += 1;
         }
       }
+
+      // Only spend wake caps and commit failing-check/comment cursors when delivery succeeded (or no notice needed).
+      const deliveryFailed = Boolean(notice && !alreadySent && !delivered);
+      store.updateWorkItem(item.captainId, item.key, {
+        prState: evaluation.nextPrState,
+        prChecksStatus: deliveryFailed ? currentItem.prChecksStatus : evaluation.nextChecksStatus,
+        prMergeable: deliveryFailed ? currentItem.prMergeable : evaluation.nextMergeable,
+        prHeadSha: evaluation.nextHeadSha,
+        prIsDraft: evaluation.nextIsDraft,
+        prCiWakes: delivered ? evaluation.nextCiWakes : currentItem.prCiWakes,
+        prReviewWakes: delivered ? evaluation.nextReviewWakes : currentItem.prReviewWakes,
+        prLastCommentAt: delivered ? evaluation.nextLastCommentAt : currentItem.prLastCommentAt,
+        prConsecutiveMisses: 0,
+        reviewRounds: delivered ? nextReviewRounds : currentItem.reviewRounds,
+        updatedAt: ts,
+      });
       changed(item.captainId);
     }
 
     return noticesSent;
+  }
+
+  function pollPullRequests(): Promise<number> {
+    if (activePrPoll) return activePrPoll;
+    activePrPoll = runPrPoll().finally(() => {
+      activePrPoll = null;
+    });
+    return activePrPoll;
   }
 
   function sweepGoalsAndQuiet(): number {

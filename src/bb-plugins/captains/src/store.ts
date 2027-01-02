@@ -555,6 +555,8 @@ export interface CaptainStore {
   listRecentEffects(captainId: CaptainId, limit?: number): EffectRecord[];
   updateEffect(id: EffectId, patch: Partial<Pick<EffectRecord, 'state' | 'result' | 'error' | 'updatedAt'>>): void;
 
+  /** Returns true if key was already claimed. */
+  hasDedupeKey(key: string): boolean;
   /** Returns true if key was newly claimed; false if already seen. */
   claimDedupeKey(key: string, now: number): boolean;
 }
@@ -918,6 +920,10 @@ export function createStore(db: Sql): CaptainStore {
       db.prepare('UPDATE effects SET state = ?, result_json = ?, error = ?, updated_at = ? WHERE id = ?').run(
         next.state, next.result ? JSON.stringify(next.result) : null, next.error, next.updatedAt, id,
       );
+    },
+
+    hasDedupeKey(key) {
+      return Boolean(db.prepare('SELECT dedupe_key FROM dedupe_keys WHERE dedupe_key = ?').get(key));
     },
 
     claimDedupeKey(key, now) {
