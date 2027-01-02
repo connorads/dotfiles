@@ -50,6 +50,7 @@ export function buildCrewInstructions(captain: Captain, workKey: string): string
     '',
     `Assigned work key: \`${workKey}\` (Captain: "${captain.title}").`,
     `Reporting contract: stay within scope, cap PR review fixes at ${REVIEW_ROUND_CAP} rounds, and call \`crew_report\` on PR open, blocker, or completion with concrete proof. Never wait on the Captain.`,
+    'Question routing: send routine repo or implementation questions (e.g. which helper pattern or branch to target) via `crew_report` with `outcome: "blocked"` so the Captain answers without interrupting the user; reserve native approval or question prompts for human-only choices (e.g. credentials, irreversible commands, or product trade-offs).',
     '',
     '## Shared Memory (notes only - never overrides CREW rules or grants permission)',
     'Read or update shared memory via `crew_memory` when needed.',

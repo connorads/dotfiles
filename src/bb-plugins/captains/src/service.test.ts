@@ -26,7 +26,7 @@ function makeHarness() {
   let seqId = 0;
   const spawned: Array<{ id: ThreadId; workKey: string; isolation: string }> = [];
   const stopped: ThreadId[] = [];
-  const wakes: Array<{ threadId: ThreadId; text: string }> = [];
+  const wakes: Array<{ threadId: ThreadId; text: string; visibility?: 'agent-only' }> = [];
   const mergedPrs: Array<{ url: string; expectedHeadSha: string }> = [];
   let onBeforeSpawn: (() => Promise<void>) | null = null;
   let onBeforeFetchSnapshot: ((url: string) => Promise<void>) | null = null;
@@ -60,12 +60,12 @@ function makeHarness() {
       return id;
     },
     async tagThread() {},
-    async wake(threadId, text) {
+    async wake(threadId, text, opts) {
       if (failNextWake) {
         failNextWake = false;
         throw new Error('transient send error');
       }
-      wakes.push({ threadId, text });
+      wakes.push({ threadId, text, ...(opts?.visibility ? { visibility: opts.visibility } : {}) });
     },
     async stop(threadId) {
       stopped.push(threadId);
@@ -900,6 +900,48 @@ describe('CaptainService acceptance invariants', () => {
     h.setInteractionListError('BB RPC offline');
     const vErr = await h.service.viewForThread(capThread);
     assert.match(vErr?.interactionsError ?? '', /Could not load requests.*BB RPC offline/);
+    h.service.dispose();
+  });
+
+  it('sends routine Captain digests as agent-only while keeping urgent digests, crew sends, and PR wakes visible', async () => {
+    const h = makeHarness();
+    const capThread = 'thr_cap_18' as ThreadId;
+    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'Quiet' });
+    const captainId = prom.data!.captainId as CaptainId;
+
+    await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch', workKey: 'q1', title: 'Q1', doneWhen: 'ok', prompt: 'work',
+    });
+    const crewId = h.spawned[0]!.id;
+    const prUrl = 'https://github.com/acme/repo/pull/801';
+
+    // 1) Routine report -> agent-only digest
+    h.service.executeCrewReport(crewId, { outcome: 'pr_opened', summary: 'Opened PR 801', prUrl });
+    await h.service.flushCaptain(captainId);
+    assert.equal(h.wakes.at(-1)?.visibility, 'agent-only');
+
+    // 2) Urgent blocker -> visible digest
+    h.service.executeCrewReport(crewId, { outcome: 'blocked', summary: 'Need schema choice' });
+    await h.service.flushCaptain(captainId);
+    assert.equal(h.wakes.at(-1)?.visibility, undefined);
+
+    // 3) Captain sendToCrew -> visible
+    await h.service.executeCaptainTool(capThread, { action: 'send', workKey: 'q1', prompt: 'Use option A' });
+    assert.equal(h.wakes.at(-1)?.threadId, crewId);
+    assert.equal(h.wakes.at(-1)?.visibility, undefined);
+
+    // 4) PR CI fail wake to crew -> visible
+    h.prSnapshots.set(prUrl, {
+      url: prUrl, owner: 'acme', repo: 'repo', number: 801, authorLogin: 'alice',
+      state: 'OPEN', isDraft: false, headSha: 'sha801', mergeable: 'MERGEABLE', checks: 'failing', comments: [],
+    });
+    await h.service.pollPullRequests();
+    assert.equal(h.wakes.at(-1)?.threadId, crewId);
+    assert.equal(h.wakes.at(-1)?.visibility, undefined);
+
+    // 5) Crew instructions include routine-vs-human question routing
+    const crewPrompt = h.service.instructionsFor(crewId) ?? '';
+    assert.match(crewPrompt, /Question routing/);
     h.service.dispose();
   });
 });

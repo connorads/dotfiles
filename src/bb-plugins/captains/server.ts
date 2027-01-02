@@ -243,12 +243,12 @@ export default function plugin(bb: BbPluginApi) {
       });
     },
 
-    async wake(threadId, text, senderThreadId) {
+    async wake(threadId, text, opts) {
       await bb.sdk.threads.send({
         threadId,
         mode: 'queue-if-active',
-        input: [{ type: 'text', text, mentions: [] }],
-        ...(senderThreadId ? { senderThreadId } : {}),
+        input: [{ type: 'text', text, mentions: [], ...(opts?.visibility ? { visibility: opts.visibility } : {}) }],
+        ...(opts?.senderThreadId ? { senderThreadId: opts.senderThreadId } : {}),
       });
     },
 

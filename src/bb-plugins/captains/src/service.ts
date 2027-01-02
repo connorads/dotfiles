@@ -76,7 +76,11 @@ export interface AgentsPort {
   getThreadInfo(threadId: ThreadId): Promise<{ title: string; projectId: string; environmentId: string | null; providerId: string } | null>;
   spawnCrew(req: SpawnCrewRequest): Promise<ThreadId>;
   tagThread(threadId: ThreadId, metadata: Record<string, unknown>): Promise<void>;
-  wake(threadId: ThreadId, text: string, senderThreadId?: ThreadId): Promise<void>;
+  wake(
+    threadId: ThreadId,
+    text: string,
+    opts?: { readonly senderThreadId?: ThreadId; readonly visibility?: 'agent-only' },
+  ): Promise<void>;
   stop(threadId: ThreadId): Promise<void>;
   readOutput(threadId: ThreadId): Promise<string | null>;
   observe(threadId: ThreadId): Promise<ObservedThread>;
@@ -227,7 +231,8 @@ export function createCaptainService(deps: ServiceDeps) {
         activeGoals,
       });
 
-      await agents.wake(captain.threadId, digest);
+      const hasUrgent = liveCheckedEvents.some(e => e.urgent);
+      await agents.wake(captain.threadId, digest, hasUrgent ? undefined : { visibility: 'agent-only' });
       const latestAfter = store.listEventsAfter(captainId, plan.upToSeq, 1);
       store.updateCaptain(captainId, {
         wakeCursor: plan.upToSeq,
@@ -574,7 +579,7 @@ export function createCaptainService(deps: ServiceDeps) {
     if (!item || !item.threadId) return { ok: false, text: `Work item \`${parsedKey.value}\` has no active thread.` };
     if (item.threadState === 'gone') return { ok: false, text: `Crew thread for \`${item.key}\` is archived or deleted.` };
     const ts = now();
-    await agents.wake(item.threadId, text, captain.threadId);
+    await agents.wake(item.threadId, text, { senderThreadId: captain.threadId });
     // New work clears stale declarations (pi-roam rule)
     store.updateWorkItem(captain.id, item.key, {
       threadState: 'active',
