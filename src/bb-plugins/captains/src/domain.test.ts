@@ -3,8 +3,6 @@ import { describe, it } from 'node:test';
 import {
   appendMemoryLine,
   editMemoryExact,
-  isGuardrailBreached,
-  isMetricTargetMet,
   MEMORY_MAX_CHARS,
   parseWorkKey,
   projectStanding,
@@ -116,15 +114,5 @@ describe('memory helpers', () => {
     const edited = editMemoryExact('- alpha\n- beta', '- beta', '');
     assert.equal(edited.ok, true);
     if (edited.ok) assert.equal(edited.next, '- alpha');
-  });
-});
-
-describe('goals helpers', () => {
-  it('supports both ascending and descending metric targets and guardrail bounds', () => {
-    assert.equal(isMetricTargetMet({ kind: 'metric', baseline: 50, currentValue: 95, targetValue: 90 }), true);
-    assert.equal(isMetricTargetMet({ kind: 'metric', baseline: 500, currentValue: 180, targetValue: 200 }), true);
-    assert.equal(isMetricTargetMet({ kind: 'metric', baseline: 500, currentValue: 250, targetValue: 200 }), false);
-    assert.equal(isGuardrailBreached({ guardrailValue: 94, guardrailMin: 97, guardrailMax: null }), true);
-    assert.equal(isGuardrailBreached({ guardrailValue: 98, guardrailMin: 97, guardrailMax: 100 }), false);
   });
 });

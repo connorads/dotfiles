@@ -1,22 +1,11 @@
 import {
-  isGuardrailBreached,
-  isMetricTargetMet,
   QUIET_THRESHOLD_MS,
   type Captain,
   type CaptainEvent,
   type Decision,
   type DecisionOption,
-  type Goal,
   type WorkItem,
 } from './domain.ts';
-
-const HOUR_MS = 3_600_000;
-const METRIC_SILENT_CADENCE_MS = 24 * HOUR_MS;
-const OUTCOME_SILENT_CADENCE_MS = 72 * HOUR_MS;
-const TARGET_HELD_MS = 24 * HOUR_MS;
-const MEASURED_STALL_MS = 48 * HOUR_MS;
-const MEASURED_NUDGE_COOLDOWN_MS = 48 * HOUR_MS;
-const MAX_GOAL_NUDGES = 3;
 
 /**
  * Computes the next persisted wake deadline when an event is appended.
@@ -108,83 +97,6 @@ export function planDecisionAnswer(
     return { ok: false, error: `Unknown option "${input.optionId}".` };
   }
   return { ok: true, option: matches[0] };
-}
-
-export type GoalNudgeAction =
-  | { readonly kind: 'silent_nudge'; readonly goal: Goal; readonly reason: string; readonly pauseAfter: boolean }
-  | { readonly kind: 'measured_nudge'; readonly goal: Goal; readonly reason: string };
-
-/**
- * Evaluates Capy's two goal nudge families:
- * A) Silent goal (no active crew / open decisions): 24h metric or 72h outcome cadence; auto-pause after 3 unanswered.
- * B) Still-measured metric goal: target held 24h OR short of target with crew idle 48h; max once per 48h, stop after 3 (no pause).
- */
-export function evaluateGoalNudges(params: {
-  readonly goals: readonly Goal[];
-  readonly items: readonly WorkItem[];
-  readonly openDecisionsCount: number;
-  readonly now: number;
-}): readonly GoalNudgeAction[] {
-  const hasActiveCrew = params.items.some(i => i.threadState === 'active' || i.threadState === 'spawning');
-  if (hasActiveCrew || params.openDecisionsCount > 0) return [];
-
-  const lastCrewActivity = params.items.reduce<number>(
-    (acc, item) => Math.max(acc, item.lastActiveAt ?? 0, item.updatedAt),
-    0,
-  );
-  const actions: GoalNudgeAction[] = [];
-
-  for (const goal of params.goals) {
-    if (goal.status !== 'active') continue;
-
-    // Family B: metric goal still receiving measurements
-    const measuredRecently = goal.lastMeasuredAt !== null && params.now - goal.lastMeasuredAt < METRIC_SILENT_CADENCE_MS;
-    if (goal.kind === 'metric' && measuredRecently) {
-      if (goal.measuredNudges >= MAX_GOAL_NUDGES) continue;
-      if (goal.lastNudgeAt !== null && params.now - goal.lastNudgeAt < MEASURED_NUDGE_COOLDOWN_MS) continue;
-
-      if (isGuardrailBreached(goal)) {
-        actions.push({
-          kind: 'measured_nudge',
-          goal,
-          reason: `Guardrail "${goal.guardrailLabel ?? 'guardrail'}" is breached (${goal.guardrailValue}).`,
-        });
-        continue;
-      }
-      if (isMetricTargetMet(goal) && goal.targetHeldSince !== null && params.now - goal.targetHeldSince >= TARGET_HELD_MS) {
-        actions.push({
-          kind: 'measured_nudge',
-          goal,
-          reason: `Metric target (${goal.targetValue}${goal.unit ?? ''}) has held for 24h; close the goal or raise the target.`,
-        });
-        continue;
-      }
-      if (!isMetricTargetMet(goal) && params.now - Math.max(lastCrewActivity, goal.createdAt) >= MEASURED_STALL_MS) {
-        actions.push({
-          kind: 'measured_nudge',
-          goal,
-          reason: `Metric goal "${goal.title}" is still short of target (${goal.currentValue} vs ${goal.targetValue}) with no crew activity for 48h.`,
-        });
-        continue;
-      }
-      continue;
-    }
-
-    // Family A: silent goal
-    const cadence = goal.kind === 'metric' ? METRIC_SILENT_CADENCE_MS : OUTCOME_SILENT_CADENCE_MS;
-    const reference = Math.max(goal.lastNudgeAt ?? 0, goal.lastMeasuredAt ?? 0, lastCrewActivity, goal.createdAt);
-    if (params.now - reference < cadence) continue;
-    const nextCount = goal.silentNudges + 1;
-    const pauseAfter = nextCount >= MAX_GOAL_NUDGES;
-    const reason = isGuardrailBreached(goal)
-      ? `Guardrail breached on silent goal "${goal.title}".`
-      : isMetricTargetMet(goal)
-        ? `Target reached on silent goal "${goal.title}"; confirm closure.`
-        : `No crew activity on goal "${goal.title}" for ${Math.round(cadence / HOUR_MS)}h.`;
-    actions.push({ kind: 'silent_nudge', goal, reason, pauseAfter });
-  }
-
-  return actions;
 }
 
 /** Finds active crew threads that have been quiet past QUIET_THRESHOLD_MS without a recent quiet notice. */

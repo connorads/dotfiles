@@ -9,8 +9,6 @@ import {
   type DecisionStatus,
   type EffectId,
   type EffectRecord,
-  type Goal,
-  type GoalId,
   type ThreadId,
   type WorkItem,
   type WorkKey,
@@ -307,32 +305,6 @@ const decisionRowSchema = z.object({
   updated_at: z.number(),
 });
 
-const goalRowSchema = z.object({
-  id: z.string(),
-  captain_id: z.string(),
-  key: z.string(),
-  kind: z.enum(['metric', 'outcome']),
-  title: z.string(),
-  baseline: z.number().nullable(),
-  current_value: z.number().nullable(),
-  target_value: z.number().nullable(),
-  unit: z.string().nullable(),
-  guardrail_label: z.string().nullable(),
-  guardrail_min: z.number().nullable(),
-  guardrail_max: z.number().nullable(),
-  guardrail_value: z.number().nullable(),
-  constraints: z.string().nullable(),
-  done_when: z.string(),
-  status: z.enum(['active', 'paused', 'achieved', 'closed']),
-  silent_nudges: z.number(),
-  measured_nudges: z.number(),
-  target_held_since: z.number().nullable(),
-  last_nudge_at: z.number().nullable(),
-  last_measured_at: z.number().nullable(),
-  created_at: z.number(),
-  updated_at: z.number(),
-});
-
 const effectRowSchema = z.object({
   id: z.string(),
   captain_id: z.string(),
@@ -453,35 +425,6 @@ function toDecision(raw: unknown): Decision {
   };
 }
 
-function toGoal(raw: unknown): Goal {
-  const r = goalRowSchema.parse(raw);
-  return {
-    id: r.id,
-    captainId: r.captain_id,
-    key: r.key,
-    kind: r.kind,
-    title: r.title,
-    baseline: r.baseline,
-    currentValue: r.current_value,
-    targetValue: r.target_value,
-    unit: r.unit,
-    guardrailLabel: r.guardrail_label,
-    guardrailMin: r.guardrail_min,
-    guardrailMax: r.guardrail_max,
-    guardrailValue: r.guardrail_value,
-    constraints: r.constraints,
-    doneWhen: r.done_when,
-    status: r.status,
-    silentNudges: r.silent_nudges,
-    measuredNudges: r.measured_nudges,
-    targetHeldSince: r.target_held_since,
-    lastNudgeAt: r.last_nudge_at,
-    lastMeasuredAt: r.last_measured_at,
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
-  };
-}
-
 function toEffect(raw: unknown): EffectRecord {
   const r = effectRowSchema.parse(raw);
   return {
@@ -542,11 +485,6 @@ export interface CaptainStore {
   listDecisions(captainId: CaptainId, status?: DecisionStatus): Decision[];
   updateDecision(id: DecisionId, patch: Partial<Decision>): Decision | null;
   closeOpenDecisionsForPr(captainId: CaptainId, prUrl: string, now: number): number;
-
-  upsertGoal(goal: Goal): void;
-  getGoal(captainId: CaptainId, key: string): Goal | null;
-  listGoals(captainId: CaptainId): Goal[];
-  updateGoal(id: GoalId, patch: Partial<Goal>): Goal | null;
 
   createEffect(effect: EffectRecord): void;
   getEffect(id: EffectId): EffectRecord | null;
@@ -834,55 +772,6 @@ export function createStore(db: Sql): CaptainStore {
         this.updateDecision(d.id, { status: 'withdrawn', updatedAt: now });
       }
       return open.length;
-    },
-
-    upsertGoal(g) {
-      db.prepare(
-        `INSERT INTO goals (
-          id, captain_id, key, kind, title, baseline, current_value, target_value, unit,
-          guardrail_label, guardrail_min, guardrail_max, guardrail_value, constraints, done_when,
-          status, silent_nudges, measured_nudges, target_held_since, last_nudge_at, last_measured_at,
-          created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(captain_id, key) DO UPDATE SET
-          title = excluded.title, target_value = excluded.target_value, unit = excluded.unit,
-          guardrail_label = excluded.guardrail_label, guardrail_min = excluded.guardrail_min,
-          guardrail_max = excluded.guardrail_max, guardrail_value = excluded.guardrail_value,
-          constraints = excluded.constraints, done_when = excluded.done_when, status = excluded.status,
-          updated_at = excluded.updated_at`,
-      ).run(
-        g.id, g.captainId, g.key, g.kind, g.title, g.baseline, g.currentValue, g.targetValue, g.unit,
-        g.guardrailLabel, g.guardrailMin, g.guardrailMax, g.guardrailValue, g.constraints, g.doneWhen,
-        g.status, g.silentNudges, g.measuredNudges, g.targetHeldSince, g.lastNudgeAt, g.lastMeasuredAt,
-        g.createdAt, g.updatedAt,
-      );
-    },
-
-    getGoal(captainId, key) {
-      const row = db.prepare('SELECT * FROM goals WHERE captain_id = ? AND key = ?').get(captainId, key);
-      return row ? toGoal(row) : null;
-    },
-
-    listGoals(captainId) {
-      return db.prepare('SELECT * FROM goals WHERE captain_id = ? ORDER BY created_at ASC').all(captainId).map(toGoal);
-    },
-
-    updateGoal(id, patch) {
-      const row = db.prepare('SELECT * FROM goals WHERE id = ?').get(id);
-      if (!row) return null;
-      const next = { ...toGoal(row), ...patch };
-      db.prepare(
-        `UPDATE goals SET
-          title = ?, current_value = ?, target_value = ?, guardrail_min = ?, guardrail_max = ?,
-          guardrail_value = ?, constraints = ?, done_when = ?, status = ?, silent_nudges = ?,
-          measured_nudges = ?, target_held_since = ?, last_nudge_at = ?, last_measured_at = ?, updated_at = ?
-         WHERE id = ?`,
-      ).run(
-        next.title, next.currentValue, next.targetValue, next.guardrailMin, next.guardrailMax,
-        next.guardrailValue, next.constraints, next.doneWhen, next.status, next.silentNudges,
-        next.measuredNudges, next.targetHeldSince, next.lastNudgeAt, next.lastMeasuredAt, next.updatedAt, id,
-      );
-      return next;
     },
 
     createEffect(e) {

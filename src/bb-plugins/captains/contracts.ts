@@ -97,26 +97,6 @@ const relayedInteraction = z.object({
   createdAt: z.number(),
 });
 
-const goal = z.object({
-  id: z.string(),
-  key: z.string(),
-  kind: z.enum(['metric', 'outcome']),
-  title: z.string(),
-  baseline: z.number().nullable(),
-  currentValue: z.number().nullable(),
-  targetValue: z.number().nullable(),
-  unit: z.string().nullable(),
-  guardrailLabel: z.string().nullable(),
-  guardrailMin: z.number().nullable(),
-  guardrailMax: z.number().nullable(),
-  guardrailValue: z.number().nullable(),
-  guardrailBreached: z.boolean(),
-  constraints: z.string().nullable(),
-  doneWhen: z.string(),
-  status: z.enum(['active', 'paused', 'achieved', 'closed']),
-  updatedAt: z.number(),
-});
-
 const event = z.object({
   seq: z.number(),
   kind: z.string(),
@@ -152,7 +132,6 @@ const bridge = z.object({
   decisions: z.array(decision),
   interactions: z.array(relayedInteraction),
   interactionsError: z.string().nullable(),
-  goals: z.array(goal),
   recentEvents: z.array(event),
   recentEffects: z.array(effect),
   rulesCaptain: z.string(),
@@ -169,7 +148,6 @@ export type ChangeFactsView = z.infer<typeof changeFacts>;
 export type DecisionOptionView = z.infer<typeof decisionOption>;
 export type DecisionView = z.infer<typeof decision>;
 export type RelayedInteractionView = z.infer<typeof relayedInteraction>;
-export type GoalView = z.infer<typeof goal>;
 export type EventView = z.infer<typeof event>;
 export type EffectView = z.infer<typeof effect>;
 export type CaptainBridgeView = z.infer<typeof bridge>;
@@ -216,22 +194,6 @@ export const rpcContract = defineRpcContract({
   },
   adoptThread: {
     input: z.object({ captainId: z.string(), threadId: z.string() }).strict(),
-    output: outcome,
-  },
-  goalAction: {
-    input: z.object({
-      captainId: z.string(),
-      op: z.enum(['create', 'measure', 'pause', 'resume', 'close']),
-      goalKey: z.string(),
-      goalKind: z.enum(['metric', 'outcome']).optional(),
-      title: z.string().optional(),
-      doneWhen: z.string().optional(),
-      baseline: z.number().optional(),
-      targetValue: z.number().optional(),
-      currentValue: z.number().optional(),
-      unit: z.string().optional(),
-      constraints: z.string().optional(),
-    }).strict(),
     output: outcome,
   },
   settleWork: {

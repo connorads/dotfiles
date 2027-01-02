@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { CaptainEvent, CaptainId, Decision, DecisionId, Goal, GoalId, WorkKey } from './domain.ts';
-import { computeWakeDueAt, evaluateGoalNudges, planDecisionAnswer, planWakeFlush } from './engine.ts';
+import type { CaptainEvent, CaptainId, Decision, DecisionId, WorkKey } from './domain.ts';
+import { computeWakeDueAt, planDecisionAnswer, planWakeFlush } from './engine.ts';
 
 const capId = 'cap_aaaaaaaaaaaa' as CaptainId;
 
@@ -76,69 +76,5 @@ describe('planDecisionAnswer CAS', () => {
     const answered: Decision = { ...decision, status: 'answered', answeredOptionId: 'merge' };
     assert.equal(planDecisionAnswer(answered, { expectedRevision: 2, optionId: 'merge' }).ok, true);
     assert.equal(planDecisionAnswer(answered, { expectedRevision: 2, optionId: 'hold' }).ok, false);
-  });
-});
-
-describe('evaluateGoalNudges', () => {
-  const hour = 3_600_000;
-  const baseGoal: Goal = {
-    id: 'goal_111111111111' as GoalId,
-    captainId: capId,
-    key: 'latency',
-    kind: 'metric',
-    title: 'Cut p95 latency under 200ms',
-    baseline: 400,
-    currentValue: 260,
-    targetValue: 200,
-    unit: 'ms',
-    guardrailLabel: 'Error rate',
-    guardrailMin: null,
-    guardrailMax: 1,
-    guardrailValue: 0.2,
-    constraints: null,
-    doneWhen: 'p95 <= 200ms',
-    status: 'active',
-    silentNudges: 0,
-    measuredNudges: 0,
-    targetHeldSince: null,
-    lastNudgeAt: null,
-    lastMeasuredAt: null,
-    createdAt: 0,
-    updatedAt: 0,
-  };
-
-  it('suppresses nudges while open decisions exist', () => {
-    const actions = evaluateGoalNudges({
-      goals: [baseGoal],
-      items: [],
-      openDecisionsCount: 1,
-      now: 30 * hour,
-    });
-    assert.equal(actions.length, 0);
-  });
-
-  it('auto-pauses silent goal on the 3rd unanswered nudge', () => {
-    const g: Goal = { ...baseGoal, silentNudges: 2, lastNudgeAt: 24 * hour };
-    const actions = evaluateGoalNudges({ goals: [g], items: [], openDecisionsCount: 0, now: 50 * hour });
-    assert.equal(actions.length, 1);
-    assert.equal(actions[0]!.kind, 'silent_nudge');
-    if (actions[0]!.kind === 'silent_nudge') assert.equal(actions[0]!.pauseAfter, true);
-  });
-
-  it('fires Family B nudge when measured target held 24h without pausing, and stops after 3', () => {
-    const held: Goal = {
-      ...baseGoal,
-      currentValue: 180,
-      lastMeasuredAt: 60 * hour,
-      targetHeldSince: 30 * hour,
-      measuredNudges: 0,
-    };
-    const a1 = evaluateGoalNudges({ goals: [held], items: [], openDecisionsCount: 0, now: 62 * hour });
-    assert.equal(a1.length, 1);
-    assert.equal(a1[0]!.kind, 'measured_nudge');
-
-    const capped: Goal = { ...held, lastMeasuredAt: 118 * hour, measuredNudges: 3 };
-    const a2 = evaluateGoalNudges({ goals: [capped], items: [], openDecisionsCount: 0, now: 120 * hour });
-    assert.equal(a2.length, 0);
   });
 });

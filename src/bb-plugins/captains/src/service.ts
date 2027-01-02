@@ -5,8 +5,6 @@ import {
   DEFAULT_MAX_HOLD_MS,
   DEFAULT_SETTLE_MS,
   editMemoryExact,
-  isGuardrailBreached,
-  isMetricTargetMet,
   MEMORY_MAX_CHARS,
   parseWorkKey,
   projectStanding,
@@ -19,7 +17,6 @@ import {
   type DecisionId,
   type DecisionOption,
   type DeclaredStanding,
-  type Goal,
   type ThreadId,
   type WorkItem,
   type WorkKey,
@@ -27,7 +24,6 @@ import {
 import {
   computeWakeDueAt,
   countLiveCrew,
-  evaluateGoalNudges,
   findNewlyQuietCrew,
   hasDuplicateOptionIds,
   planDecisionAnswer,
@@ -38,7 +34,6 @@ import type {
   ChangeFactsView,
   DecisionView,
   EffectView,
-  GoalView,
   RelayedInteractionView,
   WorkItemView,
 } from './format.ts';
@@ -238,13 +233,11 @@ export function createCaptainService(deps: ServiceDeps) {
 
       const refreshedItems = store.listWorkItems(captainId);
       const openDecisions = store.listDecisions(captainId, 'open');
-      const activeGoals = store.listGoals(captainId).filter(g => g.status === 'active');
       const digest = renderWakeDigest({
         captain,
         events: liveCheckedEvents,
         items: refreshedItems,
         openDecisions,
-        activeGoals,
       });
 
       await agents.wake(captain.threadId, digest, { visibility: 'agent-only' });
@@ -1154,97 +1147,6 @@ export function createCaptainService(deps: ServiceDeps) {
     return { ok: true, text: `Recorded choice "${option.label}".${effectNote}` };
   }
 
-  /* ---------------------------------- Goals ---------------------------------- */
-
-  function handleGoal(captain: Captain, input: CaptainToolInput): Outcome {
-    const op = input.goalOp;
-    const key = input.goalKey?.trim().toLowerCase();
-    if (!op || !key) return { ok: false, text: 'goal requires goalOp and goalKey.' };
-    const ts = now();
-
-    if (op === 'create') {
-      const kind = input.goalKind ?? 'outcome';
-      const title = input.title?.trim();
-      const doneWhen = input.doneWhen?.trim();
-      if (!title || !doneWhen) return { ok: false, text: 'goal create requires title and doneWhen.' };
-      const probe = {
-        guardrailValue: input.guardrailValue ?? null,
-        guardrailMin: input.guardrailMin ?? null,
-        guardrailMax: input.guardrailMax ?? null,
-      };
-      // Capy safety rule: refuse a guardrail that starts already breached!
-      if (isGuardrailBreached(probe)) {
-        return {
-          ok: false,
-          text: `Refused goal "${title}": guardrail (${probe.guardrailValue}) already breaches bounds [${probe.guardrailMin ?? '-∞'}, ${probe.guardrailMax ?? '+∞'}].`,
-        };
-      }
-      const id = `goal_${newId().replace(/-/g, '').slice(0, 12)}`;
-      const goal: Goal = {
-        id,
-        captainId: captain.id,
-        key,
-        kind,
-        title,
-        baseline: input.baseline ?? null,
-        currentValue: input.currentValue ?? input.baseline ?? null,
-        targetValue: input.targetValue ?? null,
-        unit: input.unit ?? null,
-        guardrailLabel: input.guardrailLabel ?? null,
-        guardrailMin: input.guardrailMin ?? null,
-        guardrailMax: input.guardrailMax ?? null,
-        guardrailValue: input.guardrailValue ?? null,
-        constraints: input.constraints?.slice(0, 512) ?? null,
-        doneWhen,
-        status: 'active',
-        silentNudges: 0,
-        measuredNudges: 0,
-        targetHeldSince: null,
-        lastNudgeAt: null,
-        lastMeasuredAt: input.currentValue !== undefined ? ts : null,
-        createdAt: ts,
-        updatedAt: ts,
-      };
-      store.upsertGoal(goal);
-      changed(captain.id);
-      return { ok: true, text: `Saved ${kind} goal \`${key}\`: "${title}".` };
-    }
-
-    const existing = store.getGoal(captain.id, key);
-    if (!existing) return { ok: false, text: `Goal \`${key}\` not found.` };
-
-    if (op === 'measure') {
-      if (input.currentValue === undefined) return { ok: false, text: 'goal measure requires currentValue.' };
-      const next: Goal = {
-        ...existing,
-        currentValue: input.currentValue,
-        guardrailValue: input.guardrailValue ?? existing.guardrailValue,
-      };
-      const met = isMetricTargetMet(next);
-      const targetHeldSince = met ? (existing.targetHeldSince ?? ts) : null;
-      store.updateGoal(existing.id, {
-        currentValue: next.currentValue,
-        guardrailValue: next.guardrailValue,
-        targetHeldSince,
-        lastMeasuredAt: ts,
-        silentNudges: 0,
-        updatedAt: ts,
-      });
-      changed(captain.id);
-      const breachNote = isGuardrailBreached(next) ? ' WARNING: guardrail breached!' : '';
-      return { ok: true, text: `Recorded \`${key}\` = ${next.currentValue}${existing.unit ?? ''}.${breachNote}` };
-    }
-
-    const statusMap = { pause: 'paused', resume: 'active', close: 'closed' } as const;
-    store.updateGoal(existing.id, {
-      status: statusMap[op],
-      ...(op === 'resume' ? { silentNudges: 0, measuredNudges: 0 } : {}),
-      updatedAt: ts,
-    });
-    changed(captain.id);
-    return { ok: true, text: `Goal \`${key}\` set to ${statusMap[op]}.` };
-  }
-
   /* ----------------------------- Memory & Rules ----------------------------- */
 
   function handleMemory(input: {
@@ -1350,10 +1252,9 @@ export function createCaptainService(deps: ServiceDeps) {
         }
         const items = store.listWorkItems(captain.id);
         const decisions = store.listDecisions(captain.id, 'open');
-        const goals = store.listGoals(captain.id);
         const lines = [
           `Captain "${captain.title}" (${captain.id}) · status: ${cleanStatusLine(input.statusLine) ?? captain.statusLine ?? '(none)'}`,
-          `Crew: ${countLiveCrew(items)}/${captain.maxCrew} live · Open decisions: ${decisions.length} · Goals: ${goals.length}`,
+          `Crew: ${countLiveCrew(items)}/${captain.maxCrew} live · Open decisions: ${decisions.length}`,
           '',
           ...items.map(i => `- \`${i.key}\` [${i.threadState}/${i.workState}${i.declaredStanding ? `:${i.declaredStanding}` : ''}] ${i.title}${i.prNumber ? ` · PR #${i.prNumber} (${i.prChecksStatus})` : ''}`),
         ];
@@ -1428,9 +1329,6 @@ export function createCaptainService(deps: ServiceDeps) {
       case 'withdraw_decision':
         if (!input.decisionId) return { ok: false, text: 'withdraw_decision requires decisionId.' };
         return withdrawDecision(captain, input.decisionId, input.summary);
-
-      case 'goal':
-        return handleGoal(captain, input);
 
       case 'memory':
         return handleMemory({ captain, op: input.memoryOp ?? 'read', line: input.line, oldText: input.oldText, newText: input.newText });
@@ -1882,8 +1780,6 @@ export function createCaptainService(deps: ServiceDeps) {
     let nudges = 0;
     for (const captain of store.listActiveCaptains()) {
       const items = store.listWorkItems(captain.id);
-      const openDecisions = store.listDecisions(captain.id, 'open');
-      const goals = store.listGoals(captain.id);
 
       for (const quiet of findNewlyQuietCrew(items, ts)) {
         store.updateWorkItem(captain.id, quiet.key, { quietNotifiedAt: ts, updatedAt: ts });
@@ -1895,41 +1791,6 @@ export function createCaptainService(deps: ServiceDeps) {
           summary: `Crew "${quiet.title}" has been active with no updates for ${Math.round((ts - (quiet.lastActiveAt ?? ts)) / 60_000)}m.`,
         });
         nudges += 1;
-      }
-
-      for (const action of evaluateGoalNudges({ goals, items, openDecisionsCount: openDecisions.length, now: ts })) {
-        if (action.kind === 'silent_nudge') {
-          store.updateGoal(action.goal.id, {
-            silentNudges: action.goal.silentNudges + 1,
-            lastNudgeAt: ts,
-            ...(action.pauseAfter ? { status: 'paused' } : {}),
-            updatedAt: ts,
-          });
-          enqueueCaptainEvent({
-            captainId: captain.id,
-            kind: 'goal_nudge',
-            workKey: null,
-            urgent: false,
-            summary: `${action.reason}${action.pauseAfter ? ' Goal auto-paused after 3 unanswered check-ins.' : ''}`,
-            payload: { goalKey: action.goal.key, paused: action.pauseAfter },
-          });
-          nudges += 1;
-        } else {
-          store.updateGoal(action.goal.id, {
-            measuredNudges: action.goal.measuredNudges + 1,
-            lastNudgeAt: ts,
-            updatedAt: ts,
-          });
-          enqueueCaptainEvent({
-            captainId: captain.id,
-            kind: 'goal_nudge',
-            workKey: null,
-            urgent: false,
-            summary: action.reason,
-            payload: { goalKey: action.goal.key },
-          });
-          nudges += 1;
-        }
       }
     }
     return nudges;
@@ -1943,7 +1804,6 @@ export function createCaptainService(deps: ServiceDeps) {
     const openDecisions = store.listOpenDecisions(captain.id);
     const closedDecisions = store.listClosedDecisions(captain.id, 30);
     const decisions = [...openDecisions, ...closedDecisions];
-    const goals = store.listGoals(captain.id);
     const recentEvents = store.listRecentEvents(captain.id, 30);
     const recentEffects: EffectView[] = store.listRecentEffects(captain.id, 20).map(e => ({
       id: e.id,
@@ -2054,26 +1914,6 @@ export function createCaptainService(deps: ServiceDeps) {
       updatedAt: d.updatedAt,
     }));
 
-    const goalViews: GoalView[] = goals.map(g => ({
-      id: g.id,
-      key: g.key,
-      kind: g.kind,
-      title: g.title,
-      baseline: g.baseline,
-      currentValue: g.currentValue,
-      targetValue: g.targetValue,
-      unit: g.unit,
-      guardrailLabel: g.guardrailLabel,
-      guardrailMin: g.guardrailMin,
-      guardrailMax: g.guardrailMax,
-      guardrailValue: g.guardrailValue,
-      guardrailBreached: isGuardrailBreached(g),
-      constraints: g.constraints,
-      doneWhen: g.doneWhen,
-      status: g.status,
-      updatedAt: g.updatedAt,
-    }));
-
     const viewerItem = viewerThreadId ? rawItems.find(i => i.threadId === viewerThreadId && i.workState !== 'dropped') : null;
     const viewerRole =
       viewerThreadId === captain.threadId ? 'captain' : viewerItem ? 'crew' : 'other';
@@ -2094,7 +1934,6 @@ export function createCaptainService(deps: ServiceDeps) {
       decisions: decisionViews,
       interactions,
       interactionsError,
-      goals: goalViews,
       recentEvents: recentEvents.map(e => ({
         seq: e.seq,
         kind: e.kind,
@@ -2160,34 +1999,6 @@ export function createCaptainService(deps: ServiceDeps) {
     withdrawDecisionByHuman: (captainId: CaptainId, decisionId: string, reason?: string) => {
       const c = store.getCaptain(captainId);
       return c ? withdrawDecision(c, decisionId, reason ?? 'Withdrawn by user') : { ok: false, text: 'Captain not found.' };
-    },
-    goalActionByHuman: (captainId: CaptainId, input: {
-      readonly op: 'create' | 'measure' | 'pause' | 'resume' | 'close';
-      readonly goalKey: string;
-      readonly goalKind?: 'metric' | 'outcome';
-      readonly title?: string;
-      readonly doneWhen?: string;
-      readonly baseline?: number;
-      readonly targetValue?: number;
-      readonly currentValue?: number;
-      readonly unit?: string;
-      readonly constraints?: string;
-    }) => {
-      const c = store.getCaptain(captainId);
-      if (!c) return { ok: false, text: 'Captain not found.' };
-      return handleGoal(c, {
-        action: 'goal',
-        goalOp: input.op,
-        goalKey: input.goalKey,
-        goalKind: input.goalKind,
-        title: input.title,
-        doneWhen: input.doneWhen,
-        baseline: input.baseline,
-        targetValue: input.targetValue,
-        currentValue: input.currentValue,
-        unit: input.unit,
-        constraints: input.constraints,
-      });
     },
     onThreadActive,
     onThreadIdle,

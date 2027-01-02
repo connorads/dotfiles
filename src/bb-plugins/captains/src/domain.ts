@@ -2,7 +2,6 @@ export type CaptainId = string;
 export type ThreadId = string;
 export type WorkKey = string;
 export type DecisionId = string;
-export type GoalId = string;
 export type EffectId = string;
 
 export const MEMORY_MAX_CHARS = 12_000;
@@ -214,52 +213,6 @@ export interface Decision {
   readonly answeredAt: number | null;
   readonly createdAt: number;
   readonly updatedAt: number;
-}
-
-/* ----------------------------------- Goals ----------------------------------- */
-
-export type GoalKind = 'metric' | 'outcome';
-export type GoalStatus = 'active' | 'paused' | 'achieved' | 'closed';
-
-export interface Goal {
-  readonly id: GoalId;
-  readonly captainId: CaptainId;
-  readonly key: string;
-  readonly kind: GoalKind;
-  readonly title: string;
-  readonly baseline: number | null;
-  readonly currentValue: number | null;
-  readonly targetValue: number | null;
-  readonly unit: string | null;
-  readonly guardrailLabel: string | null;
-  readonly guardrailMin: number | null;
-  readonly guardrailMax: number | null;
-  readonly guardrailValue: number | null;
-  readonly constraints: string | null;
-  readonly doneWhen: string;
-  readonly status: GoalStatus;
-  readonly silentNudges: number;
-  readonly measuredNudges: number;
-  readonly targetHeldSince: number | null;
-  readonly lastNudgeAt: number | null;
-  readonly lastMeasuredAt: number | null;
-  readonly createdAt: number;
-  readonly updatedAt: number;
-}
-
-export function isGuardrailBreached(goal: Pick<Goal, 'guardrailValue' | 'guardrailMin' | 'guardrailMax'>): boolean {
-  if (goal.guardrailValue === null) return false;
-  if (goal.guardrailMin !== null && goal.guardrailValue < goal.guardrailMin) return true;
-  if (goal.guardrailMax !== null && goal.guardrailValue > goal.guardrailMax) return true;
-  return false;
-}
-
-export function isMetricTargetMet(goal: Pick<Goal, 'kind' | 'baseline' | 'currentValue' | 'targetValue'>): boolean {
-  if (goal.kind !== 'metric' || goal.currentValue === null || goal.targetValue === null) return false;
-  if (goal.baseline !== null && goal.targetValue < goal.baseline) {
-    return goal.currentValue <= goal.targetValue;
-  }
-  return goal.currentValue >= goal.targetValue;
 }
 
 /* ----------------------------- Events & Effects ------------------------------ */

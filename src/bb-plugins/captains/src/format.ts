@@ -5,7 +5,6 @@ import type {
   DecisionView,
   EffectView,
   EventView,
-  GoalView,
   ProviderBadge,
   RelayedInteractionView,
   WorkItemView,
@@ -18,7 +17,6 @@ export type {
   DecisionView,
   EffectView,
   EventView,
-  GoalView,
   ProviderBadge,
   RelayedInteractionView,
   WorkItemView,
@@ -61,13 +59,4 @@ export function summariseBridge(view: Pick<CaptainBridgeView, 'needsYouCount' | 
   if (working > 0) parts.push(`${working} working`);
   if (ready > 0) parts.push(`${ready} ready`);
   return parts.length > 0 ? parts.join(' · ') : `${view.items.length} ${view.items.length === 1 ? 'item' : 'items'}`;
-}
-
-export function metricProgressRatio(goal: Pick<GoalView, 'kind' | 'baseline' | 'currentValue' | 'targetValue'>): number | null {
-  if (goal.kind !== 'metric' || goal.baseline === null || goal.currentValue === null || goal.targetValue === null) {
-    return null;
-  }
-  const span = goal.targetValue - goal.baseline;
-  if (span === 0) return goal.currentValue === goal.targetValue ? 1 : 0;
-  return Math.max(0, Math.min(1, (goal.currentValue - goal.baseline) / span));
 }

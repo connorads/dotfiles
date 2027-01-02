@@ -274,7 +274,6 @@ export default function plugin(bb: BbPluginApi) {
     withdrawDecision: ({ captainId, decisionId, reason }) =>
       service.withdrawDecisionByHuman(captainId, decisionId, reason),
     adoptThread: ({ captainId, threadId }) => service.adoptThreadByHuman(captainId, threadId),
-    goalAction: ({ captainId, ...rest }) => service.goalActionByHuman(captainId, rest),
     settleWork: ({ captainId, workKey, standing }) => service.settleWorkByHuman(captainId, workKey, standing),
     stopWork: ({ captainId, workKey }) => service.stopCrewByHuman(captainId, workKey),
     releaseWork: ({ captainId, workKey }) => service.releaseCrewByHuman(captainId, workKey),
