@@ -17,6 +17,7 @@ import {
   type DecisionId,
   type DecisionOption,
   type DeclaredStanding,
+  type EffectId,
   type ThreadId,
   type WorkItem,
   type WorkKey,
@@ -33,11 +34,9 @@ import type {
   CaptainBridgeView,
   ChangeFactsView,
   DecisionView,
-  EffectView,
   RelayedInteractionView,
   WorkItemView,
 } from '../contracts.ts';
-import { resolveSharedModel } from './format.ts';
 import { evaluatePrSnapshot, parseGitHubPrUrl, prEvaluationToPatch, type PrPoller } from './pr-watcher.ts';
 import { buildCaptainInstructions, buildCrewInstructions, DEFAULT_CAPTAIN_RULES, DEFAULT_CREW_RULES, renderWakeDigest } from './prompts.ts';
 import type { CaptainStore } from './store.ts';
@@ -414,6 +413,37 @@ export function createCaptainService(deps: ServiceDeps) {
     };
   }
 
+  function startEffect(input: {
+    readonly captainId: CaptainId;
+    readonly decisionId: DecisionId | null;
+    readonly workKey: WorkKey | null;
+    readonly kind: string;
+    readonly payload: Record<string, unknown>;
+    readonly ts: number;
+    readonly state?: 'executing' | 'failed';
+    readonly error?: string;
+  }): EffectId {
+    const id = `eff_${newId().replace(/-/g, '').slice(0, 12)}`;
+    const initialState = input.state === 'failed' ? 'failed' : 'intended';
+    store.createEffect({
+      id,
+      captainId: input.captainId,
+      decisionId: input.decisionId,
+      workKey: input.workKey,
+      kind: input.kind,
+      state: initialState,
+      payload: input.payload,
+      result: null,
+      error: input.error ?? null,
+      createdAt: input.ts,
+      updatedAt: input.ts,
+    });
+    if (initialState === 'intended') {
+      store.updateEffect(id, { state: 'executing', updatedAt: now() });
+    }
+    return id;
+  }
+
   function finishEffect(input: {
     readonly effectId: string;
     readonly state: 'succeeded' | 'failed' | 'unknown';
@@ -498,21 +528,6 @@ export function createCaptainService(deps: ServiceDeps) {
       };
     }
 
-    const effectId = `eff_${newId().replace(/-/g, '').slice(0, 12)}`;
-    store.createEffect({
-      id: effectId,
-      captainId: captain.id,
-      decisionId: null,
-      workKey,
-      kind: 'spawn_crew',
-      state: 'intended',
-      payload: { title: newItem.title, isolation: newItem.isolation },
-      result: null,
-      error: null,
-      createdAt: ts,
-      updatedAt: ts,
-    });
-
     const crewBrief = [
       `Work key: \`${workKey}\``,
       `Goal: ${newItem.title}`,
@@ -521,7 +536,14 @@ export function createCaptainService(deps: ServiceDeps) {
       newItem.brief,
     ].join('\n');
 
-    store.updateEffect(effectId, { state: 'executing', updatedAt: now() });
+    const effectId = startEffect({
+      captainId: captain.id,
+      decisionId: null,
+      workKey,
+      kind: 'spawn_crew',
+      payload: { title: newItem.title, isolation: newItem.isolation },
+      ts,
+    });
     try {
       const crewThreadId = await agents.spawnCrew({
         captainId: captain.id,
@@ -935,21 +957,14 @@ export function createCaptainService(deps: ServiceDeps) {
     const effect = option.effect;
     if (!effect || effect.kind === 'reply') return { effectNote: '', effectFailure: null };
 
-    const effectId = `eff_${newId().replace(/-/g, '').slice(0, 12)}`;
-    store.createEffect({
-      id: effectId,
+    const effectId = startEffect({
       captainId: captain.id,
       decisionId: decision.id,
       workKey: decision.workKey,
       kind: effect.kind,
-      state: 'intended',
       payload: { ...effect },
-      result: null,
-      error: null,
-      createdAt: ts,
-      updatedAt: ts,
+      ts,
     });
-    store.updateEffect(effectId, { state: 'executing', updatedAt: now() });
 
     try {
       if (effect.kind === 'settle_work') {
@@ -1090,23 +1105,19 @@ export function createCaptainService(deps: ServiceDeps) {
       const fresh = store.getCaptain(captain.id)!;
       const expected = option.effect.expectedRevision;
       if (expected === undefined || fresh.rulesRevision !== expected) {
-        const effectId = `eff_${newId().replace(/-/g, '').slice(0, 12)}`;
         const msg =
           expected === undefined
             ? 'Rule proposal is missing its expected revision; re-propose via action="propose_rule".'
             : `Rules changed since this proposal was created (expected rev ${expected}, current rev ${fresh.rulesRevision}). Review current rules before applying or withdraw this proposal.`;
-        store.createEffect({
-          id: effectId,
+        startEffect({
           captainId: captain.id,
           decisionId: decision.id,
           workKey: decision.workKey,
           kind: 'apply_rule',
-          state: 'failed',
           payload: { ...option.effect },
-          result: null,
+          ts,
+          state: 'failed',
           error: msg,
-          createdAt: ts,
-          updatedAt: ts,
         });
         changed(captain.id);
         return { ok: false, text: msg };
@@ -1799,18 +1810,7 @@ export function createCaptainService(deps: ServiceDeps) {
     const ts = now();
     const rawItems = store.listWorkItems(captain.id);
     const openDecisions = store.listOpenDecisions(captain.id);
-    const closedDecisions = store.listClosedDecisions(captain.id, 30);
-    const decisions = [...openDecisions, ...closedDecisions];
-    const recentEvents = store.listRecentEvents(captain.id, 30);
-    const recentEffects: EffectView[] = store.listRecentEffects(captain.id, 20).map(e => ({
-      id: e.id,
-      decisionId: e.decisionId,
-      workKey: e.workKey,
-      kind: e.kind,
-      state: e.state,
-      error: e.error,
-      updatedAt: e.updatedAt,
-    }));
+    const decisions = [...openDecisions, ...store.listClosedDecisions(captain.id, 30)];
 
     // Re-read live BB pending interactions per crew thread (BB owns interaction truth!)
     const interactionErrors: string[] = [];
@@ -1841,58 +1841,21 @@ export function createCaptainService(deps: ServiceDeps) {
 
     const itemViews: WorkItemView[] = rawItems
       .filter(i => i.workState !== 'dropped')
-      .map(item => {
-        const proj = projectStanding(item, {
+      .map(item => ({
+        ...item,
+        ...projectStanding(item, {
           hasPendingInteraction: item.threadId !== null && pendingInteractionThreads.has(item.threadId),
           hasOpenDecision: openDecisionWorkKeys.has(item.key),
           now: ts,
-        });
-        return {
-          key: item.key,
-          title: item.title,
-          doneWhen: item.doneWhen,
-          isolation: item.isolation,
-          baseBranch: item.baseBranch,
-          threadId: item.threadId,
-          threadState: item.threadState,
-          workState: item.workState,
-          standing: proj.standing,
-          bucket: proj.bucket,
-          needsYou: proj.needsYou,
-          quietMs: proj.quietMs,
-          lastSummary: item.lastSummary,
-          proof: item.proof,
-          lastError: item.lastError,
-          reviewRounds: item.reviewRounds,
-          prState: item.prState,
-          prUrl: item.prUrl,
-          prNumber: item.prNumber,
-          prHeadSha: item.prHeadSha,
-          prIsDraft: item.prIsDraft,
-          prChecksStatus: item.prChecksStatus,
-          prMergeable: item.prMergeable,
-          provider: null,
-          model: item.model,
-          reasoning: null,
-          account: null,
-          createdAt: item.createdAt,
-          updatedAt: item.updatedAt,
-        };
-      });
+        }),
+        provider: null,
+        reasoning: null,
+        account: null,
+      }));
 
     const itemByKey = new Map(rawItems.map(item => [item.key, item]));
     const decisionViews: DecisionView[] = decisions.map(d => ({
-      id: d.id,
-      revision: d.revision,
-      status: d.status,
-      author: d.author,
-      workKey: d.workKey,
-      prUrl: d.prUrl,
-      title: d.title,
-      summary: d.summary,
-      recommendation: d.recommendation,
-      proof: d.proof,
-      risks: d.risks,
+      ...d,
       changeFacts: buildChangeFacts(d, d.workKey ? (itemByKey.get(d.workKey) ?? null) : null),
       options: d.options.map(o => ({
         id: o.id,
@@ -1904,11 +1867,6 @@ export function createCaptainService(deps: ServiceDeps) {
         effectKind: o.effect?.kind ?? null,
         effectSummary: describeHostEffect(o.effect),
       })),
-      answeredOptionId: d.answeredOptionId,
-      answeredNote: d.answeredNote,
-      answeredAt: d.answeredAt,
-      createdAt: d.createdAt,
-      updatedAt: d.updatedAt,
     }));
 
     const viewerItem = viewerThreadId ? rawItems.find(i => i.threadId === viewerThreadId && i.workState !== 'dropped') : null;
@@ -1926,20 +1884,13 @@ export function createCaptainService(deps: ServiceDeps) {
       needsYouCount: openDecisions.length + interactions.length,
       viewerRole,
       viewerWorkKey: viewerItem?.key ?? null,
-      sharedModel: resolveSharedModel(itemViews),
+      sharedModel: null,
       items: itemViews,
       decisions: decisionViews,
       interactions,
       interactionsError,
-      recentEvents: recentEvents.map(e => ({
-        seq: e.seq,
-        kind: e.kind,
-        workKey: e.workKey,
-        urgent: e.urgent,
-        summary: e.summary,
-        at: e.at,
-      })),
-      recentEffects,
+      recentEvents: store.listRecentEvents(captain.id, 30),
+      recentEffects: store.listRecentEffects(captain.id, 20),
       rulesCaptain: captain.rulesCaptain,
       rulesCrew: captain.rulesCrew,
       rulesRevision: captain.rulesRevision,
@@ -1951,15 +1902,22 @@ export function createCaptainService(deps: ServiceDeps) {
 
   async function viewForThread(threadId: ThreadId): Promise<CaptainBridgeView | null> {
     const r = roleOf(threadId);
-    if (r.role === 'captain') return buildBridgeView(r.captain, threadId);
-    if (r.role === 'crew') return buildBridgeView(r.captain, threadId);
-    return null;
+    return r.role === 'none' ? null : buildBridgeView(r.captain, threadId);
   }
 
   async function viewById(captainId: CaptainId, viewerThreadId?: ThreadId | null): Promise<CaptainBridgeView | null> {
     const captain = store.getCaptain(captainId);
-    if (!captain) return null;
-    return buildBridgeView(captain, viewerThreadId ?? null);
+    return captain ? buildBridgeView(captain, viewerThreadId ?? null) : null;
+  }
+
+  function withCaptain(captainId: CaptainId, fn: (captain: Captain) => Outcome): Outcome {
+    const captain = store.getCaptain(captainId);
+    return captain ? fn(captain) : { ok: false, text: 'Captain not found.' };
+  }
+
+  async function withCaptainAsync(captainId: CaptainId, fn: (captain: Captain) => Promise<Outcome>): Promise<Outcome> {
+    const captain = store.getCaptain(captainId);
+    return captain ? fn(captain) : { ok: false, text: 'Captain not found.' };
   }
 
   function dispose() {
@@ -1977,26 +1935,16 @@ export function createCaptainService(deps: ServiceDeps) {
     answerDecision,
     updateRulesByHuman,
     updateMemoryByHuman,
-    settleWorkByHuman: (captainId: CaptainId, workKey: string, standing: DeclaredStanding) => {
-      const c = store.getCaptain(captainId);
-      return c ? settleWork({ captain: c, rawKey: workKey, standing }) : { ok: false, text: 'Captain not found.' };
-    },
-    stopCrewByHuman: async (captainId: CaptainId, workKey: string) => {
-      const c = store.getCaptain(captainId);
-      return c ? stopCrew(c, workKey) : { ok: false, text: 'Captain not found.' };
-    },
-    releaseCrewByHuman: async (captainId: CaptainId, workKey: string) => {
-      const c = store.getCaptain(captainId);
-      return c ? releaseCrew(c, workKey) : { ok: false, text: 'Captain not found.' };
-    },
-    adoptThreadByHuman: async (captainId: CaptainId, threadId: ThreadId) => {
-      const c = store.getCaptain(captainId);
-      return c ? adoptThread(c, threadId) : { ok: false, text: 'Captain not found.' };
-    },
-    withdrawDecisionByHuman: (captainId: CaptainId, decisionId: string, reason?: string) => {
-      const c = store.getCaptain(captainId);
-      return c ? withdrawDecision(c, decisionId, reason ?? 'Withdrawn by user') : { ok: false, text: 'Captain not found.' };
-    },
+    settleWorkByHuman: (captainId: CaptainId, workKey: string, standing: DeclaredStanding) =>
+      withCaptain(captainId, captain => settleWork({ captain, rawKey: workKey, standing })),
+    stopCrewByHuman: (captainId: CaptainId, workKey: string) =>
+      withCaptainAsync(captainId, captain => stopCrew(captain, workKey)),
+    releaseCrewByHuman: (captainId: CaptainId, workKey: string) =>
+      withCaptainAsync(captainId, captain => releaseCrew(captain, workKey)),
+    adoptThreadByHuman: (captainId: CaptainId, threadId: ThreadId) =>
+      withCaptainAsync(captainId, captain => adoptThread(captain, threadId)),
+    withdrawDecisionByHuman: (captainId: CaptainId, decisionId: string, reason?: string) =>
+      withCaptain(captainId, captain => withdrawDecision(captain, decisionId, reason ?? 'Withdrawn by user')),
     onThreadActive,
     onThreadIdle,
     onThreadFailed,

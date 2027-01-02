@@ -202,7 +202,7 @@ export default function plugin(bb: BbPluginApi) {
     name: 'captain',
     description:
       'Manage a long-lived Captain orchestrator that delegates work to isolated crew threads (git worktrees), maintains a durable work ledger, '
-      + 'surfaces structured Decision Cards for human choices, tracks metric/outcome goals, and watches crew PRs safely. '
+      + 'surfaces structured Decision Cards for human choices, and watches crew PRs safely. '
       + 'Call action="promote" to turn this thread into a Captain. Non-blocking by design: dispatch independent tasks and end your turn without waiting.',
     presentation: { label: { pending: 'Updating Captain bridge', completed: 'Updated Captain bridge' } },
     parameters: captainToolSchema,
@@ -269,8 +269,7 @@ export default function plugin(bb: BbPluginApi) {
     }),
     promote: ({ threadId, title }) => service.promote(threadId, title),
     demote: ({ captainId }) => service.demote(captainId),
-    answerDecision: ({ captainId, decisionId, expectedRevision, optionId, note }) =>
-      service.answerDecision({ captainId, decisionId, expectedRevision, optionId, note }),
+    answerDecision: input => service.answerDecision(input),
     withdrawDecision: ({ captainId, decisionId, reason }) =>
       service.withdrawDecisionByHuman(captainId, decisionId, reason),
     adoptThread: ({ captainId, threadId }) => service.adoptThreadByHuman(captainId, threadId),
@@ -333,7 +332,7 @@ export default function plugin(bb: BbPluginApi) {
           },
         }),
         status: cliCommand({
-          summary: 'Show Captain bridge snapshot (crew, open decisions, goals)',
+          summary: 'Show Captain bridge snapshot (crew and open decisions)',
           options: { captain: { type: 'string' as const, description: 'Captain id from `bb captains list`.' } },
           run: async ({ options }, ctx) => {
             const id = resolveCaptainId(options.captain, ctx.threadId);
@@ -371,11 +370,11 @@ export default function plugin(bb: BbPluginApi) {
           },
         }),
         poll: cliCommand({
-          summary: 'Run one injection-safe PR poll and goal/quiet sweep now',
+          summary: 'Run one injection-safe PR poll and quiet-worker sweep now',
           run: async () => {
             const prNotices = await service.pollPullRequests();
             const nudges = service.sweepGoalsAndQuiet();
-            return { exitCode: 0, stdout: `PR notices: ${prNotices}, goal/quiet nudges: ${nudges}` };
+            return { exitCode: 0, stdout: `PR notices: ${prNotices}, quiet nudges: ${nudges}` };
           },
         }),
       },
@@ -384,30 +383,13 @@ export default function plugin(bb: BbPluginApi) {
 
   bb.background.service('captains-reconcile', {
     start: async signal => {
-      if (signal.aborted) {
-        service.dispose();
-        return;
-      }
-      await service.reconcile();
-      await new Promise<void>(resolve => {
-        if (signal.aborted) {
-          service.dispose();
-          resolve();
-          return;
-        }
-        signal.addEventListener(
-          'abort',
-          () => {
-            service.dispose();
-            resolve();
-          },
-          { once: true },
-        );
-      });
+      if (!signal.aborted) await service.reconcile();
+      if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+      service.dispose();
     },
   });
 
-  // 2-minute PR poll & 5-minute goal/quiet sweep (pi-roam / Capy cadence)
+  // 2-minute PR poll and 5-minute quiet-worker sweep (pi-roam / Capy cadence)
   bb.background.schedule('captains-pr-poll', '*/2 * * * *', async () => {
     await service.pollPullRequests();
   });

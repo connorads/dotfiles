@@ -6,7 +6,7 @@
   "engines": { "bb": ">=0.49", "bbPluginSdk": ">=0.6.132" },
   "bb": {
     "name": "Captains",
-    "description": "Long-lived Captain orchestrators managing isolated crew threads, a durable work ledger, decision cards, goals, and injection-safe PR watches.",
+    "description": "Long-lived Captain orchestrators managing isolated crew threads, a durable work ledger, decision cards, and injection-safe PR watches.",
     "branding": { "icon": "Compass" },
     "server": "./server.ts",
     "app": "./app.tsx"
