@@ -25,8 +25,11 @@ function makeHarness() {
   let clock = 1_000_000;
   let seqId = 0;
   const spawned: Array<{ id: ThreadId; workKey: string; isolation: string }> = [];
+  const stopped: ThreadId[] = [];
   const wakes: Array<{ threadId: ThreadId; text: string }> = [];
   const mergedPrs: Array<{ url: string; expectedHeadSha: string }> = [];
+  let onBeforeSpawn: (() => Promise<void>) | null = null;
+  let onBeforeFetchSnapshot: ((url: string) => Promise<void>) | null = null;
   const observed = new Map<string, ObservedThread>();
   const pendingInteractions = new Map<string, Array<{
     interactionId: string;
@@ -48,6 +51,7 @@ function makeHarness() {
       return { title: `Thread ${threadId}`, projectId: 'proj_1', environmentId: 'env_1', providerId: 'codex' };
     },
     async spawnCrew(req) {
+      if (onBeforeSpawn) await onBeforeSpawn();
       const id = `thr_crew_${++seqId}` as ThreadId;
       spawned.push({ id, workKey: req.workKey, isolation: req.isolation });
       observed.set(id, { state: 'working' });
@@ -58,6 +62,7 @@ function makeHarness() {
       wakes.push({ threadId, text });
     },
     async stop(threadId) {
+      stopped.push(threadId);
       observed.set(threadId, { state: 'idle' });
     },
     async readOutput() {
@@ -86,6 +91,7 @@ function makeHarness() {
       return 'alice';
     },
     async fetchSnapshot(url) {
+      if (onBeforeFetchSnapshot) await onBeforeFetchSnapshot(url);
       return prSnapshots.get(url) ?? null;
     },
     async hasWriteAccess() {
@@ -118,11 +124,18 @@ function makeHarness() {
     service,
     store,
     spawned,
+    stopped,
     wakes,
     mergedPrs,
     observed,
     pendingInteractions,
     prSnapshots,
+    setOnBeforeSpawn: (fn: (() => Promise<void>) | null) => {
+      onBeforeSpawn = fn;
+    },
+    setOnBeforeFetchSnapshot: (fn: ((url: string) => Promise<void>) | null) => {
+      onBeforeFetchSnapshot = fn;
+    },
     setMergeFailure: (err: string | null, unknown = false) => {
       mergeShouldFail = err ? { error: err, unknown } : null;
     },
@@ -719,6 +732,51 @@ describe('CaptainService acceptance invariants', () => {
     assert.equal(timeoutAns.ok, false);
     const unknownEffects = h.store.listRecentEffects(captainId, 10).filter(e => e.state === 'unknown');
     assert.equal(unknownEffects.length, 1);
+    h.service.dispose();
+  });
+
+  it('guards PR ownership on late poll results, clears stale proof on new PR, and stops orphaned spawns released mid-flight', async () => {
+    const h = makeHarness();
+    const capThread = 'thr_cap_15' as ThreadId;
+    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'Races' });
+    const captainId = prom.data!.captainId as CaptainId;
+
+    // 1) Release during async spawn -> orphan thread must be stopped immediately!
+    h.setOnBeforeSpawn(async () => {
+      await h.service.releaseCrewByHuman(captainId, 'orphan-task');
+    });
+    const orphanRes = await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch', workKey: 'orphan-task', title: 'Orphan', doneWhen: 'ok', prompt: 'work',
+    });
+    assert.equal(orphanRes.ok, false);
+    assert.equal(h.stopped.length, 1);
+    assert.equal(h.store.getWorkItem(captainId, 'orphan-task')?.workState, 'dropped');
+    h.setOnBeforeSpawn(null);
+
+    // 2) Late poll for PR #301 after switching to PR #302 leaves PR #302 untouched & clears old proof
+    await h.service.executeCaptainTool(capThread, {
+      action: 'dispatch', workKey: 'swap-pr', title: 'Swap PR', doneWhen: 'merged', prompt: 'work',
+    });
+    const crewId = h.spawned[1]!.id;
+    const pr301 = 'https://github.com/acme/repo/pull/301';
+    const pr302 = 'https://github.com/acme/repo/pull/302';
+    h.service.executeCrewReport(crewId, { outcome: 'pr_opened', summary: 'PR 301', proof: 'old PR 301 proof', prUrl: pr301 });
+    assert.equal(h.store.getWorkItem(captainId, 'swap-pr')?.proof, 'old PR 301 proof');
+
+    h.prSnapshots.set(pr301, {
+      url: pr301, owner: 'acme', repo: 'repo', number: 301, authorLogin: 'alice',
+      state: 'CLOSED', isDraft: false, headSha: 'old301', mergeable: 'MERGEABLE', checks: 'failing', comments: [],
+    });
+    h.setOnBeforeFetchSnapshot(async url => {
+      if (url === pr301) {
+        h.service.executeCrewReport(crewId, { outcome: 'pr_opened', summary: 'Replacement PR 302', prUrl: pr302 });
+      }
+    });
+    await h.service.pollPullRequests();
+    const afterSwap = h.store.getWorkItem(captainId, 'swap-pr');
+    assert.equal(afterSwap?.prUrl, pr302);
+    assert.equal(afterSwap?.prState, 'watching');
+    assert.equal(afterSwap?.proof, null);
     h.service.dispose();
   });
 });

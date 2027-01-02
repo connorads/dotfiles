@@ -489,6 +489,17 @@ export function createCaptainService(deps: ServiceDeps) {
         model: newItem.model,
       });
       const doneAt = now();
+      // Re-check ownership after async spawn so releasing/demoting mid-spawn stops the orphan immediately.
+      const latestCaptain = store.getCaptain(captain.id);
+      const latestItem = store.getWorkItem(captain.id, workKey);
+      if (!latestCaptain || latestCaptain.demotedAt !== null || !latestItem || latestItem.workState === 'dropped') {
+        await agents.stop(crewThreadId).catch(() => {});
+        await agents.tagThread(crewThreadId, { captainId: null, captainRole: null, captainWorkKey: null }).catch(() => {});
+        const err = `Work item \`${workKey}\` was released or Captain demoted during spawn; stopped orphaned thread ${crewThreadId}.`;
+        store.updateEffect(effectId, { state: 'failed', error: err, updatedAt: doneAt });
+        changed(captain.id);
+        return { ok: false, text: err };
+      }
       store.updateWorkItem(captain.id, workKey, {
         threadId: crewThreadId,
         threadState: 'active',
@@ -987,7 +998,10 @@ export function createCaptainService(deps: ServiceDeps) {
         return { effectNote: ` ${err}`, effectFailure: err };
       }
       if (verified.state === 'MERGED') {
-        store.updateWorkItem(captain.id, effect.workKey, { prState: 'merged', prHeadSha: verified.headSha, updatedAt: now() });
+        const latestAfterMerge = store.getWorkItem(captain.id, effect.workKey);
+        if (latestAfterMerge && latestAfterMerge.prUrl === item.prUrl) {
+          store.updateWorkItem(captain.id, effect.workKey, { prState: 'merged', prHeadSha: verified.headSha, updatedAt: now() });
+        }
         store.closeOpenDecisionsForPr(captain.id, item.prUrl, now());
         store.updateEffect(effectId, { state: 'succeeded', result: { stdout: merged.stdout, prState: 'MERGED', headSha: verified.headSha }, updatedAt: now() });
         return { effectNote: ` Host merged PR: ${merged.stdout}`, effectFailure: null };
@@ -1236,6 +1250,8 @@ export function createCaptainService(deps: ServiceDeps) {
         prReviewWakes: 0,
         prLastCommentAt: null,
         prConsecutiveMisses: 0,
+        reviewRounds: 0,
+        proof: null,
       };
     }
     return {
@@ -1419,8 +1435,8 @@ export function createCaptainService(deps: ServiceDeps) {
     store.updateWorkItem(captain.id, item.key, {
       workState: input.outcome === 'progress' ? 'open' : 'reported',
       lastSummary: input.summary,
-      ...(input.proof ? { proof: input.proof } : {}),
       ...prPatch,
+      ...(input.proof ? { proof: input.proof } : {}),
       updatedAt: ts,
     });
 
@@ -1628,7 +1644,11 @@ export function createCaptainService(deps: ServiceDeps) {
       const snapshot = await prPoller.fetchSnapshot(item.prUrl);
       const ts = now();
       if (!snapshot) {
-        const misses = item.prConsecutiveMisses + 1;
+        const currentAfterMiss = store.getWorkItem(item.captainId, item.key);
+        if (!currentAfterMiss || currentAfterMiss.workState === 'dropped' || currentAfterMiss.prUrl !== item.prUrl) {
+          continue;
+        }
+        const misses = currentAfterMiss.prConsecutiveMisses + 1;
         store.updateWorkItem(item.captainId, item.key, {
           prConsecutiveMisses: misses,
           ...(misses >= 60 ? { prState: 'closed' } : {}),
@@ -1645,13 +1665,21 @@ export function createCaptainService(deps: ServiceDeps) {
         }
       }
 
-      const evaluation = evaluatePrSnapshot({ item, snapshot, viewerLogin, writersWithAccess: writers });
-      // Re-check ownership after async gh/network calls so a concurrent release or demote never wakes crew.
+      // Re-check ownership and PR URL after async gh/network calls so a concurrent release, demote, or PR replacement is never clobbered.
       const currentCaptain = store.getCaptain(item.captainId);
       const currentItem = store.getWorkItem(item.captainId, item.key);
-      if (!currentCaptain || currentCaptain.demotedAt !== null || !currentItem || currentItem.workState === 'dropped' || currentItem.prState !== 'watching') {
+      if (
+        !currentCaptain
+        || currentCaptain.demotedAt !== null
+        || !currentItem
+        || currentItem.workState === 'dropped'
+        || currentItem.prState !== 'watching'
+        || currentItem.prUrl !== item.prUrl
+      ) {
         continue;
       }
+
+      const evaluation = evaluatePrSnapshot({ item: currentItem, snapshot, viewerLogin, writersWithAccess: writers });
 
       const nextReviewRounds =
         evaluation.notice?.kind === 'maintainer_review' ? currentItem.reviewRounds + 1 : currentItem.reviewRounds;
