@@ -87,20 +87,9 @@ export interface AgentsPort {
   observe(threadId: ThreadId): Promise<ObservedThread>;
   findCrewByWorkKey(captainId: CaptainId, workKey: WorkKey): Promise<ThreadId | null>;
   listPendingInteractions(threadId: ThreadId): Promise<
-    | { readonly ok: true; readonly interactions: readonly Omit<RelayedInteractionView, 'workKey' | 'workTitle'>[] }
+    | { readonly ok: true; readonly interactions: readonly Omit<RelayedInteractionView, 'workKey' | 'workTitle' | 'adopted'>[] }
     | { readonly ok: false; readonly error: string }
   >;
-  respondInteraction(
-    threadId: ThreadId,
-    interactionId: string,
-    payload: {
-      readonly kind?: RelayedInteractionView['kind'];
-      readonly questionId?: string | null;
-      readonly optionId?: string;
-      readonly text?: string;
-      readonly approve?: boolean;
-    },
-  ): Promise<{ ok: true; alreadyResolved?: boolean } | { ok: false; error: string }>;
 }
 
 export interface ServiceDeps {
@@ -1979,7 +1968,12 @@ export function createCaptainService(deps: ServiceDeps) {
             interactionErrors.push(`${item.key}: ${res.error}`);
             return [];
           }
-          return res.interactions.map<RelayedInteractionView>(p => ({ ...p, workKey: item.key, workTitle: item.title }));
+          return res.interactions.map<RelayedInteractionView>(p => ({
+            ...p,
+            workKey: item.key,
+            workTitle: item.title,
+            adopted: item.isolation === 'adopted',
+          }));
         }),
     );
     const interactionsError =
@@ -2132,28 +2126,6 @@ export function createCaptainService(deps: ServiceDeps) {
     return buildBridgeView(captain, viewerThreadId ?? null);
   }
 
-  async function answerRelayedInteraction(input: {
-    readonly captainId: CaptainId;
-    readonly threadId: ThreadId;
-    readonly interactionId: string;
-    readonly kind?: RelayedInteractionView['kind'];
-    readonly questionId?: string | null;
-    readonly optionId?: string;
-    readonly text?: string;
-    readonly approve?: boolean;
-  }): Promise<Outcome> {
-    const res = await agents.respondInteraction(input.threadId, input.interactionId, {
-      kind: input.kind,
-      questionId: input.questionId,
-      optionId: input.optionId,
-      text: input.text,
-      approve: input.approve,
-    });
-    changed(input.captainId);
-    if (!res.ok) return { ok: false, text: res.error };
-    return { ok: true, text: res.alreadyResolved ? 'Interaction was already answered.' : 'Sent answer directly to crew thread.' };
-  }
-
   function dispose() {
     for (const id of timers.keys()) clearTimer(id);
   }
@@ -2167,7 +2139,6 @@ export function createCaptainService(deps: ServiceDeps) {
     executeCrewReport,
     executeCrewMemory,
     answerDecision,
-    answerRelayedInteraction,
     updateRulesByHuman,
     updateMemoryByHuman,
     settleWorkByHuman: (captainId: CaptainId, workKey: string, standing: DeclaredStanding) => {

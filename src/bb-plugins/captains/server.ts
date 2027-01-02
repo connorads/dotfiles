@@ -8,147 +8,15 @@ import {
   DEFAULT_SETTLE_MS,
   type CaptainId,
 } from './src/domain.ts';
-import type { RelayedInteractionView } from './src/format.ts';
 import { createGhPrPoller } from './src/pr-watcher.ts';
 import { createCaptainService, type AgentsPort, type Outcome } from './src/service.ts';
 import { createStore, migrations } from './src/store.ts';
 import { captainToolSchema, crewMemoryToolSchema, crewReportToolSchema } from './src/tool.ts';
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+type PendingInteraction = Awaited<ReturnType<BbPluginApi['sdk']['threads']['interactions']['list']>>[number];
 
-function asString(value: unknown, fallback = ''): string {
-  return typeof value === 'string' ? value : fallback;
-}
-
-function parsePendingInteraction(
-  threadId: string,
-  raw: unknown,
-): Omit<RelayedInteractionView, 'workKey' | 'workTitle'> | null {
-  if (!isRecord(raw) || raw.status !== 'pending' || typeof raw.id !== 'string') return null;
-  const payload = isRecord(raw.payload) ? raw.payload : raw;
-  const rawKind = asString(payload.kind) || asString(raw.kind);
-  const createdAt =
-    typeof raw.createdAt === 'number'
-      ? raw.createdAt
-      : typeof raw.createdAt === 'string'
-        ? Date.parse(raw.createdAt) || Date.now()
-        : Date.now();
-
-  if (rawKind === 'approval') {
-    const subject = isRecord(payload.subject) ? payload.subject : {};
-    const subjectKind = asString(subject.kind);
-    let title = 'Approval requested';
-    const descParts: string[] = [];
-    if (subjectKind === 'command' && typeof subject.command === 'string') {
-      title = 'Approve command';
-      const cwdPrefix = typeof subject.cwd === 'string' && subject.cwd ? `cwd: ${subject.cwd}\n` : '';
-      descParts.push(`${cwdPrefix}${subject.command}`);
-    } else if (subjectKind === 'file_change') {
-      title = 'Approve file edits';
-      if (typeof subject.writeScope === 'string') descParts.push(`Write scope: ${subject.writeScope}`);
-    } else if (subjectKind === 'permission_grant') {
-      title = typeof subject.toolName === 'string' ? `Grant permission for ${subject.toolName}` : 'Grant permission';
-    } else if (subjectKind === 'plan') {
-      title = typeof subject.planFilePath === 'string' ? `Approve plan (${subject.planFilePath})` : 'Approve plan';
-      if (typeof subject.plan === 'string' && subject.plan.trim()) descParts.push(subject.plan);
-    } else if (subjectKind === 'tool_use') {
-      const pres = isRecord(subject.presentation) ? subject.presentation : {};
-      title = typeof pres.title === 'string' ? pres.title : typeof subject.tool === 'string' ? `Approve tool: ${subject.tool}` : 'Approve tool use';
-      if (typeof pres.detail === 'string' && pres.detail.trim()) descParts.push(pres.detail);
-    }
-    if (typeof payload.reason === 'string' && payload.reason.trim()) {
-      descParts.push(`Reason: ${payload.reason.trim()}`);
-    }
-    const fullDescription = descParts.length > 0 ? descParts.join('\n\n') : null;
-    const tooLong = fullDescription !== null && fullDescription.length > 16_000;
-    return {
-      interactionId: raw.id,
-      threadId,
-      // Never allow blind 1-click approval of truncated text; force opening the crew thread if >16k chars.
-      kind: tooLong ? 'other' : 'approval',
-      questionId: null,
-      title: title.slice(0, 180),
-      description: tooLong
-        ? `${fullDescription.slice(0, 2000)}\n\n[Truncated - open crew thread to inspect the complete request before approving.]`
-        : fullDescription,
-      options: [],
-      allowFreeText: false,
-      createdAt,
-    };
-  }
-
-  if (rawKind === 'user_question') {
-    const questions = Array.isArray(payload.questions)
-      ? payload.questions.filter(isRecord)
-      : [];
-    const first = questions[0];
-    if (!first || typeof first.id !== 'string') return null;
-    if (questions.length > 1) {
-      return {
-        interactionId: raw.id,
-        threadId,
-        kind: 'other',
-        questionId: null,
-        title: `${questions.length} questions from crew`,
-        description: `Open the crew thread to answer all ${questions.length} questions together.`,
-        options: [],
-        allowFreeText: false,
-        createdAt,
-      };
-    }
-    const rawOptions = Array.isArray(first.options) ? first.options : [];
-    const options = rawOptions
-      .filter(isRecord)
-      .map((o, idx) => {
-        const id = asString(o.value) || asString(o.id) || String(idx);
-        const label = asString(o.label) || asString(o.value) || asString(o.id) || `Option ${idx + 1}`;
-        return {
-          id,
-          label,
-          description: typeof o.description === 'string' ? o.description : null,
-        };
-      });
-    const title = typeof first.prompt === 'string' ? first.prompt : 'Question from crew';
-    return {
-      interactionId: raw.id,
-      threadId,
-      kind: 'question',
-      questionId: first.id,
-      title: title.slice(0, 180),
-      description: null,
-      options,
-      allowFreeText: first.allowFreeText !== false,
-      createdAt,
-    };
-  }
-
-  const kind: RelayedInteractionView['kind'] = rawKind === 'plugin' ? 'plugin' : 'other';
-  const title =
-    typeof payload.title === 'string'
-      ? payload.title
-      : typeof payload.question === 'string'
-        ? payload.question
-        : 'Input requested';
-  const description =
-    typeof payload.description === 'string'
-      ? payload.description
-      : typeof payload.message === 'string'
-        ? payload.message
-        : null;
-
-  return {
-    interactionId: raw.id,
-    threadId,
-    kind,
-    questionId: null,
-    title: title.slice(0, 180),
-    description: description ? description.slice(0, 800) : null,
-    options: [],
-    allowFreeText: payload.allowFreeText !== false,
-    createdAt,
-  };
+function interactionTitle(interaction: PendingInteraction): string {
+  return 'title' in interaction.payload ? interaction.payload.title : 'Input required';
 }
 
 export default function plugin(bb: BbPluginApi) {
@@ -298,72 +166,12 @@ export default function plugin(bb: BbPluginApi) {
 
     async listPendingInteractions(threadId) {
       try {
-        const res: unknown = await bb.sdk.threads.interactions.list({ threadId });
-        const items = Array.isArray(res)
-          ? res
-          : isRecord(res) && Array.isArray(res.interactions)
-            ? res.interactions
-            : [];
-        const interactions = items
-          .map(item => parsePendingInteraction(threadId, item))
-          .filter((x): x is Omit<RelayedInteractionView, 'workKey' | 'workTitle'> => x !== null);
+        const interactions = (await bb.sdk.threads.interactions.list({ threadId }))
+          .filter(i => i.status === 'pending')
+          .map(i => ({ interactionId: i.id, threadId, title: interactionTitle(i), createdAt: i.createdAt }));
         return { ok: true, interactions };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
-      }
-    },
-
-    async respondInteraction(threadId, interactionId, payload) {
-      try {
-        if (payload.approve !== undefined || payload.kind === 'approval') {
-          await bb.sdk.threads.interactions.resolve({
-            threadId,
-            interactionId,
-            resolution: payload.approve
-              ? { decision: 'allow_once', grantedPermissions: null }
-              : { decision: 'deny' },
-          });
-        } else if (payload.kind === 'question' || payload.questionId) {
-          const qid = payload.questionId ?? 'default';
-          await bb.sdk.threads.interactions.resolve({
-            threadId,
-            interactionId,
-            resolution: {
-              kind: 'user_answer',
-              answers: {
-                [qid]: {
-                  selected: payload.optionId ? [payload.optionId] : [],
-                  ...(payload.text ? { freeText: payload.text } : {}),
-                },
-              },
-            },
-          });
-        } else if (payload.kind === 'plugin') {
-          const value = payload.optionId
-            ? { selectedOptionId: payload.optionId, ...(payload.text ? { text: payload.text } : {}) }
-            : { text: payload.text ?? '' };
-          await bb.sdk.threads.interactions.respond({
-            threadId,
-            interactionId,
-            value,
-          });
-        } else {
-          const value = payload.optionId
-            ? { selectedOptionId: payload.optionId, ...(payload.text ? { text: payload.text } : {}) }
-            : { text: payload.text ?? '' };
-          await bb.sdk.threads.interactions.resolve({
-            threadId,
-            interactionId,
-            resolution: { kind: 'request_answer', value },
-          });
-        }
-        return { ok: true };
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (/interaction\b.*(already|not found|resolved|expired|no longer pending)|already resolved|not pending/i.test(msg)) {
-          return { ok: true, alreadyResolved: true };
-        }
-        return { ok: false, error: msg };
       }
     },
   };
@@ -449,8 +257,7 @@ export default function plugin(bb: BbPluginApi) {
   bb.events.on('thread.deleted', ({ thread }) => service.onThreadGone(thread.id));
   bb.events.on('interaction.pending', ({ thread, interaction }) => {
     if (interaction.status !== 'pending') return;
-    const parsed = parsePendingInteraction(thread.id, interaction);
-    service.onInteractionPending(thread.id, interaction.id, parsed?.title ?? 'Input required');
+    service.onInteractionPending(thread.id, interaction.id, interactionTitle(interaction));
   });
 
   const enrich = createDetails(bb);
@@ -466,17 +273,6 @@ export default function plugin(bb: BbPluginApi) {
       service.answerDecision({ captainId, decisionId, expectedRevision, optionId, note }),
     withdrawDecision: ({ captainId, decisionId, reason }) =>
       service.withdrawDecisionByHuman(captainId, decisionId, reason),
-    answerInteraction: ({ captainId, threadId, interactionId, kind, questionId, optionId, text, approve }) =>
-      service.answerRelayedInteraction({
-        captainId,
-        threadId,
-        interactionId,
-        kind,
-        questionId,
-        optionId,
-        text,
-        approve,
-      }),
     adoptThread: ({ captainId, threadId }) => service.adoptThreadByHuman(captainId, threadId),
     goalAction: ({ captainId, ...rest }) => service.goalActionByHuman(captainId, rest),
     settleWork: ({ captainId, workKey, standing }) => service.settleWorkByHuman(captainId, workKey, standing),

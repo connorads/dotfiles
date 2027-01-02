@@ -573,20 +573,6 @@
   color: var(--muted-foreground);
 }
 
-.cap-decision-pre {
-  margin: 0;
-  padding: 8px 10px;
-  border-radius: 7px;
-  background: var(--cap-recessed);
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 11.5px;
-  line-height: 1.45;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 200px;
-  overflow-y: auto;
-}
-
 .cap-decision-bar {
   display: flex;
   align-items: center;

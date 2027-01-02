@@ -92,12 +92,8 @@ const relayedInteraction = z.object({
   threadId: z.string(),
   workKey: z.string(),
   workTitle: z.string(),
-  kind: z.enum(['approval', 'question', 'plugin', 'other']),
-  questionId: z.string().nullable(),
   title: z.string(),
-  description: z.string().nullable(),
-  options: z.array(z.object({ id: z.string(), label: z.string(), description: z.string().nullable() })),
-  allowFreeText: z.boolean(),
+  adopted: z.boolean(),
   createdAt: z.number(),
 });
 
@@ -215,19 +211,6 @@ export const rpcContract = defineRpcContract({
       captainId: z.string(),
       decisionId: z.string(),
       reason: z.string().optional(),
-    }).strict(),
-    output: outcome,
-  },
-  answerInteraction: {
-    input: z.object({
-      captainId: z.string(),
-      threadId: z.string(),
-      interactionId: z.string(),
-      kind: z.enum(['approval', 'question', 'plugin', 'other']).optional(),
-      questionId: z.string().nullable().optional(),
-      optionId: z.string().optional(),
-      text: z.string().optional(),
-      approve: z.boolean().optional(),
     }).strict(),
     output: outcome,
   },

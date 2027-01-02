@@ -187,15 +187,20 @@ function usePhaseLock(active: boolean) {
  * Slot-locked ordering for Needs-You items: existing items keep their slot while
  * newly arriving items append behind them so active reading never jumps.
  */
-function useStableActionItems(bridge: CaptainBridgeView | null | undefined): readonly ActionItem[] {
+function useStableActionItems(
+  bridge: CaptainBridgeView | null | undefined,
+  opts?: { readonly adoptedInteractionsOnly?: boolean },
+): readonly ActionItem[] {
   const orderRef = useRef<string[]>([]);
+  const adoptedOnly = Boolean(opts?.adoptedInteractionsOnly);
   return useMemo(() => {
     if (!bridge) return [];
+    const interactions = adoptedOnly ? bridge.interactions.filter(i => i.adopted) : bridge.interactions;
     const current: ActionItem[] = [
       ...bridge.decisions
         .filter(d => d.status === 'open')
         .map<ActionItem>(decision => ({ kind: 'decision', key: `dec:${decision.id}`, decision })),
-      ...bridge.interactions.map<ActionItem>(interaction => ({
+      ...interactions.map<ActionItem>(interaction => ({
         kind: 'interaction',
         key: `int:${interaction.interactionId}`,
         interaction,
@@ -213,7 +218,7 @@ function useStableActionItems(bridge: CaptainBridgeView | null | undefined): rea
     for (const rest of byKey.values()) ordered.push(rest);
     orderRef.current = ordered.map(i => i.key);
     return ordered;
-  }, [bridge]);
+  }, [bridge, adoptedOnly]);
 }
 
 function useOpenBridge(captainId: string | null) {
@@ -641,129 +646,32 @@ function DecisionCardBody({
   );
 }
 
-function RelayedInteractionBody({
-  captainId,
+function CrewPromptLink({
   interaction,
-  rpc,
-  draft,
-  onDraftChange,
-  onResolved,
   onOpenThread,
 }: {
-  captainId: string;
   interaction: RelayedInteractionView;
-  rpc: ReturnType<typeof useBridge>['rpc'];
-  draft?: string;
-  onDraftChange?: (next: string) => void;
-  onResolved?: () => void;
   onOpenThread: (threadId: string) => void;
 }) {
-  const [localText, setLocalText] = useState('');
-  const text = draft !== undefined ? draft : localText;
-  const setText = onDraftChange ?? setLocalText;
-
-  const action = useAsyncAction();
-  const busy = action.busyKey !== null;
-
-  const submit = (payload: { optionId?: string; text?: string; approve?: boolean }) =>
-    action.run(
-      'submit',
-      () =>
-        rpc.call('answerInteraction', {
-          captainId,
-          threadId: interaction.threadId,
-          interactionId: interaction.interactionId,
-          kind: interaction.kind,
-          questionId: interaction.questionId,
-          ...payload,
-        }),
-      {
-        onSuccess: () => {
-          setText('');
-          onResolved?.();
-        },
-      },
-    );
-
-  const onFormSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!text.trim()) return;
-    void submit({ text: text.trim() });
-  };
-
   return (
     <div className="cap-decision-body">
       <div className="cap-decision-head">
         <span className="cap-decision-title cap-break">{interaction.title}</span>
-        <button
-          type="button"
-          className="cap-ghost-link"
-          onClick={() => onOpenThread(interaction.threadId)}
-        >
-          {interaction.workTitle} ↗
-        </button>
+        <span className="cap-meta-label cap-break">{interaction.workTitle}</span>
       </div>
-      {interaction.description && (
-        interaction.kind === 'approval' ? (
-          <pre className="cap-decision-pre">{interaction.description}</pre>
-        ) : (
-          <p className="cap-decision-summary cap-break">{interaction.description}</p>
-        )
-      )}
-      <div className="cap-decision-actions">
-        {interaction.kind === 'approval' ? (
-          <>
-            <button
-              type="button"
-              className="cap-btn"
-              data-variant="primary"
-              disabled={busy}
-              onClick={() => void submit({ approve: true })}
-            >
-              Approve once
-            </button>
-            <button
-              type="button"
-              className="cap-btn"
-              data-variant="secondary"
-              disabled={busy}
-              onClick={() => void submit({ approve: false })}
-            >
-              Deny
-            </button>
-          </>
-        ) : (
-          interaction.options.map(opt => (
-            <button
-              key={opt.id}
-              type="button"
-              className="cap-btn"
-              data-variant="secondary"
-              disabled={busy}
-              title={opt.description ?? opt.label}
-              onClick={() => void submit({ optionId: opt.id })}
-            >
-              {opt.label}
-            </button>
-          ))
-        )}
-      </div>
-      {interaction.allowFreeText && interaction.kind !== 'approval' && (
-        <form className="cap-inline-form" onSubmit={onFormSubmit}>
-          <input
-            type="text"
-            className="cap-input"
-            value={text}
-            onChange={e => setText(e.target.value)}
-            placeholder="Reply to crew thread…"
-            aria-label={`Reply to ${interaction.workTitle}`}
-          />
-          <button type="submit" className="cap-btn" data-variant="primary" disabled={busy || !text.trim()}>
-            Send
+      <div className="cap-decision-bar">
+        <span className="cap-muted">Waiting for your response in the crew thread.</span>
+        <div className="cap-decision-actions">
+          <button
+            type="button"
+            className="cap-btn"
+            data-variant="primary"
+            onClick={() => onOpenThread(interaction.threadId)}
+          >
+            Open thread ↗
           </button>
-        </form>
-      )}
-      {action.feedback && <p className="cap-alert" role="alert">{action.feedback.text}</p>}
+        </div>
+      </div>
     </div>
   );
 }
@@ -780,7 +688,8 @@ function ComposerCaptainBanner({
   const { bridge, rpc } = useBridge({ threadId });
   const navigate = useBbNavigate();
   const openBridge = useOpenBridge(bridge?.id ?? null);
-  const items = useStableActionItems(bridge);
+  // Spawned child threads surface prompts via BB's native Active child threads card; only link adopted threads here.
+  const items = useStableActionItems(bridge, { adoptedInteractionsOnly: true });
   const [resolvedKeys, setResolvedKeys] = useState<readonly string[]>([]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [folded, setFolded] = useState(false);
@@ -962,16 +871,7 @@ function ComposerCaptainBanner({
               hideWorkTag
             />
           ) : (
-            <RelayedInteractionBody
-              key={active.key}
-              captainId={bridge.id}
-              interaction={active.interaction}
-              rpc={rpc}
-              draft={drafts[active.key] ?? ''}
-              onDraftChange={v => setDraftFor(active.key, v)}
-              onResolved={handleResolved}
-              onOpenThread={id => navigate.toThread(id)}
-            />
+            <CrewPromptLink interaction={active.interaction} onOpenThread={id => navigate.toThread(id)} />
           )}
         </div>
       )}
@@ -1789,13 +1689,7 @@ function BridgePanel({ threadId, params }: { threadId: string; params?: unknown 
                         allowWithdraw
                       />
                     ) : (
-                      <RelayedInteractionBody
-                        captainId={bridge.id}
-                        interaction={entry.interaction}
-                        rpc={rpc}
-                        onResolved={() => markResolved(entry.key)}
-                        onOpenThread={id => navigate.toThread(id)}
-                      />
+                      <CrewPromptLink interaction={entry.interaction} onOpenThread={id => navigate.toThread(id)} />
                     )}
                   </article>
                 ))}

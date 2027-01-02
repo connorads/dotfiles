@@ -36,12 +36,7 @@ function makeHarness() {
   const pendingInteractions = new Map<string, Array<{
     interactionId: string;
     threadId: string;
-    kind: 'approval' | 'question' | 'plugin' | 'other';
-    questionId: string | null;
     title: string;
-    description: string | null;
-    options: Array<{ id: string; label: string; description: string | null }>;
-    allowFreeText: boolean;
     createdAt: number;
   }>>();
   const prSnapshots = new Map<string, PrSnapshot>();
@@ -84,13 +79,6 @@ function makeHarness() {
     async listPendingInteractions(threadId) {
       if (interactionListError) return { ok: false, error: interactionListError };
       return { ok: true, interactions: pendingInteractions.get(threadId) ?? [] };
-    },
-    async respondInteraction(threadId, interactionId) {
-      const list = pendingInteractions.get(threadId) ?? [];
-      const next = list.filter(i => i.interactionId !== interactionId);
-      const existed = next.length !== list.length;
-      pendingInteractions.set(threadId, next);
-      return { ok: true, alreadyResolved: !existed };
     },
   };
 
@@ -344,11 +332,10 @@ describe('CaptainService acceptance invariants', () => {
     h.service.dispose();
   });
 
-  it('relays live crew BB interactions into the Captain bridge view and answers them idempotently', async () => {
+  it('surfaces live crew BB pending interactions in the Captain bridge view and marks standing as needs', async () => {
     const h = makeHarness();
     const capThread = 'thr_cap_6' as ThreadId;
-    const prom = await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'App' });
-    const captainId = prom.data!.captainId as CaptainId;
+    await h.service.executeCaptainTool(capThread, { action: 'promote', title: 'App' });
 
     await h.service.executeCaptainTool(capThread, {
       action: 'dispatch', workKey: 'db-mig', title: 'Run migration', doneWhen: 'Migrated', prompt: 'Migrate DB',
@@ -357,31 +344,14 @@ describe('CaptainService acceptance invariants', () => {
     h.pendingInteractions.set(crewId, [{
       interactionId: 'int_1',
       threadId: crewId,
-      kind: 'approval',
-      questionId: null,
       title: 'Approve: prisma migrate',
-      description: null,
-      options: [],
-      allowFreeText: false,
       createdAt: 2000,
     }]);
 
     const view1 = await h.service.viewForThread(capThread);
     assert.equal(view1?.needsYouCount, 1);
     assert.equal(view1?.items[0]?.standing, 'needs');
-
-    const r1 = await h.service.answerRelayedInteraction({
-      captainId, threadId: crewId, interactionId: 'int_1', approve: true,
-    });
-    assert.equal(r1.ok, true);
-    const r2 = await h.service.answerRelayedInteraction({
-      captainId, threadId: crewId, interactionId: 'int_1', approve: true,
-    });
-    assert.equal(r2.ok, true);
-    assert.match(r2.text, /already answered/);
-
-    const view2 = await h.service.viewForThread(capThread);
-    assert.equal(view2?.needsYouCount, 0);
+    assert.equal(view1?.interactions[0]?.adopted, false);
     h.service.dispose();
   });
 
