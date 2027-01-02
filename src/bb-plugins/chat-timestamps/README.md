@@ -18,20 +18,19 @@ page when needed to establish a predecessor or the start of history.
 flowchart LR
   API[BB timeline API] --> Bridge[React overlay bridge]
   Bridge --> Store[Recorded row times]
-  Store --> Script[Content script]
-  Script --> Labels[Gap markers]
-  Rows[New rendered rows] --> Bridge
+  Store --> Slots[experimental_messageMetadata slots]
+  Slots --> Labels[Gap markers and exact times]
+  Slots --> Bridge
 ```
 
 The bridge reads deferred timeline metadata through `useSdk`, pages backwards
 for rendered older messages, and refreshes after connection changes.
-The content script observes new rows and requests missing metadata. It uses
-`data-timeline-row-id`, `data-message-column` and thread-prefixed row IDs.
-These are BB internals. Markup changes can break decoration after a BB update.
-Embedded chats for other threads are outside this plugin's scope.
+Two `experimental_messageMetadata` slots render gap markers (`above`) and
+action-row times (`actionRow`) directly through BB's message slot API without
+a content script or DOM observer.
+Embedded chats for other threads stay outside this plugin's scope.
 
-Disabling the plugin removes its labels, listeners, observers and pending requests.
+Disabling the plugin removes its slots and pending requests.
 It modifies no BB application files or stored conversations.
 
 Build, test, install and reload through the [workspace guide](../README.md).
-The shared [DOM decoration guide](../docs/dom-decorations.md) describes the method.

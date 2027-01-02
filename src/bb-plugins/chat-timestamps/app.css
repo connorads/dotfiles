@@ -1,5 +1,6 @@
 .bb-message-time {
   display: flex;
+  flex: 1 0 100%;
   align-items: center;
   gap: 0.75rem;
   margin: 0.75rem 0 1rem;
@@ -24,4 +25,3 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-[data-menu-open] > .bb-message-exact { opacity: 1; }

@@ -29,19 +29,6 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 
 ## Ready to retire
 
-### Persistent message metadata
-
-- Found: 2026-10-19, chat-timestamps, SDK 0.6.37
-- Verified: 2027-01-01, BB 0.52.1 / main 75b5448, SDK 0.6.343/0.6.363 (code-read)
-- Status: ready-to-retire
-- Category: sdk-gap
-- Upstream: related [#1533](https://github.com/get-bb/bb/issues/1533)
-- Wanted: visible chronology markers between message groups without opening action menus.
-- Gap: Fixed in BB 0.52.1. app.slots.experimental_messageMetadata is the requested slot. Its default 'above' placement is always visible and receives the message id, threadId, messageSeq, turnId, role and createdAt. It renders for user and assistant messages, and it is in the installed 0.52.1 app bundle.
-- Workaround: a null overlay reads deferred timeline metadata through `useSdk`. A module store joins recorded `startedAt` values to `data-timeline-row-id`. A content script adds gap markers and requests missing times when rows appear. Row selectors and thread-prefixed IDs depend on BB's markup. Retirement: The overlay, MutationObserver and DOM row matching are still live on SDK 0.6.37. Raise the SDK pin and move rendering to the slot. Keep the timeline read for predecessor times.
-- Ask: Retire local workaround and move entry to archive. The overlay, MutationObserver and DOM row matching are still live on SDK 0.6.37. Raise the SDK pin and move rendering to the slot. Keep the timeline read for predecessor times.
-- Evidence: [bridge.tsx](../chat-timestamps/bridge.tsx), [labels.ts](../chat-timestamps/labels.ts)
-
 ### MCP servers once for every provider, scoped per thread
 
 - Found: 2026-10-17, executor, SDK 0.6.37

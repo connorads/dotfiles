@@ -14,6 +14,7 @@ Search this file before logging a new friction so resolved or declined patterns 
 | Selection-menu message actions have no success confirmation feedback | BB 0.52.1 | none | BB shims `sonner` at runtime so plugins call `toast.success(...)` for copy feedback. `draft-cards` adds `sonner` 1.7.4 as a type-only devDependency and calls `toast.success('Copied for Slack')` after selection copies. |
 | Plugin pickers cannot open their own settings | BB 0.52.1 | [#5014](https://github.com/get-bb/bb/issues/5014) | PR #7954 added `useBbNavigate().experimental_toSettings()`, which opens the calling plugin's own settings page when called without a target. Removed the inline `ExecutorSettings` view from `executor/popover.tsx`. |
 | Incremental Markdown streaming splits inside open `<details>` blocks | BB 0.52.1 | [#8547](https://github.com/get-bb/bb/issues/8547) | PR #8548 renders each message in one `MarkdownPreview` and merges streaming chunks while HTML elements stay open. Removed the historical settled+tail split comment and merge test from `markdown-details` while keeping virtualised remount persistence and scroll anchoring. |
+| Persistent message metadata | BB 0.52.1 | [#1533](https://github.com/get-bb/bb/issues/1533) | `app.slots.experimental_messageMetadata` renders persistent `above` and hover-revealed `actionRow` metadata with message IDs and start timestamps. Migrated `chat-timestamps` off its content script and DOM `MutationObserver`, keeping the timeline read for predecessor times. |
 
 ## Declined, stale, or not a BB defect
 
