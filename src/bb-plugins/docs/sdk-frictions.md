@@ -44,6 +44,19 @@ When BB ships a fix, move the entry to `## Ready to retire` with `Status: ready-
 
 ## Open: SDK gaps
 
+### Cache-safe mid-thread plugin state deltas
+
+- Found: 2027-01-02, executor / claude-connectors / whatsapp / captains / aws, SDK 0.6.343
+- Verified: 2027-01-02, BB 0.52.1 / main 8472354, SDK 0.6.343 (code-read)
+- Status: open
+- Category: sdk-gap
+- Upstream: none
+- Wanted: let stateful plugins notify a live thread on the next turn when a user toggles a connection, switches profile/account, mints/revokes a grant, or updates shared memory without mutating the system prompt or tool-list prefix.
+- Gap: `PluginAgentConfiguration` (`tools`, `skills`, `instructions`) applies only at session start or resume and exposes no per-turn tail delta; `MessageDispatchHookDecision` (`proceed` | `wait` | `reject`) cannot append a one-shot context delta to the next user turn. (Note: deferred tool loading is already the default for unmarked tools on Claude Code, Antigravity and Codex 0.167.0+ via `experimental_alwaysListed`, `#6011` and `#9136`.)
+- Workaround: froze `configure().tools` and `configure().instructions` to static strings across `executor`, `claude-connectors`, `whatsapp`, and `captains` (`f592fb84`), enforcing access server-side per call and relying on tool responses or user prompts for mid-thread discovery.
+- Ask: add an optional `turnContext?: { revision: string; text: string } | null` return field on `bb.agents.configure()`, with BB tracking `lastDeliveredRevision` per `(threadId, pluginId, sessionEpoch)`, appending a compact tail delta to the next user turn only when `revision` changes, and resetting `sessionEpoch` on compaction or resume.
+- Evidence: `packages/plugin-sdk/src/backend-contract.ts` (`PluginAgentConfiguration`, `MessageDispatchHookDecision`, `PluginAgentToolRegistrationBase.experimental_alwaysListed`), commit `f592fb84`, @thread:thr_7hrjhfutsp
+
 ### No call returns a rendered Mermaid SVG
 
 - Found: 2027-01-01, media-quicklook, SDK 0.6.271
